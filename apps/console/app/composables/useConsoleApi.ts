@@ -962,6 +962,20 @@ export function apiGitInstallations() {
   return consoleApi<{ installations: GitInstallationInfo[] }>('/api/v1/git-deploy/installations')
 }
 
+/** Deployment-configured GitHub App: app id and secret *references* only.
+ *  `enabled` is false unless the full tuple is configured; secret values
+ *  are never returned. */
+export interface GitHubAppInfo {
+  enabled: boolean
+  appId: string | null
+  privateKeySecretRef: string | null
+  webhookSecretRef: string | null
+}
+
+export function apiGitHubApp() {
+  return consoleApi<{ app: GitHubAppInfo }>('/api/v1/git-deploy/app')
+}
+
 export interface GitInstallationInput {
   appId: string
   accountLogin: string

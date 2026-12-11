@@ -3490,6 +3490,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/git-deploy/app",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "GET /api/v1/git-deploy/available-installations",
           "schema": null,
           "typed": false
@@ -3581,6 +3586,11 @@
           "repo": "control",
           "id": "git-detection-preview",
           "source": "contract/definitions/git-detection-preview.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "git-github-app",
+          "source": "contract/definitions/git-github-app.v1.json"
         }
       ],
       "bindingScenarios": [],

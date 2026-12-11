@@ -44,6 +44,10 @@ export interface AdminDeps {
   buildRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
+  /** Deployment-configured GitHub App tuple (app id + secret references,
+      never secret values). Absent: no default is advertised and ACTIVE
+      registrations are not checked against a deployment tuple. */
+  githubApp?: import('../githubAppConfig.js').GitHubAppDeploymentConfigInput
   /** GitHub API overrides for the clone-free detection preview. */
   gitDetection?: import('../gitDetectionPreview.js').GitDetectionPreviewDeps
   /** GitHub API overrides and credential hook for bind-time repository checks. */

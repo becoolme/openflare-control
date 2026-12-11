@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ConsoleApiError,
+  apiGitHubApp,
   apiGitInstallations,
   apiPutGitInstallation,
   apiStartUpdate,
@@ -10,6 +11,7 @@ import {
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
+  type GitHubAppInfo,
   type GitInstallationInfo,
   type GitInstallationStatus,
   type UpdateJob,
@@ -20,6 +22,7 @@ import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import {
   type GitInstallationDraft,
+  gitInstallationDraftWithGitHubApp,
   gitInstallationInputFrom,
   normalizeGitInstallationDraft,
   validateGitInstallationDraft,
@@ -68,6 +71,18 @@ const gitInstallationForm = reactive<GitInstallationDraft>({
   privateKeySecretRef: '',
   webhookSecretRef: '',
 })
+/* Deployment-configured GitHub App tuple, when the plane advertises one.
+ * Null (endpoint unavailable or not configured) keeps the previous manual
+ * form with its all-in-one reference defaults. */
+const gitHubApp = ref<GitHubAppInfo | null>(null)
+
+async function refreshGitHubApp() {
+  try {
+    gitHubApp.value = (await apiGitHubApp()).app
+  } catch {
+    gitHubApp.value = null
+  }
+}
 
 function fillGitInstallationForm(installation?: GitInstallationInfo) {
   gitInstallationForm.installationId = installation?.installationId ?? ''
@@ -78,6 +93,14 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
   gitInstallationForm.privateKeySecretRef =
     installation?.privateKeySecretRef ?? defaultGitPrivateKeySecretRef
   gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
+  // A fresh registration starts from the deployment tuple when one is
+  // configured; editing an existing row always starts from that row.
+  if (!installation) {
+    Object.assign(
+      gitInstallationForm,
+      gitInstallationDraftWithGitHubApp({ ...gitInstallationForm }, gitHubApp.value)
+    )
+  }
 }
 
 async function refreshGitInstallations() {
@@ -126,7 +149,7 @@ function closeGitInstallationDialog() {
 
 async function saveGitInstallation() {
   gitInstallationFormActionError.value = null
-  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
+  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm, gitHubApp.value)
   if (gitInstallationFormError.value) return
   const normalized = normalizeGitInstallationDraft(gitInstallationForm)
   const editing = gitInstallationEditing.value
@@ -552,6 +575,7 @@ function reloadConsole() {
 }
 
 onMounted(async () => {
+  void refreshGitHubApp()
   void refreshGitInstallations()
   void refreshAdvisories()
   await refreshStatus()
@@ -832,6 +856,7 @@ onBeforeUnmount(() => {
       :editing="gitInstallationEditing"
       :form-error="gitInstallationFormDisplayError"
       :form-error-code="gitInstallationFormActionError?.code ?? null"
+      :deployment-app="gitHubApp"
       @add="openGitInstallationAdd"
       @edit="openGitInstallationEdit"
       @cancel="closeGitInstallationDialog"

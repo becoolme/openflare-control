@@ -35,6 +35,7 @@ import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
+import { gitHubAppConfigFromEnv } from './githubAppConfig.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
@@ -568,6 +569,10 @@ const app = createApp({
   gitRunnerToken,
   buildRunnerToken,
   gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
+  // Deployment-configured GitHub App tuple, advertised read-only to the
+  // console (app id + secret references, never values) so the first
+  // installation registration does not re-ask for the one valid tuple.
+  githubApp: gitHubAppConfigFromEnv(),
   gitRunnerLeaseMs,
   signing,
   // Worker secrets get an independent at-rest key: rotating

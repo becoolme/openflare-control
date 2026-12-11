@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import type {
+  GitHubAppInfo,
   GitInstallationAccountType,
   GitInstallationInfo,
   GitInstallationStatus,
@@ -17,7 +19,22 @@ const props = defineProps<{
   editing: boolean
   formError: string | null
   formErrorCode?: string | null
+  /** Deployment-configured GitHub App tuple. When enabled, the Add form
+   *  locks the app id and secret references to it (behind an Advanced
+   *  toggle) so the first registration needs only the account choice. */
+  deploymentApp?: GitHubAppInfo | null
 }>()
+
+const advanced = ref(false)
+watch(
+  () => props.dialogOpen,
+  (open) => {
+    if (open) advanced.value = false
+  }
+)
+const deploymentLocked = computed(
+  () => !props.editing && props.deploymentApp?.enabled === true && !advanced.value
+)
 
 const installationId = defineModel<string>('installationId', { required: true })
 const appId = defineModel<string>('appId', { required: true })
@@ -42,6 +59,15 @@ function pickInstallation(
   if (active) {
     privateKeySecretRef.value = active.privateKeySecretRef
     webhookSecretRef.value = active.webhookSecretRef
+  }
+  // A complete deployment tuple wins over both the picker choice and any
+  // registered row: it is the only credential pair this deployment mounts.
+  if (props.deploymentApp?.enabled) {
+    if (props.deploymentApp.appId) appId.value = props.deploymentApp.appId
+    if (props.deploymentApp.privateKeySecretRef)
+      privateKeySecretRef.value = props.deploymentApp.privateKeySecretRef
+    if (props.deploymentApp.webhookSecretRef)
+      webhookSecretRef.value = props.deploymentApp.webhookSecretRef
   }
 }
 
@@ -210,7 +236,13 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
             </label>
             <label class="control-field">
               <span class="muted">App ID</span>
-              <input v-model="appId" inputmode="numeric" autocomplete="off" class="mono" />
+              <input
+                v-model="appId"
+                inputmode="numeric"
+                autocomplete="off"
+                class="mono"
+                :disabled="deploymentLocked"
+              />
             </label>
             <label class="control-field">
               <span class="muted">Account login</span>
@@ -240,6 +272,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               autocomplete="off"
               spellcheck="false"
               class="mono"
+              :disabled="deploymentLocked"
             />
           </label>
           <label class="control-field">
@@ -250,8 +283,18 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               autocomplete="off"
               spellcheck="false"
               class="mono"
+              :disabled="deploymentLocked"
             />
           </label>
+          <div v-if="deploymentApp?.enabled && !editing" style="font-size: 12.5px">
+            <span class="muted">
+              App ID and secret references come from the deployment configuration.
+            </span>
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin-left: 10px">
+              <input v-model="advanced" type="checkbox" />
+              <span>Advanced: edit deployment GitHub App settings</span>
+            </label>
+          </div>
           <div v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
             {{ formError }}
             <span v-if="formErrorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">

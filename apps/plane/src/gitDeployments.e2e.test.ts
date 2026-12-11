@@ -70,6 +70,7 @@ maybe('GitHub git-deploy plane foundation', () => {
   let legacyRunnerAuthApp: ReturnType<typeof createApp>
   let noWebhookSecretApp: ReturnType<typeof createApp>
   let noCompareApp: ReturnType<typeof createApp>
+  let githubAppConfiguredApp: ReturnType<typeof createApp>
   const githubBinding = createGitHubBindingTestDeps()
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
@@ -101,6 +102,16 @@ maybe('GitHub git-deploy plane foundation', () => {
       gitRunnerToken: '',
     })
     noWebhookSecretApp = createApp({ ...deps, gitRunnerToken: RUNNER_TOKEN })
+    githubAppConfiguredApp = createApp({
+      ...deps,
+      githubWebhookSecret: WEBHOOK_SECRET,
+      gitRunnerToken: RUNNER_TOKEN,
+      githubApp: {
+        appId: '123456',
+        privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+        webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+      },
+    })
     // Compare-API fallback is deliberately unavailable here so a truncated or
     // forced push exercises the conservative deploy-everything path without a
     // network call.
@@ -725,6 +736,80 @@ maybe('GitHub git-deploy plane foundation', () => {
     )
     return result.rows
   }
+
+  it('advertises the deployment GitHub App and pins ACTIVE registrations to it', async () => {
+    const installationId = String(installationCounter++)
+    const base = {
+      appId: '123456',
+      accountLogin: 'openflare-test',
+      accountType: 'Organization',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    }
+
+    // Without deployment configuration the advertisement is disabled and
+    // carries no tuple; registrations stay fully manual.
+    const unconfigured = await api('GET', '/api/v1/git-deploy/app')
+    expect(unconfigured.status).toBe(200)
+    expect(unconfigured.body.data.app).toEqual({
+      appId: null,
+      privateKeySecretRef: null,
+      webhookSecretRef: null,
+      enabled: false,
+    })
+
+    const advertised = await api('GET', '/api/v1/git-deploy/app', undefined, githubAppConfiguredApp)
+    expect(advertised.status).toBe(200)
+    expect(advertised.body.data.app).toEqual({
+      appId: base.appId,
+      privateKeySecretRef: base.privateKeySecretRef,
+      webhookSecretRef: base.webhookSecretRef,
+      enabled: true,
+    })
+    // References only: no secret value shape appears anywhere in the body.
+    expect(JSON.stringify(advertised.body)).not.toMatch(/BEGIN|secret-value|PRIVATE KEY-----\\n/)
+
+    // The matching tuple registers normally (201 on this fresh row).
+    const matching = await api(
+      'PUT',
+      `/api/v1/git-deploy/installations/${installationId}`,
+      base,
+      githubAppConfiguredApp
+    )
+    expect(matching.status).toBe(201)
+
+    // Each mismatching field is rejected with the deployment-mismatch code
+    // and no row is written for the attempted activation.
+    const mismatches: Array<Partial<typeof base>> = [
+      { appId: '654321' },
+      { privateKeySecretRef: 'file:/run/secrets/other_private_key' },
+      { webhookSecretRef: 'env-file:GITHUB_OTHER_WEBHOOK_FILE' },
+    ]
+    for (const patch of mismatches) {
+      const rejected = await api(
+        'PUT',
+        `/api/v1/git-deploy/installations/${installationId}`,
+        { ...base, ...patch },
+        githubAppConfiguredApp
+      )
+      expect(rejected.status).toBe(409)
+      expect(rejected.body.error.code).toBe('OF_GITHUB_APP_DEPLOYMENT_MISMATCH')
+      expect(rejected.body.error.message).toContain('does not match the GitHub App configured')
+      expect(JSON.stringify(rejected.body)).not.toContain('other_private_key')
+      expect(JSON.stringify(rejected.body)).not.toContain('GITHUB_OTHER_WEBHOOK_FILE')
+    }
+
+    // Non-ACTIVE rows may keep a historical tuple: suspending with the old
+    // refs after a credential rotation must stay possible.
+    const suspended = await api(
+      'PUT',
+      `/api/v1/git-deploy/installations/${installationId}`,
+      { ...base, status: 'SUSPENDED', appId: '654321' },
+      githubAppConfiguredApp
+    )
+    expect(suspended.status).toBe(200)
+    expect(suspended.body.data.installation.status).toBe('SUSPENDED')
+  })
 
   it('registers installations and bindings using secret references, never secret material', async () => {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12)

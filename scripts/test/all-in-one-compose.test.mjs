@@ -546,6 +546,14 @@ test(
       'plane never carries the GitHub App private key'
     )
     assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
+    // The advertised deployment tuple stays disabled without gitdeploy:
+    // empty app id, and the plane derives no webhook reference from the
+    // empty file variable (the private-key reference alone enables nothing).
+    assert.equal(plane.environment?.GITHUB_APP_ID, '')
+    assert.equal(
+      plane.environment?.PLANE_GITHUB_APP_PRIVATE_KEY_SECRET_REF,
+      'file:/run/secrets/github_app_private_key'
+    )
     // Least privilege in the default render: the App private key is referenced
     // only by the inactive git-runner service, so compose prunes the secret
     // entirely — no key material path exists anywhere in the active model.
@@ -615,6 +623,14 @@ test(
     assert.equal(
       plane.environment?.GITHUB_WEBHOOK_SECRET_FILE,
       '/run/secrets/github_webhook_secret'
+    )
+    // The plane advertises the deployment tuple from these reference-only
+    // values (app id + runner-side private-key reference); with the webhook
+    // file path above the console can pre-fill the first registration.
+    assert.equal(plane.environment?.GITHUB_APP_ID, '123456')
+    assert.equal(
+      plane.environment?.PLANE_GITHUB_APP_PRIVATE_KEY_SECRET_REF,
+      'file:/run/secrets/github_app_private_key'
     )
     assert.equal(
       model.secrets?.github_app_private_key?.file,

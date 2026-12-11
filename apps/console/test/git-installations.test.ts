@@ -6,12 +6,16 @@ import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
 import {
+  apiGitHubApp,
   apiPutGitInstallation,
+  type GitHubAppInfo,
   type GitInstallationInfo,
   type GitInstallationInput,
 } from '~/composables/useConsoleApi'
 import {
   type GitInstallationDraft,
+  gitHubAppMismatch,
+  gitInstallationDraftWithGitHubApp,
   gitInstallationInputFrom,
   isValidGitInstallationId,
   isValidGitSecretReference,
@@ -146,6 +150,59 @@ describe('git installation validation', () => {
     ).toBe('Invalid webhook secret reference.')
   })
 
+  it('pre-fills a fresh draft from an enabled deployment GitHub App', () => {
+    const app: GitHubAppInfo = {
+      enabled: true,
+      appId: '777',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    }
+    const filled = gitInstallationDraftWithGitHubApp(
+      { ...validDraft, appId: '', privateKeySecretRef: '', webhookSecretRef: '' },
+      app
+    )
+    expect(filled).toMatchObject({
+      appId: '777',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    })
+    // A disabled advertisement leaves the manual draft untouched.
+    const manual = { ...validDraft, appId: '' }
+    expect(gitInstallationDraftWithGitHubApp(manual, { ...app, enabled: false })).toBe(manual)
+    expect(gitInstallationDraftWithGitHubApp(manual, null)).toBe(manual)
+  })
+
+  it('flags ACTIVE drafts that differ from the deployment tuple, field by field', () => {
+    const app: GitHubAppInfo = {
+      enabled: true,
+      appId: '777',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    }
+    expect(gitHubAppMismatch(validDraft, app)).toBe(
+      'Webhook secret reference does not match the deployment configuration.'
+    )
+    expect(validateGitInstallationDraft({ ...validDraft, appId: '888' }, app)).toBe(
+      'GitHub App id does not match the deployment configuration.'
+    )
+    expect(
+      validateGitInstallationDraft(
+        { ...validDraft, privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE' },
+        app
+      )
+    ).toBe('Private key secret reference does not match the deployment configuration.')
+    // Matching, disabled, absent and non-ACTIVE drafts are unconstrained.
+    const matching = { ...app, webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE' }
+    expect(validateGitInstallationDraft(validDraft, matching)).toBeNull()
+    expect(
+      validateGitInstallationDraft({ ...validDraft, appId: '888' }, { ...app, enabled: false })
+    ).toBeNull()
+    expect(validateGitInstallationDraft({ ...validDraft, appId: '888' })).toBeNull()
+    expect(
+      validateGitInstallationDraft({ ...validDraft, appId: '888', status: 'SUSPENDED' }, app)
+    ).toBeNull()
+  })
+
   it('builds row-transition upserts that only replace status', () => {
     expect(gitInstallationInputFrom(installation, 'SUSPENDED')).toEqual({
       appId: installation.appId,
@@ -180,6 +237,19 @@ describe('apiPutGitInstallation', () => {
     const options = fetchMock.mock.calls[0]?.[1] as { headers: Headers }
     expect(options.headers.get('x-openflare-console-request')).toBe('1')
     expect(input).not.toHaveProperty('installationId')
+  })
+
+  it('reads the deployment GitHub App advertisement without secret values', async () => {
+    const app: GitHubAppInfo = {
+      enabled: true,
+      appId: '777',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    }
+    fetchMock.mockResolvedValue({ data: { app } })
+    await expect(apiGitHubApp()).resolves.toEqual({ app })
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/git-deploy/app', expect.anything())
+    expect(JSON.stringify(app)).not.toContain('BEGIN')
   })
 
   it('preserves typed server errors for inline display', async () => {
@@ -308,6 +378,68 @@ describe('GitInstallations', () => {
     const allOptions = wrapper.findAll('option').map((option) => option.text())
     expect(options).toEqual(['Organization', 'User'])
     expect(allOptions).toEqual(['Organization', 'User', 'ACTIVE', 'SUSPENDED', 'REMOVED'])
+  })
+
+  it('locks app and secret-reference fields to the deployment tuple behind Advanced in Add mode', async () => {
+    const deploymentApp: GitHubAppInfo = {
+      enabled: true,
+      appId: '777',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    }
+    const wrapper = mountManager({
+      dialogOpen: true,
+      deploymentApp,
+      appId: '777',
+      privateKeySecretRef: deploymentApp.privateKeySecretRef,
+      webhookSecretRef: deploymentApp.webhookSecretRef,
+    })
+    expect(wrapper.text()).toContain('come from the deployment configuration')
+    expect(wrapper.text()).toContain('Advanced: edit deployment GitHub App settings')
+    const numeric = wrapper.findAll('input[inputmode="numeric"]')
+    expect(numeric[1]!.attributes('disabled')).toBeDefined()
+    expect(
+      wrapper
+        .get('input[placeholder="file:/run/secrets/github_app_private_key"]')
+        .attributes('disabled')
+    ).toBeDefined()
+    expect(
+      wrapper.get('input[placeholder="env-file:GITHUB_WEBHOOK_SECRET_FILE"]').attributes('disabled')
+    ).toBeDefined()
+    // No secret value input appears; references are the only credential data.
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false)
+
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    expect(wrapper.findAll('input[inputmode="numeric"]')[1]!.attributes('disabled')).toBeUndefined()
+    expect(
+      wrapper
+        .get('input[placeholder="file:/run/secrets/github_app_private_key"]')
+        .attributes('disabled')
+    ).toBeUndefined()
+  })
+
+  it('keeps fields editable without an enabled deployment tuple or while editing', () => {
+    const disabledApp: GitHubAppInfo = {
+      enabled: false,
+      appId: null,
+      privateKeySecretRef: null,
+      webhookSecretRef: null,
+    }
+    const manual = mountManager({ dialogOpen: true, deploymentApp: disabledApp })
+    expect(manual.text()).not.toContain('come from the deployment configuration')
+    expect(manual.findAll('input[inputmode="numeric"]')[1]!.attributes('disabled')).toBeUndefined()
+
+    const editing = mountManager({
+      dialogOpen: true,
+      editing: true,
+      deploymentApp: { ...disabledApp, enabled: true, appId: '777' },
+      installationId: installation.installationId,
+      appId: installation.appId,
+      privateKeySecretRef: installation.privateKeySecretRef,
+      webhookSecretRef: installation.webhookSecretRef,
+    })
+    expect(editing.text()).not.toContain('Advanced: edit deployment GitHub App settings')
+    expect(editing.findAll('input[inputmode="numeric"]')[1]!.attributes('disabled')).toBeUndefined()
   })
 
   it('shows form validation and server errors inside the dialog', () => {

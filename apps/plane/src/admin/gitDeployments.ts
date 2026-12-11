@@ -39,6 +39,10 @@ import {
   upsertGitInstallation,
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
+import {
+  assertGitHubAppMatchesDeployment,
+  normalizeGitHubAppDeploymentConfig,
+} from '../githubAppConfig.js'
 import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
 import {
   githubCredentialsUnavailable,
@@ -713,6 +717,15 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
  * `/api/v1`; the edge contract still exposes neither surface publicly.
  */
 export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
+  // The deployment's configured GitHub App, advertised so the console can
+  // pre-fill the first registration instead of asking the operator to type
+  // the one valid credential tuple. Only the app id and secret *references*
+  // are returned — never key material — and `enabled` is false unless the
+  // full tuple is configured.
+  app.get('/api/v1/git-deploy/app', async (c) => {
+    return c.json({ data: { app: normalizeGitHubAppDeploymentConfig(deps.githubApp) } })
+  })
+
   app.get('/api/v1/git-deploy/installations', async (c) => {
     const list = await rows(
       deps,
@@ -732,6 +745,13 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
     const id = parse(installationId, c.req.param('installationId'))
     const body = parse(installationBody, await readJson(c, 16 * 1024))
+    // A complete deployment-configured tuple pins ACTIVE registrations to
+    // the credential pair this deployment actually mounts; SUSPENDED/REMOVED
+    // rows keep their historical tuples (suspending must stay possible after
+    // a credential rotation).
+    if (body.status === 'ACTIVE') {
+      assertGitHubAppMatchesDeployment(normalizeGitHubAppDeploymentConfig(deps.githubApp), body)
+    }
     // The upsert enforces the single-credential-tuple invariant for ACTIVE
     // installations transactionally — see upsertGitInstallation.
     const result = await upsertGitInstallation(deps.pool, {

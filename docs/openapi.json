@@ -26375,6 +26375,38 @@
         "x-mcp": true
       }
     },
+    "/api/v1/git-deploy/app": {
+      "get": {
+        "operationId": "get_git_deploy_app",
+        "summary": "List app",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
     "/api/v1/git-deploy/available-installations": {
       "get": {
         "operationId": "get_git_deploy_available_installations",

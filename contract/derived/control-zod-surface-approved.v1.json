@@ -768,6 +768,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/git-deploy/app"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/git-deploy/available-installations"
     },
     {

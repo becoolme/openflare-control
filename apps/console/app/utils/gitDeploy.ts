@@ -2,6 +2,7 @@ import type {
   GitDeploymentBuildLogTail,
   GitDeploymentJobInfo,
   GitDeploymentStatus,
+  GitHubAppInfo,
   GitInstallationAccountType,
   GitInstallationInfo,
   GitInstallationInput,
@@ -32,7 +33,46 @@ export function isValidGitSecretReference(value: string): boolean {
   return false
 }
 
-export function validateGitInstallationDraft(draft: GitInstallationDraft): string | null {
+/**
+ * When the deployment configures a complete GitHub App tuple, an ACTIVE
+ * draft must use exactly that tuple. Mirrors the plane's
+ * `OF_GITHUB_APP_DEPLOYMENT_MISMATCH` rejection so the form explains itself
+ * before the request; a disabled/absent advertisement changes nothing.
+ */
+export function gitHubAppMismatch(
+  draft: GitInstallationDraft,
+  deploymentApp: GitHubAppInfo | null | undefined
+): string | null {
+  if (!deploymentApp?.enabled || draft.status !== 'ACTIVE') return null
+  const input = normalizeGitInstallationDraft(draft).input
+  if (input.appId !== deploymentApp.appId)
+    return 'GitHub App id does not match the deployment configuration.'
+  if (input.privateKeySecretRef !== deploymentApp.privateKeySecretRef)
+    return 'Private key secret reference does not match the deployment configuration.'
+  if (input.webhookSecretRef !== deploymentApp.webhookSecretRef)
+    return 'Webhook secret reference does not match the deployment configuration.'
+  return null
+}
+
+/** Pre-fill the credential tuple of a fresh draft from the deployment
+ *  advertisement; a disabled advertisement leaves the draft untouched. */
+export function gitInstallationDraftWithGitHubApp(
+  draft: GitInstallationDraft,
+  deploymentApp: GitHubAppInfo | null | undefined
+): GitInstallationDraft {
+  if (!deploymentApp?.enabled) return draft
+  return {
+    ...draft,
+    appId: deploymentApp.appId ?? draft.appId,
+    privateKeySecretRef: deploymentApp.privateKeySecretRef ?? draft.privateKeySecretRef,
+    webhookSecretRef: deploymentApp.webhookSecretRef ?? draft.webhookSecretRef,
+  }
+}
+
+export function validateGitInstallationDraft(
+  draft: GitInstallationDraft,
+  deploymentApp?: GitHubAppInfo | null
+): string | null {
   const normalized = normalizeGitInstallationDraft(draft)
   const input = normalized.input
   if (!isValidGitInstallationId(normalized.installationId)) return 'Invalid installation ID.'
@@ -50,7 +90,7 @@ export function validateGitInstallationDraft(draft: GitInstallationDraft): strin
   if (!isValidGitSecretReference(input.webhookSecretRef)) {
     return 'Invalid webhook secret reference.'
   }
-  return null
+  return gitHubAppMismatch(draft, deploymentApp)
 }
 
 export function normalizeGitInstallationDraft(draft: GitInstallationDraft): {

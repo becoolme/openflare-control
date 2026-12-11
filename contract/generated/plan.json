@@ -5045,6 +5045,49 @@
     },
     {
       "schemaVersion": 1,
+      "id": "git-github-app",
+      "version": 1,
+      "owner": "git-deploy",
+      "operations": [
+        {
+          "id": "git-deploy.app.get",
+          "method": "GET",
+          "path": "/api/v1/git-deploy/app",
+          "source": "admin/gitDeployments.ts#registerGitDeployments",
+          "input": [],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/githubAppConfig.test.ts",
+            "apps/plane/src/gitDeployments.e2e.test.ts"
+          ],
+          "description": "Advertises the deployment-configured GitHub App tuple (numeric app id and secret references only, never secret values) and whether git deploy is enabled. The tuple is derived from deployment environment by gitHubAppConfigFromEnv and normalized by normalizeGitHubAppDeploymentConfig; a complete tuple also pins ACTIVE installation registrations, rejected with OF_GITHUB_APP_DEPLOYMENT_MISMATCH on any field mismatch. apps/plane/src/githubAppConfig.test.ts pins env derivation, failure-closed disabling on partial or invalid configuration, and the value-free mismatch errors; apps/plane/src/gitDeployments.e2e.test.ts drives the real HTTP route against Postgres for the disabled and configured advertisements and the ACTIVE-registration pin."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "git-deploy.app.get",
+          "method": "GET",
+          "path": "/api/v1/git-deploy/app",
+          "fields": [
+            "app.appId",
+            "app.enabled",
+            "app.privateKeySecretRef",
+            "app.webhookSecretRef"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/gitDeployments.e2e.test.ts asserts the disabled shape (all tuple fields null) and the configured shape (app id plus both secret references, enabled true) and that no secret-value material appears in the body; apps/plane/src/githubAppConfig.test.ts asserts derivation never carries secret values."
+        }
+      ],
+      "file": "git-github-app.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "git-source-discovery",
       "version": 1,
       "owner": "containers",
@@ -8924,6 +8967,22 @@
         "apps/plane/src/tlsMaterializer.test.ts"
       ],
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    },
+    {
+      "id": "git-deploy.app.get",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/app",
+      "source": "admin/gitDeployments.ts#registerGitDeployments",
+      "input": [],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/githubAppConfig.test.ts",
+        "apps/plane/src/gitDeployments.e2e.test.ts"
+      ],
+      "description": "Advertises the deployment-configured GitHub App tuple (numeric app id and secret references only, never secret values) and whether git deploy is enabled. The tuple is derived from deployment environment by gitHubAppConfigFromEnv and normalized by normalizeGitHubAppDeploymentConfig; a complete tuple also pins ACTIVE installation registrations, rejected with OF_GITHUB_APP_DEPLOYMENT_MISMATCH on any field mismatch. apps/plane/src/githubAppConfig.test.ts pins env derivation, failure-closed disabling on partial or invalid configuration, and the value-free mismatch errors; apps/plane/src/gitDeployments.e2e.test.ts drives the real HTTP route against Postgres for the disabled and configured advertisements and the ACTIVE-registration pin."
     },
     {
       "id": "member-api-keys.self.list",
@@ -330648,6 +330707,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "81866010376b8c52dffaa7cf4358e654f21abee9ea619672d7f1de53f3c5b56f",
-  "planDigest": "8ea0e4934f15a5363812b8f546285c3cd6c238a311fa8e09c0a7b0f755e9bfc0"
+  "definitionsDigest": "adbd3c88c5e77476996c55f328f410329af328342ba4196939a47911e9d9b99d",
+  "planDigest": "e48fe29706f8c64911c9a3d6f95ad7b13021787e1ea553584f03f686b2011637"
 }

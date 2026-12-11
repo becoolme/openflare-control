@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "git-github-app",
+  "version": 1,
+  "owner": "git-deploy",
+  "operations": [
+    {
+      "id": "git-deploy.app.get",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/app",
+      "source": "admin/gitDeployments.ts#registerGitDeployments",
+      "input": [],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/githubAppConfig.test.ts",
+        "apps/plane/src/gitDeployments.e2e.test.ts"
+      ],
+      "description": "Advertises the deployment-configured GitHub App tuple (numeric app id and secret references only, never secret values) and whether git deploy is enabled. The tuple is derived from deployment environment by gitHubAppConfigFromEnv and normalized by normalizeGitHubAppDeploymentConfig; a complete tuple also pins ACTIVE installation registrations, rejected with OF_GITHUB_APP_DEPLOYMENT_MISMATCH on any field mismatch. apps/plane/src/githubAppConfig.test.ts pins env derivation, failure-closed disabling on partial or invalid configuration, and the value-free mismatch errors; apps/plane/src/gitDeployments.e2e.test.ts drives the real HTTP route against Postgres for the disabled and configured advertisements and the ACTIVE-registration pin."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "git-deploy.app.get",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/app",
+      "fields": ["app.appId", "app.enabled", "app.privateKeySecretRef", "app.webhookSecretRef"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/gitDeployments.e2e.test.ts asserts the disabled shape (all tuple fields null) and the configured shape (app id plus both secret references, enabled true) and that no secret-value material appears in the body; apps/plane/src/githubAppConfig.test.ts asserts derivation never carries secret values."
+    }
+  ]
+}
