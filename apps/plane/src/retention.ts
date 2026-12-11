@@ -229,6 +229,43 @@ export interface RetentionReport {
   trafficDayDeleted: number
 }
 
+/** An all-zero report. Callers that run a pass under the plane job runner
+ * (main.ts) substitute this when the runner skips the pass — overlapping
+ * tick, or the leader lock held by another replica — so the retention
+ * sweeper sees a quiet no-op pass instead of a failure. */
+export function emptyRetentionReport(): RetentionReport {
+  return {
+    gitStageLogsDeleted: 0,
+    logsDeleted: 0,
+    d1OpsDeleted: 0,
+    cellOpsDeleted: 0,
+    expiredD1OpsDeleted: 0,
+    expiredCellOpsDeleted: 0,
+    browserRunTokensScrubbed: 0,
+    resourceHistoryDeleted: 0,
+    metricsDeleted: 0,
+    assetManifestsDeleted: 0,
+    assetObjectsDeleted: 0,
+    browserArtifactsDeleted: 0,
+    d1TransferArtifactsDeleted: 0,
+    containerUploadsDeleted: 0,
+    containerUploadObjectsDeleted: 0,
+    publicationsDeleted: 0,
+    publicationsTruncated: false,
+    versionsDeleted: 0,
+    bundleObjectsDeleted: 0,
+    gitDeploymentsDeleted: 0,
+    gitWebhookDeliveriesDeleted: 0,
+    d1QueryBucketsDeleted: 0,
+    d1QueryShapesDeleted: 0,
+    truncated: false,
+    truncatedTables: [],
+    auditEventsDeleted: 0,
+    trafficMinuteDeleted: 0,
+    trafficDayDeleted: 0,
+  }
+}
+
 /**
  * Audit events are append-only (a trigger rejects UPDATE/DELETE); the sweep is
  * the one sanctioned deleter and unlocks it per transaction via a local GUC.
@@ -587,13 +624,20 @@ export async function pruneRetention(
     ? await pruneD1TransferArtifacts(pool, d1TransferArtifacts)
     : 0
   // Roll up the finished UTC day before retention can prune its minutes, then
-  // drop traffic data outside the configured windows.
-  await rollupTrafficDay(pool)
-  const traffic = await pruneTraffic(
-    pool,
-    cfg.trafficMinuteHours ?? DEFAULT_TRAFFIC_MINUTE_HOURS,
-    cfg.trafficDayDays ?? DEFAULT_TRAFFIC_DAY_DAYS
-  )
+  // drop traffic data outside the configured windows. When another process
+  // holds the rollup lock this pass skips the traffic prune entirely: deleting
+  // minute buckets while that rollup is mid-flight could lose rows it still
+  // needs to read, and the next pass retries both steps together.
+  const rollup = await rollupTrafficDay(pool)
+  const traffic = rollup.skipped
+    ? { minuteDeleted: 0, dayDeleted: 0, truncated: false, truncatedTables: [] as string[] }
+    : await pruneTraffic(
+        pool,
+        cfg.trafficMinuteHours ?? DEFAULT_TRAFFIC_MINUTE_HOURS,
+        cfg.trafficDayDays ?? DEFAULT_TRAFFIC_DAY_DAYS,
+        batched
+      )
+  for (const table of traffic.truncatedTables) truncatedTables.push(table)
   const containerUploadsResult = containerUploads
     ? await pruneContainerUploads(pool, containerUploads)
     : { expiredUploads: 0, objectsDeleted: 0, expiredByCell: {} }
