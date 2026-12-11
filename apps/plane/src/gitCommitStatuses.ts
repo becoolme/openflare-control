@@ -24,11 +24,16 @@ type Queryable = Pick<Pool, 'query'> | PoolClient
 export const GIT_COMMIT_STATUS_STATES = ['pending', 'success', 'failure', 'error'] as const
 export type GitCommitStatusState = (typeof GIT_COMMIT_STATUS_STATES)[number]
 
-export const GIT_COMMIT_STATUS_CONTEXTS = ['openflare/git-deploy', 'openflare/preview'] as const
+export const GIT_COMMIT_STATUS_CONTEXTS = [
+  'openflare/git-deploy',
+  'openflare/preview',
+  'openflare/app-preview',
+] as const
 export type GitCommitStatusContext = (typeof GIT_COMMIT_STATUS_CONTEXTS)[number]
 
 export const GIT_DEPLOYMENT_CONTEXT: GitCommitStatusContext = 'openflare/git-deploy'
 export const GIT_PREVIEW_CONTEXT: GitCommitStatusContext = 'openflare/preview'
+export const GIT_APP_PREVIEW_CONTEXT: GitCommitStatusContext = 'openflare/app-preview'
 
 export const DEFAULT_COMMIT_STATUS_MAX_ATTEMPTS = 8
 const BASE_BACKOFF_S = 30
@@ -67,13 +72,53 @@ export const GIT_DEPLOYMENT_COMMIT_STATUS: Readonly<
   SKIPPED: { state: 'success', description: 'deployment skipped: no relevant changes' },
 }
 
+export type GitPreviewBlockingStatus = 'AWAITING_APPROVAL' | 'QUOTA_BLOCKED' | 'BLOCKED'
+
 /** Preview states that never create a deployment row still report a status. */
 export const GIT_PREVIEW_COMMIT_STATUS: Readonly<
-  Record<'AWAITING_APPROVAL' | 'QUOTA_BLOCKED' | 'BLOCKED', GitCommitStatusMapping>
+  Record<GitPreviewBlockingStatus, GitCommitStatusMapping>
 > = {
   AWAITING_APPROVAL: { state: 'pending', description: 'preview awaiting approval' },
   QUOTA_BLOCKED: { state: 'failure', description: 'preview blocked: team preview quota reached' },
   BLOCKED: { state: 'failure', description: 'preview blocked' },
+}
+
+/**
+ * Standalone-app previews keep their own context so one commit that produces
+ * both a Worker preview and an app preview never overwrites the other.
+ */
+export const GIT_APP_PREVIEW_COMMIT_STATUS: Readonly<
+  Record<GitPreviewBlockingStatus, GitCommitStatusMapping>
+> = {
+  AWAITING_APPROVAL: { state: 'pending', description: 'app preview awaiting approval' },
+  QUOTA_BLOCKED: {
+    state: 'failure',
+    description: 'app preview blocked: team preview quota reached',
+  },
+  BLOCKED: { state: 'failure', description: 'app preview blocked' },
+}
+
+/** Terminal image-build outcomes for an app preview checkout. */
+export type GitAppPreviewBuildOutcome = 'SUCCEEDED' | 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+
+export const GIT_APP_PREVIEW_BUILD_STATUS: Readonly<
+  Record<GitAppPreviewBuildOutcome, GitCommitStatusMapping>
+> = {
+  SUCCEEDED: { state: 'success', description: 'app preview deployed' },
+  FAILED: { state: 'failure', description: 'app preview build failed' },
+  CANCELED: { state: 'failure', description: 'app preview build canceled' },
+  SUPERSEDED: { state: 'failure', description: 'app preview build superseded by a newer commit' },
+}
+
+/** In-progress image-build states stay pending on the pull request. */
+export type GitAppPreviewBuildProgress = 'PREPARING' | 'BUILDING' | 'PUSHING'
+
+export const GIT_APP_PREVIEW_BUILD_PROGRESS: Readonly<
+  Record<GitAppPreviewBuildProgress, GitCommitStatusMapping>
+> = {
+  PREPARING: { state: 'pending', description: 'app preview build preparing' },
+  BUILDING: { state: 'pending', description: 'app preview build started' },
+  PUSHING: { state: 'pending', description: 'app preview image pushing' },
 }
 
 export interface GitCommitStatusInput {
@@ -158,7 +203,7 @@ export function deploymentCommitStatus(
 }
 
 export function previewCommitStatus(
-  status: 'AWAITING_APPROVAL' | 'QUOTA_BLOCKED' | 'BLOCKED',
+  status: GitPreviewBlockingStatus,
   reason?: string | null
 ): GitCommitStatusMapping {
   if (status === 'BLOCKED' && reason) {
@@ -170,6 +215,49 @@ export function previewCommitStatus(
     }
   }
   return GIT_PREVIEW_COMMIT_STATUS[status]
+}
+
+export function appPreviewCommitStatus(
+  status: GitPreviewBlockingStatus,
+  reason?: string | null
+): GitCommitStatusMapping {
+  if (status === 'BLOCKED' && reason) {
+    return {
+      state: 'failure',
+      description: commitStatusDescription(
+        `${GIT_APP_PREVIEW_COMMIT_STATUS[status].description}: ${reason}`
+      ),
+    }
+  }
+  return GIT_APP_PREVIEW_COMMIT_STATUS[status]
+}
+
+/**
+ * A failed image build caused by the runner itself is an infrastructure
+ * `error`; an ordinary build/cancellation failure stays `failure`.
+ */
+export function appPreviewBuildCommitStatus(
+  outcome: GitAppPreviewBuildOutcome,
+  errorCode?: string | null
+): GitCommitStatusMapping {
+  const base = GIT_APP_PREVIEW_BUILD_STATUS[outcome]
+  if (outcome === 'FAILED' && errorCode) {
+    return {
+      state: errorCode === 'RUNNER_INTERNAL_ERROR' ? 'error' : base.state,
+      description: commitStatusDescription(`${base.description}: ${errorCode}`),
+    }
+  }
+  return base
+}
+
+/** Console page an operator opens to inspect one app preview. */
+export function appPreviewConsoleUrl(
+  consoleBaseUrl: string | null | undefined,
+  appName: string
+): string | null {
+  const base = consoleBaseUrl?.replace(/\/+$/, '')
+  if (!base || !appName) return null
+  return `${base}/apps/${encodeURIComponent(appName)}`
 }
 
 /** Deterministic id for one forge status target. */
@@ -274,24 +362,53 @@ export async function enqueueGitCommitStatus(
   )
 }
 
-function previewMetadata(metadata: unknown): { url: string | null; previewId: string | null } {
+function previewMetadata(metadata: unknown): {
+  url: string | null
+  previewId: string | null
+  targetType: 'worker' | 'app'
+  consoleUrl: string | null
+} {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-    return { url: null, previewId: null }
+    return { url: null, previewId: null, targetType: 'worker', consoleUrl: null }
   }
   const preview = (metadata as Record<string, unknown>).preview
   if (!preview || typeof preview !== 'object' || Array.isArray(preview)) {
-    return { url: null, previewId: null }
+    return { url: null, previewId: null, targetType: 'worker', consoleUrl: null }
   }
-  const rawId = (preview as Record<string, unknown>).previewId
+  const value = preview as Record<string, unknown>
+  const rawId = value.previewId
   const previewId = typeof rawId === 'string' && rawId.length <= 64 ? rawId : null
-  const raw = (preview as Record<string, unknown>).url
-  if (typeof raw !== 'string') return { url: null, previewId }
-  try {
-    const parsed = new URL(raw)
-    return { url: parsed.protocol === 'https:' ? parsed.toString() : null, previewId }
-  } catch {
-    return { url: null, previewId }
+  const targetType = value.targetType === 'app' ? 'app' : 'worker'
+  const httpUrl = (raw: unknown, protocols: readonly string[]): string | null => {
+    if (typeof raw !== 'string') return null
+    try {
+      const parsed = new URL(raw)
+      return protocols.includes(parsed.protocol) ? parsed.toString() : null
+    } catch {
+      // ignore: a malformed provider-supplied URL is treated as absent
+      return null
+    }
   }
+  return {
+    url: httpUrl(value.url, ['https:']),
+    previewId,
+    targetType,
+    consoleUrl: httpUrl(value.consoleUrl, ['https:', 'http:']),
+  }
+}
+
+/**
+ * Whether a deployment row belongs to a standalone-app pull request preview.
+ * The metadata check keeps ordinary app deployments out of the preview status
+ * context until production app statuses have their own context.
+ */
+export function isAppPreviewDeployment(row: Record<string, unknown>): boolean {
+  const ref = text(row.ref)
+  return (
+    text(row.target_type) === 'app' &&
+    (ref.startsWith('refs/pull/') || ref.startsWith('refs/merge-requests/')) &&
+    previewMetadata(row.metadata).previewId !== null
+  )
 }
 
 /**
@@ -300,28 +417,34 @@ function previewMetadata(metadata: unknown): { url: string | null; previewId: st
  */
 export function deploymentCommitStatusInput(
   row: Record<string, unknown>,
-  options: { consoleBaseUrl?: string | null } = {}
+  options: { consoleBaseUrl?: string | null; mapping?: GitCommitStatusMapping } = {}
 ): GitCommitStatusInput {
   const status = text(row.status) as GitDeploymentStatus
-  const mapping = deploymentCommitStatus(status, nullableText(row.error_code))
+  const mapping = options.mapping ?? deploymentCommitStatus(status, nullableText(row.error_code))
   const metadata = previewMetadata(row.metadata)
   const isPreview =
     (text(row.ref).startsWith('refs/pull/') || text(row.ref).startsWith('refs/merge-requests/')) &&
     metadata.previewId !== null
-  const workerName = text(row.worker_name)
+  const isAppPreview =
+    isPreview && (text(row.target_type) === 'app' || metadata.targetType === 'app')
   const consoleBase = options.consoleBaseUrl?.replace(/\/+$/, '')
-  const targetUrl =
-    isPreview && mapping.state === 'success'
-      ? metadata.url
-      : isPreview && consoleBase
-        ? `${consoleBase}/workers/${encodeURIComponent(workerName)}`
-        : null
+  const consoleTarget = isAppPreview
+    ? (metadata.consoleUrl ??
+      appPreviewConsoleUrl(consoleBase, text(row.container_name || row.worker_name)))
+    : consoleBase
+      ? `${consoleBase}/workers/${encodeURIComponent(text(row.worker_name))}`
+      : null
+  const targetUrl = isPreview ? (mapping.state === 'success' ? metadata.url : consoleTarget) : null
   return {
     provider: text(row.provider) || 'github',
     repoOwner: text(row.repo_owner),
     repoName: text(row.repo_name),
     commitSha: text(row.commit_sha),
-    context: isPreview ? GIT_PREVIEW_CONTEXT : GIT_DEPLOYMENT_CONTEXT,
+    context: isAppPreview
+      ? GIT_APP_PREVIEW_CONTEXT
+      : isPreview
+        ? GIT_PREVIEW_CONTEXT
+        : GIT_DEPLOYMENT_CONTEXT,
     state: mapping.state,
     description: mapping.description,
     targetUrl,
@@ -339,6 +462,56 @@ export async function enqueueDeploymentCommitStatus(
   row: Record<string, unknown>
 ): Promise<void> {
   await enqueueGitCommitStatus(db, deploymentCommitStatusInput(row))
+}
+
+async function appPreviewDeploymentForBuild(
+  db: Queryable,
+  buildId: string
+): Promise<Record<string, unknown> | null> {
+  const { rows } = await db.query(
+    `select * from plane_git_deployments
+      where image_build_id=$1 and target_type='app'
+      limit 1`,
+    [buildId]
+  )
+  const row = rows[0] as Record<string, unknown> | undefined
+  return row && isAppPreviewDeployment(row) ? row : null
+}
+
+/**
+ * Report a terminal image-build outcome for the app-preview source job that
+ * handed the build off. Success is only called after activation; the helper
+ * is a no-op for builds that are not linked to an app preview.
+ */
+export async function enqueueAppPreviewBuildCommitStatus(
+  db: Queryable,
+  buildId: string,
+  outcome: { outcome: GitAppPreviewBuildOutcome; errorCode?: string | null }
+): Promise<void> {
+  const row = await appPreviewDeploymentForBuild(db, buildId)
+  if (!row) return
+  await enqueueGitCommitStatus(
+    db,
+    deploymentCommitStatusInput(row, {
+      mapping: appPreviewBuildCommitStatus(outcome.outcome, outcome.errorCode),
+    })
+  )
+}
+
+/** Report an in-progress image-build state as a pending pull-request status. */
+export async function enqueueAppPreviewBuildProgressCommitStatus(
+  db: Queryable,
+  buildId: string,
+  progress: GitAppPreviewBuildProgress
+): Promise<void> {
+  const row = await appPreviewDeploymentForBuild(db, buildId)
+  if (!row) return
+  await enqueueGitCommitStatus(
+    db,
+    deploymentCommitStatusInput(row, {
+      mapping: GIT_APP_PREVIEW_BUILD_PROGRESS[progress],
+    })
+  )
 }
 
 /**

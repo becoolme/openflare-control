@@ -149,9 +149,11 @@ hostname and a queued app source job, the git-runner handoff reuses the
 reserved deployment, and teardown cancels pending work and removes the
 container, hostname, secrets, volumes and hidden environment. Shared and
 app-specific concurrent quota enforcement, the small default instance shape,
-TTL renewal on accepted heads and expiry teardown landed in #529. Idle stop
-and wake, preview-route hiding of plane-owned containers, and app-preview
-commit statuses remain follow-up work.
+TTL renewal on accepted heads and expiry teardown landed in #529. App-preview
+commit statuses land in #530: blocking states, checkout progress and the
+terminal image-build outcome are written to the durable outbox under the
+`openflare/app-preview` context. Idle stop and wake and preview-route hiding
+of plane-owned containers remain follow-up work.
 
 Here **app** means one standalone container (`plane_containers` row). It does
 not mean a Worker container declaration, a compose file, or a multi-service
@@ -744,8 +746,8 @@ The implementation's test matrix must prove at least:
 - Preview variable names follow the build-environment naming rules.
 - The installer does not yet prompt for `PLANE_PREVIEW_DOMAIN`; without it,
   previews use the default Worker domain.
-- App previews build and tear down, but idle stop/wake, app-preview commit
-  statuses, hiding preview containers and their hidden environments from the
+- App previews build, tear down and report pull request statuses, but idle
+  stop/wake, hiding preview containers and their hidden environments from the
   ordinary container and project APIs, and the console app-preview views are
   follow-up work. Until they land, preview containers can be reached through
   the normal container routes and activity does not extend their lifetime.

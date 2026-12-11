@@ -27,7 +27,12 @@ const maybe = url ? describe : describe.skip
 const ADMIN = 'app-preview-life-admin-token-012345'
 const RUNNER_TOKEN = 'app-preview-life-runner-token-01234'
 const RUNNER_ID = 'git-runner-preview-test'
+const BUILD_RUNNER_TOKEN = 'app-preview-life-build-runner-012345'
+const BUILD_RUNNER_ID = 'image-build-runner-preview-test'
 const PREVIEW_DOMAIN = 'preview.test'
+const CONSOLE_ORIGIN = 'https://console.preview.test'
+const REGISTRY = 'registry.example.test'
+const IMAGE_DIGEST = `sha256:${'e'.repeat(64)}`
 const CIPHER = createSecretsCipher('app-preview-life-cipher-key-000001')
 const COMMIT_1 = 'a'.repeat(40)
 const COMMIT_2 = 'b'.repeat(40)
@@ -110,7 +115,11 @@ maybe('standalone app pull request preview lifecycle', () => {
   }
 
   function previewHandler() {
-    return createPreviewHandler({ previewDomain: PREVIEW_DOMAIN, secrets: CIPHER })
+    return createPreviewHandler({
+      previewDomain: PREVIEW_DOMAIN,
+      consoleBaseUrl: CONSOLE_ORIGIN,
+      secrets: CIPHER,
+    })
   }
 
   function prEvent(
@@ -249,6 +258,84 @@ maybe('standalone app pull request preview lifecycle', () => {
     }
   }
 
+  async function imageBuildCall(
+    method: string,
+    path: string,
+    body: unknown
+  ): Promise<{ status: number; body: any }> {
+    const res = await app.request(path, {
+      method,
+      headers: {
+        authorization: `Bearer ${BUILD_RUNNER_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function claimBuild(expectedBuildId: string): Promise<any> {
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const res = await imageBuildCall('POST', '/api/internal/image-builds/jobs/claim', {
+        runnerId: BUILD_RUNNER_ID,
+      })
+      expect(res.status).toBe(200)
+      const job = res.body.data.job
+      if (!job) break
+      if (job.buildId === expectedBuildId) return job
+      const failed = await imageBuildCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${job.buildId}/fail`,
+        {
+          runnerId: BUILD_RUNNER_ID,
+          attempt: job.attempt,
+          errorCode: 'TEST_RESIDUE_SKIPPED',
+          errorMessage: 'skipped residue build from another suite',
+        }
+      )
+      expect(failed.status).toBe(200)
+    }
+    throw new Error(`image build ${expectedBuildId} was not claimed`)
+  }
+
+  async function completeBuild(
+    buildId: string,
+    attempt: number,
+    containerName: string
+  ): Promise<{ status: number; body: any }> {
+    return imageBuildCall('POST', `/api/internal/image-builds/jobs/${buildId}/complete`, {
+      runnerId: BUILD_RUNNER_ID,
+      attempt,
+      digest: IMAGE_DIGEST,
+      imageRef: `${REGISTRY}/${team}/${containerName}:build-${buildId}`,
+    })
+  }
+
+  async function failBuild(
+    buildId: string,
+    attempt: number,
+    errorCode: string
+  ): Promise<{ status: number; body: any }> {
+    return imageBuildCall('POST', `/api/internal/image-builds/jobs/${buildId}/fail`, {
+      runnerId: BUILD_RUNNER_ID,
+      attempt,
+      errorCode,
+      errorMessage: `image build failed: ${errorCode}`,
+    })
+  }
+
+  async function statusesFor(previewId: string): Promise<any[]> {
+    const { rows } = await pool.query(
+      `select state, context, description, target_url
+         from plane_git_commit_statuses
+        where preview_id=$1
+        order by created_at, status_id`,
+      [previewId]
+    )
+    return rows
+  }
+
   async function openPreview(prNumber: number, headSha: string) {
     const result = await dispatch(prEvent(prNumber, headSha, 'upsert'))
     expect(result.outcome).toBe('PREVIEW_ENQUEUED')
@@ -288,6 +375,7 @@ maybe('standalone app pull request preview lifecycle', () => {
       pool,
       adminToken: ADMIN,
       gitRunnerToken: RUNNER_TOKEN,
+      buildRunnerToken: BUILD_RUNNER_TOKEN,
       signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
       secrets: CIPHER,
       bundleStore: new NoBundles(),
@@ -299,7 +387,20 @@ maybe('standalone app pull request preview lifecycle', () => {
         uploadMaxBytes: 1_000_000,
         uploadTtlMs: 60_000,
         uploadStorageBytes: 10_000_000,
+        leaseMs: 60_000,
+        pushCredentialProvider: () => ({
+          registry: REGISTRY,
+          username: 'push-user',
+          password: 'push-password',
+        }),
+        readCredentialProvider: () => ({
+          registry: REGISTRY,
+          username: 'read-user',
+          password: 'read-password',
+        }),
       },
+      resolveImageDigest: async (image: string) =>
+        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${IMAGE_DIGEST}`,
     })
 
     const suffix = randomBytes(8).toString('hex')
@@ -396,6 +497,7 @@ maybe('standalone app pull request preview lifecycle', () => {
 
   afterAll(async () => {
     if (!pool) return
+    await pool.query('delete from plane_git_commit_statuses where team_id=$1', [team])
     await pool.query('delete from plane_git_previews where team_id=$1', [team])
     await pool.query('delete from plane_git_preview_settings where binding_id=$1', [bindingId])
     await pool.query('delete from plane_git_deployments where team_id=$1', [team])
@@ -764,5 +866,63 @@ maybe('standalone app pull request preview lifecycle', () => {
       [hiddenEnvironmentId]
     )
     expect(env.rows[0].n).toBe(0)
+  })
+
+  it('reports app preview pending and success with the preview URL', async () => {
+    await pool.query('delete from plane_git_commit_statuses where team_id=$1', [team])
+    const prNumber = 47
+    const previewName = `pr-${prNumber}--${containerName}`
+    const opened = await openPreview(prNumber, COMMIT_1)
+    expect(await statusesFor(opened.previewId)).toMatchObject([
+      {
+        state: 'pending',
+        context: 'openflare/app-preview',
+        target_url: `${CONSOLE_ORIGIN}/apps/${containerName}`,
+      },
+    ])
+
+    const { buildId } = await runCheckout(previewName, opened.result.deploymentId!, COMMIT_1)
+    expect((await statusesFor(opened.previewId)).at(-1)).toMatchObject({
+      state: 'pending',
+      context: 'openflare/app-preview',
+      description: 'image build queued',
+      target_url: `${CONSOLE_ORIGIN}/apps/${containerName}`,
+    })
+
+    const job = await claimBuild(buildId)
+    const completed = await completeBuild(buildId, job.attempt, previewName)
+    expect(completed.status).toBe(200)
+    const success = await statusesFor(opened.previewId)
+    expect(success).toEqual([
+      {
+        state: 'success',
+        context: 'openflare/app-preview',
+        description: 'app preview deployed',
+        target_url: `https://${previewName}.${PREVIEW_DOMAIN}/`,
+      },
+    ])
+
+    // A replayed completion is not a second state and cannot add another row.
+    expect((await completeBuild(buildId, job.attempt, previewName)).status).toBe(200)
+    expect(await statusesFor(opened.previewId)).toEqual(success)
+  })
+
+  it('reports a failed app preview build on the pull request', async () => {
+    await pool.query('delete from plane_git_commit_statuses where team_id=$1', [team])
+    const prNumber = 48
+    const previewName = `pr-${prNumber}--${containerName}`
+    const opened = await openPreview(prNumber, COMMIT_2)
+    const { buildId } = await runCheckout(previewName, opened.result.deploymentId!, COMMIT_2)
+    const job = await claimBuild(buildId)
+    const failed = await failBuild(buildId, job.attempt, 'BUILD_FAILED')
+    expect(failed.status).toBe(200)
+    expect(await statusesFor(opened.previewId)).toEqual([
+      {
+        state: 'failure',
+        context: 'openflare/app-preview',
+        description: 'app preview build failed: BUILD_FAILED',
+        target_url: `${CONSOLE_ORIGIN}/apps/${containerName}`,
+      },
+    ])
   })
 })

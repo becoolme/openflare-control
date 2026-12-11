@@ -42,6 +42,10 @@ import {
   type ImageBuildTerminalMetricInput,
 } from './metrics/imageBuilds.js'
 import { enqueueImageBuildFailedNotification } from './imageBuildNotifications.js'
+import {
+  enqueueAppPreviewBuildCommitStatus,
+  enqueueAppPreviewBuildProgressCommitStatus,
+} from './gitCommitStatuses.js'
 
 export type { ImageBuildMetricsSink } from './metrics/imageBuilds.js'
 
@@ -753,6 +757,12 @@ async function terminalBuildWithClient(
     step: input.step ?? 'fail',
     message: input.message ?? input.errorMessage,
     metadata,
+  })
+  // App preview checkout rows are linked by image_build_id; Worker builds and
+  // production app builds are a no-op here.
+  await enqueueAppPreviewBuildCommitStatus(client, text(row.build_id), {
+    outcome: input.status,
+    errorCode: input.errorCode,
   })
   // Only a real failure notifies the team: a canceled or superseded build
   // ended because someone asked for it.
@@ -1618,6 +1628,7 @@ export async function transitionImageBuildState(
       message: input.message ?? null,
       metadata,
     })
+    await enqueueAppPreviewBuildProgressCommitStatus(client, buildId, input.state)
     return attemptView(client, updated.rows[0] as SqlRow)
   })
   emitImageBuildTerminals(options.metrics, terminal)

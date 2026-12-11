@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { GIT_DEPLOYMENT_STATUSES, type GitDeploymentStatus } from './gitDeployments.js'
 import {
+  GIT_APP_PREVIEW_BUILD_PROGRESS,
+  GIT_APP_PREVIEW_COMMIT_STATUS,
   GIT_COMMIT_STATUS_STATES,
   GIT_DEPLOYMENT_COMMIT_STATUS,
   GIT_PREVIEW_COMMIT_STATUS,
+  appPreviewBuildCommitStatus,
+  appPreviewCommitStatus,
+  appPreviewConsoleUrl,
   commitStatusBackoffSeconds,
   commitStatusExternalId,
   commitStatusPayloadDigest,
   deploymentCommitStatus,
   deploymentCommitStatusInput,
+  isAppPreviewDeployment,
   previewCommitStatus,
   summarizeGitCommitStatuses,
 } from './gitCommitStatuses.js'
@@ -66,6 +72,37 @@ describe('deployment commit status mapping', () => {
     })
   })
 
+  it('maps app preview blocking and image-build outcomes to their own context', () => {
+    expect(GIT_APP_PREVIEW_COMMIT_STATUS.AWAITING_APPROVAL.state).toBe('pending')
+    expect(GIT_APP_PREVIEW_COMMIT_STATUS.QUOTA_BLOCKED.state).toBe('failure')
+    expect(appPreviewCommitStatus('BLOCKED', 'OF_APP_PREVIEW_NO_BASE_DEPLOYMENT')).toEqual({
+      state: 'failure',
+      description: 'app preview blocked: OF_APP_PREVIEW_NO_BASE_DEPLOYMENT',
+    })
+    expect(appPreviewBuildCommitStatus('SUCCEEDED')).toEqual({
+      state: 'success',
+      description: 'app preview deployed',
+    })
+    expect(appPreviewBuildCommitStatus('FAILED', 'BUILD_FAILED')).toEqual({
+      state: 'failure',
+      description: 'app preview build failed: BUILD_FAILED',
+    })
+    expect(appPreviewBuildCommitStatus('FAILED', 'RUNNER_INTERNAL_ERROR')).toEqual({
+      state: 'error',
+      description: 'app preview build failed: RUNNER_INTERNAL_ERROR',
+    })
+    expect(appPreviewBuildCommitStatus('CANCELED').state).toBe('failure')
+    expect(appPreviewBuildCommitStatus('SUPERSEDED').state).toBe('failure')
+    expect(GIT_APP_PREVIEW_BUILD_PROGRESS.BUILDING).toEqual({
+      state: 'pending',
+      description: 'app preview build started',
+    })
+    expect(appPreviewConsoleUrl('https://console.example/', 'web app')).toBe(
+      'https://console.example/apps/web%20app'
+    )
+    expect(appPreviewConsoleUrl(null, 'web')).toBeNull()
+  })
+
   it('keeps the context and target URL deterministic for the outbox', () => {
     const row = {
       deployment_id: 'gd0123456789abcdef01234567',
@@ -101,6 +138,61 @@ describe('deployment commit status mapping', () => {
     expect(
       deploymentCommitStatusInput(row, { consoleBaseUrl: 'https://console.example/' }).targetUrl
     ).toBeNull()
+  })
+
+  it('reports an app preview pending and success on separate contexts with their URL', () => {
+    const row = {
+      deployment_id: 'gd0123456789abcdef01234567',
+      provider: 'github',
+      repo_owner: 'acme',
+      repo_name: 'site',
+      commit_sha: SHA,
+      ref: 'refs/pull/42/head',
+      target_type: 'app',
+      container_name: 'web',
+      worker_name: null,
+      status: 'HANDED_OFF',
+      error_code: null,
+      metadata: {
+        preview: {
+          previewId: 'pv0123456789abcdefghijklmn',
+          targetType: 'app',
+          url: 'https://pr-42--web.example/',
+          consoleUrl: 'https://console.example/apps/web',
+        },
+      },
+      installation_id: '123456',
+      connection_id: null,
+      team_id: 'team',
+    }
+    expect(isAppPreviewDeployment(row)).toBe(true)
+    const pending = deploymentCommitStatusInput(row)
+    expect(pending).toMatchObject({
+      context: 'openflare/app-preview',
+      state: 'pending',
+      targetUrl: 'https://console.example/apps/web',
+      previewId: 'pv0123456789abcdefghijklmn',
+    })
+    const success = deploymentCommitStatusInput(row, {
+      mapping: appPreviewBuildCommitStatus('SUCCEEDED'),
+    })
+    expect(success).toMatchObject({
+      context: 'openflare/app-preview',
+      state: 'success',
+      targetUrl: 'https://pr-42--web.example/',
+    })
+    const failure = deploymentCommitStatusInput(row, {
+      mapping: appPreviewBuildCommitStatus('FAILED', 'BUILD_FAILED'),
+    })
+    expect(failure).toMatchObject({
+      context: 'openflare/app-preview',
+      state: 'failure',
+      targetUrl: 'https://console.example/apps/web',
+    })
+    expect(isAppPreviewDeployment({ ...row, target_type: 'worker' })).toBe(false)
+    expect(isAppPreviewDeployment({ ...row, metadata: { preview: { previewId: null } } })).toBe(
+      false
+    )
   })
 })
 
