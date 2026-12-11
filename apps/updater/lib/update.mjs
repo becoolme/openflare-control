@@ -26,6 +26,7 @@ import { createEnvSecretRedactor } from './redaction.mjs'
 import {
   assertPullableImageReference,
   inspectImageDigestEvidence,
+  inspectImagePlatformEvidence,
   writeImageDigestRecordAtomic,
 } from './imageDigests.mjs'
 import {
@@ -1512,9 +1513,22 @@ export async function performUpdate(job, store, config) {
       composeModel: targetComposeModel,
       extraImages: pullOnlyImages,
     })
+    const platformEvidence =
+      releaseDigestEvidence.platforms.length > 0
+        ? await inspectImagePlatformEvidence(
+            targetDigestEvidence.entries
+              .filter((entry) => imageReferenceBasename(entry.image).startsWith('openflare-'))
+              .map((entry) => entry.image),
+            execTextImpl,
+            { timeoutMs: DOCKER_QUERY_TIMEOUT_MS }
+          )
+        : []
     const verifiedReleaseImages = verifyReleaseImageDigestEntries({
       entries: targetDigestEvidence.entries,
       releaseEntries: releaseDigestEvidence.entries,
+      releasePlatforms: releaseDigestEvidence.platforms,
+      platformDigests: releaseDigestEvidence.platformDigests,
+      platformEvidence,
     })
     digestEvidence.releaseVerification = {
       version: target,
