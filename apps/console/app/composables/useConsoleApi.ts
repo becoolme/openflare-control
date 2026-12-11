@@ -73,15 +73,32 @@ export type GitInstallationAccountType = 'User' | 'Organization'
 export interface GitInstallationInfo {
   installationId: string
   appId: string
+  appSlug?: string | null
+  appOwnerLogin?: string | null
   accountLogin: string
   accountType: GitInstallationAccountType
   status: GitInstallationStatus
-  /** External secret references only; the plane never stores or returns secret values. */
-  privateKeySecretRef: string
-  webhookSecretRef: string
+  /** Legacy external secret reference; null for console-managed Apps. */
+  privateKeySecretRef: string | null
+  webhookSecretRef: string | null
   createdAt: string | null
   updatedAt: string | null
   bindings?: number
+}
+
+export interface GitHubAppInfo {
+  appId: string
+  slug: string | null
+  ownerLogin: string | null
+  ownerType: 'User' | 'Organization' | null
+  credentialSource: 'MANIFEST' | 'CONNECTED' | 'LEGACY'
+  status: 'ACTIVE' | 'REMOVED'
+  hasPrivateKey: boolean
+  hasWebhookSecret: boolean
+  hasClientSecret: boolean
+  clientId: string | null
+  createdAt: string | null
+  updatedAt: string | null
 }
 
 /** Repository host a binding/job uses. Absent on older planes means GitHub. */
@@ -962,13 +979,63 @@ export function apiGitInstallations() {
   return consoleApi<{ installations: GitInstallationInfo[] }>('/api/v1/git-deploy/installations')
 }
 
+export function apiGitHubApps() {
+  return consoleApi<{ apps: GitHubAppInfo[] }>('/api/v1/git-deploy/github-app')
+}
+
+export interface GitHubAppManifestStart {
+  ownerType: 'User' | 'Organization'
+  organization?: string | null
+}
+
+export interface GitHubAppManifestTarget {
+  actionUrl: string
+  fields: { manifest: string; state: string }
+}
+
+export function apiStartGitHubAppManifest(input: GitHubAppManifestStart) {
+  return consoleApi<GitHubAppManifestTarget>('/api/v1/git-deploy/github-app/manifest', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export interface GitHubAppConnectInput {
+  appId: string
+  privateKeyPem: string
+  webhookSecret: string
+  clientId?: string
+  clientSecret?: string
+}
+
+export function apiConnectGitHubApp(input: GitHubAppConnectInput) {
+  return consoleApi<{ app: GitHubAppInfo }>('/api/v1/git-deploy/github-app/connect', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function apiRotateGitHubAppKey(appId: string, privateKeyPem: string) {
+  return consoleApi<{ app: GitHubAppInfo }>(`/api/v1/git-deploy/github-app/${enc(appId)}/key`, {
+    method: 'PUT',
+    body: { privateKeyPem },
+  })
+}
+
+export function apiStartGitHubAppInstall(appId: string) {
+  return consoleApi<{ url: string }>('/api/v1/git-deploy/github-app/installations/start', {
+    method: 'POST',
+    body: { appId },
+  })
+}
+
 export interface GitInstallationInput {
   appId: string
   accountLogin: string
   accountType: GitInstallationAccountType
   status?: GitInstallationStatus
-  privateKeySecretRef: string
-  webhookSecretRef: string
+  privateKeySecretRef?: string | null
+  webhookSecretRef?: string | null
 }
 
 /** Register or replace an installation. The numeric id is path-only because

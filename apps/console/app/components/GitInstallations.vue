@@ -40,8 +40,8 @@ function pickInstallation(
   status.value = choice.status
   const active = props.installations.find((i) => i.appId === choice.appId && i.status === 'ACTIVE')
   if (active) {
-    privateKeySecretRef.value = active.privateKeySecretRef
-    webhookSecretRef.value = active.webhookSecretRef
+    privateKeySecretRef.value = active.privateKeySecretRef ?? ''
+    webhookSecretRef.value = active.webhookSecretRef ?? ''
   }
 }
 
@@ -109,23 +109,26 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
           </td>
           <td>
             <div class="mono" style="font-size: 12.5px">{{ installation.appId }}</div>
-            <div class="sm">{{ installation.accountType }}</div>
+            <div class="sm">{{ installation.appSlug ?? installation.accountType }}</div>
           </td>
           <td>
-            <div
-              class="sm mono"
-              style="white-space: normal; word-break: break-all; margin-top: 0"
-              :title="installation.privateKeySecretRef"
-            >
-              key {{ installation.privateKeySecretRef }}
-            </div>
-            <div
-              class="sm mono"
-              style="white-space: normal; word-break: break-all"
-              :title="installation.webhookSecretRef"
-            >
-              webhook {{ installation.webhookSecretRef }}
-            </div>
+            <template v-if="installation.privateKeySecretRef || installation.webhookSecretRef">
+              <div
+                class="sm mono"
+                style="white-space: normal; word-break: break-all; margin-top: 0"
+                :title="installation.privateKeySecretRef ?? ''"
+              >
+                key {{ installation.privateKeySecretRef }}
+              </div>
+              <div
+                class="sm mono"
+                style="white-space: normal; word-break: break-all"
+                :title="installation.webhookSecretRef ?? ''"
+              >
+                webhook {{ installation.webhookSecretRef }}
+              </div>
+            </template>
+            <span v-else class="sm muted">Managed by the App credentials</span>
           </td>
           <td class="num">{{ installation.bindings ?? '—' }}</td>
           <td>

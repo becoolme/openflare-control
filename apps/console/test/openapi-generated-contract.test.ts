@@ -100,6 +100,12 @@ const consoleOnlyTypes = {
     'UpdateCheck',
   ],
   deployInput: ['DeploySourceInput'],
+  gitHubApp: [
+    'GitHubAppInfo',
+    'GitHubAppManifestStart',
+    'GitHubAppManifestTarget',
+    'GitHubAppConnectInput',
+  ],
   // Signed advisory feed view; the system advisories route publishes no
   // component schemas.
   advisories: [
