@@ -24,6 +24,10 @@ export function versionAdmissionLockKeys(
   body: VersionAdmissionLockShape
 ): string[] {
   const keys = new Set<string>()
+  // Bundle retention deletes registry rows and bytes under this key. Admission
+  // must hold it across the bundle existence probe and version insert so a
+  // sweep cannot remove an object between the two.
+  keys.add('plane-bundles')
   const teamIdPrefix = workerId.slice(0, workerId.indexOf(':'))
   for (const binding of body.bindings) {
     if (typeof binding.resourceId === 'string') {

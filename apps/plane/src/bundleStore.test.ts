@@ -51,4 +51,17 @@ describe('filesystem bundle store', () => {
       new TextEncoder().encode('v2')
     )
   })
+
+  it('deletes stored bytes idempotently', async () => {
+    const digest = '3'.repeat(64)
+    await store.put(bundleKeyFor(digest), new TextEncoder().encode('gc-me'))
+    await store.delete(bundleKeyFor(digest))
+    expect(await store.has(bundleKeyFor(digest))).toBe(false)
+    // A retried/interrupted sweep sees the desired state already.
+    await expect(store.delete(bundleKeyFor(digest))).resolves.toBeUndefined()
+  })
+
+  it('rejects deleting a key without a 64-hex digest segment', async () => {
+    await expect(store.delete('workers/v1/bundles/not-a-digest')).rejects.toThrow(/64-hex/)
+  })
 })

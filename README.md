@@ -1,6 +1,7 @@
 # openflare-control
 
 [![CI](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml/badge.svg)](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/becoolme/openflare-control/badge)](https://securityscorecards.dev/viewer/?uri=github.com/becoolme/openflare-control)
 
 A self-hostable control plane for [OpenFlare](https://github.com/becoolme/openflare)
 (the open-source `workerd` runtime), deployable on Kubernetes or Docker Compose.
@@ -275,6 +276,10 @@ cell API is in [docs/api.md](docs/api.md).
 - Deployment manifests contain no private addresses or credentials
   (`pnpm run check:sanitized` enforces it).
 
+The guarantees, explicit non-guarantees, trust boundaries and the test that
+supports each claim are in
+[docs/security/assurance-case.md](docs/security/assurance-case.md).
+
 Rotating the signing key, retention, backups and failure modes:
 [docs/operations.md](docs/operations.md).
 
@@ -340,13 +345,17 @@ store conformance cases.
 - Multi-cell: one plane serves any number of cells keyed by `cellId`; one cell
   is one pod (see the manifests).
 
-## Contributing
+## Project
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+- [Roadmap](ROADMAP.md)
+- [Governance](GOVERNANCE.md)
+- [AI declaration](AI-DECLARATION.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+
 License: MIT.
 
 ## Roadmap
 
-- D1 / cell-op / log resource manager in the reference plane.
-- A remote-base example overlay for private deployments.
-- Published `openflare-control` package and digest-pinned images on every tag.
+The roadmap themes and explicit non-goals live in [ROADMAP.md](ROADMAP.md).
+The issue tracker is authoritative for individual items and priorities.

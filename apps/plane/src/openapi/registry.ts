@@ -1445,6 +1445,10 @@ export const AppGitSourceJob = named(
     branch: z.string(),
     ref: z.string(),
     commitSha: z.string(),
+    beforeCommitSha: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    commitMessage: z.string().nullable(),
+    commitAuthorLogin: z.string().nullable(),
     rootDirectory: z.string(),
     installCommand: z.null(),
     buildCommand: z.null(),
@@ -1452,13 +1456,22 @@ export const AppGitSourceJob = named(
     dockerfilePath: z.string().nullable(),
     buildTarget: z.string().nullable(),
     buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({}),
     imageBuildId: z.string().nullable(),
     containerDeploymentId: z.string().nullable(),
     status: z.enum(GIT_DEPLOYMENT_STATUSES),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    metadata: z.looseObject({}),
     attemptCount: z.number().int().nonnegative(),
+    supersededByDeploymentId: z.string().nullable(),
+    supersedeRequestedAt: timestamp,
     createdAt: timestamp,
+    claimedAt: timestamp,
+    finishedAt: timestamp,
+    updatedAt: timestamp,
   }),
-  'One queued or running app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed.'
+  'One app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed. Redeploy copies the current binding settings onto an immutable job snapshot.'
 )
 
 export const Preview = named(
@@ -2685,6 +2698,16 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Sets the binding to DISABLED. The binding row, app name, domains, variables, volumes and sealed build environment are kept; repeating the call is idempotent.',
     response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`POST ${C}/:name/git-deploy/redeploy`]: {
+    summary: 'Redeploy the newest known commit of a standalone app',
+    description:
+      'Queues one source checkout and image build of the newest commit already recorded for the app binding, using the current binding settings. Every queued job for the app is superseded and an executing checkout is asked to stop at its handoff fence. A branch head is not fetched again, so a moved branch cannot change what is rebuilt. No known commit is `409 OF_GIT_REDEPLOY_COMMIT_UNKNOWN`; a disabled binding is `409 OF_GIT_BINDING_DISABLED`; a disabled image-build feature is `409 OF_IMAGE_BUILDS_DISABLED`. Returns the queued job and the ids it superseded.',
+    status: 201,
+    response: z.looseObject({
+      job: AppGitSourceJob,
+      supersededDeploymentIds: z.array(z.string()),
+    }),
   },
   'GET /api/v1/image-builds/settings': {
     summary: 'Read image build availability and upload limits',

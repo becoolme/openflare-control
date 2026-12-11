@@ -32,10 +32,12 @@ import {
   deploymentForUpdate,
   gitDeploymentTargetKey,
   lockGitDeploymentQueue,
-  lockWorkerDeploymentQueue,
+  markAppContainerBuildingForSourceJob,
   markAppContainerErrorIfIdle,
   notifyDeploymentOutcome,
+  requestAppSupersede,
   type GitDeploymentExecutionOptions,
+  type GitDeploymentTargetLock,
 } from './gitDeploymentPersistence.js'
 
 /**
@@ -627,27 +629,55 @@ export interface GitDeploymentRedeployResult {
 }
 
 /**
- * Queue an explicit redeployment of the newest commit known for the worker's
- * current repository+branch binding. Queue creation uses the same per-worker
- * advisory lock as webhook ingestion, and every older queued job — including a
- * queued job for the same commit — is superseded before insertion so the
- * partial unique index is never depended on as control flow.
+ * Queue an explicit redeployment of the newest commit known for the Worker's
+ * current repository+branch binding.
  */
 export async function redeployGitDeployment(
   pool: Pool,
   workerId: string
 ): Promise<GitDeploymentRedeployResult> {
+  return redeployGitTarget(pool, { type: 'worker', id: workerId })
+}
+
+/**
+ * Queue an explicit build of the newest commit known for a standalone app's
+ * current repository+branch binding. The commit comes from the app's source-job
+ * history; the branch head is not fetched again, so a moved branch cannot
+ * change what an operator redeploys.
+ */
+export async function redeployAppGitDeployment(
+  pool: Pool,
+  containerId: string
+): Promise<GitDeploymentRedeployResult> {
+  return redeployGitTarget(pool, { type: 'app', id: containerId })
+}
+
+/**
+ * Shared Worker/app operator redeploy. Queue creation uses the same per-target
+ * advisory lock as webhook ingestion, and every older queued job — including a
+ * queued job for the same commit — is superseded before insertion so the
+ * partial unique index is never depended on as control flow. Executing app
+ * checkouts receive supersede intent instead of being terminated.
+ */
+async function redeployGitTarget(
+  pool: Pool,
+  target: GitDeploymentTargetLock
+): Promise<GitDeploymentRedeployResult> {
+  const targetColumn = target.type === 'app' ? 'container_id' : 'worker_id'
   return inTransaction(pool, async (client) => {
-    await expireGitDeploymentLeasesWithClient(client, { workerId })
-    await lockWorkerDeploymentQueue(client, workerId)
+    await expireGitDeploymentLeasesWithClient(client, {
+      targetType: target.type,
+      targetId: target.id,
+    })
+    await lockGitDeploymentQueue(client, target)
     const bindingResult = await client.query(
       `select b.*, coalesce(i.status, gc.status) as installation_status
          from plane_git_repositories b
          left join plane_github_installations i on i.installation_id=b.installation_id
          left join plane_git_connections gc on gc.connection_id=b.connection_id
-        where b.worker_id=$1
+        where b.target_type=$1 and b.${targetColumn}=$2
         for update of b`,
-      [workerId]
+      [target.type, target.id]
     )
     const binding = bindingResult.rows[0] as SqlRow | undefined
     if (!binding) {
@@ -669,17 +699,18 @@ export async function redeployGitDeployment(
     const latest = await client.query(
       `select *
          from plane_git_deployments
-        where worker_id=$1
-          and lower(repo_owner)=lower($2)
-          and lower(repo_name)=lower($3)
-          and branch=$4
-          and installation_id is not distinct from $5
-          and provider=$6
-          and connection_id is not distinct from $7
+        where target_type=$1 and ${targetColumn}=$2
+          and lower(repo_owner)=lower($3)
+          and lower(repo_name)=lower($4)
+          and branch=$5
+          and installation_id is not distinct from $6
+          and provider=$7
+          and connection_id is not distinct from $8
         order by created_at desc, deployment_id desc
         limit 1`,
       [
-        workerId,
+        target.type,
+        target.id,
         binding.repo_owner,
         binding.repo_name,
         binding.branch,
@@ -709,9 +740,9 @@ export async function redeployGitDeployment(
               error_code=coalesce(error_code,'SUPERSEDED'),
               finished_at=coalesce(finished_at,now()),
               updated_at=now()
-        where worker_id=$1 and status='QUEUED'
+        where target_type=$1 and ${targetColumn}=$2 and status='QUEUED'
         returning deployment_id`,
-      [workerId]
+      [target.type, target.id]
     )
     const supersededIds = (superseded.rows as SqlRow[]).map((row) => text(row.deployment_id))
 
@@ -720,14 +751,18 @@ export async function redeployGitDeployment(
       trigger: 'OPERATOR_REDEPLOY',
       sourceDeploymentId: text(source.deployment_id),
     }
+    const isApp = target.type === 'app'
     const inserted = await client.query(
       `insert into plane_git_deployments
          (deployment_id, binding_id, delivery_id, installation_id,
-          team_id, cell_id, worker_id, worker_name,
+          team_id, cell_id, target_type, worker_id, worker_name, container_id, container_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
+          commit_message, commit_author_login,
           root_directory, install_command, build_command,
+          strategy_preference, dockerfile_path, build_target, build_args, build_overrides,
           status, metadata, build_environment, provider, connection_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21,$22)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
+               $21,$22,$23,$24,$25,$26,$27,$28,'QUEUED',$29::jsonb,$30,$31,$32)
        returning *`,
       [
         deploymentId,
@@ -736,8 +771,11 @@ export async function redeployGitDeployment(
         binding.installation_id,
         binding.team_id,
         binding.cell_id,
-        binding.worker_id,
-        binding.worker_name,
+        target.type,
+        isApp ? null : binding.worker_id,
+        isApp ? null : binding.worker_name,
+        isApp ? binding.container_id : null,
+        isApp ? binding.container_name : null,
         binding.repo_owner,
         binding.repo_name,
         binding.branch,
@@ -745,11 +783,18 @@ export async function redeployGitDeployment(
         text(source.commit_sha),
         null,
         null,
+        isApp ? nullableText(source.commit_message) : null,
+        isApp ? nullableText(source.commit_author_login) : null,
         binding.root_directory,
-        binding.install_command,
-        binding.build_command,
+        isApp ? null : binding.install_command,
+        isApp ? null : binding.build_command,
+        isApp ? (binding.strategy_preference ?? null) : null,
+        isApp ? (binding.dockerfile_path ?? null) : null,
+        isApp ? (binding.build_target ?? null) : null,
+        isApp ? (binding.build_args ?? null) : null,
+        isApp ? (binding.build_overrides ?? null) : null,
         JSON.stringify(metadata),
-        binding.build_environment,
+        isApp ? null : binding.build_environment,
         providerValue(binding.provider),
         binding.connection_id ?? null,
       ]
@@ -769,6 +814,17 @@ export async function redeployGitDeployment(
           metadata: { supersededByDeploymentId: deploymentId },
         })
       }
+    }
+    if (isApp) {
+      await requestAppSupersede(
+        client,
+        target.id,
+        deploymentId,
+        'supersede requested by an operator redeploy'
+      )
+      // Same as webhook enqueue: a never-activated app parked in ERROR shows
+      // BUILDING again while the redeploy is pending.
+      await markAppContainerBuildingForSourceJob(client, target.id)
     }
     await insertDeploymentEvent(client, deploymentId, {
       state: 'QUEUED',

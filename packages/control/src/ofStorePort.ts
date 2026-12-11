@@ -760,10 +760,12 @@ export interface OfControlStore {
   cellCapabilities(clusterId: string): Promise<OfCellCapabilities | null>
   /** T21: persist capabilities inside the cell lock (ACK path). */
   recordCellCapabilities(clusterId: string, caps: OfCellCapabilities): Promise<void>
-  /** T11/F2 retention: delete terminal-acked publications beyond the newest
+  /** T11/F2 retention: delete resolved publications beyond the newest
    * `keepPerCell` revisions per cell, in bounded batches under a deadline.
-   * Non-terminal (PENDING/PARTIAL) rows are never deleted — the cell may
-   * still resolve them. */
+   * Every status except PENDING is eligible once it falls outside the keep
+   * window, but a cell's latest publication and its latest APPLIED one are
+   * always retained. PENDING rows are never deleted — the cell may still
+   * resolve them. */
   pruneTerminalPublications(opts: {
     keepPerCell: number
     batchSize: number

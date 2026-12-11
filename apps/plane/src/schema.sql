@@ -441,6 +441,10 @@ create table if not exists plane_versions (
   created_at timestamptz not null default now(),
   unique (worker_id, bundle_sha256, bindings_fingerprint)
 );
+create index if not exists plane_versions_worker_created
+  on plane_versions (worker_id, created_at desc, version_id desc);
+create index if not exists plane_versions_bundle_sha
+  on plane_versions (bundle_sha256);
 
 -- Wire storage targets captured when a version binds a newly managed KV namespace.
 alter table plane_versions add column if not exists kv_binding_routes jsonb not null default '{}';
@@ -469,11 +473,43 @@ create table if not exists plane_publications (
   unique (cell_id, revision)
 );
 alter table plane_publications add column if not exists scoped_worker_env boolean not null default false;
+-- True once the asset bindings in `envelope` have a row in
+-- plane_publication_assets. Rows written before that side table existed start
+-- false, are extracted once by the post-commit backfill, then never expanded again.
+alter table plane_publications add column if not exists assets_indexed boolean not null default false;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
+-- The job sweeper resolves PENDING rows past their signature deadline; this
+-- partial index keeps that sweep proportional to stale rows, not table size.
+create index if not exists plane_publications_expires_pending on plane_publications (expires_at) where ack_status='PENDING';
 
 create index if not exists plane_publications_worker_rev on plane_publications (cell_id, worker_id, revision desc);
+create index if not exists plane_publications_version
+  on plane_publications (version_id) where version_id is not null;
+
+-- Asset manifests named by a retained publication, extracted at publish time.
+-- Asset retention asks only this narrow table instead of expanding every
+-- stored envelope on every pass. Rows belong to the publication and disappear
+-- with it.
+create table if not exists plane_publication_assets (
+  publication_id uuid not null references plane_publications(id) on delete cascade,
+  team_id text not null,
+  digest text not null,
+  primary key (publication_id, team_id, digest)
+);
+create index if not exists plane_publication_assets_manifest
+  on plane_publication_assets (team_id, digest);
+
+-- Publications written before the side table existed carry their asset
+-- references only inside `envelope`. They are extracted after this schema
+-- transaction commits, in small batches (publicationAssetBackfill.ts), so an
+-- upgrade never expands every stored envelope while holding the
+-- plane_publications locks taken above. Until a row is indexed, asset
+-- retention falls back to its envelope. This partial index lets the batches
+-- and that fallback find unindexed rows without scanning the whole table.
+create index if not exists plane_publications_assets_unindexed
+  on plane_publications (id) where not assets_indexed;
 
 create table if not exists plane_vars (
   worker_id text not null references plane_workers(id) on delete cascade,
@@ -788,6 +824,8 @@ create table if not exists plane_git_webhook_deliveries (
 -- Receipt snapshot includes jobs reused from an earlier delivery. Legacy
 -- receipts have NULL here and callers fall back to their single deployment_id.
 alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
+create index if not exists plane_git_webhook_deliveries_received
+  on plane_git_webhook_deliveries (received_at, outcome);
 
 -- SKIPPED is the changed-file routing outcome: a complete changed-file set
 -- proved this service had no relevant change, so it is recorded in history
@@ -972,6 +1010,8 @@ create table if not exists plane_bundle_objects (
   created_at timestamptz not null default now(),
   last_referenced_at timestamptz not null default now()
 );
+create index if not exists plane_bundle_objects_last_referenced
+  on plane_bundle_objects (last_referenced_at);
 
 create table if not exists plane_vectorize_indexes (
   index_id text primary key,
