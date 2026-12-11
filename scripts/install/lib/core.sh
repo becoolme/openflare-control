@@ -353,7 +353,7 @@ ensure_exclusive_dir() {
 
 # Bash has no fsync primitive. Perl is part of the Debian/Ubuntu base systems
 # targeted by automatic Docker installation; python3 is accepted as a fallback
-# for other Linux/amd64 hosts. The directory itself must be opened and fsynced:
+# for other Linux hosts. The directory itself must be opened and fsynced:
 # syncing only the replacement file does not guarantee that the rename directory
 # entry survives a crash.
 fsync_directory() {

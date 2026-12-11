@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # Builds (and optionally pushes) the five OF images (four cell images +
 # the opt-in container-agent supervisor). Repo prefix is
-# parameterized; push emits name@sha256:digest lines for overlay use.
+# parameterized; push emits `IMAGE <ref>@sha256:<digest> CONFIG sha256:<id>`
+# lines for release evidence and overlay use.
 #
 # Usage:
 #   OF_REGISTRY=<registry> ./scripts/of-build-images.sh
-#       [--push] [--workerd-sha256 <hex>] [--tag <tag>] [--allow-dirty]
+#       [--push] [--push-by-digest] [--workerd-sha256 <hex>]
+#       [--tag <tag>] [--allow-dirty]
+#
+# --push-by-digest pushes a single-platform image by digest only, without
+# writing a tag. The release workflow uses it on native per-platform runners
+# and assembles the multi-arch manifest list afterwards, so no single-platform
+# build can overwrite the canonical tag.
 #
 # Requires: docker buildx, git, node; run from the repo root.
 # WORKERD_SHA256 is mandatory when of-host is built with the `file`
@@ -42,6 +49,7 @@ fi
 REGISTRY="$OF_REGISTRY"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PUSH=0
+PUSH_BY_DIGEST="${OF_PUSH_BY_DIGEST:-0}"
 ALLOW_DIRTY=0
 TAG="${OF_IMAGE_TAG:-}"
 WORKERD_SHA256="${WORKERD_SHA256:-}"
@@ -50,6 +58,7 @@ CTX="${OPENFLARE_DIR:-../openflare}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --push) PUSH=1 ;;
+    --push-by-digest) PUSH=1; PUSH_BY_DIGEST=1 ;;
     --tag) TAG="$2"; shift ;;
     --workerd-sha256) WORKERD_SHA256="$2"; shift ;;
     --registry) REGISTRY="$2"; shift ;;
@@ -160,9 +169,9 @@ trap 'rm -rf "$META_DIR"' EXIT
 node - "$CTX" "$REGISTRY" "$TAG" "$SOURCE_SHA" "$PLATFORM" "$PUSH" \
      "$RUST_IMAGE_ARG" "$DEBIAN_IMAGE_ARG" "$WORKERD_IMAGE_ARG" \
      "${WORKERD_SOURCE:-file}" "${WORKERD_SHA256:-unused}" \
-     "${OF_CACHE_FROM:-}" "${OF_CACHE_TO:-}" <<'BAKEEOF' > "${META_DIR}/bake.json"
+     "${OF_CACHE_FROM:-}" "${OF_CACHE_TO:-}" "$PUSH_BY_DIGEST" <<'BAKEEOF' > "${META_DIR}/bake.json"
 // argv[1] is '-' for stdin scripts — real arguments start at index 2.
-const [ctx, registry, tag, sha, platform, push, rust, debian, workerdImage, workerdSource, workerdSha, cacheFrom, cacheTo] =
+const [ctx, registry, tag, sha, platform, push, rust, debian, workerdImage, workerdSource, workerdSha, cacheFrom, cacheTo, pushByDigest] =
   process.argv.slice(2);
 const labels = {
   'org.opencontainers.image.version': tag,
@@ -174,6 +183,14 @@ const args = {};
 if (rust) args.RUST_IMAGE = rust;
 if (debian) args.DEBIAN_IMAGE = debian;
 if (workerdImage) args.WORKERD_IMAGE = workerdImage;
+const publish = (name) =>
+  pushByDigest === '1'
+    ? {
+        output: [
+          `type=image,name=${registry}/${name},push-by-digest=true,name-canonical=true,push=true`,
+        ],
+      }
+    : { tags: [`${registry}/${name}:${tag}`] };
 const targets = {};
 for (const [name, stage] of [
   ['openflare-cell-controller', 'cell-controller'],
@@ -186,7 +203,7 @@ for (const [name, stage] of [
     dockerfile: 'deploy/docker/Dockerfile.cells',
     target: stage,
     platforms: [platform],
-    tags: [`${registry}/${name}:${tag}`],
+    ...publish(name),
     labels,
     args: { ...args },
   };
@@ -213,7 +230,7 @@ for (const [name, stage] of [
     dockerfile: 'deploy/docker/Dockerfile.of-local',
     target: 'runtime',
     platforms: [platform],
-    tags: [`${registry}/openflare-container-agent:${tag}`],
+    ...publish('openflare-container-agent'),
     labels,
     args: { ...args, WORKERD_SOURCE: 'none' },
   };
@@ -226,11 +243,18 @@ BAKEEOF
 # a JSON-declared default group, and omitting targets errors with
 # "failed to find target default".
 BAKE_TARGETS="openflare-cell-controller openflare-provider openflare-sql openflare-host openflare-container-agent"
-if [ "$PUSH" -eq 1 ]; then
-  # Attach BuildKit provenance and an SBOM attestation to every pushed image.
-  # The release workflow also writes standalone SPDX files from these images;
-  # this keeps the registry artifact self-describing for admission controllers
-  # and registry scanners that never see the GitHub release assets.
+# Attach BuildKit provenance and an SBOM attestation to every pushed image.
+# The release workflow also writes standalone SPDX files from these images;
+# this keeps the registry artifact self-describing for admission controllers
+# and registry scanners that never see the GitHub release assets.
+if [ "$PUSH" -eq 1 ] && [ "$PUSH_BY_DIGEST" -eq 1 ]; then
+  # The image output descriptor already carries push=true and
+  # push-by-digest=true; adding --push would request a second, tagged export.
+  # shellcheck disable=SC2086
+  docker buildx bake -f "${META_DIR}/bake.json" \
+    --provenance=mode=max --sbom=true \
+    --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
+elif [ "$PUSH" -eq 1 ]; then
   # shellcheck disable=SC2086
   docker buildx bake -f "${META_DIR}/bake.json" --push \
     --provenance=mode=max --sbom=true \
@@ -246,10 +270,19 @@ if [ "$PUSH" -eq 1 ]; then
       const t = m[process.argv[2]] ?? {};
       process.stdout.write(String(t["containerimage.digest"] ?? ""));
     ' "${META_DIR}/bake-meta.json" "$name")"
+    config_digest="$(node -e '
+      const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      const t = m[process.argv[2]] ?? {};
+      process.stdout.write(String(t["containerimage.config.digest"] ?? ""));
+    ' "${META_DIR}/bake-meta.json" "$name")"
     if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
       echo "FATAL: bake metadata for ${name} carries no valid containerimage.digest" >&2
       exit 1
     fi
-    echo "IMAGE ${REGISTRY}/${name}@${digest}"
+    if ! printf '%s' "$config_digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+      echo "FATAL: bake metadata for ${name} carries no valid containerimage.config.digest" >&2
+      exit 1
+    fi
+    echo "IMAGE ${REGISTRY}/${name}@${digest} CONFIG ${config_digest}"
   done
 fi

@@ -28,7 +28,18 @@ RUN apk add --no-cache git age ca-certificates
 # if an image layer were tampered after the digest-verified pull.
 ARG OPENFLARE_COSIGN_VERSION=v3.1.6
 ARG OPENFLARE_COSIGN_LINUX_AMD64_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
-RUN wget -q -O /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${OPENFLARE_COSIGN_VERSION}/cosign-linux-amd64"   && echo "${OPENFLARE_COSIGN_LINUX_AMD64_SHA256}  /tmp/cosign" | sha256sum -c -   && install -m 0755 /tmp/cosign /usr/local/bin/cosign   && rm -f /tmp/cosign
+ARG OPENFLARE_COSIGN_LINUX_ARM64_SHA256=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+ARG TARGETARCH=amd64
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) cosign_arch=amd64; cosign_sha="${OPENFLARE_COSIGN_LINUX_AMD64_SHA256}" ;; \
+      arm64) cosign_arch=arm64; cosign_sha="${OPENFLARE_COSIGN_LINUX_ARM64_SHA256}" ;; \
+      *) echo "unsupported updater architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    wget -q -O /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${OPENFLARE_COSIGN_VERSION}/cosign-linux-${cosign_arch}"; \
+    echo "${cosign_sha}  /tmp/cosign" | sha256sum -c -; \
+    install -m 0755 /tmp/cosign /usr/local/bin/cosign; \
+    rm -f /tmp/cosign
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 

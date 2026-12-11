@@ -673,8 +673,11 @@ the first-party registry lands.
    the package to public under the org's package settings — a one-time step.
    (In the rehearsal, packages pushed from a public repo's workflow were
    anonymously readable immediately, but verify rather than assume.)
-4. For `linux/arm64` images, dispatch the workflow manually with
-   `platform=linux/arm64`; the tag default publishes amd64 only.
+4. Every release tag is a multi-platform manifest list for `linux/amd64` and
+   `linux/arm64`; the `v*` tag trigger builds and publishes both without a
+   manual arm64 dispatch. The post-build verification job pulls and starts a
+   release image on a native runner for each platform before release assets are
+   published.
 
 ## Upgrades
 

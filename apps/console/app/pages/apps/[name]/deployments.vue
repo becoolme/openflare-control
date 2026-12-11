@@ -3,6 +3,7 @@ import GitStageLogs from '~/components/GitStageLogs.vue'
 import {
   IMAGE_BUILD_SETTINGS_PATH,
   deploymentImage,
+  gitCommitUrl,
   type ContainerRollbackEnvDiff,
   type ContainerRollbackPlan,
   type ImageBuildSettings,
@@ -243,6 +244,10 @@ const buildTone = (status: string): Tone => {
 }
 const sourceLabel = (d: StandaloneDeployment) => d.source ?? 'image'
 const shortSha = (sha: string) => sha.slice(0, 12)
+const commitUrl = (d: StandaloneDeployment) =>
+  d.git ? gitCommitUrl(d.git.provider, d.git.repository, d.git.commitSha) : null
+const commitAuthor = (d: StandaloneDeployment) =>
+  d.git?.authorLogin ?? d.git?.actorLogin ?? null
 
 const hasRunningBuild = computed(() =>
   deployments.value.some(
@@ -329,9 +334,28 @@ onBeforeUnmount(() => {
               </div>
             </td>
             <td class="sm" data-deployment-source>
-              {{ sourceLabel(d) }}
-              <div v-if="d.sourceRef" class="mono sm" data-source-ref :title="d.sourceRef" style="overflow-wrap: anywhere">context SHA-256 {{ d.sourceRef }}</div>
-              <div v-if="d.sourceCommit" class="mono sm muted" :title="d.sourceCommit">commit {{ shortSha(d.sourceCommit) }}</div>
+              <template v-if="d.git">
+                <div class="mono" style="overflow-wrap: anywhere">{{ d.git.repository }} · {{ d.git.branch }}</div>
+                <div v-if="d.git.commitMessage" data-deployment-commit-message style="max-width: 320px; overflow-wrap: anywhere">{{ d.git.commitMessage }}</div>
+                <div class="mono sm muted">
+                  commit {{ shortSha(d.git.commitSha) }}
+                  <a
+                    v-if="commitUrl(d)"
+                    data-deployment-commit-link
+                    :href="commitUrl(d) ?? undefined"
+                    target="_blank"
+                    rel="noopener"
+                    style="color: inherit; margin-left: 6px"
+                    >View commit</a
+                  >
+                </div>
+                <div v-if="commitAuthor(d)" data-deployment-commit-author class="sm">by {{ commitAuthor(d) }}</div>
+              </template>
+              <template v-else>
+                {{ sourceLabel(d) }}
+                <div v-if="d.sourceRef" class="mono sm" data-source-ref :title="d.sourceRef" style="overflow-wrap: anywhere">context SHA-256 {{ d.sourceRef }}</div>
+                <div v-if="d.sourceCommit" class="mono sm muted" :title="d.sourceCommit">commit {{ shortSha(d.sourceCommit) }}</div>
+              </template>
               <div v-if="d.build" class="sm" data-build-state>
                 build <UiBadge :tone="buildTone(d.build.status)" dot>{{ d.build.status }}</UiBadge>
                 <span v-if="d.build.strategy" class="dim"> · {{ d.build.strategy }}</span>

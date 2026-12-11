@@ -606,6 +606,7 @@ repair_wait_for_updater_or_die() {
 installer_repair_updater_or_die() {
   local target embedded profiles updater_enabled containers_flag standalone_flag registry
   local stored_install_dir stored_config_root stored_env_file container image expected err services
+  local platforms running_platform='' platform_manifest='' platform_config='' platform_record=''
 
   [[ ${INSTALLER_RECONFIGURE:-0} != 1 ]] || \
     die_usage 'E_REPAIR_UPDATER_INPUT' '--repair-updater cannot be combined with --reconfigure'
@@ -690,13 +691,27 @@ installer_repair_updater_or_die() {
   # of the digest evidence itself is unchanged.
   compose_fetch_release_image_digests_or_die --skip-commit-binding
   expected=$(compose_expected_digest_for_image_or_die "$image" "$INSTALLER_TMPDIR/release-image-digests.txt")
+  platforms=$(compose_release_platforms "$INSTALLER_TMPDIR/release-image-digests.txt")
+  if [[ -n $platforms ]]; then
+    running_platform=$(compose_running_platform_or_die)
+    case ",$platforms," in
+      *",$running_platform,"*) ;;
+      *) die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence does not support the running platform $running_platform (supported: $platforms)" ;;
+    esac
+    platform_record=$(compose_release_platform_digest_for_image_or_die \
+      "$running_platform" "$(compose_image_repo_name "$image")" \
+      "$INSTALLER_TMPDIR/release-image-digests.txt")
+    platform_manifest=${platform_record%% *}
+    platform_config=${platform_record#* }
+  fi
 
   err="$INSTALLER_TMPDIR/repair-updater-pull.err"
   if ! repair_compose_command "$target" pull updater >"$INSTALLER_TMPDIR/repair-updater-pull.out" 2>"$err"; then
     print_file_tail_sanitized "$err" 80 >&2
     die_unavailable 'E_REPAIR_UPDATER_PULL' "unable to pull $image"
   fi
-  compose_verify_first_party_image_digest_or_die "$image" "$expected"
+  compose_verify_first_party_image_digest_or_die \
+    "$image" "$expected" "$platform_manifest" "$platform_config" "$running_platform"
 
   err="$INSTALLER_TMPDIR/repair-updater-up.err"
   if ! repair_compose_command "$target" up -d --force-recreate --no-deps updater >"$INSTALLER_TMPDIR/repair-updater-up.out" 2>"$err"; then

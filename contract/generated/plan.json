@@ -125,6 +125,8 @@
             "binding.dockerfilePath",
             "binding.installationId",
             "binding.installCommand",
+            "binding.latestCommitSha",
+            "binding.latestDeploymentId",
             "binding.overrides.build",
             "binding.overrides.framework",
             "binding.overrides.install",
@@ -153,7 +155,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema AppGitBinding in apps/plane/src/openapi/registry.ts mirrors mapGitRepositoryBinding from apps/plane/src/gitDeploymentModel.ts. apps/plane/src/appGitSources.e2e.test.ts reads every stored setting back through the real route."
+          "evidence": "Registered OpenAPI response schema AppGitBinding in apps/plane/src/openapi/registry.ts mirrors mapGitRepositoryBinding from apps/plane/src/gitDeploymentModel.ts; the GET route adds the newest recorded source job so the console can gate redeploy and show the commit. apps/plane/src/appGitSources.e2e.test.ts reads every stored setting and that latest commit back through the real route."
         },
         {
           "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
@@ -173,6 +175,8 @@
             "binding.dockerfilePath",
             "binding.installationId",
             "binding.installCommand",
+            "binding.latestCommitSha",
+            "binding.latestDeploymentId",
             "binding.overrides.build",
             "binding.overrides.framework",
             "binding.overrides.install",
@@ -221,6 +225,8 @@
             "binding.dockerfilePath",
             "binding.installationId",
             "binding.installCommand",
+            "binding.latestCommitSha",
+            "binding.latestDeploymentId",
             "binding.overrides.build",
             "binding.overrides.framework",
             "binding.overrides.install",
@@ -1303,13 +1309,23 @@
             "deployment.build.strategyPreference",
             "deployment.build.strategyVersion",
             "deployment.build.target",
-            "deployment.build.templateId"
+            "deployment.build.templateId",
+            "deployment.git.actorLogin",
+            "deployment.git.authorLogin",
+            "deployment.git.branch",
+            "deployment.git.commitMessage",
+            "deployment.git.commitSha",
+            "deployment.git.dockerfilePath",
+            "deployment.git.provider",
+            "deployment.git.repository",
+            "deployment.git.rootDirectory",
+            "deployment.git.sourceJobId"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schemas ContainerBuild and ContainerDeployment in apps/plane/src/openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts asserts the enqueued build carries strategyPreference, framework, overrides and empty evidence, and apps/plane/src/imageBuilds.e2e.test.ts claims a generated build and reports resolvedStrategy, detection and the effective Dockerfile through the internal state endpoint."
+          "evidence": "Registered OpenAPI response schemas ContainerBuild and ContainerDeployment in apps/plane/src/openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts asserts the enqueued build carries strategyPreference, framework, overrides and empty evidence, and apps/plane/src/imageBuilds.e2e.test.ts claims a generated build and reports resolvedStrategy, detection and the effective Dockerfile through the internal state endpoint. Git-built deployment rows also carry the exact source job's repository, branch, commit message, author and commit link."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
@@ -1353,13 +1369,23 @@
             "deployments[].build.strategyPreference",
             "deployments[].build.strategyVersion",
             "deployments[].build.target",
-            "deployments[].build.templateId"
+            "deployments[].build.templateId",
+            "deployments[].git.actorLogin",
+            "deployments[].git.authorLogin",
+            "deployments[].git.branch",
+            "deployments[].git.commitMessage",
+            "deployments[].git.commitSha",
+            "deployments[].git.dockerfilePath",
+            "deployments[].git.provider",
+            "deployments[].git.repository",
+            "deployments[].git.rootDirectory",
+            "deployments[].git.sourceJobId"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/imageBuilds.e2e.test.ts reports detection through the runner state endpoint and then reads the deployment list and the dockerfile download route; apps/plane/src/authz.e2e.test.ts pins the download route authorization boundary."
+          "evidence": "apps/plane/src/imageBuilds.e2e.test.ts reports detection through the runner state endpoint and then reads the deployment list and the dockerfile download route; apps/plane/src/authz.e2e.test.ts pins the download route authorization boundary. Git-built deployment rows join the exact source job so the deployment list also carries its repository, branch, commit message, author and commit link; apps/plane/src/appGitSources.e2e.test.ts covers that readback."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile",
@@ -1417,6 +1443,8 @@
             "binding.dockerfilePath",
             "binding.installationId",
             "binding.installCommand",
+            "binding.latestCommitSha",
+            "binding.latestDeploymentId",
             "binding.overrides.build",
             "binding.overrides.framework",
             "binding.overrides.install",
@@ -1444,6 +1472,16 @@
             "container.status",
             "deployment.active",
             "deployment.buildId",
+            "deployment.git.actorLogin",
+            "deployment.git.authorLogin",
+            "deployment.git.branch",
+            "deployment.git.commitMessage",
+            "deployment.git.commitSha",
+            "deployment.git.dockerfilePath",
+            "deployment.git.provider",
+            "deployment.git.repository",
+            "deployment.git.rootDirectory",
+            "deployment.git.sourceJobId",
             "deployment.source",
             "deployment.sourceCommit",
             "deployment.sourceRef",
@@ -312875,6 +312913,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "ff897b068d25a85c5db15b0658e6461258eae4ece46a7bd0ed6d0fc3b146db29",
-  "planDigest": "af6722dc970fe71c53b75190fc9d19a836e8862a310fcda079f48e8d6b698cae"
+  "definitionsDigest": "ecc812b55bf3e64010403348b2ac86b361641ad47f480b3160b181e7671269c9",
+  "planDigest": "27308198cd6d4a62b54467f755cf88ecd4483921d7c637756b7e3db1d8f71876"
 }
