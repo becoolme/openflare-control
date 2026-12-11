@@ -20,8 +20,14 @@ import { resolvePlaneSigningKey } from '../../plane/src/signing.js'
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 // @ts-expect-error -- same
 import { testMetricsStore } from '../../plane/src/metrics/testing.js'
+// @ts-expect-error -- same workspace source import as the plane factory
+import { testLogStore, TailHub } from '../../plane/src/logstore/index.js'
 // @ts-expect-error -- same
 import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
+// @ts-expect-error -- same
+import { MemoryContainerUploadStore } from '../../plane/src/containerUploadStore.js'
+// @ts-expect-error -- same
+import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
 /** The console admin password (`CONSOLE_AUTH_PASSWORD`). The plane checks it
@@ -56,7 +62,19 @@ export interface Harness {
   planeServer: Server
   consoleProc: ChildProcess
   consolePort: number
+  /** Set with `consolePublicOrigin`: `http://localhost:<consolePort>`, the
+   *  passkey relying party the plane was configured with. */
+  consoleOrigin?: string
   close: () => Promise<void>
+}
+
+/** A port nothing listens on right now (the console binds it next). */
+async function freePort(): Promise<number> {
+  const probe = createServer()
+  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
+  const port = (probe.address() as { port: number }).port
+  await new Promise<void>((r) => probe.close(() => r()))
+  return port
 }
 
 export async function bootHarness(
@@ -64,8 +82,12 @@ export async function bootHarness(
     gitCatalogUrl: string
     gitRunnerToken: string
   },
-  options: { legacyBasicAuth?: boolean } = {}
+  options: { legacyBasicAuth?: boolean; consolePublicOrigin?: boolean; imageBuilds?: boolean } = {}
 ): Promise<Harness> {
+  // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be
+  // known before the plane is configured.
+  const fixedPort = options.consolePublicOrigin ? await freePort() : 0
+  const consoleOrigin = fixedPort ? `http://localhost:${fixedPort}` : undefined
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL required')
   // hermetic database per harness: vitest runs test files in parallel, and
@@ -90,9 +112,25 @@ export async function bootHarness(
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
     metrics: testMetricsStore(),
+    logstore: testLogStore(),
+    tailHub: new TailHub(),
+    // Bind-time repository checks hit GitHub; answer them in-process.
+    gitBinding: createGitHubBindingTestDeps().deps,
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
+    ...(options.imageBuilds
+      ? {
+          containerUploadStore: new MemoryContainerUploadStore(),
+          imageBuilds: {
+            enabled: true,
+            uploadMaxBytes: 1024 * 1024,
+            uploadTtlMs: 60_000,
+            uploadStorageBytes: 8 * 1024 * 1024,
+          },
+        }
+      : {}),
+    ...(consoleOrigin ? { consolePublicOrigin: consoleOrigin } : {}),
   })
   // PLANE_WRITE_DELAY_MS (tests only, unset in CI): inject latency into the
   // plane's write path only, emulating a plane whose writes lose races
@@ -152,7 +190,7 @@ export async function bootHarness(
   const consoleProc = spawn(process.execPath, [join(process.cwd(), 'server/main.mjs')], {
     env: {
       ...process.env,
-      PORT: '0',
+      PORT: String(fixedPort),
       PLANE_URL: `http://127.0.0.1:${planePort}`,
       PLANE_ADMIN_TOKEN: TOKEN,
       CONSOLE_AUTH_PASSWORD: PASSWORD,
@@ -191,7 +229,7 @@ export async function bootHarness(
       await maint.end()
     }
   }
-  return { pool, planeServer, consoleProc, consolePort, close }
+  return { pool, planeServer, consoleProc, consolePort, consoleOrigin, close }
 }
 
 /** Sign in through the console's sign-in endpoint and return the session

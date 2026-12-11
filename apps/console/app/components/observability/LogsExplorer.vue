@@ -201,7 +201,7 @@ async function applyFilters() {
 async function setView(value: string) {
   await router.push({ path: route.path, query: { ...route.query, view: value } })
 }
-async function openInvocation(invocationId: string) {
+async function loadInvocation(invocationId: string) {
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
   try {
@@ -211,13 +211,82 @@ async function openInvocation(invocationId: string) {
     const data = await consoleApi<{ logs: LogRow[] }>(
       `/api/v1/observability/invocations/${encodeURIComponent(invocationId)}?${p}`
     )
-    drawer.value = { invocationId, logs: data.logs }
+    if (drawer.value?.invocationId === invocationId)
+      drawer.value = { invocationId, logs: data.logs }
   } catch (e) {
     drawerError.value = e instanceof Error ? e.message : String(e)
   }
 }
+/** Open the drawer and mirror the selection in the URL, so a copied link
+ *  reopens the same invocation; the watcher below handles that case. */
+async function openInvocation(invocationId: string) {
+  await router.push({
+    path: route.path,
+    query: { ...route.query, invocation: invocationId },
+  })
+  if (drawer.value?.invocationId !== invocationId) await loadInvocation(invocationId)
+}
+async function closeInvocation() {
+  drawer.value = null
+  drawerError.value = ''
+  const query = { ...route.query }
+  delete query.invocation
+  await router.push({ path: route.path, query })
+}
+watch(
+  () => route.query.invocation,
+  (value) => {
+    const invocationId = typeof value === 'string' ? value : ''
+    if (!invocationId) {
+      drawer.value = null
+      drawerError.value = ''
+    } else if (drawer.value?.invocationId !== invocationId) void loadInvocation(invocationId)
+  },
+  { immediate: true }
+)
 watch([params, view], () => void load(), { immediate: true })
-onMounted(() => void loadFields().catch(() => {}))
+const onKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Escape' && drawer.value) void closeInvocation()
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  void loadFields().catch(() => {})
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+const summary = computed(() => {
+  const rows = drawer.value?.logs ?? []
+  const head = rows.find((row) => row.method || row.url) ?? rows[0]
+  if (!head) return null
+  const headers = (head.meta?.headers ?? {}) as Record<string, unknown>
+  const geo = (head.meta?.geo ?? {}) as Record<string, unknown>
+  const header = (name: string) =>
+    typeof headers[name] === 'string' && headers[name] ? String(headers[name]) : null
+  return {
+    method: head.method,
+    path: head.url,
+    status: head.status ?? head.outcome,
+    duration: head.wallMs,
+    cpu: head.cpuMs,
+    version: head.scriptVersion,
+    trigger: head.trigger,
+    clientIp: head.clientIp,
+    country: head.country,
+    city: typeof geo.city === 'string' ? geo.city : null,
+    asn: head.asn,
+    userAgent: header('user-agent'),
+    referer: header('referer'),
+    contentType: header('content-type'),
+  }
+})
+function requestTarget(url: string | null) {
+  if (!url) return '—'
+  try {
+    const parsed = new URL(url, 'https://openflare.invalid')
+    return parsed.pathname + parsed.search
+  } catch {
+    return url
+  }
+}
 const maxBucket = computed(() => Math.max(1, ...stats.value.map((b) => b.total)))
 const fmt = (ms: number) => new Date(ms).toLocaleString()
 const hint =
@@ -484,63 +553,167 @@ const metaOf = (row: LogRow | InvocationRow) =>
     <div
       v-if="drawer"
       style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 50"
-      @click.self="drawer = null"
+      @click.self="closeInvocation"
     >
-      <aside
-        class="card"
-        style="
-          position: absolute;
-          right: 0;
-          top: 0;
-          bottom: 0;
-          width: min(680px, 94vw);
-          border-radius: 0;
-          overflow: auto;
-          padding: 16px;
-        "
-      >
-        <div style="display: flex; align-items: center; gap: 10px"
-          ><strong>Invocation</strong
-          ><span class="mono dim" style="font-size: 12px">{{ drawer.invocationId }}</span
-          ><UiButton size="sm" variant="secondary" style="margin-left: auto" @click="drawer = null"
-            >Close</UiButton
-          ></div
-        >
-        <div v-if="drawerError" style="color: var(--err); margin-top: 12px">{{ drawerError }}</div>
-        <div
-          v-else-if="drawer.logs.length"
-          style="margin-top: 14px; display: flex; flex-direction: column; gap: 10px"
-        >
-          <div
-            v-for="row in drawer.logs"
-            :key="row.id"
-            style="border-bottom: 1px solid var(--b1); padding-bottom: 9px"
-          >
-            <div style="display: flex; gap: 8px; align-items: center"
-              ><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge
-              ><span class="mono dim" style="font-size: 11px"
-                >{{ fmt(row.tsMs) }} · {{ row.kind }}</span
-              ></div
-            >
-            <div style="margin-top: 4px; white-space: pre-wrap">{{ row.message }}</div>
-            <div v-if="metaOf(row)" class="muted" style="font-size: 12px; margin-top: 4px">{{
-              metaOf(row)
+      <aside class="card inv-drawer" role="dialog" aria-modal="true" aria-label="Invocation detail">
+        <div class="inv-head">
+          <div style="min-width: 0">
+            <div v-if="summary" class="inv-title">
+              <span class="mono">{{ summary.method || 'REQ' }}</span>
+              <span class="mono inv-path" :title="summary.path || ''">{{
+                requestTarget(summary.path)
+              }}</span>
+              <UiBadge :tone="Number(summary.status ?? 0) >= 500 ? 'err' : 'neu'">{{
+                summary.status ?? 'running'
+              }}</UiBadge>
+              <span v-if="summary.duration != null" class="mono dim">{{ summary.duration }}ms</span>
+            </div>
+            <div v-else class="inv-title"><strong>Invocation</strong></div>
+            <div class="mono dim" style="font-size: 11px; margin-top: 3px">{{
+              drawer.invocationId
             }}</div>
-            <pre
-              v-if="row.fields"
-              class="mono"
-              style="
-                font-size: 11px;
-                background: var(--s2);
-                padding: 8px;
-                border-radius: 6px;
-                overflow: auto;
-              "
-              >{{ JSON.stringify(row.fields, null, 2) }}</pre>
           </div>
+          <UiButton size="sm" variant="secondary" @click="closeInvocation">Close</UiButton>
         </div>
+
+        <div v-if="summary" class="inv-meta">
+          <div v-if="summary.trigger"
+            ><span class="dim">trigger</span> <span class="mono">{{ summary.trigger }}</span></div
+          >
+          <div v-if="summary.duration != null"
+            ><span class="dim">wall</span> <span class="mono">{{ summary.duration }} ms</span></div
+          >
+          <div v-if="summary.cpu != null"
+            ><span class="dim">cpu</span> <span class="mono">{{ summary.cpu }} ms</span></div
+          >
+          <div v-if="summary.version"
+            ><span class="dim">version</span> <span class="mono">{{ summary.version }}</span></div
+          >
+          <div v-if="summary.clientIp"
+            ><span class="dim">client IP</span>
+            <span class="mono">{{ summary.clientIp }}</span></div
+          >
+          <div v-if="summary.country || summary.city || summary.asn"
+            ><span class="dim">geo</span>
+            <span class="mono"
+              >{{ [summary.country, summary.city].filter(Boolean).join(' · ') || '—'
+              }}<template v-if="summary.asn"> · AS{{ summary.asn }}</template></span
+            ></div
+          >
+          <div v-if="summary.userAgent"
+            ><span class="dim">user agent</span>
+            <span class="mono">{{ summary.userAgent }}</span></div
+          >
+          <div v-if="summary.referer"
+            ><span class="dim">referer</span> <span class="mono">{{ summary.referer }}</span></div
+          >
+          <div v-if="summary.contentType"
+            ><span class="dim">content type</span>
+            <span class="mono">{{ summary.contentType }}</span></div
+          >
+        </div>
+
+        <div v-if="drawerError" style="color: var(--err); margin-top: 12px">{{ drawerError }}</div>
+        <template v-else-if="drawer.logs.length">
+          <div class="inv-timeline-title">Log timeline</div>
+          <div class="inv-timeline">
+            <div v-for="row in drawer.logs" :key="row.id" class="inv-row">
+              <div style="display: flex; gap: 8px; align-items: center"
+                ><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge
+                ><span class="mono dim" style="font-size: 11px"
+                  >{{ fmt(row.tsMs) }} · {{ row.kind }}</span
+                ></div
+              >
+              <div style="margin-top: 4px; white-space: pre-wrap">{{ row.message }}</div>
+              <div v-if="metaOf(row)" class="muted" style="font-size: 12px; margin-top: 4px">{{
+                metaOf(row)
+              }}</div>
+              <pre
+                v-if="row.fields"
+                class="mono"
+                style="
+                  font-size: 11px;
+                  background: var(--s2);
+                  padding: 8px;
+                  border-radius: 6px;
+                  overflow: auto;
+                "
+                >{{ JSON.stringify(row.fields, null, 2) }}</pre>
+            </div>
+          </div>
+        </template>
         <UiSkeleton v-else width="100%" height="120px" style="margin-top: 16px" />
+        <p class="muted inv-hint"
+          >Request bodies are not captured. URL query values are redacted and request headers are
+          limited to a fixed allowlist before storage.</p
+        >
       </aside>
     </div>
   </div>
 </template>
+
+<style scoped>
+.inv-drawer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(680px, 94vw);
+  border-radius: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.inv-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.inv-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  min-width: 0;
+}
+.inv-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 380px;
+}
+.inv-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 6px 14px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.inv-timeline-title {
+  margin-top: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.inv-timeline {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.inv-row {
+  border-bottom: 1px solid var(--b1);
+  padding-bottom: 9px;
+}
+.inv-hint {
+  font-size: 11px;
+  margin: 16px 0 0;
+}
+</style>
