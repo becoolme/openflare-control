@@ -17,7 +17,7 @@ export interface NavItem {
 export interface NavGroup {
   heading?: string
   /** Catalog key for the translated group heading. */
-  headingKey?: 'nav.group.compute' | 'nav.group.storage'
+  headingKey?: 'nav.group.compute' | 'nav.group.storage' | 'nav.group.observability'
   items: NavItem[]
 }
 
