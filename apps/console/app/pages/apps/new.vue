@@ -34,9 +34,16 @@ const router = useRouter()
 const { activeCell } = useCellSelection()
 
 /* ---------- source ----------
- * The chooser comes first. An image (official template or custom) is the only
- * source today; `?source=image` opens its form. */
+ * The chooser comes first. GitHub is the recommended source because the plane
+ * tracks the repository binding; image and compose imports remain available
+ * for registries and existing compose files. */
 const SOURCES = [
+  {
+    id: 'github',
+    title: 'Import from GitHub',
+    description: 'Pick a repository, branch and root directory. The plane detects the Dockerfile or framework, builds the image and deploys it.',
+    icon: 'github',
+  },
   {
     id: 'image',
     title: 'Deploy an image',
@@ -293,6 +300,7 @@ async function submit() {
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
         <template v-if="source === 'compose'">Review a compose file before deploying its services. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else-if="source === 'github'">Import a repository, review the build detection and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
       </p>
@@ -333,10 +341,37 @@ async function submit() {
       </div>
     </section>
 
+    <section v-else-if="source === 'github'" class="card csf-sec" data-github-page>
+      <div class="ch-h">
+        <span class="t">Import from GitHub</span>
+        <UiBadge tone="ok" dot>recommended</UiBadge>
+        <UiBadge v-if="buildsEnabled" tone="ok" dot>builds available</UiBadge>
+      </div>
+      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+        Select a cell and team before importing a repository.
+      </UiBanner>
+      <AppGitImport
+        v-else-if="buildsEnabled"
+        :cell="activeCell"
+        :team-id="team"
+      />
+      <p v-else-if="!buildsKnown" class="csf-hint" data-git-build-checking>Checking image build availability…</p>
+      <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
+        Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>).
+        GitHub imports are refused until an operator enables builds.
+      </UiBanner>
+      <div style="display: flex; justify-content: flex-start">
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+      </div>
+    </section>
+
     <section v-else-if="!source" class="nc-src-grid" aria-label="App source" data-source-chooser>
       <NuxtLink v-for="s in SOURCES" :key="s.id" :to="sourceLink(s.id)" class="card nc-src" :data-source="s.id">
         <UiIcon :name="s.icon" />
-        <span style="font-weight: 600">{{ s.title }}</span>
+        <span style="display: flex; align-items: center; gap: 8px; font-weight: 600">
+          {{ s.title }}
+          <UiBadge v-if="s.id === 'github'" tone="ok" dot>recommended</UiBadge>
+        </span>
         <span class="muted" style="font-size: 12.5px">{{ s.description }}</span>
       </NuxtLink>
       <article

@@ -47,7 +47,10 @@ import {
   previewListQuery,
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
-import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
+import {
+  appGitDetectionPreviewQuery,
+  gitDetectionPreviewQuery,
+} from '../admin/gitDetectionPreview.js'
 import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../admin/gitCatalog.js'
 import { appGitBindingInput } from '../admin/appGitSources.js'
 import {
@@ -1002,6 +1005,23 @@ export const ContainerBuildStageLog = named(
   'One retained, already-redacted image-build stage capture.'
 )
 
+export const AppGitDeployment = named(
+  'AppGitDeployment',
+  z.looseObject({
+    provider: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    commitSha: z.string(),
+    commitMessage: z.string().nullable(),
+    authorLogin: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    sourceJobId: z.string(),
+    rootDirectory: z.string(),
+    dockerfilePath: z.string().nullable(),
+  }),
+  'Immutable GitHub source provenance for one git-built standalone app deployment.'
+)
+
 export const ContainerDeployment = named(
   'ContainerDeployment',
   z.looseObject({
@@ -1095,6 +1115,11 @@ export const ContainerDeploymentWithBuild = named(
     build: ContainerBuildSummary.nullable().describe(
       'Linked image build with strategy, framework, template id, detection evidence and overrides; null for image deployments.'
     ),
+    git: AppGitDeployment.nullable()
+      .optional()
+      .describe(
+        'Source-checkout provenance when the deployment image or its configuration came from a git build.'
+      ),
   })
 )
 
@@ -1414,6 +1439,8 @@ export const AppGitBinding = named(
     status: z.enum(['ACTIVE', 'DISABLED']),
     createdAt: timestamp,
     updatedAt: timestamp,
+    latestDeploymentId: z.string().nullable().optional(),
+    latestCommitSha: z.string().nullable().optional(),
   }),
   'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
 )
@@ -2714,6 +2741,18 @@ export const contracts: Record<string, OperationContract> = {
       branches: z.array(GitSourceBranch).optional(),
       nextPage: z.number().int().positive().nullable(),
     }),
+  },
+  [`GET ${C}/git-deploy/installations/:installationId/detection-preview`]: {
+    summary: 'Preview app build detection for a team-usable GitHub App installation',
+    description:
+      'The app GitHub import preview: reads the selected branch tree and the detector allowlist through ' +
+      'the installation, with no clone, checkout or build job, and returns the same result as the ' +
+      'operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source ' +
+      'discovery authorization and its first-team claim rule: an installation no other team binds, or ' +
+      'one this team already binds, is accepted; one another team has claimed is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+    query: appGitDetectionPreviewQuery,
+    response: GitDetectionPreview,
   },
   [`GET ${C}/:name/git-deploy/binding`]: {
     summary: 'Get the GitHub source settings of a standalone app',

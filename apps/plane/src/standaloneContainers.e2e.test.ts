@@ -574,6 +574,13 @@ maybe('standalone containers e2e', () => {
 
   it('serializes a post-deploy audit and the retry sweep for the same hostname', async () => {
     const host = 'shop.customer.test'
+    // The preceding manual-check test left this verdict just outside the
+    // per-host floor. The sweep itself is cadence-based, so make the stored
+    // verdict honestly due before asking the sweep to contend for the lock.
+    await pool.query(
+      `update plane_hostnames set tls_checked_at=now()-interval '11 minutes' where hostname=$1`,
+      [host]
+    )
     const [target] = (
       await pool.query(`select container_id from plane_hostnames where hostname=$1`, [host])
     ).rows

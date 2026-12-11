@@ -592,6 +592,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps"
     },
     {
@@ -3792,6 +3796,20 @@
           "type": "null",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -8754,6 +8772,76 @@
           ]
         },
         {
+          "path": "deployments[].git.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.authorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.sourceJobId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "deployments[].imageDigest",
           "type": "string",
           "optional": false,
@@ -9555,6 +9643,20 @@
           "type": "null",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -11502,6 +11604,403 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 255,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "repositoryName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 100,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "repositoryOwner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 39,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "rootDirectory",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": ".",
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "check:custom": true
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "dockerfilePresent",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.error.checked[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.error.code",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "DOCKERFILE_MISSING",
+              "DOCKERFILE_PATH_INVALID",
+              "NO_FRAMEWORK_DETECTED",
+              "OVERRIDES_INVALID"
+            ]
+          },
+          "values": [
+            "DOCKERFILE_MISSING",
+            "DOCKERFILE_PATH_INVALID",
+            "NO_FRAMEWORK_DETECTED",
+            "OVERRIDES_INVALID"
+          ]
+        },
+        {
+          "path": "plan.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.ok",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.build",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.confidence",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "high",
+              "low"
+            ]
+          },
+          "values": [
+            "high",
+            "low"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.evidence[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.framework",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "nuxt",
+              "next",
+              "sveltekit",
+              "astro",
+              "vite-spa",
+              "cra",
+              "angular",
+              "node",
+              "python",
+              "go",
+              "static"
+            ]
+          },
+          "values": [
+            "nuxt",
+            "next",
+            "sveltekit",
+            "astro",
+            "vite-spa",
+            "cra",
+            "angular",
+            "node",
+            "python",
+            "go",
+            "static"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.hasPublicDir",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.install",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.lockfile",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.manifestFiles[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.outputDir",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.outputMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "standalone",
+              "server",
+              "node",
+              "static"
+            ]
+          },
+          "values": [
+            "standalone",
+            "server",
+            "node",
+            "static"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.packageManager",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "npm",
+              "pnpm",
+              "yarn"
+            ]
+          },
+          "values": [
+            "npm",
+            "pnpm",
+            "yarn"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.packageManagerVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.port",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "plan.plan.detection.runtimeVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.start",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.templateId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerfile",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerignore",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerignorePath",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.evidence[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.port",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "plan.plan.strategy",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "values": [
+            "dockerfile",
+            "generated"
+          ]
+        },
+        {
+          "path": "plan.plan.strategyVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.templateId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "portHint",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "portHintSource",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "detection",
+              "dockerfile"
+            ]
+          },
+          "values": [
+            "detection",
+            "dockerfile"
+          ]
         }
       ]
     },
@@ -24382,6 +24881,20 @@
           "defaulted": false
         },
         {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "binding.overrides.build",
           "type": "string",
           "optional": true,
@@ -27816,6 +28329,76 @@
             "legacy",
             "frozen"
           ]
+        },
+        {
+          "path": "deployment.git.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.authorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.sourceJobId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "deployment.imageDigest",
@@ -37665,6 +38248,20 @@
           "type": "null",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {

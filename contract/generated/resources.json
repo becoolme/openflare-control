@@ -883,6 +883,16 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.logs.enrichedRecord",
+          "source": "contract/definitions/runtime-logs-enriched-record.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.logs.fastDrain",
+          "source": "contract/definitions/runtime-logs-fast-drain.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.meter.sources",
           "source": "contract/definitions/runtime-meter-sources.v1.json"
         }
@@ -991,6 +1001,11 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1472,6 +1487,30 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.branch.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.branch.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.branch.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.branch.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.branch.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.branch.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.branch.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryName.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryName.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryName.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryName.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryName.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryOwner.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryOwner.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryOwner.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryOwner.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.repositoryOwner.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.pattern-negative",
@@ -7713,6 +7752,7 @@
         "openflare:snapshot-protocol/src/compute_desired.rs#WorkerDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#PreviewDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ObservabilityDesired",
+        "openflare:snapshot-protocol/src/compute_desired.rs#TrafficAnalyticsDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#VersionDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#BindingPermissions",
         "openflare:snapshot-protocol/src/compute_desired.rs#RouteDesired",
@@ -7909,6 +7949,16 @@
           "repo": "runtime",
           "id": "runtime.ack.tailConsumers",
           "source": "contract/definitions/runtime-ack-tail-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.logs.enrichedRecord",
+          "source": "contract/definitions/runtime-logs-enriched-record.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.logs.fastDrain",
+          "source": "contract/definitions/runtime-logs-fast-drain.v1.json"
         },
         {
           "repo": "runtime",

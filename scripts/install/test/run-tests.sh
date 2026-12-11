@@ -5846,6 +5846,130 @@ test_release_image_digest_enforcement() {
     test_fail 'complete thirteen-image release digest evidence was rejected'
     return 1
   fi
+
+  # Multi-platform evidence keeps the same index lines and adds comment-only
+  # platform records. Validation requires a record for every image/platform;
+  # verification selects the running platform and checks its config digest.
+  local platform_config platform_manifest
+  platform_config=$(printf 'c%.0s' $(seq 1 64))
+  platform_manifest=$(printf 'd%.0s' $(seq 1 64))
+  write_multi_platform_digest_fixture() {
+    local file=$1 image
+    {
+      printf '# platforms: linux/amd64,linux/arm64\n'
+      while IFS= read -r image; do
+        [[ -n $image ]] || continue
+        printf '%s\n' "$image"
+      done <"$asset_dir/complete.txt"
+      for image in \
+        host provider sql cell-controller container-agent plane console updater \
+        git-builder git-runner cell-router backup-runner build-runner; do
+        printf '# platform-digest: linux/amd64 openflare-%s manifest=sha256:%s config=sha256:%s\n' \
+          "$image" "$digest_a" "$digest_a"
+        printf '# platform-digest: linux/arm64 openflare-%s manifest=sha256:%s config=sha256:%s\n' \
+          "$image" "$platform_manifest" "$platform_config"
+      done
+    } >"$file"
+  }
+  write_multi_platform_digest_fixture "$asset_dir/multi.txt"
+  if ! compose_validate_release_image_digest_asset_or_die "$asset_dir/multi.txt"; then
+    test_fail 'complete multi-platform release digest evidence was rejected'
+    return 1
+  fi
+  if [[ $(compose_release_platforms "$asset_dir/multi.txt") != 'linux/amd64,linux/arm64' ]]; then
+    test_fail 'multi-platform header was not parsed'
+    return 1
+  fi
+  grep -v 'linux/arm64 openflare-plane' "$asset_dir/multi.txt" >"$asset_dir/multi-missing-plane.txt"
+  expect_failure_with 'missing linux/arm64 for first-party image openflare-plane' \
+    compose_validate_release_image_digest_asset_or_die "$asset_dir/multi-missing-plane.txt" || return 1
+
+  multi_docker_fixture() {
+    installer_controlled_docker() {
+      case "$*" in
+        *RepoDigests*) printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_a" ;;
+        *'{{.Os}}/{{.Architecture}}'*) printf 'linux/arm64\n' ;;
+        *'{{.Id}}'*) printf 'sha256:%s\n' "$platform_config" ;;
+        *) return 1 ;;
+      esac
+    }
+  }
+  if ! (
+    multi_docker_fixture
+    compose_verify_first_party_image_digest_or_die \
+      "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "sha256:$digest_a" \
+      "sha256:$platform_manifest" "sha256:$platform_config" linux/arm64
+  ); then
+    test_fail 'matching multi-platform image evidence was rejected'
+    return 1
+  fi
+  if (
+    multi_docker_fixture
+    installer_controlled_docker() {
+      case "$*" in
+        *RepoDigests*) printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_a" ;;
+        *'{{.Os}}/{{.Architecture}}'*) printf 'linux/arm64\n' ;;
+        *'{{.Id}}'*) printf 'sha256:%s\n' "$digest_b" ;;
+        *) return 1 ;;
+      esac
+    }
+    compose_verify_first_party_image_digest_or_die \
+      "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "sha256:$digest_a" \
+      "sha256:$platform_manifest" "sha256:$platform_config" linux/arm64
+  ); then
+    test_fail 'platform image ID mismatch was accepted'
+    return 1
+  fi
+  # Containerd image store: {{.Id}} is the pulled manifest list (pull by tag)
+  # or the platform image manifest (pull by digest), not the config digest.
+  # Both are signed digests for the running platform and must verify.
+  local containerd_id
+  for containerd_id in "$digest_a" "$platform_manifest"; do
+    if ! (
+      multi_docker_fixture
+      installer_controlled_docker() {
+        case "$*" in
+          *RepoDigests*) printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_a" ;;
+          *'{{.Os}}/{{.Architecture}}'*) printf 'linux/arm64\n' ;;
+          *'{{.Id}}'*) printf 'sha256:%s\n' "$containerd_id" ;;
+          *) return 1 ;;
+        esac
+      }
+      compose_verify_first_party_image_digest_or_die \
+        "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "sha256:$digest_a" \
+        "sha256:$platform_manifest" "sha256:$platform_config" linux/arm64
+    ); then
+      test_fail "containerd-style image ID sha256:$containerd_id was rejected"
+      return 1
+    fi
+  done
+  # A malformed image ID still fails closed on either store.
+  if (
+    multi_docker_fixture
+    installer_controlled_docker() {
+      case "$*" in
+        *RepoDigests*) printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_a" ;;
+        *'{{.Os}}/{{.Architecture}}'*) printf 'linux/arm64\n' ;;
+        *'{{.Id}}'*) printf 'sha256:abc\n' ;;
+        *) return 1 ;;
+      esac
+    }
+    compose_verify_first_party_image_digest_or_die \
+      "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "sha256:$digest_a" \
+      "sha256:$platform_manifest" "sha256:$platform_config" linux/arm64
+  ) 2>/dev/null; then
+    test_fail 'malformed image ID was accepted'
+    return 1
+  fi
+  if (
+    multi_docker_fixture
+    compose_running_platform_or_die() { printf 'linux/s390x'; }
+    cp "$asset_dir/multi.txt" "$INSTALLER_TMPDIR/release-image-digests.txt"
+    compose_verify_release_image_digests_or_die
+  ); then
+    test_fail 'unsupported running platform was accepted'
+    return 1
+  fi
   grep -v 'openflare-container-agent@' "$asset_dir/complete.txt" >"$asset_dir/truncated.txt"
   expect_failure_with 'missing openflare-container-agent' \
     compose_validate_release_image_digest_asset_or_die "$asset_dir/truncated.txt" || return 1

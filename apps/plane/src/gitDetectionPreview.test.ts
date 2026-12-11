@@ -36,6 +36,8 @@ interface Call {
 interface FakePoolOptions {
   installation?: { app_id: string; status: string; private_key_secret_ref: string } | null
   owned?: boolean
+  /** Another team binds the installation (the first-team claim). */
+  claimedByOther?: boolean
   team?: boolean
 }
 
@@ -58,8 +60,12 @@ function fakePool(options: FakePoolOptions = {}): {
         return { rows: row ? [row] : [], rowCount: row ? 1 : 0 }
       }
       if (text.includes('from plane_git_repositories')) {
-        const owned = options.owned !== false
-        return { rows: owned ? [{}] : [], rowCount: owned ? 1 : 0 }
+        return {
+          rows: [
+            { own_team: options.owned !== false, other_team: options.claimedByOther === true },
+          ],
+          rowCount: 1,
+        }
       }
       return { rows: [], rowCount: 0 }
     },
@@ -267,6 +273,80 @@ describe('previewGitAppBuild', () => {
     expect(calls).toEqual([])
   })
 
+  it('previews an unclaimed installation only under the usable claim rule', async () => {
+    const installation = {
+      app_id: '123',
+      status: 'ACTIVE',
+      private_key_secret_ref: 'file:/run/secrets/github-app.pem',
+    }
+    const bound: Call[] = []
+    await expect(
+      previewGitAppBuild(
+        fakePool({ installation, owned: false }).pool,
+        'team-a',
+        input,
+        fakeDeps({}, {}, bound),
+        'bound'
+      )
+    ).rejects.toMatchObject({ status: 403, errorCode: 'OF_GIT_INSTALLATION_NOT_OWNED' })
+    expect(bound).toEqual([])
+
+    const usable: Call[] = []
+    const result = await previewGitAppBuild(
+      fakePool({ installation, owned: false }).pool,
+      'team-a',
+      input,
+      fakeDeps(
+        { [ROOT_TREE]: [blob('Dockerfile', '5'.repeat(40))] },
+        { Dockerfile: 'FROM node:22\nEXPOSE 8080' },
+        usable
+      ),
+      'usable'
+    )
+    expect(result.plan.ok).toBe(true)
+    expect(result.portHint).toBe(8080)
+    expect(result.commitSha).toBe(COMMIT)
+  })
+
+  it('refuses an installation another team claimed under the usable claim rule', async () => {
+    const calls: Call[] = []
+    const { pool } = fakePool({
+      installation: {
+        app_id: '123',
+        status: 'ACTIVE',
+        private_key_secret_ref: 'file:/run/secrets/github-app.pem',
+      },
+      owned: false,
+      claimedByOther: true,
+    })
+    await expect(
+      previewGitAppBuild(pool, 'team-a', input, fakeDeps({}, {}, calls), 'usable')
+    ).rejects.toMatchObject({ status: 403, errorCode: 'OF_GIT_INSTALLATION_NOT_OWNED' })
+    expect(calls).toEqual([])
+  })
+
+  it('accepts a shared installation the team itself binds under both claim rules', async () => {
+    const installation = {
+      app_id: '123',
+      status: 'ACTIVE',
+      private_key_secret_ref: 'file:/run/secrets/github-app.pem',
+    }
+    for (const claim of ['bound', 'usable'] as const) {
+      const result = await previewGitAppBuild(
+        fakePool({ installation, owned: true, claimedByOther: true }).pool,
+        'team-a',
+        input,
+        fakeDeps(
+          { [ROOT_TREE]: [blob('Dockerfile', '5'.repeat(40))] },
+          { Dockerfile: 'FROM node:22\nEXPOSE 8080' },
+          []
+        ),
+        claim
+      )
+      expect(result.plan.ok, claim).toBe(true)
+    }
+  })
+
   it('refuses an inactive installation before reading a tree', async () => {
     const calls: Call[] = []
     const { pool } = fakePool({
@@ -351,5 +431,93 @@ describe('detection preview route', () => {
     const app = appFor({}, fakeDeps({}, {}, []))
     const res = await app.request(path.replace('rootDirectory=.', 'rootDirectory=..%2Fsrc'))
     expect(res.status).toBe(400)
+  })
+})
+
+describe('app source detection preview route', () => {
+  function appFor(options: FakePoolOptions, deps: GitDetectionPreviewDeps) {
+    const { pool } = fakePool(options)
+    const app = new Hono()
+    app.onError((error, c) =>
+      error instanceof OfControlError
+        ? c.json({ error: { code: error.errorCode, message: error.message } }, error.status as 400)
+        : c.json({ error: { code: 'INTERNAL_ERROR' } }, 500)
+    )
+    registerGitDetectionPreview(app, { pool, gitDetection: deps } as unknown as AdminDeps)
+    return app
+  }
+
+  const installation = {
+    app_id: '123',
+    status: 'ACTIVE',
+    private_key_secret_ref: 'file:/run/secrets/github-app.pem',
+  }
+  const path = (installationId = '7', extra: Record<string, string> = {}) =>
+    `/api/v1/cells/cell-a/teams/team-a/containers/git-deploy/installations/${installationId}` +
+    '/detection-preview?' +
+    new URLSearchParams({
+      repositoryOwner: 'acme',
+      repositoryName: 'site',
+      branch: 'main',
+      rootDirectory: '.',
+      ...extra,
+    }).toString()
+
+  it('previews an installation no team has claimed yet', async () => {
+    const calls: Call[] = []
+    const app = appFor(
+      { installation, owned: false },
+      fakeDeps(
+        { [ROOT_TREE]: [blob('package.json', '8'.repeat(40))] },
+        { 'package.json': JSON.stringify({ dependencies: { astro: '^5.0.0' } }) },
+        calls
+      )
+    )
+    const res = await app.request(path())
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const body = (await res.json()) as any
+    expect(body.data.plan.ok).toBe(true)
+    expect(body.data.plan.plan.detection.framework).toBe('astro')
+    expect(body.data.commitSha).toBe(COMMIT)
+  })
+
+  it('refuses an installation another team claimed before calling GitHub', async () => {
+    const calls: Call[] = []
+    const app = appFor(
+      { installation, owned: false, claimedByOther: true },
+      fakeDeps({}, {}, calls)
+    )
+    const res = await app.request(path())
+    expect(res.status).toBe(403)
+    expect(((await res.json()) as any).error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
+    expect(calls).toEqual([])
+  })
+
+  it('reports unknown and inactive installations', async () => {
+    const unknown = await appFor({ installation: null }, fakeDeps({}, {}, [])).request(path())
+    expect(unknown.status).toBe(404)
+    expect(((await unknown.json()) as any).error.code).toBe('OF_GITHUB_INSTALLATION_NOT_FOUND')
+    const inactive = await appFor(
+      { installation: { ...installation, status: 'SUSPENDED' } },
+      fakeDeps({}, {}, [])
+    ).request(path())
+    expect(inactive.status).toBe(409)
+    expect(((await inactive.json()) as any).error.code).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
+  })
+
+  it('validates the path installation id and the strict query', async () => {
+    const app = appFor({ installation }, fakeDeps({}, {}, []))
+    expect((await app.request(path('abc'))).status).toBe(400)
+    expect((await app.request(path('7', { rootDirectory: '../src' }))).status).toBe(400)
+    // The installation is a path parameter; a query copy is an unknown key.
+    expect((await app.request(path('7', { installationId: '7' }))).status).toBe(400)
+    expect((await app.request(path('7', { repositoryOwner: '-bad' }))).status).toBe(400)
+  })
+
+  it('returns 404 for an unknown team before reading the installation', async () => {
+    const res = await appFor({ installation, team: false }, fakeDeps({}, {}, [])).request(path())
+    expect(res.status).toBe(404)
+    expect(((await res.json()) as any).error.code).toBe('OF_TEAM_NOT_FOUND')
   })
 })

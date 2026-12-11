@@ -562,6 +562,12 @@ alter table plane_hostnames add column if not exists cert_expires_at timestamptz
 -- handshake classification may set or clear them.
 alter table plane_hostnames add column if not exists tls_action_required boolean not null default false;
 alter table plane_hostnames add column if not exists tls_next_retry_at timestamptz;
+-- The TLS verification sweep orders eligible custom hostnames by their last
+-- probe on every pass. Keep that ordering inside a partial index so a large
+-- hostname fleet does not sort unrelated or ineligible rows each interval.
+create index if not exists plane_hostnames_tls_sweep
+  on plane_hostnames (tls_checked_at asc nulls first)
+  where kind='CUSTOM' and status='VERIFIED' and route_enabled;
 
 -- Certificates imported from an operator's existing Traefik acme.json store.
 -- The private key is sealed with PLANE_SECRETS_KEY exactly like worker

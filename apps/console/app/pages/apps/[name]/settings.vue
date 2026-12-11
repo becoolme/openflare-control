@@ -7,6 +7,7 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
+const { activeCell } = useCellSelection()
 const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const action = useAction()
 const container = computed(() => detail.value?.container ?? null)
@@ -103,6 +104,15 @@ async function submitDelete() {
     </form>
 
     <ContainerBuildSettings :key="apiPath" :api-path="apiPath" :team-id="container.teamId" />
+
+    <AppSourceSettings
+      v-if="activeCell"
+      :key="`${apiPath}:source`"
+      :api-path="apiPath"
+      :cell="activeCell"
+      :team-id="container.teamId"
+      :name="container.name"
+    />
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
       <div><div class="sec-t" style="font-size: 14px">Restart</div><div class="muted" style="font-size: 12.5px">Replace every replica with the current deployment.</div></div>

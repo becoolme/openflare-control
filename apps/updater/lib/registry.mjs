@@ -3,6 +3,7 @@ import {
   fetchReleaseImageDigests,
   RELEASE_TRAIN_IMAGE_NAMES,
   validateReleaseImageDigestTrainCompleteness,
+  validateReleasePlatformEvidence,
 } from './releaseImageDigests.mjs'
 import { fetchReleaseSignatureBundle } from './releaseSignatureVerification.mjs'
 import {
@@ -249,6 +250,10 @@ async function hasCompleteReleaseEvidence(
       template: releaseImageDigestsUrlTemplate,
     })
     validateReleaseImageDigestTrainCompleteness(evidence.entries)
+    validateReleasePlatformEvidence({
+      platforms: evidence.platforms,
+      entries: evidence.platformDigests,
+    })
     if (!allowUnsignedReleaseAssets) {
       // The signature bundle joins the completeness boundary: a release whose
       // evidence is unsigned (or whose bundle is malformed) is not a

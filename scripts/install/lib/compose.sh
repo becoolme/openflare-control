@@ -323,6 +323,7 @@ compose_fetch_release_image_digests_early_or_die() {
 compose_validate_release_image_digest_asset_or_die() {
   local file=$1 line repo digest name duplicate='' count=0
   [[ -s $file ]] || die_unavailable 'E_IMAGE_DIGEST' 'downloaded release image digest evidence is empty'
+  compose_validate_release_platform_evidence_or_die "$file"
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -n $line ]] || continue
     case $line in \#*) continue ;; esac
@@ -353,9 +354,103 @@ compose_validate_release_image_digest_asset_or_die() {
     if ! printf '%s' "$duplicate" | grep -Fqx "$required"; then
       die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence is incomplete; missing $required"
     fi
+    local platform
+    for platform in $(compose_release_platforms "$file" | tr ',' '\n'); do
+      compose_release_platform_digest_for_image_or_die "$platform" "$required" "$file" >/dev/null || \
+        die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence is incomplete; missing $platform for $required"
+    done
   done
   ((count == 13)) || \
     die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence has $count entries, expected exactly 13"
+}
+
+# Parse and validate the comment-only multi-platform evidence. A record
+# without a `# platforms:` header is a legacy single-platform record and keeps
+# the pre-multi-arch behavior. Any platform-digest comment in a record without
+# that header is malformed evidence, never silently ignored.
+compose_release_platforms() {
+  local file=$1 line platforms=''
+  while IFS= read -r line || [[ -n $line ]]; do
+    case $line in
+      '# platforms:'*)
+        platforms=${line#\# platforms:}
+        platforms=${platforms//[[:space:]]/}
+        ;;
+    esac
+  done <"$file"
+  case $platforms in
+    '') printf '' ;;
+    linux/amd64,linux/arm64|linux/arm64,linux/amd64) printf 'linux/amd64,linux/arm64' ;;
+    *)
+      die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence names an unsupported platform set: $platforms"
+      ;;
+  esac
+}
+
+compose_validate_release_platform_evidence_or_die() {
+  local file=$1 line platforms platform name manifest config seen_platform=0
+  platforms=$(compose_release_platforms "$file")
+  while IFS= read -r line || [[ -n $line ]]; do
+    case $line in
+      '# platform-digest:'*)
+        [[ -n $platforms ]] || \
+          die_unavailable 'E_IMAGE_DIGEST' 'release image digest evidence has platform digests but no platform list'
+        [[ $line =~ ^#\ platform-digest:\ (linux/(amd64|arm64))\ (openflare-[a-z0-9]+(-[a-z0-9]+)*)\ manifest=(sha256:[0-9a-f]{64})\ config=(sha256:[0-9a-f]{64})$ ]] || \
+          die_unavailable 'E_IMAGE_DIGEST' "malformed release platform digest evidence line: $line"
+        platform=${BASH_REMATCH[1]}
+        name=${BASH_REMATCH[3]}
+        manifest=${BASH_REMATCH[5]}
+        config=${BASH_REMATCH[6]}
+        case ",$platforms," in
+          *",$platform,"*) ;;
+          *) die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence records $platform but does not list it" ;;
+        esac
+        [[ $manifest =~ ^sha256:[0-9a-f]{64}$ && $config =~ ^sha256:[0-9a-f]{64}$ ]] || \
+          die_unavailable 'E_IMAGE_DIGEST' "malformed release platform digest evidence line: $line"
+        seen_platform=1
+        ;;
+    esac
+  done <"$file"
+  if [[ -n $platforms && $seen_platform != 1 ]]; then
+    die_unavailable 'E_IMAGE_DIGEST' 'release image digest evidence declares platforms but records no platform digests'
+  fi
+}
+
+compose_release_platform_digest_for_image_or_die() {
+  local platform=$1 image=$2 file=$3 line name matched_platform matched_manifest matched_config
+  local manifest='' config=''
+  while IFS= read -r line || [[ -n $line ]]; do
+    case $line in
+      '# platform-digest:'*)
+        [[ $line =~ ^#\ platform-digest:\ (linux/(amd64|arm64))\ (openflare-[a-z0-9]+(-[a-z0-9]+)*)\ manifest=(sha256:[0-9a-f]{64})\ config=(sha256:[0-9a-f]{64})$ ]] || \
+          die_unavailable 'E_IMAGE_DIGEST' "malformed release platform digest evidence line: $line"
+        matched_platform=${BASH_REMATCH[1]}
+        name=${BASH_REMATCH[3]}
+        matched_manifest=${BASH_REMATCH[5]}
+        matched_config=${BASH_REMATCH[6]}
+        if [[ $matched_platform == "$platform" && $name == "$image" ]]; then
+          if [[ -n $manifest && ( $manifest != "$matched_manifest" || $config != "$matched_config" ) ]]; then
+            die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence repeats $image for $platform"
+          fi
+          manifest=$matched_manifest
+          config=$matched_config
+        fi
+        ;;
+    esac
+  done <"$file"
+  [[ -n $manifest ]] || \
+    die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence is missing $platform for first-party image $image"
+  printf '%s %s' "$manifest" "$config"
+}
+
+compose_running_platform_or_die() {
+  local machine
+  machine=$(uname -m 2>/dev/null || printf 'unknown')
+  case $machine in
+    x86_64|amd64) printf 'linux/amd64' ;;
+    aarch64|arm64) printf 'linux/arm64' ;;
+    *) die_unavailable 'E_PREFLIGHT_ARCH' "unsupported architecture: $machine (supported: linux/amd64, linux/arm64)" ;;
+  esac
 }
 
 compose_image_repo_name() {
@@ -390,7 +485,9 @@ compose_expected_digest_for_image_or_die() {
 
 compose_verify_first_party_image_digest_or_die() {
   local image=$1 expected=$2
+  local expected_platform_manifest=${3:-} expected_platform_config=${4:-} platform=${5:-}
   local repo_digest digest_part repo_name expected_found=0 mismatch='' repo_digests
+  local actual_platform actual_id
   repo_digests=$(installer_controlled_docker image inspect "$image" \
     --format '{{range .RepoDigests}}{{.}}{{"\n"}}{{end}}' 2>/dev/null || true)
   [[ -n $repo_digests ]] || \
@@ -401,7 +498,7 @@ compose_verify_first_party_image_digest_or_die() {
       die_unavailable 'E_IMAGE_DIGEST' "docker recorded a malformed repository digest for $image: $repo_digest"
     digest_part=${repo_digest##*@}
     repo_name=$(compose_image_repo_name "${repo_digest%@sha256:*}")
-    if [[ $digest_part == "$expected" ]]; then
+    if [[ $digest_part == "$expected" || ( -n $expected_platform_manifest && $digest_part == "$expected_platform_manifest" ) ]]; then
       expected_found=1
     elif [[ $repo_name == "$(compose_image_repo_name "$image")" ]]; then
       mismatch=$repo_digest
@@ -411,11 +508,46 @@ compose_verify_first_party_image_digest_or_die() {
     die_unavailable 'E_IMAGE_DIGEST' "pulled digest mismatch for $image: docker records $mismatch but release evidence requires $expected; refusing to start the release train"
   [[ $expected_found == 1 ]] || \
     die_unavailable 'E_IMAGE_DIGEST' "pulled digest missing for $image: release evidence requires $expected; refusing to start the release train"
+
+  if [[ -n $expected_platform_config ]]; then
+    # The index digest proves the manifest list, but not which platform
+    # manifest Docker selected. The OS/architecture pair plus Docker's image
+    # ID pin the exact local artifact for the running platform.
+    #
+    # The image ID is store-dependent: the classic overlay2 store reports the
+    # config digest, while the containerd image store reports the digest of
+    # the pulled target -- the manifest list when pulled by tag, or the
+    # platform image manifest when pulled by digest. Each is a signed,
+    # content-addressed digest that pins the platform config (the release
+    # pipeline publishes exactly one image manifest per platform in the list),
+    # so any of the three is accepted. Anything else fails closed.
+    actual_platform=$(installer_controlled_docker image inspect "$image" \
+      --format '{{.Os}}/{{.Architecture}}' 2>/dev/null || true)
+    actual_id=$(installer_controlled_docker image inspect "$image" \
+      --format '{{.Id}}' 2>/dev/null || true)
+    [[ $actual_platform == "$platform" ]] || \
+      die_unavailable 'E_IMAGE_DIGEST' "pulled platform mismatch for $image: docker reports ${actual_platform:-unknown} but release evidence requires $platform; refusing to start the release train"
+    [[ $actual_id =~ ^sha256:[0-9a-f]{64}$ ]] || \
+      die_unavailable 'E_IMAGE_DIGEST' "no valid image ID recorded for $image; release evidence requires $expected_platform_config"
+    if [[ $actual_id != "$expected_platform_config" &&
+      ( -z $expected_platform_manifest || $actual_id != "$expected_platform_manifest" ) &&
+      $actual_id != "$expected" ]]; then
+      die_unavailable 'E_IMAGE_DIGEST' "pulled platform image ID mismatch for $image: docker records $actual_id but release evidence requires config $expected_platform_config, platform manifest ${expected_platform_manifest:-none} or manifest list $expected; refusing to start the release train"
+    fi
+  fi
 }
 
 compose_verify_release_image_digests_or_die() {
-  local images image builder_image=''
+  local images image builder_image='' platforms running_platform=''
   local err="$INSTALLER_TMPDIR/image-digests.err"
+  platforms=$(compose_release_platforms "$INSTALLER_TMPDIR/release-image-digests.txt")
+  if [[ -n $platforms ]]; then
+    running_platform=$(compose_running_platform_or_die)
+    case ",$platforms," in
+      *",$running_platform,"*) ;;
+      *) die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence does not support the running platform $running_platform (supported: $platforms); refusing to start the release train" ;;
+    esac
+  fi
   if ! images=$(compose_command config --images 2>"$err"); then
     print_file_tail_sanitized "$err" 40 >&2
     die_unavailable 'E_IMAGE_DIGEST' 'unable to list compose images for release digest verification'
@@ -429,13 +561,25 @@ compose_verify_release_image_digests_or_die() {
     [[ -n $image ]] || continue
     case ${image##*/} in
       openflare-*)
-        local expected
+        local expected platform_manifest='' platform_config='' platform_record=''
         expected=$(compose_expected_digest_for_image_or_die "$image" "$INSTALLER_TMPDIR/release-image-digests.txt")
-        compose_verify_first_party_image_digest_or_die "$image" "$expected"
+        if [[ -n $platforms ]]; then
+          platform_record=$(compose_release_platform_digest_for_image_or_die \
+            "$running_platform" "$(compose_image_repo_name "$image")" \
+            "$INSTALLER_TMPDIR/release-image-digests.txt")
+          platform_manifest=${platform_record%% *}
+          platform_config=${platform_record#* }
+        fi
+        compose_verify_first_party_image_digest_or_die \
+          "$image" "$expected" "$platform_manifest" "$platform_config" "$running_platform"
         ;;
     esac
   done <<<"$images"
-  log_info "release image digest verification passed for $OPENFLARE_VERSION"
+  if [[ -n $platforms ]]; then
+    log_info "release image digest verification passed for $OPENFLARE_VERSION on $running_platform"
+  else
+    log_info "release image digest verification passed for $OPENFLARE_VERSION"
+  fi
 }
 
 

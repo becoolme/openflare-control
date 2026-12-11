@@ -101,6 +101,21 @@ export type AppGitBinding = {
   status: 'ACTIVE' | 'DISABLED'
   createdAt: string | null
   updatedAt: string | null
+  latestDeploymentId?: string | null
+  latestCommitSha?: string | null
+}
+
+export type AppGitDeployment = {
+  provider: string
+  repository: string
+  branch: string
+  commitSha: string
+  commitMessage: string | null
+  authorLogin: string | null
+  actorLogin: string | null
+  sourceJobId: string
+  rootDirectory: string
+  dockerfilePath: string | null
 }
 
 export type AppGitSourceJob = {
@@ -584,6 +599,7 @@ export type ContainerDeploymentWithBuild = {
     sha256: string | null
   }>
   build: ContainerBuildSummary | null
+  git?: AppGitDeployment | null
 }
 
 export type ContainerExec = {
