@@ -409,7 +409,10 @@ test_gitdeploy_input_validation() {
   test_begin 'gitdeploy input validation derives the exact hooks host and rejects unsafe secret files'
   set_valid_inputs
   OPENFLARE_ENABLE_GIT_DEPLOY=1
-  expect_failure_with 'OPENFLARE_GITHUB_APP_ID' validate_input_configuration || return 1
+  # The App can be created from the console, so a gitdeploy install without
+  # installer-provided App credentials is valid.
+  validate_input_configuration
+  assert_eq hooks.example.com "$OPENFLARE_GITHUB_WEBHOOK_HOST" 'default hooks host derivation' || return 1
 
   OPENFLARE_GITHUB_APP_ID=123456
   expect_failure_with 'OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH' validate_input_configuration || return 1

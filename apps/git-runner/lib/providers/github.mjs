@@ -1,20 +1,24 @@
 import { gitHubBasicCredential, gitHubCloneSource } from '../gitClone.mjs'
-import { isValidGitHubOwner, isValidGitHubRepositoryName } from 'openflare-runner-core'
+import { isValidGitHubOwner, isValidGitHubRepositoryName, RunnerError } from 'openflare-runner-core'
 
 /** @typedef {import('./index.mjs').GitProvider} GitProvider */
 
 /**
  * GitHub App implementation of the runner-side provider contract. It wraps
- * the existing GitHubAppClient without changing any request it makes.
+ * the existing GitHubAppClient without changing any request it makes. When a
+ * plane token provider is supplied (the runner has no mounted key), each
+ * credential is minted by the plane for the job's repository instead.
  *
  * @implements {GitProvider}
  */
 export class GitHubProvider {
   /**
-   * @param {Pick<import('../githubApp.mjs').GitHubAppClient, 'createInstallationToken' | 'createCommitStatus'>} client
+   * @param {Pick<import('../githubApp.mjs').GitHubAppClient, 'createInstallationToken' | 'createCommitStatus'> | null} client
+   * @param {{ tokenProvider?: (job: { installationId: string, repositoryName: string }) => Promise<{ token: string }> }} [options]
    */
-  constructor(client) {
+  constructor(client, options = {}) {
     this.client = client
+    this.tokenProvider = options.tokenProvider ?? null
     this.id = 'github'
     this.displayName = 'GitHub'
   }
@@ -29,6 +33,18 @@ export class GitHubProvider {
     )
   }
 
+  /** @returns {Pick<import('../githubApp.mjs').GitHubAppClient, 'createInstallationToken' | 'createCommitStatus'>} */
+  requireClient() {
+    if (!this.client) {
+      throw new RunnerError(
+        'GITHUB_APP_CREDENTIALS_UNAVAILABLE',
+        'no mounted GitHub App credentials and no plane token provider',
+        { step: 'github-token' }
+      )
+    }
+    return this.client
+  }
+
   /**
    * Mint a short-lived installation token for this job only.
    *
@@ -37,7 +53,12 @@ export class GitHubProvider {
    */
   async createCloneCredential(job) {
     // `forJob` has already checked the installation id shape.
-    const { token } = await this.client.createInstallationToken(String(job.installationId))
+    const { token } = this.tokenProvider
+      ? await this.tokenProvider({
+          installationId: String(job.installationId),
+          repositoryName: job.repositoryName,
+        })
+      : await this.requireClient().createInstallationToken(String(job.installationId))
     return { token, secrets: [token, gitHubBasicCredential(token)] }
   }
 
@@ -56,7 +77,7 @@ export class GitHubProvider {
    * @param {import('./index.mjs').CommitStatusInput} status
    */
   async reportCommitStatus(job, credential, status) {
-    await this.client.createCommitStatus({
+    await this.requireClient().createCommitStatus({
       token: credential.token,
       owner: job.repositoryOwner,
       repo: job.repositoryName,

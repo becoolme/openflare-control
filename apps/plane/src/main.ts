@@ -33,6 +33,7 @@ import {
   renewAllCellPublicationsIfDue,
 } from './publicationRenewal.js'
 import { applySchema } from './applySchema.js'
+import { importLegacyGitHubApp } from './githubAppImport.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
@@ -458,6 +459,10 @@ const prometheusWindowMs = intEnv(
 const prometheusMaxSeries = intEnv('PLANE_PROMETHEUS_MAX_SERIES', 5000, 100, 100_000)
 const tlsProbeSettings = parseTlsProbeConfig()
 const secrets = createSecretsCipher(secretsKey)
+await importLegacyGitHubApp(pool, {
+  secrets,
+  log: (message) => console.log(message),
+})
 const certificateTakeoverDays = parseCertificateTakeoverDays()
 // Domain Connect stays disabled unless a signing key is configured; a partial
 // configuration fails at boot rather than emitting URLs providers reject.
@@ -592,6 +597,7 @@ const app = createApp({
   gitRunnerToken,
   buildRunnerToken,
   gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
+  githubWebhookUrl: process.env.PLANE_GITHUB_WEBHOOK_URL,
   gitRunnerLeaseMs,
   signing,
   // Worker secrets get an independent at-rest key: rotating

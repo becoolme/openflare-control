@@ -780,6 +780,18 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/git-deploy/github-app"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/git-deploy/github-app/install/callback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/git-deploy/github-app/manifest/callback"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/git-deploy/installations"
     },
     {
@@ -1412,6 +1424,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/git-deploy/github-app/connect"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/git-deploy/github-app/installations/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/git-deploy/github-app/manifest"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/maintenance/prune"
     },
     {
@@ -1585,6 +1609,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/git-deploy/github-app/{appId}/key"
     },
     {
       "method": "PUT",

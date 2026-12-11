@@ -26949,6 +26949,242 @@
         "x-mcp": false
       }
     },
+    "/api/v1/git-deploy/github-app": {
+      "get": {
+        "operationId": "get_git_deploy_github_app",
+        "summary": "List github app",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/git-deploy/github-app/{appId}/key": {
+      "put": {
+        "operationId": "put_git_deploy_github_app_by_appId_key",
+        "summary": "Put key",
+        "tags": [
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/git-deploy/github-app/connect": {
+      "post": {
+        "operationId": "post_git_deploy_github_app_connect",
+        "summary": "Create connect",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/git-deploy/github-app/install/callback": {
+      "get": {
+        "operationId": "get_git_deploy_github_app_install_callback",
+        "summary": "List callback",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/git-deploy/github-app/installations/start": {
+      "post": {
+        "operationId": "post_git_deploy_github_app_installations_start",
+        "summary": "Create start",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/git-deploy/github-app/manifest": {
+      "post": {
+        "operationId": "post_git_deploy_github_app_manifest",
+        "summary": "Create manifest",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/git-deploy/github-app/manifest/callback": {
+      "get": {
+        "operationId": "get_git_deploy_github_app_manifest_callback",
+        "summary": "List callback",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
     "/api/v1/git-deploy/installations": {
       "get": {
         "operationId": "get_git_deploy_installations",

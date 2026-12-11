@@ -366,6 +366,30 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['PATCH /api/v1/git-deploy/connections/:connectionId'],
     ],
     [
+      'git.app.create',
+      'high',
+      'Create a GitHub App through the manifest flow',
+      ['POST /api/v1/git-deploy/github-app/manifest'],
+    ],
+    [
+      'git.app.connect',
+      'high',
+      'Connect a GitHub App with a private key',
+      ['POST /api/v1/git-deploy/github-app/connect'],
+    ],
+    [
+      'git.app.key.rotate',
+      'high',
+      'Rotate a GitHub App private key',
+      ['PUT /api/v1/git-deploy/github-app/:appId/key'],
+    ],
+    [
+      'git.app.install',
+      'medium',
+      'Start a GitHub App installation',
+      ['POST /api/v1/git-deploy/github-app/installations/start'],
+    ],
+    [
       'hyperdrive.credential.set',
       'high',
       'Set Hyperdrive origin credentials',
