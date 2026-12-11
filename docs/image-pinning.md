@@ -171,6 +171,7 @@ Current shipped pins:
 | `redis:7-alpine`                                             | `sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` |
 | `pgsty/silo:RELEASE.2026-11-12T00-00-00Z`                    | `sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329` |
 | `traefik:v3.7.20`                                            | `sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28` |
+| `distribution/distribution:3.0.0` (build registry upstream)  | `sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2` |
 | `ghcr.io/letsencrypt/pebble:2.10.3` (TLS e2e)                | `sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef` |
 | `ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3` (TLS e2e)   | `sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c` |
 | `registry:2` (drill helper)                                  | `sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373` |

@@ -50,6 +50,10 @@ const DNS_TOKEN_SENTINEL = 'dns-token-sentinel-2b8d4f6a-never-in-config'
 const GITHUB_KEY_SENTINEL = 'github-private-key-sentinel-6d2b4f8a-never-in-config'
 const GITHUB_WEBHOOK_SENTINEL = 'github-webhook-secret-sentinel-1c3e5a7b-never-in-config'
 const GIT_RUNNER_TOKEN_SENTINEL = 'git-runner-token-sentinel-9e8d7c6b-never-in-config'
+const BUILD_RUNNER_TOKEN_SENTINEL = 'build-runner-token-sentinel-4b5c6d7e-never-in-config'
+const BUILD_REGISTRY_SECRET_SENTINEL = 'build-registry-secret-sentinel-5c6d7e8f-never-in-config'
+const BUILD_REGISTRY_TLS_CERT_SENTINEL = 'build-registry-tls-cert-sentinel-6d7e8f9a-never-in-config'
+const BUILD_REGISTRY_TLS_KEY_SENTINEL = 'build-registry-tls-key-sentinel-7e8f9a0b-never-in-config'
 // The installer assembles the plane database URL from the persisted
 // POSTGRES_PASSWORD; the sentinel rides inside the fixture secret file and
 // must never leak into the rendered compose model.
@@ -59,6 +63,7 @@ const DATABASE_URL_SENTINEL =
 function writeFixture({
   withRenderedFiles = true,
   gitDeploy = false,
+  builds = false,
   edgeMode = 'dns-only',
   trustedIps = '',
   scaleZero = null,
@@ -72,6 +77,19 @@ function writeFixture({
   writeFileSync(join(configRoot, 'secrets', 'github_app_private_key'), GITHUB_KEY_SENTINEL)
   writeFileSync(join(configRoot, 'secrets', 'github_webhook_secret'), GITHUB_WEBHOOK_SENTINEL)
   writeFileSync(join(configRoot, 'secrets', 'git_runner_token'), GIT_RUNNER_TOKEN_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'build_runner_token'), BUILD_RUNNER_TOKEN_SENTINEL)
+  writeFileSync(
+    join(configRoot, 'secrets', 'build_registry_credential_secret'),
+    BUILD_REGISTRY_SECRET_SENTINEL
+  )
+  writeFileSync(
+    join(configRoot, 'secrets', 'build_registry_tls_cert'),
+    BUILD_REGISTRY_TLS_CERT_SENTINEL
+  )
+  writeFileSync(
+    join(configRoot, 'secrets', 'build_registry_tls_key'),
+    BUILD_REGISTRY_TLS_KEY_SENTINEL
+  )
   writeFileSync(join(configRoot, 'secrets', 'database_url'), DATABASE_URL_SENTINEL)
 
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
@@ -127,6 +145,20 @@ function writeFixture({
       'GIT_BUILDER_MEMORY=512m',
       'GIT_BUILDER_PIDS_LIMIT=128',
       'GIT_BUILDER_TIMEOUT_MS=600000'
+    )
+  }
+  if (builds) {
+    envLines.push(
+      'PLANE_IMAGE_BUILDS=1',
+      'PLANE_BUILD_REGISTRY_HOST=registry.example.com',
+      'PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token',
+      `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=${join(configRoot, 'secrets', 'build_runner_token')}`,
+      `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=${join(configRoot, 'secrets', 'build_registry_credential_secret')}`,
+      `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=${join(configRoot, 'secrets', 'build_registry_tls_cert')}`,
+      `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=${join(configRoot, 'secrets', 'build_registry_tls_key')}`,
+      'BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES=2147483648',
+      'OF_DOCKER_SOCKET_GID=998',
+      'BUILD_RUNNER_ID=fixture-builds'
     )
   }
   writeFileSync(envFile, `${envLines.join('\n')}\n`)
@@ -695,6 +727,209 @@ test(
   }
 )
 
+test('builds profile stays absent from the default render', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { text, model } = renderCompose(fixture.envFile, ['tls'])
+  for (const name of ['build-registry', 'build-registry-upstream', 'build-runner']) {
+    assert.equal(
+      model.services[name],
+      undefined,
+      `${name} must be absent without the builds profile`
+    )
+  }
+  const plane = model.services.plane
+  assert.equal(plane.environment?.PLANE_IMAGE_BUILDS, '0', 'image builds default off')
+  assert.equal(
+    plane.environment?.PLANE_BUILD_RUNNER_TOKEN_FILE,
+    '',
+    'build-runner token stays unmounted while builds are disabled'
+  )
+  assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_HOST, '')
+  assert.equal(text.includes(BUILD_RUNNER_TOKEN_SENTINEL), false)
+  assert.equal(text.includes(BUILD_REGISTRY_SECRET_SENTINEL), false)
+})
+
+test(
+  'builds profile starts the registry, auth shim and build-runner from fail-closed secrets',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture({ builds: true })
+    const { text, model } = renderCompose(fixture.envFile, ['tls', 'builds'])
+    const { configRoot } = fixture
+
+    // Upstream Distribution registry: digest-pinned, unpublished, and only
+    // reachable from the shim on the internal two-member network.
+    const upstream = model.services['build-registry-upstream']
+    assert.ok(upstream, 'build-registry-upstream missing from builds render')
+    assert.deepEqual(upstream.profiles, ['builds'])
+    assert.equal(
+      upstream.image,
+      'distribution/distribution:3.0.0@sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2'
+    )
+    assert.equal(upstream.ports, undefined, 'upstream registry must not publish a port')
+    assert.deepEqual(Object.keys(upstream.networks ?? {}), ['builds-registry'])
+    assert.equal(model.networks?.['builds-registry']?.internal, true)
+    assert.ok(
+      (upstream.volumes ?? []).some(
+        (volume) => volume.source === 'build-registry-data' && volume.target === '/var/lib/registry'
+      ),
+      'upstream gets the dedicated registry volume'
+    )
+
+    // Auth shim: plane-image sidecar with the registry env contract and the
+    // registry volume mounted read-only for the quota scan.
+    const shim = model.services['build-registry']
+    assert.ok(shim, 'build-registry missing from builds render')
+    assert.deepEqual(shim.profiles, ['builds'])
+    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.15.0')
+    assert.deepEqual(shim.entrypoint, ['node', '/app/dist/buildRegistryProxy.js'])
+    assert.equal(
+      shim.environment?.BUILD_REGISTRY_UPSTREAM_URL,
+      'http://build-registry-upstream:5000'
+    )
+    assert.equal(
+      shim.environment?.BUILD_REGISTRY_CREDENTIAL_SECRET_FILE,
+      '/run/secrets/build_registry_credential_secret'
+    )
+    assert.equal(shim.environment?.BUILD_REGISTRY_HOSTNAME, 'registry.example.com')
+    assert.equal(shim.environment?.BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES, '2147483648')
+    assert.equal(
+      shim.environment?.BUILD_REGISTRY_TLS_CERT_FILE,
+      '/run/secrets/build_registry_tls_cert'
+    )
+    assert.equal(shim.environment?.BUILD_REGISTRY_ALLOW_INSECURE_HTTP, '0')
+    assert.deepEqual(Object.keys(shim.networks ?? {}).sort(), ['builds', 'builds-registry'])
+    assert.deepEqual(shim.networks?.builds?.aliases, ['registry.example.com'])
+    const shimMount = (shim.volumes ?? []).find((volume) => volume.target === '/var/lib/registry')
+    assert.ok(shimMount, 'shim mounts the registry volume for the quota scan')
+    assert.equal(shimMount.source, 'build-registry-data')
+    assert.equal(shimMount.read_only, true, 'shim must never write registry storage')
+    assert.ok(
+      (shim.ports ?? []).some((port) => port.host_ip === '127.0.0.1' && port.published === '5000'),
+      'shim published on loopback by default'
+    )
+    for (const name of [
+      'build_registry_credential_secret',
+      'build_registry_tls_cert',
+      'build_registry_tls_key',
+    ]) {
+      assert.ok(
+        (shim.secrets ?? []).some((secret) => String(secret.source ?? secret) === name),
+        `shim must mount ${name}`
+      )
+      assert.equal(model.secrets?.[name]?.environment, undefined, `${name} must be file-backed`)
+    }
+    assert.equal(
+      model.secrets?.build_registry_credential_secret?.file,
+      join(configRoot, 'secrets', 'build_registry_credential_secret')
+    )
+
+    // Build runner: dedicated token, plane on the builds network, and the
+    // same-absolute-path workspace/cache binds cache mode depends on.
+    const runner = model.services['build-runner']
+    assert.ok(runner, 'build-runner missing from builds render')
+    assert.deepEqual(runner.profiles, ['builds'])
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.15.0')
+    assert.equal(runner.environment?.BUILD_RUNNER_TOKEN_FILE, '/run/secrets/build_runner_token')
+    assert.equal(runner.environment?.BUILD_RUNNER_PLANE_URL, 'http://plane:8787')
+    assert.equal(runner.environment?.BUILD_RUNNER_ID, 'fixture-builds')
+    assert.equal(
+      runner.environment?.BUILD_RUNNER_WORKSPACE_ROOT,
+      '/var/lib/openflare-buildrunner/workspace'
+    )
+    assert.equal(runner.environment?.BUILD_CACHE_ROOT, '/var/lib/openflare-buildrunner/cache')
+    assert.equal(runner.environment?.BUILD_RUNNER_SHUTDOWN_GRACE_MS, '30000')
+    assert.deepEqual(Object.keys(runner.networks ?? {}), ['builds'])
+    assert.equal(
+      runner.depends_on?.['build-registry']?.condition,
+      'service_healthy',
+      'runner waits for the registry shim'
+    )
+    assert.ok(
+      (runner.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+      'runner keeps the host engine socket'
+    )
+    assert.ok(
+      (runner.volumes ?? []).some(
+        (volume) =>
+          volume.source === '/var/lib/openflare-buildrunner/workspace' &&
+          volume.target === '/var/lib/openflare-buildrunner/workspace'
+      ),
+      'workspace bind keeps the same absolute path on both sides'
+    )
+    assert.ok(
+      (runner.volumes ?? []).some(
+        (volume) =>
+          volume.source === '/var/lib/openflare-buildrunner/cache' &&
+          volume.target === '/var/lib/openflare-buildrunner/cache'
+      ),
+      'cache bind keeps the same absolute path on both sides'
+    )
+    assert.equal(
+      model.secrets?.build_runner_token?.file,
+      join(configRoot, 'secrets', 'build_runner_token')
+    )
+
+    // The plane joins the builds network and reads its gated settings.
+    const plane = model.services.plane
+    assert.equal(plane.environment?.PLANE_IMAGE_BUILDS, '1')
+    assert.equal(
+      plane.environment?.PLANE_BUILD_RUNNER_TOKEN_FILE,
+      '/run/secrets/build_runner_token'
+    )
+    assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_HOST, 'registry.example.com')
+    assert.ok((plane.networks ?? {}).builds !== undefined, 'plane joins the builds network')
+
+    // No secret value may reach the rendered model.
+    for (const sentinel of [
+      BUILD_RUNNER_TOKEN_SENTINEL,
+      BUILD_REGISTRY_SECRET_SENTINEL,
+      BUILD_REGISTRY_TLS_CERT_SENTINEL,
+      BUILD_REGISTRY_TLS_KEY_SENTINEL,
+    ]) {
+      assert.equal(text.includes(sentinel), false, 'builds secret content leaked into config')
+    }
+  }
+)
+
+test('builds compose source pins the registry and fails closed on placeholder secrets', () => {
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+
+  const upstream = source.services['build-registry-upstream']
+  assert.ok(upstream, 'build-registry-upstream missing from compose source')
+  assert.deepEqual(upstream.profiles, ['builds'])
+  assert.match(
+    upstream.image,
+    /^distribution\/distribution:3\.0\.0@sha256:[0-9a-f]{64}$/,
+    'upstream registry must be digest-pinned'
+  )
+  assert.equal(upstream.ports, undefined)
+
+  const runner = source.services['build-runner']
+  assert.deepEqual(runner.profiles, ['builds'])
+  // The runner releases its in-flight lease after BUILD_RUNNER_SHUTDOWN_GRACE_MS
+  // (default 30 s); the stop timeout must exceed grace plus release request.
+  assert.equal(runner.stop_grace_period, '45s')
+  assert.deepEqual(runner.group_add, ['${OF_DOCKER_SOCKET_GID:-999}'])
+
+  for (const name of [
+    'build_runner_token',
+    'build_registry_credential_secret',
+    'build_registry_tls_cert',
+    'build_registry_tls_key',
+  ]) {
+    const secret = source.secrets?.[name]
+    assert.ok(secret, `${name} compose secret missing`)
+    assert.equal(secret.environment, undefined, `${name} must be file-backed`)
+    assert.match(
+      secret.file,
+      /^\$\{OPENFLARE_[A-Z_]+_SOURCE:-\.\/scripts\/install\/builds-disabled-empty-secret\}$/,
+      `${name} must default to the fail-closed empty placeholder`
+    )
+    assert.equal(statSync(join(root, secret.file.split(':-')[1].replace(/\}$/, ''))).size, 0)
+  }
+})
+
 test(
   'plane/console keep env-backed secrets and drop Docker provider labels',
   { skip: skipCompose },
@@ -749,7 +984,10 @@ test('every long-running service carries a healthcheck or a documented skip', ()
   //     service_completed_successfully / exit-0, health is meaningless.
   //   worker-dns — the coredns image is distroless: the server binary is the
   //     only executable inside, so no probe command could exec at all.
-  assert.deepEqual(missing, ['cell-init', 'silo-init', 'worker-dns'])
+  //   build-registry-upstream — the Distribution image is scratch-based (the
+  //     registry binary is the only executable inside); the auth shim's
+  //     /healthz probes it over HTTP instead.
+  assert.deepEqual(missing, ['build-registry-upstream', 'cell-init', 'silo-init', 'worker-dns'])
 })
 
 test('console and git-runner probes match their serving contracts', () => {

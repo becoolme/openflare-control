@@ -231,6 +231,9 @@ doctor_check_containers() {
 
   doctor_profile_enabled gitdeploy && required_services+=(git-runner)
   doctor_profile_enabled update && required_services+=(updater)
+  if doctor_profile_enabled builds; then
+    required_services+=(build-registry build-registry-upstream build-runner)
+  fi
   for required in "${required_services[@]}"; do
     if ! doctor_container_for "$required" >/dev/null; then
       problems=$((problems + 1))
@@ -734,6 +737,9 @@ doctor_check_runners_to_plane() {
     if doctor_profile_enabled gitdeploy; then
       doctor_exec_plane_probe git-runner || true
     fi
+    if doctor_profile_enabled builds; then
+      doctor_exec_plane_probe build-runner || true
+    fi
   fi
 
   if ((DOCTOR_PLANE_OK == 0)); then
@@ -859,6 +865,79 @@ doctor_check_backup_destinations() {
   fi
 }
 
+# ------------------------------------------------------- builds profile
+
+# The builds profile (first-party registry + auth shim + build-runner) is
+# operator-enabled through COMPOSE_PROFILES plus the env-file settings in
+# docs/operations.md ("First-party build registry"). Doctor validates those
+# settings here: the registry hostname the plane and shim share, the gated
+# PLANE_IMAGE_BUILDS switch, and non-empty secret/TLS source files. Values
+# are never printed — only whether each required file exists and is non-empty.
+doctor_check_builds_profile() {
+  local host quota source path problems=0
+
+  if ! doctor_profile_enabled builds; then
+    doctor_report PASS builds 'builds profile off (image builds and the first-party registry are disabled)'
+    return 0
+  fi
+
+  host=$(doctor_env PLANE_BUILD_REGISTRY_HOST)
+  if [[ -z $host ]]; then
+    doctor_report FAIL builds 'PLANE_BUILD_REGISTRY_HOST is empty' \
+      'set PLANE_BUILD_REGISTRY_HOST to the registry hostname (for example registry.example.com), then recreate plane and build-registry'
+    problems=$((problems + 1))
+  elif [[ ! $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+    doctor_report FAIL builds "PLANE_BUILD_REGISTRY_HOST is not a bare hostname (got $host)" \
+      'set it to the bare registry hostname without scheme or port (for example registry.example.com), then recreate plane and build-registry'
+    problems=$((problems + 1))
+  fi
+  if [[ $(doctor_env PLANE_IMAGE_BUILDS 0) != 1 ]]; then
+    doctor_report FAIL builds 'PLANE_IMAGE_BUILDS is not 1' \
+      'set PLANE_IMAGE_BUILDS=1 in the env file and recreate plane, or remove the builds profile'
+    problems=$((problems + 1))
+  fi
+  if [[ $(doctor_env PLANE_BUILD_RUNNER_TOKEN_FILE) != '/run/secrets/build_runner_token' ]]; then
+    doctor_report FAIL builds 'PLANE_BUILD_RUNNER_TOKEN_FILE does not point at /run/secrets/build_runner_token' \
+      'point PLANE_BUILD_RUNNER_TOKEN_FILE at the mounts the builds profile provides and recreate plane and build-runner'
+    problems=$((problems + 1))
+  fi
+  for source in OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE; do
+    path=$(doctor_env "$source")
+    if [[ -z $path || ! -s $path ]]; then
+      doctor_report FAIL builds "$source does not point at a non-empty secret file" \
+        'write the secret file under the config-root secrets directory (mode 0600) and point the source variable at it'
+      problems=$((problems + 1))
+    fi
+  done
+  if [[ $(doctor_env BUILD_REGISTRY_ALLOW_INSECURE_HTTP 0) == 1 ]]; then
+    doctor_report WARN builds 'BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1: the registry serves plain HTTP' \
+      'remove the opt-in and configure TLS cert/key material for the registry hostname'
+  else
+    for source in OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE; do
+      path=$(doctor_env "$source")
+      if [[ -z $path || ! -s $path ]]; then
+        doctor_report FAIL builds "$source does not point at a non-empty TLS file" \
+          'provide the registry TLS certificate/key for PLANE_BUILD_REGISTRY_HOST, or explicitly opt into plain HTTP with BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1 for local development'
+        problems=$((problems + 1))
+      fi
+    done
+  fi
+  quota=$(doctor_env BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES 10737418240)
+  if [[ ! $quota =~ ^[0-9]+$ ]]; then
+    doctor_report FAIL builds "BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES is not a byte count (got $quota)" \
+      'set it to a non-negative integer byte count (0 disables the registry-side quota)'
+    problems=$((problems + 1))
+  fi
+
+  if ((problems == 0)); then
+    if [[ $(doctor_env BUILD_REGISTRY_ALLOW_INSECURE_HTTP 0) == 1 ]]; then
+      doctor_report PASS builds "registry host $host: secrets present, plain HTTP opted in (team quota $quota bytes)"
+    else
+      doctor_report PASS builds "registry host $host: token, credential secret and TLS material present (team quota $quota bytes)"
+    fi
+  fi
+}
+
 # --------------------------------------------------------------------- main
 
 installer_doctor_run() {
@@ -884,6 +963,7 @@ installer_doctor_run() {
     doctor_check_cell_to_plane
     doctor_check_runners_to_plane
     doctor_check_backup_destinations
+    doctor_check_builds_profile
   fi
   printf '\n%d passed, %d warnings, %d failed\n' "$DOCTOR_PASS" "$DOCTOR_WARN" "$DOCTOR_FAIL"
   ((DOCTOR_FAIL == 0))

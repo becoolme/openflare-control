@@ -60,6 +60,22 @@ services:
     build: { context: ., dockerfile: apps/plane/Dockerfile }
     pull_policy: never
 
+  build-registry:
+    # Same plane image content as the base compose reference, for the same
+    # reason as tls-materializer: without this override the source lane
+    # would run a released plane image that may predate the
+    # buildRegistryProxy entrypoint.
+    profiles: ['builds']
+    image: openflare-build-registry:local
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    pull_policy: never
+
+  build-runner:
+    profiles: ['builds']
+    image: openflare-build-runner:local
+    build: { context: ., dockerfile: apps/build-runner/Dockerfile }
+    pull_policy: never
+
   of-host:
     image: openflare-cell-host:local
     build:
