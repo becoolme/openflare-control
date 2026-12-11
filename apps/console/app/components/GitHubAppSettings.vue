@@ -218,7 +218,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           </div>
         </div>
         <UiBadge :tone="app.status === 'ACTIVE' ? 'ok' : 'neu'" dot>{{ app.status }}</UiBadge>
-        <div class="sm muted">
+        <div class="muted" style="font-size: 12px; white-space: normal">
           {{ app.credentialSource.toLowerCase() }} credentials
           <span v-if="app.hasPrivateKey"> · key sealed</span>
         </div>
@@ -240,7 +240,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           Rotate key
         </UiButton>
       </div>
-      <p class="sm muted" style="margin: 10px 0 0">
+      <p class="dlg-hint" style="margin-top: 10px">
         The plane seals the private key, webhook secret and client secret with the plane secrets
         key. They are never returned by the API. Rotating the key does not revoke the old key on
         GitHub; revoke it in the App settings after the new key works.
@@ -255,7 +255,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
       <UiDialog :open="dialog === 'create'" label="Create GitHub App" width="560px" @close="close">
         <div class="dlg-h">Create GitHub App</div>
         <form class="dlg-body" @submit.prevent="submitCreate">
-          <p class="sm muted" style="margin: 0">
+          <p class="dlg-hint">
             GitHub opens an App creation form pre-filled with the OpenFlare name, webhook,
             permissions and callbacks. Review it on GitHub and create the App.
           </p>
@@ -344,7 +344,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
       <UiDialog :open="dialog === 'rotate'" label="Rotate key" width="620px" @close="close">
         <div class="dlg-h">Rotate App private key</div>
         <form class="dlg-body" @submit.prevent="submitRotate">
-          <p class="sm muted" style="margin: 0">
+          <p class="dlg-hint">
             The plane verifies the uploaded key with GitHub before replacing the stored key. GitHub
             cannot revoke a key by API; revoke the old key in the App settings afterwards.
           </p>
