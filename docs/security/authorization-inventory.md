@@ -914,7 +914,11 @@ preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
 when the frozen spec has tcp ports, a public TCP pool when the container
 exposes ports, a registered edge endpoint when verified hostnames exist, a
 free team/cell/name allocation, and no source-cell service-binding
-consumers). The caller key is the idempotency key: replaying it against the
+consumers). It also runs the rollback planner: the frozen image must be
+re-pullable or rebuildable for the target and the source container must still
+be present for an in-place restore, otherwise plan creation answers
+`409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The
+caller key is the idempotency key: replaying it against the
 same target resumes the existing plan (`200` with `resumed: true`); reusing
 it for a different target is `409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`,
 and a second active migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.
