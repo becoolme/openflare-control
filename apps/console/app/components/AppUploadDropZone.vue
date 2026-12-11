@@ -159,7 +159,10 @@ function onDrop(event: DragEvent) {
 .audz-compact {
   padding: 14px;
 }
-.audz-off {
+/* Dim only the icon and title when uploads are off: the explanatory copy and
+   the disabled hint stay at full contrast so they remain readable. */
+.audz-off > :deep(svg),
+.audz-off .audz-copy > span:first-child {
   opacity: 0.6;
 }
 .audz-input {
