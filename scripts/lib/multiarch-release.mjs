@@ -571,6 +571,18 @@ export function main(argv, { execFile = execFileSync } = {}) {
     for (const line of indexLines) process.stdout.write(`${line}\n`)
     return
   }
+  if (command === 'config') {
+    // Config digest of a pushed-by-digest platform build. With attestations
+    // buildx's metadata file omits containerimage.config.digest, so the
+    // image legs read it back from the registry here.
+    const { config } = resolvePlatformManifest(
+      requireOption(options, 'reference'),
+      requireOption(options, 'platform'),
+      { execFile }
+    )
+    process.stdout.write(`${config}\n`)
+    return
+  }
   if (command === 'record') {
     const partsDir = resolve(requireOption(options, 'parts'))
     const { images, registry, tag } = assembleManifestRecords(partsDir, {

@@ -280,8 +280,13 @@ if [ "$PUSH" -eq 1 ]; then
       exit 1
     fi
     if ! printf '%s' "$config_digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-      echo "FATAL: bake metadata for ${name} carries no valid containerimage.config.digest" >&2
-      exit 1
+      # With attestations buildx omits containerimage.config.digest (the
+      # pushed artifact is a single-platform index); read it back from the
+      # registry by exact digest.
+      config_digest="$(node "${REPO_ROOT}/scripts/lib/multiarch-release.mjs" config --reference "${REGISTRY}/${name}@${digest}" --platform "$PLATFORM")" || {
+        echo "FATAL: could not resolve the config digest for ${name}" >&2
+        exit 1
+      }
     fi
     echo "IMAGE ${REGISTRY}/${name}@${digest} CONFIG ${config_digest}"
   done
