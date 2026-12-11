@@ -2,12 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
+  containerPlatform,
   fetchReleaseImageDigests,
   imageReferenceBasename,
   parseReleaseImageDigestRecord,
+  parseReleasePlatformDigests,
   releaseImageDigestsUrl,
   validateComposeImageSupplyChain,
   validateReleaseImageDigestTrainCompleteness,
+  validateReleasePlatformEvidence,
   verifyReleaseImageDigestEntries,
   RELEASE_TRAIN_IMAGE_NAMES,
 } from '../lib/releaseImageDigests.mjs'
@@ -43,6 +46,173 @@ function record({ omit = [], extra = '', mutate = {} } = {}) {
   return `# fixture\n${lines.join('\n')}${extra}\n`
 }
 
+function multiPlatformRecord({ omit = [], platforms = ['linux/amd64', 'linux/arm64'] } = {}) {
+  const lines = [`# platforms: ${platforms.join(',')}`]
+  for (const name of RELEASE_TRAIN_IMAGE_NAMES) {
+    if (omit.includes(name)) continue
+    lines.push(`ghcr.io/becoolme/${name}@sha256:${hex(`index/${name}`)}`)
+    for (const platform of platforms) {
+      lines.push(
+        `# platform-digest: ${platform} ${name} manifest=sha256:${hex(`${platform}/${name}/manifest`)} config=sha256:${hex(`${platform}/${name}/config`)}`
+      )
+    }
+  }
+  return `${lines.join('\n')}\n`
+}
+
+test('per-platform evidence parses alongside the existing index digest format', () => {
+  const text = multiPlatformRecord()
+  assert.equal(parseReleaseImageDigestRecord(text).size, RELEASE_TRAIN_IMAGE_NAMES.length)
+  const parsed = parseReleasePlatformDigests(text)
+  assert.deepEqual(parsed.platforms, ['linux/amd64', 'linux/arm64'])
+  assert.equal(
+    parsed.entries.get('openflare-plane').get('linux/arm64').config,
+    `sha256:${hex('linux/arm64/openflare-plane/config')}`
+  )
+
+  const legacy = parseReleasePlatformDigests(record())
+  assert.deepEqual(legacy.platforms, [])
+  assert.equal(legacy.entries.size, 0)
+  assert.throws(
+    () =>
+      parseReleasePlatformDigests(
+        `# platform-digest: linux/amd64 openflare-plane manifest=sha256:${hex('m')} config=sha256:${hex('c')}\n`
+      ),
+    /no platform list/
+  )
+  assert.throws(
+    () => parseReleasePlatformDigests(`# platforms: linux/s390x\n`),
+    /unsupported platform/
+  )
+})
+
+test('platform verification accepts the index digest and validates the platform config', () => {
+  const text = multiPlatformRecord()
+  const releaseEntries = parseReleaseImageDigestRecord(text)
+  const { platforms, entries: platformDigests } = parseReleasePlatformDigests(text)
+  const image = 'localhost:5555/openflare-plane:v1.2.3'
+  const expected = releaseEntries.get('openflare-plane')
+  const platform = platformDigests.get('openflare-plane').get('linux/arm64')
+  const entry = {
+    image,
+    repositoryDigest: `localhost:5555/openflare-plane@${expected}`,
+    repositoryDigests: [`localhost:5555/openflare-plane@${expected}`],
+  }
+  const verified = verifyReleaseImageDigestEntries({
+    entries: [entry],
+    releaseEntries,
+    releasePlatforms: platforms,
+    platformDigests,
+    runningPlatform: 'linux/arm64',
+    platformEvidence: [{ image, platform: 'linux/arm64', configDigest: platform.config }],
+  })
+  assert.deepEqual(verified, [
+    {
+      image,
+      digest: expected,
+      platform: 'linux/arm64',
+      platformManifest: platform.manifest,
+      platformConfig: platform.config,
+    },
+  ])
+
+  // A platform manifest digest is also valid where Docker records it instead
+  // of the index digest.
+  assert.equal(
+    verifyReleaseImageDigestEntries({
+      entries: [
+        {
+          image,
+          repositoryDigests: [`localhost:5555/openflare-plane@${platform.manifest}`],
+        },
+      ],
+      releaseEntries,
+      releasePlatforms: platforms,
+      platformDigests,
+      runningPlatform: 'linux/arm64',
+      platformEvidence: [{ image, platform: 'linux/arm64', configDigest: platform.config }],
+    }).length,
+    1
+  )
+
+  for (const [label, options, pattern] of [
+    [
+      'unsupported host',
+      { runningPlatform: 'linux/s390x' },
+      /does not support the running platform/,
+    ],
+    ['missing platform record', { platformDigests: new Map() }, /missing linux\/arm64/],
+    ['missing local platform evidence', { platformEvidence: [] }, /no local platform evidence/],
+    [
+      'wrong architecture',
+      {
+        platformEvidence: [{ image, platform: 'linux/amd64', configDigest: platform.config }],
+      },
+      /pulled platform mismatch/,
+    ],
+    [
+      'config mismatch',
+      {
+        platformEvidence: [
+          { image, platform: 'linux/arm64', configDigest: `sha256:${hex('wrong')}` },
+        ],
+      },
+      /platform config digest mismatch/,
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        verifyReleaseImageDigestEntries({
+          entries: [entry],
+          releaseEntries,
+          releasePlatforms: platforms,
+          platformDigests,
+          runningPlatform: 'linux/arm64',
+          platformEvidence: [{ image, platform: 'linux/arm64', configDigest: platform.config }],
+          ...options,
+        }),
+      pattern,
+      label
+    )
+  }
+})
+
+test('discovery rejects multi-platform evidence that omits the running platform', () => {
+  const text = multiPlatformRecord()
+  const parsed = parseReleasePlatformDigests(text)
+  assert.doesNotThrow(() =>
+    validateReleasePlatformEvidence(
+      { platforms: parsed.platforms, entries: parsed.entries },
+      RELEASE_TRAIN_IMAGE_NAMES,
+      'linux/amd64'
+    )
+  )
+  assert.throws(
+    () =>
+      validateReleasePlatformEvidence(
+        { platforms: parsed.platforms, entries: parsed.entries },
+        RELEASE_TRAIN_IMAGE_NAMES,
+        'linux/s390x'
+      ),
+    /does not support the running platform/
+  )
+  const amdOnly = parseReleasePlatformDigests(multiPlatformRecord({ platforms: ['linux/amd64'] }))
+  assert.throws(
+    () =>
+      validateReleasePlatformEvidence(
+        { platforms: amdOnly.platforms, entries: amdOnly.entries },
+        RELEASE_TRAIN_IMAGE_NAMES,
+        'linux/arm64'
+      ),
+    /does not support the running platform/
+  )
+})
+
+test('containerPlatform maps the updater userspace architecture', () => {
+  assert.equal(containerPlatform({ arch: 'x64' }), 'linux/amd64')
+  assert.equal(containerPlatform({ arch: 'arm64' }), 'linux/arm64')
+  assert.throws(() => containerPlatform({ arch: 'ia32' }), /unsupported/)
+})
 test('release digest evidence parses strict lines without hardcoding the future train shape', () => {
   const entries = parseReleaseImageDigestRecord(record())
   assert.equal(entries.size, RELEASE_TRAIN_IMAGE_NAMES.length)

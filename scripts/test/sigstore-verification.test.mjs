@@ -46,6 +46,7 @@ function parsePinEnv(text) {
   return {
     version: get('OPENFLARE_COSIGN_VERSION'),
     sha256: get('OPENFLARE_COSIGN_LINUX_AMD64_SHA256'),
+    arm64Sha256: get('OPENFLARE_COSIGN_LINUX_ARM64_SHA256'),
   }
 }
 
@@ -55,11 +56,16 @@ test('the cosign pin is byte-identical across installer, updater and pipeline', 
   )
   assert.match(pinEnv.version ?? '', /^v\d+\.\d+\.\d+$/)
   assert.match(pinEnv.sha256 ?? '', /^[0-9a-f]{64}$/)
+  assert.match(pinEnv.arm64Sha256 ?? '', /^[0-9a-f]{64}$/)
 
   const pinMjs = await readFile(join(repoRoot, 'apps/updater/lib/sigstorePin.mjs'), 'utf8')
   assert.ok(
     pinMjs.includes(`'${pinEnv.sha256}'`),
     'updater sigstorePin.mjs sha256 drifted from cosign-pin.env'
+  )
+  assert.ok(
+    pinMjs.includes(`'${pinEnv.arm64Sha256}'`),
+    'updater sigstorePin.mjs arm64 sha256 drifted from cosign-pin.env'
   )
   assert.ok(
     pinMjs.includes(`'${pinEnv.version}'`),
@@ -71,11 +77,19 @@ test('the cosign pin is byte-identical across installer, updater and pipeline', 
     sigstoreSh.includes(pinEnv.sha256),
     'installer sigstore.sh sha256 drifted from cosign-pin.env'
   )
+  assert.ok(
+    sigstoreSh.includes(pinEnv.arm64Sha256),
+    'installer sigstore.sh arm64 sha256 drifted from cosign-pin.env'
+  )
 
   const dockerfile = await readFile(join(repoRoot, 'apps/updater/Dockerfile'), 'utf8')
   assert.ok(
     dockerfile.includes(pinEnv.sha256),
     'updater Dockerfile embedded cosign sha256 drifted from cosign-pin.env'
+  )
+  assert.ok(
+    dockerfile.includes(pinEnv.arm64Sha256),
+    'updater Dockerfile embedded cosign arm64 sha256 drifted from cosign-pin.env'
   )
   assert.ok(
     dockerfile.includes(pinEnv.version),
@@ -87,11 +101,25 @@ test('the cosign pin is byte-identical across installer, updater and pipeline', 
     installCosign.includes('cosign-pin.env'),
     'install-cosign.sh must source the shared pin file'
   )
+  assert.match(
+    installCosign,
+    /OPENFLARE_COSIGN_LINUX_ARM64_SHA256/,
+    'install-cosign.sh must select the arm64 pin'
+  )
+  assert.match(
+    installCosign,
+    /cosign-linux-\$\{cosign_arch\}/,
+    'install-cosign.sh must download the host architecture binary'
+  )
 
   const bootstrap = await readFile(join(repoRoot, 'scripts/install-bootstrap.sh'), 'utf8')
   assert.ok(
     bootstrap.includes(pinEnv.sha256),
     'install-bootstrap.sh cosign sha256 drifted from cosign-pin.env'
+  )
+  assert.ok(
+    bootstrap.includes(pinEnv.arm64Sha256),
+    'install-bootstrap.sh cosign arm64 sha256 drifted from cosign-pin.env'
   )
   assert.ok(
     bootstrap.includes(pinEnv.version),
@@ -107,9 +135,10 @@ async function acquireCosign(t) {
     await readFile(join(repoRoot, 'scripts/release/cosign-pin.env'), 'utf8')
   )
   const isLinux = process.platform === 'linux'
+  const linuxAsset = process.arch === 'arm64' ? 'cosign-linux-arm64' : 'cosign-linux-amd64'
   const asset =
     process.platform === 'linux'
-      ? 'cosign-linux-amd64'
+      ? linuxAsset
       : process.platform === 'darwin'
         ? `cosign-darwin-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`
         : null
@@ -139,7 +168,7 @@ async function acquireCosign(t) {
   if (isLinux) {
     assert.equal(
       createHash('sha256').update(buffer).digest('hex'),
-      pinEnv.sha256,
+      process.arch === 'arm64' ? pinEnv.arm64Sha256 : pinEnv.sha256,
       'downloaded linux cosign does not match the embedded pin'
     )
   }

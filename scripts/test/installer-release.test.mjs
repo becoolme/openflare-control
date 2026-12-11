@@ -646,8 +646,8 @@ test('release-images.yml publishes the installer asset contract after the images
   // the thirteen-image record, and assets publish strictly after both.
   assert.deepEqual(
     [...assets.needs].sort(),
-    ['digests', 'prepare'],
-    'assets must publish strictly after coordinate resolution and digest assembly (which itself needs every image leg)'
+    ['digests', 'prepare', 'verify-multiplatform'],
+    'assets must publish strictly after coordinate resolution, digest assembly and multi-platform pull verification'
   )
   assert.match(assets.if, /github\.ref_type == 'tag'/, 'assets must be limited to tag builds')
   assert.match(assets.if, /linux\/amd64/, 'arm64 auxiliary builds must not republish assets')

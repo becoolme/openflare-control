@@ -36,6 +36,55 @@ The complete train has thirteen entries:
 - `openflare-backup-runner`
 - `openflare-build-runner`
 
+### Supported platforms
+
+Every release tag is a manifest list for **`linux/amd64`** and
+**`linux/arm64`**. Both platforms are built on native GitHub runners; no
+release image is built under emulation. The canonical release tag is written
+only by the manifest-assembly step from the two platform digests, never by a
+single-platform build, so one platform build cannot overwrite the other.
+
+The running host architecture decides which platform record applies:
+`x86_64`/`amd64` selects `linux/amd64`, `aarch64`/`arm64` selects
+`linux/arm64`. Verification fails closed if the release evidence does not list
+the running platform, if the platform record for any first-party image is
+missing, or if the pulled image platform or config digest does not match the
+signed record.
+
+`image-digests.txt` keeps the existing line-oriented format: comments plus one
+`repository@sha256:<manifest-list-digest>` token per train image. Older
+installers and updaters still parse and verify that record exactly as before.
+Multi-platform releases add comment-only evidence, which those clients ignore:
+
+```text
+# platforms: linux/amd64,linux/arm64
+# image: openflare-plane
+ghcr.io/becoolme/openflare-plane@sha256:<manifest-list-digest>
+# platform-digest: linux/amd64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
+# platform-digest: linux/arm64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
+```
+
+The `config` digest is Docker's image ID (the digest of the platform image
+config). It uniquely identifies the platform artifact, including its layer
+diff IDs, and is available locally after a pull without a registry round trip.
+
+Check a published manifest list with:
+
+```sh
+docker buildx imagetools inspect ghcr.io/becoolme/openflare-plane:vX.Y.Z
+```
+
+Both `linux/amd64` and `linux/arm64` must appear. The release workflow runs
+the same assertion for every train image on both native platforms before it
+publishes release assets, and also pulls and starts a release image on each
+platform. An independent post-publication check is available by dispatching
+the `Release resource matrix` workflow with the `release_tag` input.
+
+A release record without a `# platforms:` header is a legacy single-platform
+record. It remains verifiable by the index digest, but a multi-platform
+installer/updater must never treat a missing platform entry as permission to
+proceed on an arbitrary platform.
+
 The installer downloads the exact-tag `image-digests.txt` before pulling. After
 the pull it compares Docker's post-pull `RepoDigests` with that record and
 refuses to start the stack on a missing entry, malformed evidence, a truncated
@@ -179,9 +228,11 @@ implemented end to end:
    `.sigstore.json` bundles as release assets in the same upload transaction
    as the evidence itself. The digest record additionally carries a signed
    `# commit: <sha>` binding line recording the release commit. Every pushed
-   train image is also signed by digest (`cosign sign`) as defense in depth
-   for consumers that verify images directly; the installer/updater chain
-   below does not depend on image signatures.
+   platform image is signed by digest and the assembled manifest list is signed
+   by digest too (`cosign sign`) as defense in depth for consumers that verify
+   images directly; the installer/updater chain below does not depend on image
+   signatures. The pinned cosign binary is selected per host architecture
+   (`amd64` or `arm64`), with both sha256 pins in `cosign-pin.env`.
 2. The one-line bootstrap (`install`) enforces the same verification for
    the asset it executes. It downloads `ofctl` and `ofctl.sigstore.json` for
    the resolved tag, acquires a cosign binary whose sha256 must match the
@@ -273,6 +324,13 @@ Air-gap and mirror operators can stage verification offline:
   same absolute path.
 
 ### Test and fixture posture
+
+`scripts/test/multiarch-release.test.mjs` covers the per-platform evidence
+format, manifest-list assembly, the legacy digest-line compatibility contract,
+and the workflow guardrails that keep a single-platform build away from the
+canonical tag. `scripts/install/test/run-tests.sh` covers installer selection
+and failure for missing/mismatched platform records, and
+`apps/updater/test/releaseImageDigests.test.mjs` covers the updater side.
 
 `scripts/test/sigstore-verification.test.mjs` verifies a real keyless fixture
 bundle (produced by the `sign-test-fixture.yml` workflow) with the real cosign

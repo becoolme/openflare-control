@@ -38,6 +38,81 @@ export const RELEASE_TRAIN_IMAGE_NAMES = Object.freeze([
 
 const DIGEST_PATTERN = /@sha256:[0-9a-f]{64}$/
 const REPOSITORY_DIGEST_PATTERN = /^[^\s@]+@sha256:[0-9a-f]{64}$/
+const DIGEST_VALUE_PATTERN = /^sha256:[0-9a-f]{64}$/
+const SUPPORTED_RELEASE_PLATFORMS = Object.freeze(['linux/amd64', 'linux/arm64'])
+const PLATFORMS_HEADER_PATTERN = /^#\s*platforms:\s*(\S+)$/
+const PLATFORM_DIGEST_PATTERN =
+  /^#\s*platform-digest:\s+(linux\/(?:amd64|arm64))\s+(openflare-[a-z0-9]+(?:-[a-z0-9]+)*)\s+manifest=(sha256:[0-9a-f]{64})\s+config=(sha256:[0-9a-f]{64})$/
+
+/** Container platform of the running updater. Update images are Linux only,
+ *  so the userspace architecture decides which release platform applies. */
+export function containerPlatform({ arch = process.arch } = {}) {
+  const normalized = arch === 'x64' ? 'amd64' : arch
+  if (normalized !== 'amd64' && normalized !== 'arm64') {
+    throw new Error(`unsupported container architecture for release evidence: ${arch}`)
+  }
+  return `linux/${normalized}`
+}
+
+/** Parse the comment-only per-platform evidence that accompanies the
+ *  line-oriented index-digest record. Legacy records have no comments and
+ *  return an empty platform list, preserving their single-arch behavior. */
+export function parseReleasePlatformDigests(text) {
+  if (typeof text !== 'string') throw new Error('release image digest evidence must be text')
+  const platforms = []
+  const entries = new Map()
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    const header = PLATFORMS_HEADER_PATTERN.exec(line)
+    if (header) {
+      for (const platform of header[1].split(',').map((value) => value.trim())) {
+        if (!platform) throw new Error('release image digest evidence has an empty platform entry')
+        if (!SUPPORTED_RELEASE_PLATFORMS.includes(platform)) {
+          throw new Error(
+            `release image digest evidence names an unsupported platform: ${platform}`
+          )
+        }
+        if (!platforms.includes(platform)) platforms.push(platform)
+      }
+      continue
+    }
+    const match = PLATFORM_DIGEST_PATTERN.exec(line)
+    if (!match) continue
+    const [, platform, image, manifest, config] = match
+    if (!entries.has(image)) entries.set(image, new Map())
+    const byPlatform = entries.get(image)
+    const prior = byPlatform.get(platform)
+    if (prior && (prior.manifest !== manifest || prior.config !== config)) {
+      throw new Error(`release image digest evidence repeats ${image} for ${platform}`)
+    }
+    byPlatform.set(platform, { manifest, config })
+  }
+  if (platforms.length === 0 && entries.size > 0) {
+    throw new Error('release image digest evidence has platform digests but no platform list')
+  }
+  return { platforms, entries }
+}
+
+/** Discovery-time platform completeness gate. A release that declares
+ *  multi-platform evidence must carry a record for every train image on the
+ *  running platform; otherwise that platform cannot be verified after pull. */
+export function validateReleasePlatformEvidence(
+  { platforms = [], entries = new Map() },
+  requiredImageNames = RELEASE_TRAIN_IMAGE_NAMES,
+  platform = containerPlatform()
+) {
+  if (platforms.length === 0) return
+  if (!platforms.includes(platform)) {
+    throw new Error(
+      `release image digest evidence does not support the running platform ${platform}; supported: ${platforms.join(', ')}`
+    )
+  }
+  for (const name of requiredImageNames) {
+    if (!entries.get(name)?.get(platform)) {
+      throw new Error(`release image digest evidence is missing ${platform} for ${name}`)
+    }
+  }
+}
 
 export function imageReferenceBasename(reference) {
   if (typeof reference !== 'string' || !reference || /\s/.test(reference)) {
@@ -154,10 +229,14 @@ export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, templat
     RELEASE_RECORD_MAX_BYTES,
     `release image digest evidence for ${tag}`
   )
+  const entries = parseReleaseImageDigestRecord(text)
+  const platformDigests = parseReleasePlatformDigests(text)
   return {
     url,
-    entries: parseReleaseImageDigestRecord(text),
+    entries,
     text,
+    platforms: platformDigests.platforms,
+    platformDigests: platformDigests.entries,
   }
 }
 
@@ -193,10 +272,29 @@ function digestPart(repositoryDigest) {
 }
 
 /** Compare post-pull daemon evidence with the release evidence. A digest equal
- *  to the release digest under any repository alias proves content identity;
- *  a conflicting digest under the same image basename is ambiguity and fails
- *  closed instead of being hidden by tag reuse or a local mirror. */
-export function verifyReleaseImageDigestEntries({ entries, releaseEntries }) {
+ *  to the release index digest (or the running platform's signed manifest
+ *  digest) under any repository alias proves content identity; a conflicting
+ *  digest under the same image basename is ambiguity and fails closed instead
+ *  of being hidden by tag reuse or a local mirror.
+ *
+ *  When the record declares platform evidence, the running platform must be
+ *  supported and the pulled image config digest and architecture must match
+ *  that platform's signed record. A missing platform entry, a missing local
+ *  platform inspection, or any mismatch is fatal — never a warning. */
+export function verifyReleaseImageDigestEntries({
+  entries,
+  releaseEntries,
+  releasePlatforms = [],
+  platformDigests = new Map(),
+  runningPlatform = releasePlatforms.length > 0 ? containerPlatform() : null,
+  platformEvidence = [],
+}) {
+  if (releasePlatforms.length > 0 && !releasePlatforms.includes(runningPlatform)) {
+    throw new Error(
+      `release image digest evidence does not support the running platform ${runningPlatform}; supported: ${releasePlatforms.join(', ')}`
+    )
+  }
+  const evidenceByImage = new Map(platformEvidence.map((entry) => [entry.image, entry]))
   const verified = []
   for (const entry of entries) {
     const name = imageReferenceBasename(entry.image)
@@ -206,6 +304,34 @@ export function verifyReleaseImageDigestEntries({ entries, releaseEntries }) {
       throw new Error(
         `release image digest evidence has no entry for first-party image ${entry.image}`
       )
+    }
+    let platformRecord = null
+    if (releasePlatforms.length > 0) {
+      platformRecord = platformDigests.get(name)?.get(runningPlatform)
+      if (!platformRecord) {
+        throw new Error(
+          `release image digest evidence is missing ${runningPlatform} for first-party image ${entry.image}`
+        )
+      }
+      const evidence = evidenceByImage.get(entry.image)
+      if (!evidence) {
+        throw new Error(
+          `no local platform evidence recorded for ${entry.image}; refusing to roll out an unverified platform image`
+        )
+      }
+      if (evidence.platform !== runningPlatform) {
+        throw new Error(
+          `pulled platform mismatch for ${entry.image}: daemon reports ${evidence.platform} but release evidence requires ${runningPlatform}`
+        )
+      }
+      if (!DIGEST_VALUE_PATTERN.test(evidence.configDigest ?? '')) {
+        throw new Error(`malformed image config digest evidence for ${entry.image}`)
+      }
+      if (evidence.configDigest !== platformRecord.config) {
+        throw new Error(
+          `pulled platform config digest mismatch for ${entry.image}: daemon records ${evidence.configDigest} but release evidence requires ${platformRecord.config}`
+        )
+      }
     }
     const repositoryDigests = entry.repositoryDigests ?? [entry.repositoryDigest]
     if (!Array.isArray(repositoryDigests) || repositoryDigests.length === 0) {
@@ -225,7 +351,8 @@ export function verifyReleaseImageDigestEntries({ entries, releaseEntries }) {
       const digest = digestPart(repositoryDigest)
       const repository = repositoryDigest.slice(0, repositoryDigest.lastIndexOf('@'))
       const evidenceName = repository.slice(repository.lastIndexOf('/') + 1)
-      if (digest === expected) found = true
+      const expectedDigests = platformRecord ? [expected, platformRecord.manifest] : [expected]
+      if (expectedDigests.includes(digest)) found = true
       else if (evidenceName === name) mismatch = repositoryDigest
     }
     if (mismatch) {
@@ -238,7 +365,17 @@ export function verifyReleaseImageDigestEntries({ entries, releaseEntries }) {
         `pulled digest missing for ${entry.image}: release evidence requires ${expected}; refusing to roll out the release train`
       )
     }
-    verified.push({ image: entry.image, digest: expected })
+    verified.push(
+      platformRecord
+        ? {
+            image: entry.image,
+            digest: expected,
+            platform: runningPlatform,
+            platformManifest: platformRecord.manifest,
+            platformConfig: platformRecord.config,
+          }
+        : { image: entry.image, digest: expected }
+    )
   }
   return verified
 }

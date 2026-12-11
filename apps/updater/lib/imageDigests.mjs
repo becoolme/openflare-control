@@ -147,6 +147,46 @@ export async function inspectImageDigestEvidence(images, execTextImpl, execOptio
   return entries
 }
 
+/** Inspect the local image's platform identity after a pull. The config
+ *  digest (`sha256` of the image config JSON, Docker's `Id`) is the exact
+ *  platform-specific artifact identity recorded by the multi-platform release
+ *  evidence; the OS/architecture pair proves which manifest Docker selected.
+ *  Every entry is validated here so a malformed or missing inspection fails
+ *  before the rollout mutates services. */
+export async function inspectImagePlatformEvidence(images, execTextImpl, execOptions = {}) {
+  const uniqueImages = [...new Set(images)]
+  const entries = []
+  for (const image of uniqueImages) {
+    assertReferencePart(image, 'image reference')
+    let stdout
+    try {
+      const result = await execTextImpl(
+        'docker',
+        ['image', 'inspect', image, '--format', '{{.Os}}/{{.Architecture}} {{.Id}}'],
+        execOptions
+      )
+      stdout = result.stdout
+    } catch (error) {
+      throw new Error(
+        `unable to inspect image platform evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    const line = String(stdout ?? '').trim()
+    const match = /^(linux\/(?:amd64|arm64)) (sha256:[0-9a-f]{64})$/.exec(line)
+    if (!match) {
+      throw new Error(
+        `docker recorded malformed platform evidence for image ${image}: ${line || '(empty)'}`
+      )
+    }
+    entries.push({
+      image,
+      platform: match[1],
+      configDigest: match[2],
+    })
+  }
+  return entries
+}
+
 export function formatImageDigestRecord(entries) {
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error('image digest record must contain at least one entry')

@@ -145,10 +145,11 @@ Details:
   `v*` tag trigger publishes the whole release train — cell images build from
   the _pinned_ openflare contract revision, so the wire bytes always match the
   plane.
-  Releases are **linux/amd64 only**; on arm64 hosts (Apple Silicon, ARM
-  servers) either run them under emulation (`docker pull --platform
-linux/amd64 …` first, then compose uses the local images) or build for
-  your arch with the dev override.
+  Releases are multi-arch manifest lists for **`linux/amd64` and
+  `linux/arm64`**, built on native runners and signed per platform. On either
+  architecture Compose pulls the matching image automatically; no emulation
+  or local build is required. Verify a manifest list with
+  `docker buildx imagetools inspect ghcr.io/becoolme/openflare-plane:<tag>`.
 - **In-panel updates**: the console has a read/write updater integration,
   but the privileged updater sidecar is opt-in and requires the external
   config contract (`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, normally

@@ -9,6 +9,7 @@ import {
   formatImageDigestRecord,
   imageReferenceRepository,
   inspectImageDigestEvidence,
+  inspectImagePlatformEvidence,
   selectRepositoryDigest,
   writeImageDigestRecordAtomic,
 } from '../lib/imageDigests.mjs'
@@ -125,6 +126,37 @@ test('digest records retain every RepoDigest alias instead of only the selected 
     formatImageDigestRecord(entries),
     `localhost:5555/openflare-plane:v1.2.3 localhost:5555/openflare-plane@sha256:${digestA}\n` +
       `localhost:5555/openflare-plane:v1.2.3 ghcr.io/becoolme/openflare-plane@sha256:${digestA}\n`
+  )
+})
+
+test('inspectImagePlatformEvidence records the native platform and config digest', async () => {
+  const calls = []
+  const entries = await inspectImagePlatformEvidence(
+    ['localhost:5555/openflare-plane:v1.2.3', 'localhost:5555/openflare-plane:v1.2.3'],
+    async (cmd, args) => {
+      calls.push({ cmd, args })
+      return { stdout: `linux/arm64 sha256:${digestB}\n`, stderr: '' }
+    }
+  )
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].args.slice(0, 3), [
+    'image',
+    'inspect',
+    'localhost:5555/openflare-plane:v1.2.3',
+  ])
+  assert.deepEqual(entries, [
+    {
+      image: 'localhost:5555/openflare-plane:v1.2.3',
+      platform: 'linux/arm64',
+      configDigest: `sha256:${digestB}`,
+    },
+  ])
+  await assert.rejects(
+    inspectImagePlatformEvidence(['example/app:v1'], async () => ({
+      stdout: 'darwin/arm64 sha256:abc\n',
+      stderr: '',
+    })),
+    /malformed platform evidence/
   )
 })
 
