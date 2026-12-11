@@ -1389,7 +1389,7 @@ GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret
 
 当前 compose 实现中，Docker Compose 不能按 profile 条件化 always-on plane 的 secret mount；禁用时 source 是零字节占位文件且上述变量为空，启用时 installer 才把 source 指到 `$OPENFLARE_CONFIG_ROOT/secrets` 下的外部文件。secret 内容不进入 `.env` 或 `docker compose config` 输出。
 
-plane 用 App private key mint 短期 installation token。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。
+plane 用 App private key mint 短期 installation token。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。All-in-one 的 `plane` 服务同时挂载同一个 private key：detection preview、push compare fallback 和绑定时仓库检查都在 plane 内完成；`git-runner` 与 `plane` 是仅有的两个挂载该 key 的服务。
 
 PAT/GitHub Actions 外部部署可以作为以后的 fallback，但不是 managed auto-deploy 的第一版主路径。
 

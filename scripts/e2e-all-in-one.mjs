@@ -160,6 +160,25 @@ const init = states.find((s) => s.Service === 'cell-init')
 assert.ok(init, 'cell-init container missing')
 assert.equal(init.State + '|' + init.ExitCode, 'exited|0', `cell-init: ${init.Status}`)
 
+// GitHub App private key (#748): detection preview, the push compare fallback
+// and the bind-time repository check read the installation key in the plane,
+// so the all-in-one render must mount it into the plane, not only the runner.
+// Run the read inside the plane: before the mount existed this failed with
+// ENOENT. A gitdeploy install validates the PEM; the disabled default is the
+// zero-byte placeholder and must stay empty.
+const keyProbe = [
+  "const fs=require('node:fs')",
+  "const {createPrivateKey}=require('node:crypto')",
+  "const path=process.env.GITHUB_APP_PRIVATE_KEY_FILE||'/run/secrets/github_app_private_key'",
+  "const value=fs.readFileSync(path,'utf8')",
+  'if(process.env.GITHUB_APP_PRIVATE_KEY_FILE){createPrivateKey(value)}',
+  "else if(value.length!==0){throw new Error('disabled placeholder must be empty')}",
+].join(';')
+execFileSync('docker', ['compose', ...composeArgs, 'exec', '-T', 'plane', 'node', '-e', keyProbe], {
+  encoding: 'utf8',
+})
+console.log('ok git deploy: the plane can read the GitHub App private key mount')
+
 // Console gate: anonymous → 401; the admin signs in (the plane verifies the
 // console password) and the session cookie proxies through.
 let r = await fetch(`${CONSOLE}/api/v1/cells`)
