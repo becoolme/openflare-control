@@ -135,9 +135,7 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
     expect(text).toContain('checkout failed')
     expect(text).toContain('Request bodies are not captured')
     expect(text).not.toContain('must-not-appear')
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get('invocation'))
-      .toBe(invocationId)
+    await expect.poll(() => new URL(page.url()).searchParams.get('invocation')).toBe(invocationId)
   })
 
   it('closes on Escape and reopens from a direct link', async () => {
@@ -147,9 +145,7 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
     await drawer(page).waitFor({ state: 'visible' })
     await page.keyboard.press('Escape')
     await drawer(page).waitFor({ state: 'hidden' })
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get('invocation'))
-      .toBeNull()
+    await expect.poll(() => new URL(page.url()).searchParams.get('invocation')).toBeNull()
 
     const linked = await openPage(
       `/observability/logs?workers=${encodeURIComponent(workerId)}&invocation=${encodeURIComponent(invocationId)}`
