@@ -44,11 +44,16 @@ export function validateGitInstallationDraft(draft: GitInstallationDraft): strin
     return 'Invalid account type.'
   }
   if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(input.status ?? '')) return 'Invalid status.'
-  if (!isValidGitSecretReference(input.privateKeySecretRef)) {
-    return 'Invalid private key secret reference.'
-  }
-  if (!isValidGitSecretReference(input.webhookSecretRef)) {
-    return 'Invalid webhook secret reference.'
+  // A console-managed App keeps its credentials in the plane. An empty pair is
+  // therefore valid for editing that installation; legacy registrations must
+  // name both external references.
+  if (input.privateKeySecretRef !== undefined || input.webhookSecretRef !== undefined) {
+    if (!isValidGitSecretReference(input.privateKeySecretRef ?? '')) {
+      return 'Invalid private key secret reference.'
+    }
+    if (!isValidGitSecretReference(input.webhookSecretRef ?? '')) {
+      return 'Invalid webhook secret reference.'
+    }
   }
   return null
 }
@@ -64,8 +69,10 @@ export function normalizeGitInstallationDraft(draft: GitInstallationDraft): {
       accountLogin: draft.accountLogin.trim(),
       accountType: draft.accountType,
       status: draft.status,
-      privateKeySecretRef: draft.privateKeySecretRef.trim(),
-      webhookSecretRef: draft.webhookSecretRef.trim(),
+      ...(draft.privateKeySecretRef.trim()
+        ? { privateKeySecretRef: draft.privateKeySecretRef.trim() }
+        : {}),
+      ...(draft.webhookSecretRef.trim() ? { webhookSecretRef: draft.webhookSecretRef.trim() } : {}),
     },
   }
 }
@@ -81,8 +88,10 @@ export function gitInstallationInputFrom(
     accountLogin: installation.accountLogin,
     accountType: installation.accountType,
     status,
-    privateKeySecretRef: installation.privateKeySecretRef,
-    webhookSecretRef: installation.webhookSecretRef,
+    ...(installation.privateKeySecretRef
+      ? { privateKeySecretRef: installation.privateKeySecretRef }
+      : {}),
+    ...(installation.webhookSecretRef ? { webhookSecretRef: installation.webhookSecretRef } : {}),
   }
 }
 

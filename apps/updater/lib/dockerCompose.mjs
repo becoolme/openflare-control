@@ -75,6 +75,21 @@ export function composeProfilesForOverlays(overlays) {
   return overlays.includes(CONTAINERS_OVERLAY) ? ['containers'] : []
 }
 
+/** The bootstrap profile set resolved from the env file alone: the configured
+ *  COMPOSE_PROFILES (order preserved, duplicates dropped) plus any profile
+ *  the selected overlays imply. This is the same resolution `ofctl` performs
+ *  in `installation_effective_profiles`; the installer test suite pins the
+ *  two sides against each other for every overlay combination. */
+export function composeProfilesForEnv(envText) {
+  const configured = (readEnvValue(envText ?? '', 'COMPOSE_PROFILES') ?? '')
+    .split(',')
+    .map((profile) => profile.trim())
+    .filter(Boolean)
+  return [
+    ...new Set([...configured, ...composeProfilesForOverlays(composeOverlaysForEnv(envText))]),
+  ]
+}
+
 export function composeArgs(
   repoDir,
   composeFile = 'docker-compose.all-in-one.yml',

@@ -939,8 +939,9 @@ validate_input_configuration() {
       [[ $OPENFLARE_GITHUB_WEBHOOK_HOST != "$OPENFLARE_API_HOST" ]] || \
         die_input 'E_HOST_CONFLICT' 'OPENFLARE_GITHUB_WEBHOOK_HOST must differ from OPENFLARE_API_HOST'
     fi
-    [[ ${OPENFLARE_GITHUB_APP_ID:-} =~ ^[0-9]+$ ]] || \
-      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_ID is required and must be numeric when gitdeploy is enabled'
+    # The App can also be created from the console, so installer-provided App
+    # credentials are optional. Supplying any one of id/key/webhook secret
+    # still requires the complete legacy tuple.
     validate_git_runner_settings_or_die
     validate_absolute_env_path_or_die OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
     [[ $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *,* && $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *$'\n'* ]] || \
@@ -949,31 +950,35 @@ validate_input_configuration() {
        path_is_within "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" "$OPENFLARE_CONFIG_ROOT"; then
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE must stay outside the release checkout and control-plane config root'
     fi
-    [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]] || \
-      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH is required when gitdeploy is enabled'
-    [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]] || \
-      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH is required when gitdeploy is enabled'
-    validate_absolute_env_path_or_die OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
-    validate_absolute_env_path_or_die OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
-    [[ ! -L $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && ! -L $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
-      die_input 'E_GITDEPLOY_INPUT' 'GitHub App secret input paths must not be symlinks'
-    [[ -f $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && -r $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH ]] || \
-      die_input 'E_GITDEPLOY_INPUT' "GitHub App private key is not readable: $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
-    [[ -f $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH && -r $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
-      die_input 'E_GITDEPLOY_INPUT' "GitHub webhook secret is not readable: $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
-    LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 2>/dev/null || \
-      die_input 'E_GITDEPLOY_INPUT' 'GitHub App private key must not be empty'
-    LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 2>/dev/null || \
-      die_input 'E_GITDEPLOY_INPUT' 'GitHub webhook secret must not be empty'
-    register_secret_value "$(cat "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
-    register_secret_value "$(cat "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
-    # Redaction is line-oriented, so a whole-file anchor can never match a
-    # multi-line PEM echoed one line at a time. Register each substantial
-    # line individually as well — base64 payload lines are long and unique,
-    # while short armor lines are skipped to avoid over-redacting noise.
-    while IFS= read -r pem_line; do
-      ((${#pem_line} >= 32)) && register_secret_value "$pem_line"
-    done < "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+    if [[ -n ${OPENFLARE_GITHUB_APP_ID:-} || -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} || -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
+      [[ ${OPENFLARE_GITHUB_APP_ID:-} =~ ^[0-9]+$ ]] || \
+        die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_ID must be numeric when legacy App credentials are supplied'
+      [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]] || \
+        die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH is required with OPENFLARE_GITHUB_APP_ID'
+      [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]] || \
+        die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH is required with OPENFLARE_GITHUB_APP_ID'
+      validate_absolute_env_path_or_die OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+      validate_absolute_env_path_or_die OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+      [[ ! -L $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && ! -L $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
+        die_input 'E_GITDEPLOY_INPUT' 'GitHub App secret input paths must not be symlinks'
+      [[ -f $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && -r $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH ]] || \
+        die_input 'E_GITDEPLOY_INPUT' "GitHub App private key is not readable: $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+      [[ -f $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH && -r $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
+        die_input 'E_GITDEPLOY_INPUT' "GitHub webhook secret is not readable: $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+      LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 2>/dev/null || \
+        die_input 'E_GITDEPLOY_INPUT' 'GitHub App private key must not be empty'
+      LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 2>/dev/null || \
+        die_input 'E_GITDEPLOY_INPUT' 'GitHub webhook secret must not be empty'
+      register_secret_value "$(cat "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
+      register_secret_value "$(cat "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
+      # Redaction is line-oriented, so a whole-file anchor can never match a
+      # multi-line PEM echoed one line at a time. Register each substantial
+      # line individually as well — base64 payload lines are long and unique,
+      # while short armor lines are skipped to avoid over-redacting noise.
+      while IFS= read -r pem_line; do
+        ((${#pem_line} >= 32)) && register_secret_value "$pem_line"
+      done < "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+    fi
     [[ $OPENFLARE_GIT_VERIFY_PROBE == public || $OPENFLARE_GIT_VERIFY_PROBE == off ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_VERIFY_PROBE must be public or off'
     [[ $OPENFLARE_GIT_BUILDER_EGRESS == internal || $OPENFLARE_GIT_BUILDER_EGRESS == bridge ]] || \

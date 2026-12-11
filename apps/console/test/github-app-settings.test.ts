@@ -1,0 +1,78 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import GitHubAppSettings from '~/components/GitHubAppSettings.vue'
+import Badge from '~/components/ui/Badge.vue'
+import Button from '~/components/ui/Button.vue'
+import Dialog from '~/components/ui/Dialog.vue'
+import Select from '~/components/ui/Select.vue'
+import Skeleton from '~/components/ui/Skeleton.vue'
+import type { GitHubAppInfo } from '~/composables/useConsoleApi'
+
+vi.stubGlobal('ref', ref)
+vi.stubGlobal('useState', (_key: string, init: () => unknown) => ref(init()))
+vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
+
+const app: GitHubAppInfo = {
+  appId: '987654',
+  slug: 'openflare-console',
+  ownerLogin: 'openflare',
+  ownerType: 'Organization',
+  credentialSource: 'MANIFEST',
+  status: 'ACTIVE',
+  hasPrivateKey: true,
+  hasWebhookSecret: true,
+  hasClientSecret: true,
+  clientId: 'Iv1.client',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
+}
+
+const global = {
+  components: {
+    UiButton: Button,
+    UiBadge: Badge,
+    UiDialog: Dialog,
+    UiSelect: Select,
+    UiSkeleton: Skeleton,
+  },
+  stubs: { teleport: true },
+}
+
+function mountApp(props: Record<string, unknown> = {}) {
+  return mount(GitHubAppSettings, {
+    props: { apps: [app], loading: false, error: null, ...props },
+    global,
+  })
+}
+
+describe('GitHub App settings card', () => {
+  it('shows the stored App identity and credential presence without secret values', () => {
+    const wrapper = mountApp()
+    expect(wrapper.text()).toContain('openflare-console')
+    expect(wrapper.text()).toContain('987654')
+    expect(wrapper.text()).toContain('key sealed')
+    expect(wrapper.text()).toContain('Install')
+    expect(wrapper.text()).toContain('Rotate key')
+    expect(wrapper.text()).not.toContain('private-key')
+  })
+
+  it('offers creation and connection when no App is stored', () => {
+    const wrapper = mountApp({ apps: [] })
+    expect(wrapper.text()).toContain('No GitHub App yet')
+    expect(wrapper.text()).toContain('Create GitHub App')
+    expect(wrapper.text()).toContain('Connect existing')
+  })
+
+  it('opens the create dialog with owner choices', async () => {
+    const wrapper = mountApp({ apps: [] })
+    const create = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Create GitHub App'))
+    expect(create).toBeTruthy()
+    await create!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Personal account')
+    expect(wrapper.text()).toContain('Organization')
+  })
+})

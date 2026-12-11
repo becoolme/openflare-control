@@ -6,7 +6,6 @@
  * between the previous commit and the new head. Any failure clears the set:
  * the caller then deploys every service instead of risking a skip.
  */
-import { readFileSync } from 'node:fs'
 import type { Pool } from 'pg'
 import {
   createPinnedForgeFetch,
@@ -18,6 +17,9 @@ import {
 } from './gitProviders/compare.js'
 import type { GitWebhookEvent } from './gitProviders/types.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { readSecretReference } from './secretReference.js'
+
+export { readSecretReference }
 
 const shaHex = /^[0-9a-f]{40}$/
 const zeroSha = /^0{40}$/
@@ -39,19 +41,6 @@ interface SqlRow {
 
 const text = (value: unknown): string => (value == null ? '' : String(value))
 
-/** Resolve the plane's two secret-reference shapes, never returning a log value. */
-export function readSecretReference(reference: string): string {
-  if (reference.startsWith('file:/')) {
-    return readFileSync(reference.slice('file:'.length), 'utf8').trim()
-  }
-  if (reference.startsWith('env-file:')) {
-    const path = process.env[reference.slice('env-file:'.length)]
-    if (!path) throw new Error('secret reference names an unset environment variable')
-    return readFileSync(path, 'utf8').trim()
-  }
-  throw new Error('unsupported secret reference')
-}
-
 async function comparePushFiles(
   pool: Pick<Pool, 'query'>,
   event: GitWebhookEvent,
@@ -71,18 +60,23 @@ async function comparePushFiles(
   if (provider === 'github') {
     if (!event.installationId) return null
     const result = await pool.query(
-      `select app_id, private_key_secret_ref
-         from plane_github_installations
-        where installation_id=$1 and status='ACTIVE'`,
+      `select i.app_id, i.private_key_secret_ref, a.private_key_enc
+         from plane_github_installations i
+         left join plane_github_apps a on a.app_id=i.app_id
+        where i.installation_id=$1 and i.status='ACTIVE'`,
       [event.installationId]
     )
     const row = result.rows[0] as SqlRow | undefined
     if (!row) return null
     let privateKey: string
     try {
-      privateKey = (deps.readSecretReference ?? readSecretReference)(
-        text(row.private_key_secret_ref)
-      )
+      const sealed =
+        row.private_key_enc != null && deps.secrets
+          ? deps.secrets.decrypt(String(row.private_key_enc))
+          : null
+      privateKey =
+        sealed ??
+        (deps.readSecretReference ?? readSecretReference)(text(row.private_key_secret_ref))
     } catch {
       return null
     }

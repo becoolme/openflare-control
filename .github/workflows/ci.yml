@@ -684,8 +684,13 @@ jobs:
           retag openflare-cell-sql:local "$registry/openflare-sql:${OPENFLARE_IMAGE_TAG}"
       - name: Pull the base stack's third-party images
         run: |
-          docker compose -f docker-compose.all-in-one.yml pull \
-            postgres plane-loopback worker-dns redis silo silo-init
+          for attempt in 1 2 3 4 5; do
+            docker compose -f docker-compose.all-in-one.yml pull \
+              postgres plane-loopback worker-dns redis silo silo-init && exit 0
+            echo "image pull attempt $attempt failed; retrying" >&2
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Validate and start the base compose file alone
         run: |
           docker compose -f docker-compose.all-in-one.yml config -q

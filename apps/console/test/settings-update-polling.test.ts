@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   startUpdate: vi.fn(),
   gitInstallations: vi.fn(),
+  gitHubApps: vi.fn(),
   putGitInstallation: vi.fn(),
   switchEdgeMode: vi.fn(),
   switchScaleZero: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiUpdateCheck: mocks.check,
   apiStartUpdate: mocks.startUpdate,
   apiGitInstallations: mocks.gitInstallations,
+  apiGitHubApps: mocks.gitHubApps,
   apiPutGitInstallation: mocks.putGitInstallation,
   apiSwitchEdgeMode: mocks.switchEdgeMode,
   apiSwitchScaleZero: mocks.switchScaleZero,
@@ -72,6 +74,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   for (const fn of Object.values(mocks)) fn.mockReset()
   mocks.gitInstallations.mockResolvedValue({ installations: [] })
+  mocks.gitHubApps.mockResolvedValue({ apps: [] })
   mocks.status.mockResolvedValue(statusWithActiveJob())
   for (const [name, value] of Object.entries({
     computed,
@@ -84,6 +87,8 @@ beforeEach(() => {
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
     useState: <T>(_key: string, init: () => T) => ref(init()),
     useAction,
+    useRoute: () => ({ query: {} }),
+    useRouter: () => ({ replace: vi.fn() }),
     useUpdateAvailable: () => ({ latest: ref<string | null>(null) }),
     useAdvisories: () => ({
       data: ref(null),
