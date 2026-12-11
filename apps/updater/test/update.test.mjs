@@ -957,7 +957,11 @@ test('performUpdate uses the external env file, validates requirements, reconcil
       `subprocess must be deadline-bounded: ${call.cmd} ${call.args.join(' ')}`
     )
   }
-  assert.equal(calls[backupIndex].timeoutMs, 120_000, 'pg_dump is bounded at ~120s')
+  assert.equal(
+    calls[backupIndex].timeoutMs,
+    3_600_000,
+    'pg_dump uses the one-hour default deadline'
+  )
   const pullCall = rawComposeCalls.find((call) => composeActionArgs(call.args)[0] === 'pull')
   assert.equal(pullCall.timeoutMs, 600_000, 'compose pull is bounded at ~600s')
   for (const call of rawComposeCalls.filter((c) => composeActionArgs(c.args)[0] === 'up')) {
@@ -1528,7 +1532,11 @@ test('pre-upgrade pg_dump streams through age when backup recipients are configu
   assert.equal(ageCalls.length, 1, 'the dump went through the age pipeline')
   assert.deepEqual(ageCalls[0].recipients, [AGE_RECIPIENT_A, AGE_RECIPIENT_B])
   assert.ok(ageCalls[0].args.includes('pg_dump'))
-  assert.equal(ageCalls[0].timeoutMs, 120_000, 'the encrypted dump keeps the pg_dump deadline')
+  assert.equal(
+    ageCalls[0].timeoutMs,
+    3_600_000,
+    'the encrypted dump uses the one-hour default deadline'
+  )
   assert.match(ageCalls[0].file, /-postgres\.sql\.age$/)
   assert.equal(
     mock.calls.filter((call) => call.outputFile !== undefined).length,
@@ -1544,6 +1552,33 @@ test('pre-upgrade pg_dump streams through age when backup recipients are configu
     'no plaintext dump exists on the updater volume'
   )
   assert.ok(finished.log.some((line) => /dumping Postgres through age \(2 recipient/.test(line)))
+})
+
+test('the pre-upgrade pg_dump timeout is configurable through the authoritative env file', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS=765000')
+  await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${AGE_RECIPIENT_A}`)
+  const { job: finished, ageCalls } = await runUpdateWithAge(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(ageCalls.length, 1)
+  assert.equal(ageCalls[0].timeoutMs, 765_000)
+  assert.ok(finished.log.some((line) => /pg_dump timeout 765000 ms/.test(line)))
+  assert.ok(finished.log.some((line) => /backup: wrote .* in \d+ ms/.test(line)))
+})
+
+test('an invalid pg_dump timeout fails preflight before any mutation', async () => {
+  for (const value of ['0', 'abc', '999', '86400001']) {
+    const deployment = await makeDeployment()
+    await withEnvLine(deployment, `OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS=${value}`)
+    const { job: finished, mock, ageCalls } = await runUpdateWithAge(deployment)
+
+    assert.equal(finished.status, 'FAILED')
+    assert.equal(finished.step, 'preflight')
+    assert.match(finished.error, /OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS/)
+    assert.equal(ageCalls.length, 0)
+    assert.equal(mock.calls.filter((call) => call.args.includes?.('pg_dump')).length, 0)
+  }
 })
 
 test('pre-upgrade dump without recipients stays plaintext 0600 and is flagged', async () => {

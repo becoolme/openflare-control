@@ -2,7 +2,7 @@
 # API, git for release-checkout updates, and docker+compose for the fixed
 # reconciliation workflow. docker:cli supplies the compose plugin; node:alpine
 # supplies the runtime. Both base images are digest-pinned.
-FROM docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c AS dockercli
+FROM docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d AS dockercli
 
 FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 ARG OPENFLARE_VERSION=dev

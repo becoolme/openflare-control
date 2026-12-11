@@ -25,11 +25,14 @@ interface BackupJob {
 }
 
 const route = useRoute()
-type BackupTab = 'system' | 'apps'
-const tab = computed<BackupTab>(() => (route.query.tab === 'apps' ? 'apps' : 'system'))
+type BackupTab = 'system' | 'apps' | 'destinations'
+const tab = computed<BackupTab>(() =>
+  route.query.tab === 'apps' || route.query.tab === 'destinations' ? route.query.tab : 'system'
+)
 const TABS: { key: BackupTab; label: string }[] = [
   { key: 'system', label: 'System' },
   { key: 'apps', label: 'Apps' },
+  { key: 'destinations', label: 'Destinations' },
 ]
 
 const action = useAction()
@@ -197,6 +200,10 @@ async function download(job: BackupJob) {
             automatic snapshot also precedes every console-driven update. Restore with
             <span class="mono" style="color: var(--t2)">scripts/restore.sh</span>.
           </template>
+          <template v-else-if="tab === 'destinations'">
+            S3-compatible buckets that hold offsite copies. System backups upload to every enabled
+            destination; app volume backups need one to upload to.
+          </template>
           <template v-else>
             Application data: container volumes archived on their cell, encrypted with age and
             uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then
@@ -225,49 +232,13 @@ async function download(job: BackupJob) {
       ></UiTabs
     >
     <VolumeBackups v-if="tab === 'apps'" />
-    <template v-else>
-      <BackupSystemSettings />
-    <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
-
-    <section
-      v-if="latestUnencrypted"
-      class="card backup-plaintext-warning"
-      role="alert"
-      style="padding: 14px 18px; border-color: var(--err)"
-    >
-      <div style="font-weight: 600; color: var(--err); font-size: 13.5px">
-        Backups are not encrypted
-      </div>
-      <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
-        Each archive contains <span class="mono">PLANE_SECRETS_KEY</span>, the signing secret and
-        every stored credential, so anyone who reads a backup file or its offsite bucket can
-        decrypt all secrets. Generate a key pair offline with
-        <span class="mono">age-keygen</span>, set the public key as
-        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> and keep the private key off
-        this host — <span class="mono">scripts/restore.sh --identity</span> needs it to restore.
-      </p>
-    </section>
-    <section
-      v-else-if="retainedUnencrypted > 0"
-      class="card"
-      role="status"
-      style="padding: 12px 18px; border-color: var(--warn)"
-    >
-      <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
-        New backups are encrypted, but {{ retainedUnencrypted }} older
-        {{ retainedUnencrypted === 1 ? 'artifact is' : 'artifacts are' }} still plaintext and
-        {{ retainedUnencrypted === 1 ? 'holds' : 'hold' }} every secret. Delete
-        {{ retainedUnencrypted === 1 ? 'it' : 'them' }} here (and any offsite copies) unless you
-        need {{ retainedUnencrypted === 1 ? 'it' : 'them' }} for a restore.
-      </p>
-    </section>
-
+    <template v-else-if="tab === 'destinations'">
     <section class="card pnl">
       <header class="pnl-h">
         <div class="pnl-hd">
           <h2 class="pnl-t">Offsite destinations</h2>
           <p class="pnl-sub">
-            Every backup uploads to all enabled destinations. Secret keys are stored encrypted and
+            Secret keys are stored encrypted and
             write-only — they never come back through this API.
           </p>
         </div>
@@ -356,6 +327,44 @@ async function download(job: BackupJob) {
         No offsite destinations — backups exist only on this machine's backup volume.
       </p>
     </section>
+    </template>
+    <template v-else>
+      <BackupSystemSettings />
+    <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
+
+    <section
+      v-if="latestUnencrypted"
+      class="card backup-plaintext-warning"
+      role="alert"
+      style="padding: 14px 18px; border-color: var(--err)"
+    >
+      <div style="font-weight: 600; color: var(--err); font-size: 13.5px">
+        Backups are not encrypted
+      </div>
+      <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
+        Each archive contains <span class="mono">PLANE_SECRETS_KEY</span>, the signing secret and
+        every stored credential, so anyone who reads a backup file or its offsite bucket can
+        decrypt all secrets. Generate a key pair offline with
+        <span class="mono">age-keygen</span>, set the public key as
+        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> and keep the private key off
+        this host — <span class="mono">scripts/restore.sh --identity</span> needs it to restore.
+      </p>
+    </section>
+    <section
+      v-else-if="retainedUnencrypted > 0"
+      class="card"
+      role="status"
+      style="padding: 12px 18px; border-color: var(--warn)"
+    >
+      <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
+        New backups are encrypted, but {{ retainedUnencrypted }} older
+        {{ retainedUnencrypted === 1 ? 'artifact is' : 'artifacts are' }} still plaintext and
+        {{ retainedUnencrypted === 1 ? 'holds' : 'hold' }} every secret. Delete
+        {{ retainedUnencrypted === 1 ? 'it' : 'them' }} here (and any offsite copies) unless you
+        need {{ retainedUnencrypted === 1 ? 'it' : 'them' }} for a restore.
+      </p>
+    </section>
+
 
     <section class="card" style="padding: 0">
       <table class="tbl">
@@ -404,8 +413,10 @@ async function download(job: BackupJob) {
                 {{ job.encrypted ? 'encrypted' : 'not encrypted' }}
               </div>
             </td>
-            <td class="sm" style="max-width: 260px; word-break: break-all">
-              <span v-if="job.error" style="color: var(--err)">{{ job.error }}</span>
+            <td class="sm bk-err-cell">
+              <div v-if="job.error" class="bk-err" :title="job.error" data-backup-error>
+                {{ job.error }}
+              </div>
               <template v-if="uploadBadge(job)">
                 <div v-for="u in uploadBadge(job)!.entries" :key="u.destinationId" class="sm">
                   <span :style="{ color: u.status === 'done' ? 'var(--ok)' : 'var(--err)' }">
@@ -433,6 +444,18 @@ async function download(job: BackupJob) {
 </template>
 
 <style scoped>
+.bk-err-cell {
+  max-width: 320px;
+  white-space: normal;
+}
+.bk-err {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--err);
+  overflow-wrap: anywhere;
+}
 .st-toggle {
   padding: 0;
   border: 0;
