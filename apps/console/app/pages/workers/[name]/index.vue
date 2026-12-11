@@ -89,7 +89,7 @@ const errRate = computed(() => {
           <span class="mono" style="display: flex; align-items: center; gap: 6px; min-width: 0">
             <span v-if="!isRoutedHostname(h)">{{ h.hostname }}</span>
             <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit">{{ h.hostname }}</a>
-            <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :size="12" :label="`Copy ${h.hostname} URL`" style="width: 22px; height: 22px" @click="copy(workerUrl(h.hostname))" />
+            <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :label="`Copy ${h.hostname} URL`" @click="copy(workerUrl(h.hostname))" />
           </span>
           <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ h.routeEnabled === false ? 'DISABLED' : h.status }}</UiBadge>
         </div>

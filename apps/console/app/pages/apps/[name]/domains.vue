@@ -175,8 +175,8 @@ async function remove() {
               <p v-else-if="domainConnectNote(d)" class="dc-fallback dim">{{ domainConnectNote(d) }}</p>
               <div class="muted sm" style="margin-bottom: 6px">Add this TXT record at your DNS provider, then select Verify.</div>
               <div class="dom-txt">
-                <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" :size="12" label="Copy name" @click="copy(d.verification.name)" />
-                <span class="muted">Value</span><span class="mono">{{ d.verification.value }}</span><UiIconButton icon="copy" :size="12" label="Copy value" @click="copy(d.verification.value)" />
+                <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" label="Copy name" @click="copy(d.verification.name)" />
+                <span class="muted">Value</span><span class="mono">{{ d.verification.value }}</span><UiIconButton icon="copy" label="Copy value" @click="copy(d.verification.value)" />
               </div>
             </td>
           </tr>

@@ -59,13 +59,20 @@ export function hasObviousHostnameInputError(value: string): boolean {
 }
 
 /**
- * The canonical hostname of a worker: the platform-managed one when present,
- * otherwise the first attached. The detail API does not order hostnames, so
- * callers must never index [0] directly.
+ * The canonical hostname of a worker: a routed custom domain when one is
+ * attached, otherwise the platform-managed hostname, otherwise the first
+ * routed entry. Operators attach a custom domain precisely because it is the
+ * public name; the platform-managed hostname is only the fallback. The detail
+ * API does not order hostnames, so callers must never index [0] directly.
  */
 export function canonicalHostname(hostnames: readonly WorkerHostname[]): WorkerHostname | null {
   const routed = hostnames.filter(isRoutedHostname)
-  return routed.find((h) => h.kind === 'MANAGED') ?? routed[0] ?? null
+  return (
+    routed.find((h) => h.kind === 'CUSTOM') ??
+    routed.find((h) => h.kind === 'MANAGED') ??
+    routed[0] ??
+    null
+  )
 }
 
 export function isRoutedHostname(host: WorkerHostname) {
