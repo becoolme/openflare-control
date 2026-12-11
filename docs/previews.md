@@ -147,7 +147,9 @@ push refresh and close/merge teardown landed in #528: the webhook creates a
 preview container in a hidden single-container environment with a managed
 hostname and a queued app source job, the git-runner handoff reuses the
 reserved deployment, and teardown cancels pending work and removes the
-container, hostname, secrets, volumes and hidden environment. App-preview
+container, hostname, secrets, volumes and hidden environment. Shared and
+app-specific concurrent quota enforcement, the small default instance shape,
+TTL renewal on accepted heads and expiry teardown landed in #529. App-preview
 commit statuses land in #530: blocking states, checkout progress and the
 terminal image-build outcome are written to the durable outbox under the
 `openflare/app-preview` context. Idle stop and wake and preview-route hiding

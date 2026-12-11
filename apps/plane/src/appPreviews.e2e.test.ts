@@ -286,7 +286,6 @@ maybe('standalone app preview settings', () => {
   it('rejects Worker-only keys and values outside the cost bounds', async () => {
     for (const body of [
       { allowResourceBindings: true },
-      { instancePreset: 'large' },
       { idleStopAfterSeconds: 899 },
       { idleStopAfterSeconds: 604_801 },
       { ephemeralVolumeSizeGb: 0 },
@@ -300,6 +299,9 @@ maybe('standalone app preview settings', () => {
       const res = await putSettings(body)
       expect(res.status, JSON.stringify(body)).toBe(400)
     }
+    const tooLarge = await putSettings({ instancePreset: 'large' })
+    expect(tooLarge.status).toBe(400)
+    expect(tooLarge.body.error.code).toBe('OF_APP_PREVIEW_INSTANCE_TOO_LARGE')
     const { rows } = await pool.query(
       'select count(*)::int as n from plane_git_preview_settings where binding_id=$1',
       [fixture.bindingId]
