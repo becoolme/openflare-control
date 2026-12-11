@@ -322,6 +322,27 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
     return d.cpuMs?.used === null || d.cpuMs?.used === undefined ? null : Number(d.cpuMs.used)
   }
 
+  // The usage meter is a separate pipeline with its own batching cadence; the
+  // report boundary above says nothing about it. Wait until the meter has
+  // ingested the tail of the seed traffic (A's KV seed and POST body, B's
+  // 5xx) and holds still across consecutive reads, otherwise late seed
+  // batches land after the baseline and read as overshoot.
+  let lastMeterSnapshot = ''
+  await waitFor(
+    async () => {
+      const a = await readMeterTotals(team, workerA)
+      const b = await readMeterTotals(teamB, workerB)
+      const seeded = (a['subrequests.kv'] ?? 0) > 0 && a.requestBytes > 0 && b.errors > 0
+      const snapshot = JSON.stringify([a, b])
+      const stable = seeded && snapshot === lastMeterSnapshot
+      lastMeterSnapshot = snapshot
+      return stable
+    },
+    'usage meter settled on all seed traffic',
+    180000,
+    5000
+  )
+
   const report0 = {
     a: await readReportTotals(team, workerA),
     b: await readReportTotals(teamB, workerB),
