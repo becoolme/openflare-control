@@ -636,6 +636,26 @@ test('the packaging CLI refuses a non-stable tag with a nonzero exit', () => {
 
 // ---------------------------------------------------------------- workflow contract
 
+test('every image leg uploads the per-leg artifacts the downstream jobs download', () => {
+  const doc = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  const uploads = doc.jobs.images.steps
+    .filter((step) => String(step.uses ?? '').startsWith('actions/upload-artifact@'))
+    .map((step) => step.with?.name)
+  // The digests job assembles the release record from `digests-*`; the asset
+  // job collects `sboms-*`. A leg that stops uploading either one breaks the
+  // release after every image was already pushed.
+  assert.ok(uploads.includes('digests-${{ matrix.leg }}'), 'image legs must upload digests-<leg>')
+  assert.ok(uploads.includes('sboms-${{ matrix.leg }}'), 'image legs must upload sboms-<leg>')
+  const downloads = Object.values(doc.jobs)
+    .flatMap((job) => job.steps ?? [])
+    .filter((step) => String(step.uses ?? '').startsWith('actions/download-artifact@'))
+    .map((step) => step.with?.pattern)
+  assert.ok(downloads.includes('digests-*'), 'digest record assembly must download digests-*')
+  assert.ok(downloads.includes('sboms-*'), 'release assets must download sboms-*')
+})
+
 test('release-images.yml publishes the installer asset contract after the images', () => {
   const source = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
   const doc = parseYaml(source)

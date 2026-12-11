@@ -253,6 +253,12 @@ jobs:
             echo "signing $reference"
             /tmp/cosign sign --yes "$reference"
           done < "release-digests/${{ matrix.leg }}.txt"
+      - name: Upload the digest evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.leg }}
+          path: release-digests/
+          retention-days: 5
       - name: Install syft
         uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2
       - name: Generate SPDX SBOMs for the published images
