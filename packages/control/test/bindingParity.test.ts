@@ -263,6 +263,52 @@ describe('version-scoped worker fields', () => {
     expect(bad.excluded[0]!.reason).toMatch(/headSamplingRatePpm/)
   })
 
+  it('request body capture emits only non-default wire fields and bounds the size', () => {
+    const base = {
+      enabled: true,
+      logsEnabled: true,
+      invocationLogs: true,
+      headSamplingRatePpm: 1_000_000,
+    }
+    // Defaults (capture off / absent bound / contact masking on) keep the
+    // snapshot byte-identical for older cells.
+    const off = build(
+      worker({
+        observability: {
+          ...base,
+          requestBodyCapture: false,
+          requestBodyMaxBytes: null,
+          requestBodyMaskContact: true,
+        },
+      })
+    ).payload.tenants[0]!.workers[0]!
+    expect(off.observability).toEqual(base)
+
+    const on = build(
+      worker({
+        observability: {
+          ...base,
+          requestBodyCapture: true,
+          requestBodyMaxBytes: 4096,
+          requestBodyMaskContact: false,
+        },
+      })
+    ).payload.tenants[0]!.workers[0]!
+    expect(on).toMatchObject({
+      observability: {
+        requestBodyCapture: true,
+        requestBodyMaxBytes: 4096,
+        requestBodyMaskContact: false,
+      },
+    })
+
+    for (const requestBodyMaxBytes of [0, 16_385, 1.5]) {
+      const bad = build(worker({ observability: { ...base, requestBodyMaxBytes } }))
+      expect(bad.payload.tenants[0]!.workers).toHaveLength(0)
+      expect(bad.excluded[0]!.reason).toMatch(/requestBodyMaxBytes/)
+    }
+  })
+
   it('workers cache is omitted when disabled and serialized when enabled', () => {
     const plain = build(worker({ cache: { enabled: false, crossVersionCache: false } })).payload
       .tenants[0]!.workers[0]!

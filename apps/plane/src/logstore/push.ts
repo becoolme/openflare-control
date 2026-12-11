@@ -1,4 +1,5 @@
-import type { LogWriteRecord } from './types.js'
+import { REQUEST_BODY_HARD_MAX_BYTES, sanitizeRequestBody } from './requestBody.js'
+import type { LogWriteRecord, RequestBodyMode } from './types.js'
 
 const HEADER_ALLOWLIST = new Set([
   'accept',
@@ -50,11 +51,21 @@ function redactUrl(raw: unknown): unknown {
   }
 }
 
-function sanitizeMeta(input: unknown): Record<string, unknown> | null {
+function sanitizeMeta(
+  input: unknown,
+  requestBodyMode: RequestBodyMode = 'allow'
+): Record<string, unknown> | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const source = input as Record<string, unknown>
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(source)) {
+    if (key === 'requestBody') {
+      // Opt-in masked request body capture: validated and re-masked in
+      // requestBody.ts; unknown shapes are dropped, never stored raw.
+      const requestBody = sanitizeRequestBody(value, requestBodyMode)
+      if (requestBody) out.requestBody = requestBody
+      continue
+    }
     if (key === 'headers' && value && typeof value === 'object' && !Array.isArray(value)) {
       const headers: Record<string, unknown> = {}
       for (const [name, headerValue] of Object.entries(value as Record<string, unknown>)) {
@@ -75,7 +86,16 @@ function sanitizeMeta(input: unknown): Record<string, unknown> | null {
       )
     }
   }
-  return objectSize(out) <= META_BYTES ? out : null
+  // The generic meta cap still bounds everything except the request body,
+  // which carries its own hard byte cap from sanitizeRequestBody.
+  const { requestBody, ...rest } = out
+  if (objectSize(rest) > META_BYTES) return null
+  if (
+    requestBody !== undefined &&
+    objectSize(out) > META_BYTES + REQUEST_BODY_HARD_MAX_BYTES + 1024
+  )
+    return null
+  return out
 }
 
 function sanitizeFieldValue(value: unknown, depth: number): unknown {
@@ -103,7 +123,8 @@ function sanitizeFields(input: unknown): Record<string, unknown> | null {
 
 export function parsePushRecords(
   input: unknown,
-  teamByWorker: (workerId: string) => string | undefined
+  teamByWorker: (workerId: string) => string | undefined,
+  opts: { requestBodyMode?: RequestBodyMode } = {}
 ) {
   const malformed: Array<{ index: number; reason: string }> = []
   const records: LogWriteRecord[] = []
@@ -128,14 +149,22 @@ export function parsePushRecords(
     const tsMs = Math.trunc(Number(r.tsMs))
     const status = Number(r.status)
     const message = cleanText(r.message ?? '', 4096)
-    const meta = sanitizeMeta(r.meta)
+    const meta = sanitizeMeta(r.meta, opts.requestBodyMode ?? 'allow')
     const fields = sanitizeFields(r.fields)
     const bytes =
       new TextEncoder().encode(message).length +
       (meta ? objectSize(meta) : 0) +
       (fields ? objectSize(fields) : 0)
-    if (bytes > RECORD_BYTES) {
-      malformed.push({ index, reason: 'record exceeds 8192 bytes' })
+    // A record carrying a captured request body gets the body's own hard
+    // cap on top of the generic record cap; every other record is bounded
+    // by RECORD_BYTES exactly as before.
+    const requestBody = meta?.requestBody as { captured?: unknown } | undefined
+    const limit =
+      requestBody?.captured === true
+        ? RECORD_BYTES + REQUEST_BODY_HARD_MAX_BYTES + 2048
+        : RECORD_BYTES
+    if (bytes > limit) {
+      malformed.push({ index, reason: `record exceeds ${limit} bytes` })
       return
     }
     records.push({

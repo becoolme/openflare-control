@@ -657,6 +657,59 @@ maybe('management API edges', () => {
     expect(
       (await call(app, 'GET', `/api/v1/observability/fields?team=${team}`)).body.data.fields
     ).toContain('cacheStatus')
+    const obsSettings = await call(app, 'GET', '/api/v1/observability/settings')
+    expect(obsSettings.status).toBe(200)
+    expect(obsSettings.body.data).toEqual({ requestBody: 'allow', logRetentionDays: 7 })
+    // A captured request body that arrives with a planted secret unmasked is
+    // re-masked server-side before storage.
+    const bodyLog = await call(
+      app,
+      'POST',
+      `/api/internal/clusters/${cell}/of/logs`,
+      {
+        podId: 'p',
+        bootId: 'b2',
+        records: [
+          {
+            seq: 1,
+            workerId: `${team}:${worker}`,
+            tsMs: Date.now(),
+            level: 'info',
+            kind: 'outcome',
+            message: 'done',
+            outcome: 'ok',
+            status: 200,
+            invocationId: 'inv-body-1',
+            meta: {
+              trigger: 'http',
+              method: 'POST',
+              url: 'https://example.test/pay',
+              requestBody: {
+                contentType: 'application/json',
+                size: 48,
+                truncated: false,
+                captured: true,
+                masked: {},
+                body: JSON.stringify({ user: 'amy', password: 'planted-secret' }),
+              },
+            },
+          },
+        ],
+      },
+      json
+    )
+    expect(bodyLog.body.data.accepted).toBe(1)
+    const bodyDetail = await call(
+      app,
+      'GET',
+      `/api/v1/observability/invocations/inv-body-1?team=${team}`
+    )
+    expect(bodyDetail.status).toBe(200)
+    const storedBody = bodyDetail.body.data.logs[0].meta.requestBody
+    expect(storedBody.captured).toBe(true)
+    expect(storedBody.body).toContain('[REDACTED]')
+    expect(storedBody.body).not.toContain('planted-secret')
+    expect(storedBody.masked.key).toBe(1)
     // The invocation listing defaults to the last 24 hours, so a record from
     // two days ago needs an explicit `since` to appear.
     const old = await call(

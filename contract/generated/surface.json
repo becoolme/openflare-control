@@ -876,6 +876,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/observability/settings"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/observability/tail"
     },
     {
@@ -15450,6 +15454,42 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/settings",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "logRetentionDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "requestBody",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "allow",
+              "off"
+            ]
+          },
+          "values": [
+            "allow",
+            "off"
+          ]
         }
       ]
     },
@@ -33288,6 +33328,35 @@
           "defaulted": false
         },
         {
+          "path": "observability.requestBodyCapture",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "observability.requestBodyMaskContact",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "observability.requestBodyMaxBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 16384,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "publish",
           "type": "boolean",
           "optional": true,
@@ -34759,6 +34828,35 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "observability.requestBodyCapture",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "observability.requestBodyMaskContact",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "observability.requestBodyMaxBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 16384,
+            "maximumInclusive": true
+          }
         },
         {
           "path": "queueConsumers[].deadLetterQueueId",

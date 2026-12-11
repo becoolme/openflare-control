@@ -1,0 +1,243 @@
+<script setup lang="ts">
+/** Worker `[observability]` settings editor: log collection gates, head
+ * sampling, and the opt-in masked request body capture toggle. Enabling
+ * body capture requires an explicit confirmation because masked bodies are
+ * stored in the logs for the instance retention period. */
+const props = defineProps<{ configured?: Record<string, unknown> | null }>()
+const emit = defineEmits<{ change: [Record<string, unknown>]; validity: [boolean] }>()
+
+const initial = props.configured ?? {}
+const draft = reactive({
+  enabled: initial.enabled !== false,
+  logsEnabled: initial.logsEnabled !== false,
+  invocationLogs: initial.invocationLogs !== false,
+  headSamplingRatePpm: String(
+    typeof initial.headSamplingRatePpm === 'number' ? initial.headSamplingRatePpm : 1_000_000
+  ),
+  requestBodyCapture: initial.requestBodyCapture === true,
+  requestBodyMaxBytes:
+    typeof initial.requestBodyMaxBytes === 'number' ? String(initial.requestBodyMaxBytes) : '',
+  requestBodyMaskContact: initial.requestBodyMaskContact !== false,
+})
+
+const instanceRequestBody = ref<string | null>(null)
+const logRetentionDays = ref<number | null>(null)
+onMounted(async () => {
+  try {
+    const settings = await consoleApi<{ requestBody?: unknown; logRetentionDays?: unknown }>(
+      '/api/v1/observability/settings'
+    )
+    if (settings.requestBody === 'allow' || settings.requestBody === 'off')
+      instanceRequestBody.value = settings.requestBody
+    if (typeof settings.logRetentionDays === 'number')
+      logRetentionDays.value = settings.logRetentionDays
+  } catch {
+    // The toggle still works without the instance settings; the
+    // confirmation falls back to naming the retention period generically.
+  }
+})
+const captureDisabledByInstance = computed(() => instanceRequestBody.value === 'off')
+const retentionText = computed(() => {
+  if (logRetentionDays.value === null) return "the plane's log retention period"
+  if (logRetentionDays.value === 0) return 'indefinitely (no retention limit is configured)'
+  const days = logRetentionDays.value
+  return `${days} day${days === 1 ? '' : 's'} (the plane log retention)`
+})
+
+const pendingEnable = ref(false)
+
+function payload(): Record<string, unknown> {
+  const maxBytes = draft.requestBodyMaxBytes.trim()
+  return {
+    enabled: draft.enabled,
+    logsEnabled: draft.logsEnabled,
+    invocationLogs: draft.invocationLogs,
+    headSamplingRatePpm: Number(draft.headSamplingRatePpm),
+    requestBodyCapture: draft.requestBodyCapture,
+    ...(maxBytes ? { requestBodyMaxBytes: Number(maxBytes) } : {}),
+    requestBodyMaskContact: draft.requestBodyMaskContact,
+  }
+}
+
+function validity(): boolean {
+  const ppm = Number(draft.headSamplingRatePpm)
+  if (!draft.headSamplingRatePpm.trim() || !Number.isInteger(ppm) || ppm < 0 || ppm > 1_000_000)
+    return false
+  const maxBytes = draft.requestBodyMaxBytes.trim()
+  if (maxBytes) {
+    const n = Number(maxBytes)
+    if (!Number.isInteger(n) || n < 1 || n > 16_384) return false
+  }
+  return true
+}
+
+function commit() {
+  emit('validity', validity())
+  if (validity()) emit('change', payload())
+}
+
+function onRequestBodyToggle(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked
+  if (checked && !draft.requestBodyCapture) {
+    // Hold the change until the operator confirms storage of masked bodies.
+    pendingEnable.value = true
+    return
+  }
+  draft.requestBodyCapture = checked
+  pendingEnable.value = false
+  commit()
+}
+
+function confirmEnable() {
+  draft.requestBodyCapture = true
+  pendingEnable.value = false
+  commit()
+}
+function cancelEnable() {
+  pendingEnable.value = false
+}
+</script>
+
+<template>
+  <div class="obs-settings">
+    <div class="obs-row">
+      <label><input v-model="draft.enabled" type="checkbox" @change="commit" /> Enabled</label>
+      <label
+        ><input v-model="draft.logsEnabled" type="checkbox" @change="commit" /> Log
+        collection</label
+      >
+      <label
+        ><input v-model="draft.invocationLogs" type="checkbox" @change="commit" /> Invocation
+        logs</label
+      >
+    </div>
+    <label class="control-field obs-field">
+      Head sampling rate (ppm, 0–1000000)
+      <input
+        v-model="draft.headSamplingRatePpm"
+        type="number"
+        min="0"
+        max="1000000"
+        step="1000"
+        aria-label="Head sampling rate ppm"
+        @input="commit"
+      />
+    </label>
+
+    <div class="obs-body">
+      <label class="obs-body-toggle">
+        <input
+          type="checkbox"
+          :checked="draft.requestBodyCapture"
+          :disabled="captureDisabledByInstance"
+          aria-label="Request body capture"
+          @change="onRequestBodyToggle"
+        />
+        Record masked request bodies in logs
+      </label>
+      <p class="muted obs-note">
+        Off by default. When on, a masked copy of POST/PUT/PATCH/DELETE bodies (JSON, form and text,
+        up to the size bound below) is stored on the invocation record with sensitive values
+        replaced by [REDACTED].
+      </p>
+      <p v-if="captureDisabledByInstance" class="obs-instance-off" role="note">
+        Request body capture is turned off for this instance by the operator
+        (PLANE_LOGS_REQUEST_BODY=off), so it cannot be enabled here.
+      </p>
+      <div
+        v-if="pendingEnable"
+        class="obs-confirm"
+        role="alertdialog"
+        aria-label="Confirm request body capture"
+      >
+        <p>
+          Enable request body capture for this worker? Masked request bodies will be stored in the
+          logs for {{ retentionText }}. Sensitive values are replaced with [REDACTED] before
+          storage, but the rest of each body is stored as it was sent.
+        </p>
+        <div class="obs-confirm-actions">
+          <UiButton size="sm" variant="primary" @click="confirmEnable">Enable capture</UiButton>
+          <UiButton size="sm" variant="secondary" @click="cancelEnable">Cancel</UiButton>
+        </div>
+      </div>
+      <div class="obs-row">
+        <label class="control-field obs-field">
+          Max captured body bytes (blank = 8192, up to 16384)
+          <input
+            v-model="draft.requestBodyMaxBytes"
+            type="number"
+            min="1"
+            max="16384"
+            placeholder="8192"
+            aria-label="Request body max bytes"
+            :disabled="!draft.requestBodyCapture"
+            @input="commit"
+          />
+        </label>
+        <label class="obs-body-toggle">
+          <input
+            v-model="draft.requestBodyMaskContact"
+            type="checkbox"
+            :disabled="!draft.requestBodyCapture"
+            @change="commit"
+          />
+          Partially mask emails and phone numbers
+        </label>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.obs-settings {
+  display: grid;
+  gap: 10px;
+}
+.obs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: end;
+}
+.obs-field input {
+  width: 180px;
+}
+.obs-body {
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.obs-body-toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+}
+.obs-note {
+  font-size: 12px;
+  margin: 0;
+}
+.obs-instance-off {
+  font-size: 12px;
+  margin: 0;
+  color: var(--err);
+}
+.obs-confirm {
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.obs-confirm p {
+  margin: 0;
+  font-size: 13px;
+}
+.obs-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+</style>

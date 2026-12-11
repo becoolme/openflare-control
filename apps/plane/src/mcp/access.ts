@@ -183,6 +183,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   // `enrollment-info` returns the plane's public verification key only.
   'GET /api/v1/enrollment-info': reviewedAllowed,
   'GET /api/v1/worker-compatibility': reviewedAllowed,
+  'GET /api/v1/observability/settings': reviewedAllowed,
   'GET /api/v1/cron/preview': reviewedAllowed,
   'GET /api/v1/metrics/host': reviewedAllowed,
   'GET /api/v1/metrics/alerts': reviewedAllowed,
