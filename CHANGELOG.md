@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-11 — 0.15.1: release gate fixes, standalone app previews, and Durable Object usage
+
+0.15.1 supersedes 0.15.0, whose release gate failed before any image was published. Read the 0.15.0 notes below, including its upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `9661abb`.
+
+### Git deploy and console
+
+- **Standalone app previews:** pull requests build and tear down preview deployments, and the preview's status and URL are reported back to the pull request (#739, #749).
+- The plane now receives the GitHub App private key it needs to mint installation tokens (#751).
+- The console shows Durable Object usage and cost estimates (#743).
+
+### Fixes
+
+- A queued image build that the plane cannot cancel at boot no longer crashes the plane. The boot-time sweep logs the error and keeps serving (#754).
+- The build network's bridge gateway is now added to the egress deny list on Docker 28 hosts, which omit an auto-assigned gateway from the network inspect output (#756).
+- The release matrix fixtures for Hyperdrive and Postgres work under the Runtime's private-origin guard (#755). Tests also cover R2 public-bucket serving and real-machine installs (#742, #745).
+
+### Upgrade notes
+
+- Since 0.15.0, the Runtime provider refuses Hyperdrive and Postgres origins that resolve to private, loopback or link-local addresses. To allow private origins on purpose, set `OF_ALLOW_PRIVATE_PG_ORIGIN=1` on `of-provider`.
+
 ## 2026-12-10 — 0.15.0: Durable Object restore fixes, app image builds and git push-to-deploy, and plane hardening
 
 0.15.0 moves the Runtime pin from OpenFlare `dbd8df0` to `9661abb`. The most important change is in Durable Object storage durability; operators running SQLite-backed Durable Objects should upgrade.
