@@ -103,7 +103,7 @@ CLI and is not involved.
 ```sh
 # release bootstrap: resolves the tag, verifies ofctl's sha256, installs it
 # to /usr/local/bin/ofctl and runs `ofctl install`
-curl -fsSL <stable-url>/install | sh
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
 
 # install directly from a verified release asset
 sudo ofctl install --non-interactive \

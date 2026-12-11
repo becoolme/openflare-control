@@ -99,7 +99,7 @@ non-secret configuration, backs up and restores, delegates upgrades and
 rollbacks to the updater and removes the stack:
 
 ```sh
-curl -fsSL <stable-url>/install | sh   # installs ofctl, then runs ofctl install
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh   # installs ofctl, then runs ofctl install
 sudo ofctl status
 sudo ofctl upgrade
 sudo ofctl rollback

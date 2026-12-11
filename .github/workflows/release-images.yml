@@ -704,7 +704,7 @@ jobs:
               echo ''
               echo '- `install.sh` / `install.sh.sha256` — self-contained installer bundle for exactly this release tag (`bash install.sh`; verify with `sha256sum -c install.sh.sha256`). The sha256 is a transport/TOFU integrity check — corruption and asset-mismatch detection, not a supply-chain signature.'
               echo '- `ofctl` / `ofctl.sha256` — self-contained operator CLI for exactly this release tag (`ofctl install`, `status`, `logs`, `upgrade`, ...). Verify with `sha256sum -c ofctl.sha256`.'
-              echo '- `install` / `install.sha256` — the small one-line bootstrap (`curl -fsSL <stable-url>/install | sh`). It resolves the release, verifies `ofctl` sha256 and its sigstore bundle with a pin-verified cosign (exact release-workflow identity for this tag), installs it to `/usr/local/bin/ofctl`, and only then runs `ofctl install`.'
+              echo '- `install` / `install.sha256` — the small one-line bootstrap (`curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh`). It resolves the release, verifies `ofctl` sha256 and its sigstore bundle with a pin-verified cosign (exact release-workflow identity for this tag), installs it to `/usr/local/bin/ofctl`, and only then runs `ofctl install`.'
               echo '- `install.sh.sigstore.json`, `ofctl.sigstore.json`, `install.sigstore.json` — cosign keyless sigstore bundles over the corresponding assets, signed by this release workflow'"'"'s GitHub Actions OIDC identity. Verify before execution (external trust bootstrap):'
               echo ''
               echo '  ```sh'
