@@ -48,17 +48,18 @@ interface PriceRule {
   usdPerUnit: number
 }
 
+// Cloudflare meters these dimensions pro rata ("$X per million"), so a usage
+// just past the free tier costs a fraction of one unit, not a whole unit.
 function charge(usage: number, rule: PriceRule): DoUsageCharge {
   const afterFreeTier = Math.max(0, usage - rule.monthlyFree)
-  const units = afterFreeTier === 0 ? 0 : Math.ceil(afterFreeTier / rule.unit)
   return {
     usage,
     freeTier: rule.monthlyFree,
     afterFreeTier,
-    billable: units * rule.unit,
+    billable: afterFreeTier,
     unit: rule.unit,
     usdPerUnit: rule.usdPerUnit,
-    costUsd: units * rule.usdPerUnit,
+    costUsd: (afterFreeTier / rule.unit) * rule.usdPerUnit,
   }
 }
 

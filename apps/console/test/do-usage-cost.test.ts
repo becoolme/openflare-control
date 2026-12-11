@@ -66,21 +66,27 @@ describe('calculateDoUsageCost', () => {
     expect(cost.totalCostUsd).toBeCloseTo(14.65)
   })
 
-  it('rounds post-free-tier usage up to the next billable unit', () => {
+  it('prices post-free-tier usage pro rata instead of rounding up to a unit', () => {
     const cost = calculateDoUsageCost(
       usage({
         requests: {
-          http: CLOUDFLARE_DO_COST.requests.monthlyFree + 1,
+          http: CLOUDFLARE_DO_COST.requests.monthlyFree + 500_000,
           rpc: 0,
           alarm: 0,
           wsUpgrade: 0,
           wsMessagesIn: 0,
         },
+        activeSeconds: (CLOUDFLARE_DO_COST.duration.monthlyFree + 1) / CLOUDFLARE_DO_COST.memoryGb,
       })
     )
-    expect(cost.requests.afterFreeTier).toBe(1)
-    expect(cost.requests.billable).toBe(CLOUDFLARE_DO_COST.requests.unit)
-    expect(cost.requests.costUsd).toBeCloseTo(CLOUDFLARE_DO_COST.requests.usdPerUnit)
+    expect(cost.requests.afterFreeTier).toBe(500_000)
+    expect(cost.requests.billable).toBe(500_000)
+    expect(cost.requests.costUsd).toBeCloseTo(CLOUDFLARE_DO_COST.requests.usdPerUnit / 2)
+    expect(cost.duration.afterFreeTier).toBeCloseTo(1)
+    expect(cost.duration.costUsd).toBeCloseTo(
+      CLOUDFLARE_DO_COST.duration.usdPerUnit / 1_000_000,
+      10
+    )
   })
 
   it('stays at zero inside every free tier', () => {

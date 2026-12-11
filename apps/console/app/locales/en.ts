@@ -536,7 +536,7 @@ export const en = {
   'doUsage.cost.durationDetail': '{seconds} active seconds × {memoryGb} GB ({memoryMb} MB)',
   'doUsage.cost.rowsDetail': '{sql} SQL rows + {kv} KV rows (est.)',
   'doUsage.cost.note':
-    'Uses the paid-plan monthly included allocations against the visible period and rounds each billable dimension up to the next pricing unit. Actual Cloudflare billing is account-wide per month; stored data is not included.',
+    'Uses the paid-plan monthly included allocations against the visible period and prices usage past them pro rata. Actual Cloudflare billing is account-wide per month; stored data is not included.',
   'doUsage.estimated': 'estimate',
   'doUsage.unit.requests': 'requests',
   'doUsage.unit.gbSeconds': 'GB-s',

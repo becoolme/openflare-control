@@ -518,7 +518,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'doUsage.cost.durationDetail': '{seconds} 活跃秒 × {memoryGb} GB（{memoryMb} MB）',
   'doUsage.cost.rowsDetail': '{sql} SQL 行 + {kv} KV 行（估算）',
   'doUsage.cost.note':
-    '按可见周期套用付费版每月包含额度，并将每个计费维度向上取整到下一个计费单位。实际 Cloudflare 账单按账户和月份计算；不包含存储数据费用。',
+    '按可见周期套用付费版每月包含额度，超出部分按用量比例计价。实际 Cloudflare 账单按账户和月份计算；不包含存储数据费用。',
   'doUsage.estimated': '估算',
   'doUsage.unit.requests': '请求',
   'doUsage.unit.gbSeconds': 'GB-s',
