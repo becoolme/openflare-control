@@ -7444,6 +7444,7 @@
         "openflare:snapshot-protocol/src/compute_desired.rs#WorkerDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#PreviewDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ObservabilityDesired",
+        "openflare:snapshot-protocol/src/compute_desired.rs#TrafficAnalyticsDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#VersionDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#BindingPermissions",
         "openflare:snapshot-protocol/src/compute_desired.rs#RouteDesired",

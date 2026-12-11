@@ -916,6 +916,7 @@
         "WorkerDesired",
         "PreviewDesired",
         "ObservabilityDesired",
+        "TrafficAnalyticsDesired",
         "VersionDesired",
         "BindingPermissions",
         "RouteDesired",
