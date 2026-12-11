@@ -9,6 +9,7 @@ import { ingestTraffic } from '../traffic/store.js'
 import type { Pool } from 'pg'
 import { withAdvisoryLocks } from '../admin/context.js'
 import { readJson } from '../requestJson.js'
+import { parsePushRecords } from '../logstore/push.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -94,8 +95,71 @@ export function registerCellTelemetryRoutes(
         records?: unknown
       }
       const records = Array.isArray(body.records) ? body.records.slice(0, 500) : []
-      const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
       const bootId = typeof body.bootId === 'string' ? body.bootId.slice(0, 128) : ''
+      // Production writes the plane-local observability store; the PostgreSQL
+      // fallback remains only for legacy unit tests that construct AppDeps
+      // without the new dependency.
+      if (deps.logstore) {
+        const workerIds = [
+          ...new Set(
+            records
+              .filter((raw) => raw && typeof raw === 'object')
+              .map((raw) => String((raw as Record<string, unknown>).workerId ?? ''))
+              .filter(Boolean)
+          ),
+        ]
+        const teams = new Map<string, string>()
+        if (workerIds.length) {
+          const workers = await deps.pool.query<{ id: string; team_id: string }>(
+            'select id,team_id from plane_workers where cluster_id=$1 and id=any($2::text[])',
+            [cellId, workerIds]
+          )
+          for (const row of workers.rows) teams.set(row.id, row.team_id)
+          const containerIds = workerIds
+            .filter((id) => id.startsWith('ctr:'))
+            .map((id) => id.slice(4))
+          if (containerIds.length) {
+            const containers = await deps.pool.query<{ container_id: string; team_id: string }>(
+              'select container_id,team_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
+              [cellId, containerIds]
+            )
+            for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
+          }
+        }
+        const parsed = parsePushRecords(records, (workerId) => teams.get(workerId))
+        const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
+        deps.tailHub?.publish(written)
+        const drainCandidates = deps.tailHub?.fastDrain() ?? []
+        const fastDrain: string[] = []
+        if (drainCandidates.length) {
+          const direct = drainCandidates.filter((worker) => !worker.startsWith('ctr:'))
+          const containers = drainCandidates
+            .filter((worker) => worker.startsWith('ctr:'))
+            .map((worker) => worker.slice(4))
+          if (direct.length) {
+            const owned = await deps.pool.query<{ id: string }>(
+              'select id from plane_workers where cluster_id=$1 and id=any($2::text[])',
+              [cellId, direct]
+            )
+            fastDrain.push(...owned.rows.map((row) => row.id))
+          }
+          if (containers.length) {
+            const owned = await deps.pool.query<{ container_id: string }>(
+              'select container_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
+              [cellId, containers]
+            )
+            fastDrain.push(...owned.rows.map((row) => `ctr:${row.container_id}`))
+          }
+        }
+        return c.json({
+          data: {
+            accepted: written.length,
+            dropped: records.length - written.length,
+            fastDrain: fastDrain.sort(),
+          },
+        })
+      }
+      const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
       const params: (string | number | boolean | null)[] = [cellId, podId, bootId]
       const values: string[] = []
       const bind = (value: string | number | boolean | null) => '$' + params.push(value)

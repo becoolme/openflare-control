@@ -584,6 +584,22 @@
       "runtimeSchemas": []
     },
     {
+      "id": "observability",
+      "owner": "observability",
+      "api": [
+        "GET /api/v1/observability/fields",
+        "GET /api/v1/observability/invocations",
+        "GET /api/v1/observability/invocations/{id}",
+        "GET /api/v1/observability/logs",
+        "GET /api/v1/observability/logs/stats",
+        "GET /api/v1/observability/tail"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "openapi",
       "owner": "openapi",
       "api": ["GET /api/v1/openapi.json"],
@@ -1002,7 +1018,8 @@
       "metrics-alert-rules": ["metrics"],
       "system-advisories": ["system-advisories"],
       "member-api-keys": ["member-api-keys"],
-      "traffic-analytics": ["traffic-analytics"]
+      "traffic-analytics": ["traffic-analytics"],
+      "observability-api": ["observability"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

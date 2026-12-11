@@ -360,7 +360,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.waitForURL((u) => u.pathname === '/apps/web/deployments', T)
     await expect.poll(() => page.locator('[data-deployment]').count(), T).toBe(2)
     expect(await page.locator('[data-deployment="dep_1"]').innerText()).toContain('created')
-    await page.getByRole('link', { name: 'Logs', exact: true }).click()
+    // The app's own Logs tab, not the side-nav Observability > Logs entry.
+    await page.getByRole('main').getByRole('link', { name: 'Logs', exact: true }).click()
     await expect.poll(() => page.locator('[data-log-row]').count(), T).toBe(2)
     expect(await page.locator('[data-log-row]').first().innerText()).toContain('boom')
     await page.context().close()

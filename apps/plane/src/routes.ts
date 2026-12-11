@@ -1,4 +1,5 @@
 import type { MetricsStore } from './metrics/store.js'
+import type { LogStore, TailHub } from './logstore/index.js'
 import { createPrometheusApp } from './metrics/prometheusRoute.js'
 import { Hono, type Context } from 'hono'
 import { createHash } from 'node:crypto'
@@ -38,6 +39,10 @@ export interface AppDeps {
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Plane-local observability log store. Undefined only in legacy tests. */
+  logstore?: LogStore
+  /** In-process live-log fanout fed by successful ingest. */
+  tailHub?: TailHub
   /** Optional Prometheus exporter. Absent: /metrics is not registered. */
   prometheus?: { token: string; windowMs?: number; maxSeries?: number }
   errorExporter?: ErrorExportQueue

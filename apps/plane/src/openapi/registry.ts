@@ -99,6 +99,13 @@ import { deployBody, versionBody } from '../admin/workers.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
+import {
+  baseQuery as observabilityLogsQuery,
+  statsQuery as observabilityStatsQuery,
+  fieldsQuery as observabilityFieldsQuery,
+  invocationsQuery as observabilityInvocationsQuery,
+  tailQuery as observabilityTailQuery,
+} from '../admin/observability.js'
 
 /**
  * Typed request/response contracts for the stable management surface.
@@ -1588,6 +1595,51 @@ const TN = '/api/v1/teams/:teamId/notifications/channels'
 
 /** Keyed by `METHOD <hono route path>`. */
 export const contracts: Record<string, OperationContract> = {
+  // ------------------------------------------------------- observability
+  'GET /api/v1/observability/logs': {
+    summary: 'Query observability logs',
+    description:
+      'Cross-cell log search over the plane-local UTC-day store. `where` clauses use `<key> <op> [value]`; values are compared as JSON values but never echo credentials because meta URLs have redacted query values.',
+    query: observabilityLogsQuery,
+    response: z.looseObject({
+      logs: z.array(z.looseObject({})),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'GET /api/v1/observability/invocations': {
+    summary: 'List invocation summaries',
+    query: observabilityInvocationsQuery,
+    response: z.looseObject({
+      invocations: z.array(z.looseObject({})),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'GET /api/v1/observability/invocations/:id': {
+    summary: 'Get all stored logs for one invocation',
+    query: z.looseObject({ team: z.string().optional(), workers: z.string().optional() }),
+    response: z.looseObject({ invocationId: z.string(), logs: z.array(z.looseObject({})) }),
+  },
+  'GET /api/v1/observability/logs/stats': {
+    summary: 'Aggregate observability log counts',
+    query: observabilityStatsQuery,
+    response: z.looseObject({
+      intervalMs: z.number().int(),
+      groupBy: z.string(),
+      buckets: z.array(z.looseObject({})),
+    }),
+  },
+  'GET /api/v1/observability/fields': {
+    summary: 'List structured log field keys',
+    query: observabilityFieldsQuery,
+    response: z.looseObject({ fields: z.array(z.string()), hours: z.number().int() }),
+  },
+  'GET /api/v1/observability/tail': {
+    summary: 'Live-tail observability logs over server-sent events',
+    query: observabilityTailQuery,
+    response: z.looseObject({}),
+  },
   // ------------------------------------------------------------- backups
   'GET /api/v1/backups/settings': {
     summary: 'Get system backup settings',
