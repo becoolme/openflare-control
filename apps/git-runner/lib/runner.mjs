@@ -225,9 +225,17 @@ export class GitRunnerService {
       this.logger.warn(`commit status delivery failed: ${message}`)
       return { claimed: true, delivered: false, statusId }
     }
+    // A delivery mints its own credential, so the redactor must return to its
+    // static secrets when the delivery ends. Otherwise every delivered status
+    // leaves dead tokens behind and grows redaction cost for the process life.
+    /** @type {Set<string>} */
+    const deliverySecrets = new Set()
     try {
       const credential = await provider.createCloneCredential(job)
-      for (const secret of credential.secrets) this.redactor.add(secret)
+      for (const secret of credential.secrets) {
+        deliverySecrets.add(secret)
+        this.redactor.add(secret)
+      }
       await provider.reportCommitStatus(job, credential, {
         state: /** @type {import('./providers/index.mjs').CommitStatusState} */ (delivery.state),
         description: String(delivery.description),
@@ -254,6 +262,8 @@ export class GitRunnerService {
       }
       this.logger.warn(`commit status delivery failed: ${message}`)
       return { claimed: true, delivered: false, statusId }
+    } finally {
+      for (const secret of deliverySecrets) this.redactor.remove(secret)
     }
   }
 
