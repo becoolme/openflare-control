@@ -208,6 +208,7 @@ jobs:
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}"
             --cache-from "type=registry,ref=${CACHE_REF}:${{ matrix.leg }}"
             --cache-to "type=registry,ref=${CACHE_REF}:${{ matrix.leg }},mode=max"
+            --provenance=mode=max --sbom=true
             -t "${OF_REGISTRY}/openflare-${{ matrix.leg }}:${OF_IMAGE_TAG}"
             --push --metadata-file /tmp/meta.json
           )
@@ -252,11 +253,35 @@ jobs:
             echo "signing $reference"
             /tmp/cosign sign --yes "$reference"
           done < "release-digests/${{ matrix.leg }}.txt"
-      - name: Upload the digest evidence
-        uses: actions/upload-artifact@v7
+      - name: Install syft
+        uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2
+      - name: Generate SPDX SBOMs for the published images
+        # The registry artifact also carries a BuildKit SBOM attestation. This
+        # step produces the standalone SPDX files the GitHub release publishes,
+        # so an operator can inspect an SBOM without registry access.
+        run: |
+          mkdir -p release-sboms
+          while IFS= read -r line; do
+            reference=${line#IMAGE }
+            if [ -z "$reference" ] || [ "$reference" = "$line" ]; then
+              echo "FATAL: malformed digest record line: $line" >&2
+              exit 1
+            fi
+            name=${reference%@*}
+            name=${name##*/}
+            echo "generating SBOM for $reference"
+            syft "$reference" -o spdx-json="release-sboms/${name}.spdx.json"
+          done < "release-digests/${{ matrix.leg }}.txt"
+          count="$(find release-sboms -name '*.spdx.json' | wc -l | tr -d ' ')"
+          if [ "$count" -lt 1 ]; then
+            echo "FATAL: no SBOM files were produced" >&2
+            exit 1
+          fi
+      - name: Upload the SBOM evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: digests-${{ matrix.leg }}
-          path: release-digests/
+          name: sboms-${{ matrix.leg }}
+          path: release-sboms/
           retention-days: 5
 
   # The digest record is assembled only when every leg succeeded — a partially
@@ -329,6 +354,8 @@ jobs:
       # with this workflow's exact tag-ref OIDC identity; the installer and
       # updater require exactly that certificate identity when verifying.
       id-token: write
+      # Build provenance for the release evidence and installer assets.
+      attestations: write
     # Only a tag-triggered build whose image tag IS the checked-out tag can
     # publish aligned assets: a dispatch with an overridden tag would embed
     # one tag into another tag's installer content. arm64 auxiliary builds
@@ -363,6 +390,23 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             echo "::notice::$TAG is neither a strict stable nor strict rc tag — publishing images only, no release assets"
           fi
+      - name: Collect the SBOM evidence
+        if: steps.gate.outputs.digests == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sboms-*
+          path: dist/release-assets/sboms
+          merge-multiple: true
+      - name: Write the SBOM manifest
+        if: steps.gate.outputs.digests == 'true'
+        run: |
+          cd dist/release-assets/sboms
+          ls -1 *.spdx.json | sort > sboms.manifest.txt
+          if [ ! -s sboms.manifest.txt ]; then
+            echo "FATAL: no SBOM files were collected for the release" >&2
+            exit 1
+          fi
+          cat sboms.manifest.txt
       - name: Package the self-contained installer
         if: steps.gate.outputs.stable == 'true'
         env:
@@ -416,6 +460,14 @@ jobs:
           /tmp/cosign sign-blob --yes \
             --bundle upgrade-fixture.json.sigstore.json \
             upgrade-fixture.json
+          for sbom in sboms/*.spdx.json; do
+            /tmp/cosign sign-blob --yes \
+              --bundle "$sbom.sigstore.json" \
+              "$sbom"
+          done
+          /tmp/cosign sign-blob --yes \
+            --bundle sboms/sboms.manifest.txt.sigstore.json \
+            sboms/sboms.manifest.txt
           if [ "$STABLE" = 'true' ]; then
             /tmp/cosign sign-blob --yes \
               --bundle install.sh.sigstore.json \
@@ -427,7 +479,27 @@ jobs:
               --bundle install.sigstore.json \
               install
           fi
-          ls -la *.sigstore.json
+          ls -la *.sigstore.json sboms/*.sigstore.json
+      - name: Attest the release evidence
+        if: steps.gate.outputs.digests == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/release-assets/image-digests.txt
+            dist/release-assets/upgrade-fixture.json
+            dist/release-assets/sboms/*.spdx.json
+            dist/release-assets/sboms/sboms.manifest.txt
+      - name: Attest the stable installer assets
+        if: steps.gate.outputs.stable == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/release-assets/install.sh
+            dist/release-assets/install.sh.sha256
+            dist/release-assets/ofctl
+            dist/release-assets/ofctl.sha256
+            dist/release-assets/install
+            dist/release-assets/install.sha256
       - name: Publish the stable installer assets
         if: steps.gate.outputs.stable == 'true'
         env:
@@ -452,11 +524,13 @@ jobs:
               echo ''
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the release-train images recorded from this build'"'"'s own metadata, keyless-signed by the same workflow identity. The installer and updater verify the signature, then fail closed if pulled release images do not match this record.'
               echo '- `upgrade-fixture.json` / `upgrade-fixture.json.sigstore.json` — frozen compose model, configuration manifest, image digests and env template for the previous-release upgrade e2e, keyless-signed by the same workflow identity.'
+              echo '- `sboms/*.spdx.json` / `*.sigstore.json` — SPDX SBOM for every release-train image, keyless-signed by the same workflow identity. `sboms.manifest.txt` lists the set; each image also carries a BuildKit SBOM attestation in the registry.'
+              echo '- Build provenance — the release evidence and installer assets carry a GitHub build-provenance attestation. Verify with `gh attestation verify <asset> --repo becoolme/openflare-control`.'
             } > /tmp/release-notes.md
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md
           fi
           cd dist/release-assets
-          gh release upload "$TAG" install.sh install.sh.sha256 install.sh.sigstore.json ofctl ofctl.sha256 ofctl.sigstore.json install install.sha256 install.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json --clobber
+          gh release upload "$TAG" install.sh install.sh.sha256 install.sh.sigstore.json ofctl ofctl.sha256 ofctl.sigstore.json install install.sha256 install.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json sboms/*.spdx.json sboms/*.spdx.json.sigstore.json sboms/sboms.manifest.txt sboms/sboms.manifest.txt.sigstore.json --clobber
       - name: Publish the rc digest asset
         if: steps.gate.outputs.stable != 'true' && steps.gate.outputs.digests == 'true'
         env:
@@ -470,13 +544,14 @@ jobs:
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the rc release-train images recorded from this build'"'"'s own metadata, keyless-signed by this release workflow'"'"'s GitHub Actions OIDC identity. The updater verifies the signature, then fails closed if pulled rc images do not match this record.'
               echo ''
               echo '- `upgrade-fixture.json` / `upgrade-fixture.json.sigstore.json` — frozen release inputs for the previous-release upgrade e2e, signed by the same workflow identity.'
+              echo '- `sboms/*.spdx.json` / `*.sigstore.json` — SPDX SBOM for every rc image, signed by the same workflow identity.'
               echo ''
               echo 'This is a release candidate. Self-contained installer assets are published only for strict stable tags.'
             } > /tmp/release-notes.md
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md --prerelease
           fi
           cd dist/release-assets
-          gh release upload "$TAG" image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json --clobber
+          gh release upload "$TAG" image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json sboms/*.spdx.json sboms/*.spdx.json.sigstore.json sboms/sboms.manifest.txt sboms/sboms.manifest.txt.sigstore.json --clobber
       - name: Assert the asset contract is published
         if: steps.gate.outputs.digests == 'true'
         env:
@@ -485,9 +560,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          required='image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json'
+          required='image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json sboms.manifest.txt sboms.manifest.txt.sigstore.json'
           if [ "$STABLE" = 'true' ]; then
-            required='install.sh install.sh.sha256 install.sh.sigstore.json ofctl ofctl.sha256 ofctl.sigstore.json install install.sha256 install.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json'
+            required='install.sh install.sh.sha256 install.sh.sigstore.json ofctl ofctl.sha256 ofctl.sigstore.json install install.sha256 install.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json sboms.manifest.txt sboms.manifest.txt.sigstore.json'
           fi
           for asset in $required; do
             if ! grep -qx "$asset" <<< "$assets"; then
@@ -495,4 +570,10 @@ jobs:
               exit 1
             fi
           done
+          while IFS= read -r sbom; do
+            if ! grep -qx "$sbom" <<< "$assets"; then
+              echo "FATAL: release $TAG is missing SBOM asset $sbom after upload" >&2
+              exit 1
+            fi
+          done < dist/release-assets/sboms/sboms.manifest.txt
           echo "release assets published for $TAG — deep verification: node scripts/cut-release.mjs $TAG --verify"

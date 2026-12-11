@@ -1,6 +1,7 @@
 # openflare-control
 
 [![CI](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml/badge.svg)](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/becoolme/openflare-control/badge)](https://securityscorecards.dev/viewer/?uri=github.com/becoolme/openflare-control)
 
 A self-hostable control plane for [OpenFlare](https://github.com/becoolme/openflare)
 (the open-source `workerd` runtime), deployable on Kubernetes or Docker Compose.
