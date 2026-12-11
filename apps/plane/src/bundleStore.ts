@@ -1,5 +1,5 @@
 /** Filesystem BundleStore for the reference plane (`PLANE_BUNDLE_DIR`). */
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { BundleStore } from 'openflare-control'
@@ -49,6 +49,20 @@ export class DirBundleStore implements BundleStore {
       return (await stat(join(this.dir, name))).isFile()
     } catch {
       return false
+    }
+  }
+
+  /** Retention GC: drop the content-addressed file. Missing bytes are already
+   * the desired state, so ENOENT is not an error (an interrupted previous
+   * delete must not fail every later sweep). */
+  async delete(key: string, opts: { signal?: AbortSignal } = {}): Promise<void> {
+    opts.signal?.throwIfAborted()
+    const name = key.split('/').pop() ?? ''
+    if (!/^[0-9a-f]{64}$/.test(name)) throw new Error('bundle key must end in a 64-hex digest')
+    try {
+      await unlink(join(this.dir, name))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
   }
 }

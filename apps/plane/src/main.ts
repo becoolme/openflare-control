@@ -369,6 +369,7 @@ if (
   throw new Error('PLANE_BUILD_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
 }
 const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
+const bundleStore = new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles'))
 const browserRunArtifactStore = new DirBrowserRunArtifactStore(
   env('PLANE_BROWSER_ARTIFACT_DIR', './data/browser-artifacts')
 )
@@ -520,7 +521,7 @@ const app = createApp({
   store,
   pool,
   advisoryLockTimeoutMs: dbPoolConfig.advisoryLockTimeoutMs,
-  bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
+  bundleStore,
   adminToken,
   consolePassword,
   consoleSessions,
@@ -579,7 +580,11 @@ console.log(`openflare-plane listening on :${port}`)
 console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`)
 console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
-    `publications=${retention.keepPerCell}/cell audit=${retention.auditRetentionDays}d ` +
+    `publications=${retention.keepPerCell}/cell versions=${retention.versionKeep}/worker ` +
+    `bundles=${retention.bundleRetentionDays}d ` +
+    `git=${retention.gitDeploymentKeep}/worker+${retention.gitDeploymentRetentionDays}d ` +
+    `webhooks=${retention.gitWebhookIgnoredRetentionDays}d/${retention.gitWebhookRetentionDays}d ` +
+    `audit=${retention.auditRetentionDays}d ` +
     `traffic=${retention.trafficMinuteHours}h/${retention.trafficDayDays}d ` +
     `sweep=${retention.sweepMs}ms budget=${retention.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS}ms`
 )
@@ -650,7 +655,7 @@ const retentionSweeper = startRetentionSweeper({
       browserRunArtifactStore,
       d1TransferArtifactStore,
       containerUploadStore,
-      { metrics }
+      { metrics, bundleStore }
     ),
   intervalMs: retention.sweepMs,
   bootDelayMs: DEFAULT_RETENTION_BOOT_DELAY_MS,
