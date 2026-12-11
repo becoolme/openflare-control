@@ -501,8 +501,11 @@ keys hold no team memberships, so a key broad enough to pass its
 
 The data-plane read served to routers is `GET /api/internal/edge/route-index`
 (edge-token scope, not the admin bearer): hostname → cell → endpoints, with a
-content-digest `version` so pollers skip unchanged tables. See
-`docs/multi-server.zh-CN.md` for the full design and as-built record.
+content-digest `version` so pollers skip unchanged tables. Responses carry a
+strong `ETag` for the route-input revision; a router can send it as
+`If-None-Match` and receive `304 Not Modified` without the plane rescanning the
+route tables. See `docs/multi-server.zh-CN.md` for the full design and as-built
+record.
 
 ### Teams and quotas
 

@@ -12,6 +12,7 @@ import {
   ofDesiredAckSchema,
 } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
+import { ifNoneMatchMatches } from '../httpCache.js'
 import { MAX_BODY, readJson } from '../requestJson.js'
 
 import { registerCellVolumeBackupRoutes } from '../cellVolumeBackups.js'
@@ -47,6 +48,19 @@ async function auth(c: Context, deps: AppDeps): Promise<string> {
     throw new OfControlError(401, 'Invalid cell controller token')
   }
   return cellId
+}
+
+function desiredEntityTag(cellId: string, revision: string | number): string {
+  return `"of-desired-${cellId}-${String(revision)}"`
+}
+
+async function latestPublicationRevision(deps: AppDeps, cellId: string): Promise<string | null> {
+  const { rows } = await deps.pool.query<{ revision: string | number }>(
+    'select revision from plane_publications where cell_id=$1 order by revision desc limit 1',
+    [cellId]
+  )
+  const revision = rows[0]?.revision
+  return revision === undefined ? null : String(revision)
 }
 
 function parsePromotionResult(
@@ -96,6 +110,16 @@ export function registerInternalCellRoutes(
   app.get('/api/internal/clusters/:clusterId/of/desired', async (c) => {
     try {
       const cellId = await auth(c, deps)
+      const ifNoneMatch = c.req.header('if-none-match')
+      if (ifNoneMatch) {
+        const latestRevision = await latestPublicationRevision(deps, cellId)
+        if (latestRevision !== null) {
+          const etag = desiredEntityTag(cellId, latestRevision)
+          if (ifNoneMatchMatches(ifNoneMatch, etag)) {
+            return c.body(null, 304, { ETag: etag })
+          }
+        }
+      }
       // CELL_BOOTSTRAP: capabilities reach the control plane only inside a
       // desired ack, and an ack must bind to an existing publication — so a
       // fresh cell with zero publications could never report what it
@@ -136,6 +160,13 @@ export function registerInternalCellRoutes(
           : undefined,
       })
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      const envelopeRevision = envelope.revision
+      if (
+        (typeof envelopeRevision === 'number' && Number.isSafeInteger(envelopeRevision)) ||
+        typeof envelopeRevision === 'string'
+      ) {
+        headers.ETag = desiredEntityTag(cellId, envelopeRevision)
+      }
       // Issue #63: deliver the compact fence attestation out-of-band (a
       // response header, so the signed envelope and its digest are unchanged).
       // The cell persists it with the accepted document and echoes it in an ack

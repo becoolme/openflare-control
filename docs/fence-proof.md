@@ -27,6 +27,10 @@ attestation = base64(Ed25519-sign(planeKey, message))
   `GET /of/desired`:
   `x-of-fence-attestation`, `x-of-fence-revision`. The signed envelope and its
   digest are unchanged, so old cells that ignore the headers are unaffected.
+  The response also carries a strong `ETag` derived from the cell and revision.
+  A cell may revalidate with `If-None-Match`; `304 Not Modified` means the
+  already stored envelope remains current, so no new attestation is needed for
+  that unchanged revision.
 - The cell persists `{revision, payloadDigest, envelopeDigest, attestation}` for
   the highest document it accepted. When its fence is **ahead of the revision it
   is acking** (typically after a plane restore), it echoes:
