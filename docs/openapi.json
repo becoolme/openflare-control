@@ -14800,6 +14800,98 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_redeploy",
+        "summary": "Redeploy the newest known commit of a standalone app",
+        "description": "Queues one source checkout and image build of the newest commit already recorded for the app binding, using the current binding settings. Every queued job for the app is superseded and an executing checkout is asked to stop at its handoff fence. A branch head is not fetched again, so a moved branch cannot change what is rebuilt. No known commit is `409 OF_GIT_REDEPLOY_COMMIT_UNKNOWN`; a disabled binding is `409 OF_GIT_BINDING_DISABLED`; a disabled image-build feature is `409 OF_IMAGE_BUILDS_DISABLED`. Returns the queued job and the ids it superseded.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "job": {
+                          "$ref": "#/components/schemas/AppGitSourceJob"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "job",
+                        "supersededDeploymentIds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_hostnames_by_hostname_domain_connect",
@@ -33383,6 +33475,30 @@
           "commitSha": {
             "type": "string"
           },
+          "beforeCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitAuthorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "rootDirectory": {
             "type": "string"
           },
@@ -33428,6 +33544,10 @@
               "type": "string"
             }
           },
+          "overrides": {
+            "type": "object",
+            "properties": {}
+          },
           "imageBuildId": {
             "type": [
               "string",
@@ -33458,12 +33578,58 @@
               "SKIPPED"
             ]
           },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {}
+          },
           "attemptCount": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "supersededByDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "supersedeRequestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claimedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
             "type": [
               "string",
               "null"
@@ -33491,6 +33657,10 @@
           "branch",
           "ref",
           "commitSha",
+          "beforeCommitSha",
+          "actorLogin",
+          "commitMessage",
+          "commitAuthorLogin",
           "rootDirectory",
           "installCommand",
           "buildCommand",
@@ -33498,13 +33668,22 @@
           "dockerfilePath",
           "buildTarget",
           "buildArgs",
+          "overrides",
           "imageBuildId",
           "containerDeploymentId",
           "status",
+          "errorCode",
+          "errorMessage",
+          "metadata",
           "attemptCount",
-          "createdAt"
+          "supersededByDeploymentId",
+          "supersedeRequestedAt",
+          "createdAt",
+          "claimedAt",
+          "finishedAt",
+          "updatedAt"
         ],
-        "description": "One queued or running app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed."
+        "description": "One app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed. Redeploy copies the current binding settings onto an immutable job snapshot."
       },
       "AppPreviewSettings": {
         "type": "object",

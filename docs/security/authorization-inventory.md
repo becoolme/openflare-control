@@ -536,6 +536,34 @@ on `GET`) and `appGitSources.e2e.test.ts` (connect/read/replace/disconnect
 round-trip, ownership and repository refusals, secret collision, flag-off
 behavior, audit events and unchanged app configuration).
 
+## Standalone app manual redeploy
+
+`POST
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/redeploy`
+sits under the `containers` API-key resource and is a mutation, so it needs
+`containers:write`. Members use the same container rule as every other app
+deployment: any team grant reads, and a `deployer` writes only when the team
+sets `allowMemberContainerDeploy`. Worker tokens, other-team members and
+non-container keys are refused.
+
+The route queues one build of the newest commit already recorded for the app's
+current repository, branch and provider binding. It does not fetch a moving
+branch head and does not accept a commit parameter. Queue mutation takes the
+per-app ordering lock used by webhook intake, supersedes every queued app job
+(including one for the same commit) and records supersede intent for an
+executing checkout. An unknown container is `404 OF_CONTAINER_NOT_FOUND`; an
+unbound app is `404 OF_GIT_BINDING_NOT_FOUND`; a disabled binding is
+`409 OF_GIT_BINDING_DISABLED`; no known commit is
+`409 OF_GIT_REDEPLOY_COMMIT_UNKNOWN`; a disabled image-build feature is
+`409 OF_IMAGE_BUILDS_DISABLED`. Rollback to a previous digest is a separate
+deployment operation and never enters this build path.
+
+Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
+keys and a read key get 403; a `containers:write` key reaches the handler) and
+`appGitSources.e2e.test.ts` (newest-commit selection, copied binding settings,
+queued supersede, executing-checkout intent, flag-off and unknown-binding
+outcomes).
+
 ## Git detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits

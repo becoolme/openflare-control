@@ -712,6 +712,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${CONTAINER}/git-deploy/binding`],
     ],
     [
+      'containers.git.redeploy',
+      'medium',
+      'Redeploy a container from git',
+      [`POST ${CONTAINER}/git-deploy/redeploy`],
+    ],
+    [
       'containers.git.preview_settings.set',
       'medium',
       'Change standalone app preview settings',

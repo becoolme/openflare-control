@@ -96,6 +96,7 @@ import {
   lockGitDeploymentQueue,
   markAppContainerBuildingForSourceJob,
   markAppContainerErrorIfIdle,
+  requestAppSupersede,
   upsertGitInstallation,
   type GitDeploymentArtifactAccessOptions,
   type GitDeploymentExecutionOptions,
@@ -797,26 +798,12 @@ export async function enqueueGitTargetDeployment(
   }
 
   if (intent.targetType === 'app') {
-    const signaled = await client.query(
-      `update plane_git_deployments
-            set supersede_requested_at=coalesce(supersede_requested_at,now()),
-                superseded_by_deployment_id=$2,
-                updated_at=now()
-          where target_type='app' and container_id=$1
-            and deployment_id<>$2
-            and status in ('CLONING','BUILDING','PACKING','UPLOADING')
-            and supersede_requested_at is null
-          returning deployment_id, status`,
-      [intent.targetId, deploymentId]
+    await requestAppSupersede(
+      client,
+      intent.targetId,
+      deploymentId,
+      intent.supersedeMessage ?? 'supersede requested by a newer push'
     )
-    for (const row of signaled.rows as SqlRow[]) {
-      await insertDeploymentEvent(client, text(row.deployment_id), {
-        state: text(row.status) as GitDeploymentStatus,
-        step: 'queue',
-        message: intent.supersedeMessage ?? 'supersede requested by a newer push',
-        metadata: { supersededByDeploymentId: deploymentId, supersedeRequested: true },
-      })
-    }
   }
 
   if (intent.targetType === 'app') {
