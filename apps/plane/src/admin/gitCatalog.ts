@@ -4,6 +4,10 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, cellId, parse, requireTeam, rows, s, teamId } from './context.js'
 import { readBoundedResponseJson } from '../httpResponse.js'
+import {
+  fetchInstallationCatalog as fetchManagedInstallationCatalog,
+  listAppInstallations,
+} from '../gitProviders/githubAppApi.js'
 
 const id = z.string().regex(/^[0-9]{1,39}$/)
 const positive = z.number().int().positive().safe()
@@ -90,10 +94,56 @@ async function fetchInstallationCatalog(
   return fetchCatalog(deps, query, schema)
 }
 
+/** The single v1 App whose credentials are managed by the console. */
+async function managedApp(
+  deps: AdminDeps
+): Promise<{ app_id: string; private_key_enc: string } | null> {
+  const [row] = await rows(
+    deps,
+    `select app_id, private_key_enc from plane_github_apps
+      where status='ACTIVE' and private_key_enc is not null
+      order by created_at asc limit 1`
+  )
+  return row ? { app_id: s(row.app_id), private_key_enc: s(row.private_key_enc) } : null
+}
+
+async function fetchManagedInstallations(
+  deps: AdminDeps,
+  managed: { app_id: string; private_key_enc: string },
+  page: number
+) {
+  let privateKey: string
+  try {
+    privateKey = deps.secrets.decrypt(managed.private_key_enc)
+  } catch {
+    throw new OfControlError(
+      503,
+      'GitHub App credentials are unavailable',
+      'OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE'
+    )
+  }
+  const result = await listAppInstallations(managed.app_id, privateKey, page, deps.githubAppApi)
+  return {
+    installations: result.installations.map((installation) => ({
+      installationId: installation.installationId,
+      appId: managed.app_id,
+      accountLogin: installation.accountLogin,
+      accountType: installation.accountType,
+      status: installation.status,
+    })),
+    nextPage: result.nextPage,
+  }
+}
+
 export function registerGitCatalog(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/git-deploy/available-installations', async (c) => {
     const { page } = parse(z.object({ page: pageNumber }).strict(), c.req.query())
     c.header('Cache-Control', 'no-store')
+    const managed = await managedApp(deps)
+    if (managed) {
+      const data = await fetchManagedInstallations(deps, managed, page)
+      return c.json({ data })
+    }
     const query = new URLSearchParams({ scope: 'installations', page: String(page) })
     const data = await fetchCatalog(
       deps,
@@ -107,13 +157,37 @@ export function registerGitCatalog(app: Hono, deps: AdminDeps): void {
     const { page, repositoryId } = parse(gitSourceCatalogQuery, c.req.query())
     const [install] = await rows(
       deps,
-      'select app_id,status from plane_github_installations where installation_id=$1',
+      `select i.app_id, i.status, a.private_key_enc
+         from plane_github_installations i
+         left join plane_github_apps a on a.app_id=i.app_id
+        where i.installation_id=$1`,
       [installationId]
     )
     if (!install) throw new OfControlError(404, 'GitHub installation not found')
     if (install.status !== 'ACTIVE')
       throw new OfControlError(409, 'GitHub installation is not active')
     c.header('Cache-Control', 'no-store')
+    if (install.private_key_enc) {
+      let privateKey: string
+      try {
+        privateKey = deps.secrets.decrypt(String(install.private_key_enc))
+      } catch {
+        throw new OfControlError(
+          503,
+          'GitHub App credentials are unavailable',
+          'OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE'
+        )
+      }
+      const data = await fetchManagedInstallationCatalog(
+        s(install.app_id),
+        privateKey,
+        installationId,
+        page,
+        repositoryId ?? null,
+        deps.githubAppApi
+      )
+      return c.json({ data })
+    }
     const data = await fetchInstallationCatalog(
       deps,
       install.app_id,

@@ -58,7 +58,10 @@ export function registerGitDetectionPreview(app: Hono, deps: AdminDeps): void {
         branch: query.branch,
         rootDirectory: query.rootDirectory,
       },
-      deps.gitDetection
+      {
+        ...(deps.gitDetection ?? {}),
+        secrets: deps.secrets,
+      }
     )
     return c.json({ data: result })
   })
@@ -81,7 +84,10 @@ export function registerGitDetectionPreview(app: Hono, deps: AdminDeps): void {
           branch: query.branch,
           rootDirectory: query.rootDirectory,
         },
-        deps.gitDetection,
+        {
+          ...(deps.gitDetection ?? {}),
+          secrets: deps.secrets,
+        },
         'usable'
       )
       c.header('Cache-Control', 'no-store')

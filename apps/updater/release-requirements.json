@@ -58,10 +58,6 @@
       "profiles": ["gitdeploy"]
     },
     {
-      "key": "OPENFLARE_GITHUB_APP_ID",
-      "profiles": ["gitdeploy"]
-    },
-    {
       "key": "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE",
       "profiles": ["gitdeploy"]
     },
@@ -170,16 +166,6 @@
     {
       "path": "secrets/database_url",
       "secret": true
-    },
-    {
-      "path": "secrets/github_app_private_key",
-      "secret": true,
-      "profiles": ["gitdeploy"]
-    },
-    {
-      "path": "secrets/github_webhook_secret",
-      "secret": true,
-      "profiles": ["gitdeploy"]
     },
     {
       "path": "secrets/git_runner_token",

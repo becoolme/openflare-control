@@ -4173,3 +4173,106 @@ create index if not exists plane_workers_cluster
   on plane_workers (cluster_id) where runtime='OF' and status='ACTIVE';
 create index if not exists plane_hostnames_worker
   on plane_hostnames (worker_id);
+
+-- GitHub Apps created or connected through the console. The private key,
+-- webhook secret and OAuth client secret are sealed with PLANE_SECRETS_KEY
+-- and are never returned by an API. `credential_source=LEGACY` is written only
+-- by the one-time import of the pre-console installer credentials; those rows
+-- may keep NULL sealed values while the installation's external secret
+-- references remain the fallback. `app_id` is the stable GitHub App id.
+create table if not exists plane_github_apps (
+  app_id text primary key check (app_id ~ '^[0-9]{1,39}$'),
+  slug text check (slug is null or slug ~ '^[A-Za-z0-9][A-Za-z0-9-]{0,99}$'),
+  owner_login text check (owner_login is null or length(owner_login) between 1 and 100),
+  owner_type text check (owner_type is null or owner_type in ('User','Organization')),
+  credential_source text not null default 'CONNECTED'
+    check (credential_source in ('MANIFEST','CONNECTED','LEGACY')),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','REMOVED')),
+  private_key_enc text,
+  webhook_secret_enc text,
+  client_id text check (client_id is null or length(client_id) between 1 and 255),
+  client_secret_enc text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (
+    (credential_source = 'LEGACY')
+    or (private_key_enc is not null and webhook_secret_enc is not null)
+  )
+);
+create index if not exists plane_github_apps_status
+  on plane_github_apps (status);
+
+-- Single-use state values for the GitHub App manifest and installation
+-- callbacks. Only the SHA-256 of the state is stored; `bound_to` is the admin
+-- session (or the master credential) that started the flow, so a state value
+-- leaked to another principal cannot be redeemed. A state lives at most ten
+-- minutes and is consumed exactly once.
+create table if not exists plane_github_app_states (
+  state_hash text primary key check (state_hash ~ '^[0-9a-f]{64}$'),
+  purpose text not null check (purpose in ('manifest','install')),
+  bound_to text not null check (length(bound_to) between 1 and 200),
+  app_id text check (app_id is null or app_id ~ '^[0-9]{1,39}$'),
+  expires_at timestamptz not null,
+  consumed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_github_app_states_expiry
+  on plane_github_app_states (expires_at);
+
+-- Console-managed installations carry their credentials through
+-- plane_github_apps, so the external secret references become optional. The
+-- legacy single-credential-tuple checks are replaced by one nullable pair
+-- check; the upsert still enforces the old tuple rule when references are
+-- supplied. `app_id` stays a logical reference rather than a foreign key: a
+-- legacy installation can exist before the one-time import creates its App
+-- row, and PostgreSQL cannot defer that upgrade relationship.
+alter table plane_github_installations
+  alter column private_key_secret_ref drop not null;
+alter table plane_github_installations
+  alter column webhook_secret_ref drop not null;
+do $$
+declare
+  constraint_name text;
+begin
+  for constraint_name in
+    select conname
+      from pg_constraint
+     where conrelid = 'plane_github_installations'::regclass
+       and contype = 'c'
+       and conname <> 'plane_github_installations_secret_refs_check'
+       and pg_get_constraintdef(oid) like '%private_key_secret_ref%'
+  loop
+    execute format(
+      'alter table plane_github_installations drop constraint %I',
+      constraint_name
+    );
+  end loop;
+end $$;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_github_installations_secret_refs_check'
+  ) then
+    alter table plane_github_installations
+      add constraint plane_github_installations_secret_refs_check check (
+        (private_key_secret_ref is null and webhook_secret_ref is null)
+        or (
+          private_key_secret_ref is not null
+          and webhook_secret_ref is not null
+          and length(private_key_secret_ref) <= 518
+          and (
+            private_key_secret_ref ~ '^file:/[^[:space:]]+$'
+            or private_key_secret_ref ~ '^env-file:[A-Z][A-Z0-9_]{0,127}$'
+          )
+          and length(webhook_secret_ref) <= 518
+          and (
+            webhook_secret_ref ~ '^file:/[^[:space:]]+$'
+            or webhook_secret_ref ~ '^env-file:[A-Z][A-Z0-9_]{0,127}$'
+          )
+        )
+      );
+  end if;
+end $$;
+create index if not exists plane_github_installations_app
+  on plane_github_installations (app_id);
