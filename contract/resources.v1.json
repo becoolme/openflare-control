@@ -188,6 +188,7 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
@@ -933,6 +934,7 @@
         "WorkerDesired",
         "PreviewDesired",
         "ObservabilityDesired",
+        "TrafficAnalyticsDesired",
         "VersionDesired",
         "BindingPermissions",
         "RouteDesired",
@@ -1021,6 +1023,8 @@
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
+      "runtime.logs.enrichedRecord": ["cells", "workers"],
+      "runtime.logs.fastDrain": ["cells", "workers"],
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
       "runtime-queue-delay": ["queues"]

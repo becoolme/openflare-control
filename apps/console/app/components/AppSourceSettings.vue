@@ -448,7 +448,7 @@ watch(
         <GitSourcePicker
           v-if="browsing"
           :installation-id="draft.installationId"
-          :catalog-base="`${discoveryBase}/installations`"
+          :catalog-base="`${discoveryBase}/installations/${encodeURIComponent(draft.installationId)}/catalog`"
           @select="pickSource"
         />
         <p v-if="formError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Linux/amd64, dependency, Docker, network, clock, firewall, and port preflight.
+# Linux platform, dependency, Docker, network, clock, firewall, and port preflight.
 
 if [[ -n ${OPENFLARE_INSTALL_PREFLIGHT_SH:-} ]]; then
   return 0
@@ -15,8 +15,8 @@ preflight_os_arch() {
 
   [[ $kernel == Linux ]] || die_unavailable 'E_PREFLIGHT_OS' "unsupported operating system: $kernel (first release supports Linux only)"
   case $machine in
-    x86_64|amd64) ;;
-    *) die_unavailable 'E_PREFLIGHT_ARCH' "unsupported architecture: $machine (first release supports linux/amd64 only)" ;;
+    x86_64|amd64|aarch64|arm64) ;;
+    *) die_unavailable 'E_PREFLIGHT_ARCH' "unsupported architecture: $machine (supported: linux/amd64, linux/arm64)" ;;
   esac
 }
 
@@ -188,7 +188,13 @@ install_docker_debian_like() {
 
   keyring=/etc/apt/keyrings/docker.asc
   repo_file=/etc/apt/sources.list.d/docker.list
-  repo_line="deb [arch=amd64 signed-by=$keyring] https://download.docker.com/linux/$distro $codename stable"
+  local deb_arch
+  case $(uname -m 2>/dev/null || printf unknown) in
+    x86_64|amd64) deb_arch=amd64 ;;
+    aarch64|arm64) deb_arch=arm64 ;;
+    *) die_unavailable 'E_DOCKER_INSTALL' "automatic Docker installation does not support architecture: $(uname -m 2>/dev/null || printf unknown)" ;;
+  esac
+  repo_line="deb [arch=$deb_arch signed-by=$keyring] https://download.docker.com/linux/$distro $codename stable"
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would install Docker CE and compose plugin for $distro/$codename"

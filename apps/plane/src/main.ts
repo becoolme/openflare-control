@@ -779,10 +779,13 @@ if (tlsProbeSettings.intervalMs > 0) {
       'tls-verification-sweep',
       async () => {
         const report = await runTlsVerificationSweep(sweepDeps)
-        if (report.scanned > 0) {
-          logPlaneEvent('info', 'tls verification sweep', {
+        if (report.scanned > 0 || report.truncated) {
+          logPlaneEvent(report.truncated ? 'warn' : 'info', 'tls verification sweep', {
             details: {
               probed: report.scanned,
+              candidates: report.candidates,
+              deferred: report.candidates - report.scanned,
+              truncated: report.truncated,
               active: report.active,
               pending: report.pending,
               failed: report.failed,

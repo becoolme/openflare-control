@@ -17445,6 +17445,122 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_git_deploy_installations_by_installationId_detection_preview",
+        "summary": "Preview app build detection for a team-usable GitHub App installation",
+        "description": "The app GitHub import preview: reads the selected branch tree and the detector allowlist through the installation, with no clone, checkout or build job, and returns the same result as the operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source discovery authorization and its first-team claim rule: an installation no other team binds, or one this team already binds, is accepted; one another team has claimed is `403 OF_GIT_INSTALLATION_NOT_OWNED`.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "installationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repositoryOwner",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 39
+            }
+          },
+          {
+            "name": "repositoryName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "rootDirectory",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": ".",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GitDetectionPreview"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_flagship_apps",
