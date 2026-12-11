@@ -318,6 +318,13 @@ The console is also part of the real Docker and kind e2e runs: the scripts
 assert the UI returns HTML and that `/api/v1/cells` is reachable through the
 proxy.
 
+Browser e2e tests launch Chromium, Firefox and WebKit. Install all three before
+running the console suite:
+
+```sh
+pnpm --filter openflare-console exec playwright install --with-deps chromium firefox webkit
+```
+
 ## What is live
 
 The console selects a cell from `GET /api/v1/cells` (top-bar selector) and the

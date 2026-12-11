@@ -519,6 +519,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/planeCellViewBatch.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/projects.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -679,6 +685,12 @@
       "owner": "traffic-analytics",
       "environment": "scratch-postgres",
       "reason": "requires a real Postgres database to exercise bucket upserts, daily rollups, retention and the project path opt-out"
+    },
+    {
+      "file": "apps/console/test/e2e.upload.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     }
   ]
 }
