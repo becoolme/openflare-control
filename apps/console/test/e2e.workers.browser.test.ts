@@ -688,7 +688,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await page.getByText('ReferenceError: x is not defined').waitFor()
     expect(await bannerBox.isVisible()).toBe(true)
 
-    // the banner polls: once the cell reports APPLIED it disappears by itself
+    // REJECTED is terminal, so that banner does not poll. A rollout still in
+    // flight (PENDING) does: once the cell reports APPLIED the banner
+    // disappears by itself.
+    await h.pool.query(
+      `update plane_publications set ack_status='PENDING', ack_reason=null, ack_tenant_failures=null
+       where cell_id=$1 and revision=(select max(revision) from plane_publications where cell_id=$1)`,
+      [depCell]
+    )
+    await page.reload()
+    const pendingBanner = page.getByText(/^Rollout pending/)
+    await pendingBanner.waitFor()
     const polled = page.waitForRequest((r) =>
       r.url().includes(`/cells/${depCell}/publications?limit=1`)
     )
@@ -696,7 +706,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       depCell,
     ])
     await polled
-    await banner.waitFor({ state: 'detached', timeout: 10_000 })
+    await pendingBanner.waitFor({ state: 'detached', timeout: 10_000 })
 
     // no detached publication history / compare panels on the page
     expect(await page.getByText('Publication history').count()).toBe(0)

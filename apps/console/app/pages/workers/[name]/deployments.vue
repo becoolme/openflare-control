@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 /** Real deployments: every row is a version on the plane; Activate moves
  *  the worker's active version pointer and republishes. */
 definePageMeta({
@@ -122,27 +123,19 @@ const pubByVersion = computed(() => {
 })
 
 /* While a rollout is in a non-final state the facts are moving — poll until
- * the cell reports APPLIED (or the entry is superseded), then stop. */
-let pollTimer: ReturnType<typeof setInterval> | null = null
-function stopPolling() {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-watch(
-  stuckPub,
-  (stuck) => {
-    stopPolling()
-    if (!stuck) return
-    pollTimer = setInterval(() => {
-      void refreshPublications()
-      void refresh()
-    }, 2500)
-  },
-  { immediate: true }
+ * the cell resolves it, then stop. Terminal failures stay visible in the
+ * banner but do not keep generating requests. */
+const publicationPollActive = computed(() =>
+  ['PENDING', 'PARTIAL'].includes(stuckPub.value?.ackStatus ?? '')
 )
-onBeforeUnmount(stopPolling)
+useVisiblePolling(
+  () => {
+    void refreshPublications()
+    void refresh()
+  },
+  2500,
+  publicationPollActive
+)
 </script>
 
 <template>
