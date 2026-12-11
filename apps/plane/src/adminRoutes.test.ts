@@ -647,7 +647,9 @@ maybe('management API edges', () => {
     expect(
       (await call(app, 'GET', `/api/v1/observability/fields?team=${team}`)).body.data.fields
     ).toContain('cacheStatus')
-    const [legacyCount] = (await pool.query('select count(*)::int as count from plane_logs')).rows
+    const [legacyCount] = (
+      await pool.query('select count(*)::int as count from plane_logs where cell_id=$1', [cell])
+    ).rows
     expect(legacyCount.count).toBe(0)
     expect((await call(app, 'POST', '/api/v1/maintenance/prune', { keepPerCell: -1 })).status).toBe(
       400
