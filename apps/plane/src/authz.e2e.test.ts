@@ -1072,6 +1072,83 @@ maybe('authorization negative matrix e2e', () => {
       // does not configure: 503 proves the handler admitted the request.
       expect((await call('GET', catalog('authz-a', unclaimedId), writer)).status).toBe(503)
     })
+
+    describe('app source detection preview', () => {
+      const preview = (team: string, installationId: string) =>
+        `${discover(team)}/${installationId}/detection-preview?` +
+        new URLSearchParams({
+          repositoryOwner: 'acme',
+          repositoryName: 'site',
+          branch: 'main',
+          rootDirectory: '.',
+        }).toString()
+      // The seeded private key reference does not resolve in this test, so a
+      // request that passed authorization and the claim rule stops at the
+      // credentials read: 503 proves the handler admitted it.
+      const admitted = (res: { status: number; body: any }, who: string) => {
+        expect(res.status, `${who}: ${JSON.stringify(res.body)}`).toBe(503)
+        expect(res.body.error.code).toBe('OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE')
+      }
+      const notOwned = (res: { status: number; body: any }, who: string) => {
+        expect(res.status, `${who}: ${JSON.stringify(res.body)}`).toBe(403)
+        expect(res.body.error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
+      }
+
+      it('admits a same-team deployer on an unclaimed usable installation', async () => {
+        await setAllowA(false)
+        expect((await call('GET', preview('authz-a', unclaimedId), deployerA)).status).toBe(403)
+        await setAllowA(true)
+        admitted(await call('GET', preview('authz-a', unclaimedId), deployerA), 'deployer-a')
+      })
+
+      it('rejects an installation another team claimed and an unknown installation', async () => {
+        await setAllowA(true)
+        notOwned(await call('GET', preview('authz-a', foreignId), deployerA), 'deployer-a')
+        const unknown = await call('GET', preview('authz-a', '900641999'), deployerA)
+        expect(unknown.status).toBe(404)
+        expect(unknown.body.error.code).toBe('OF_GITHUB_INSTALLATION_NOT_FOUND')
+      })
+
+      it('denies viewers, other-team deployers and worker tokens', async () => {
+        await setAllowA(true)
+        for (const [who, auth] of [
+          ['viewer-a', viewerA],
+          ['deployer-b', deployerB],
+          ['worker-token-a', workerToken],
+        ] as [string, Headers][]) {
+          const res = await call('GET', preview('authz-a', unclaimedId), auth)
+          expect(res.status, `${who} preview`).toBe(403)
+          expect(res.body?.error?.code, who).not.toBe('OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE')
+        }
+      })
+
+      it('API keys need containers:write; a write key gets the first-team claim', async () => {
+        for (const scopes of [['containers:read'], ['git-deploy:read'], ['workers:write']]) {
+          const auth = await key(scopes)
+          expect(
+            (await call('GET', preview('authz-a', unclaimedId), auth)).status,
+            `${scopes} preview`
+          ).toBe(403)
+        }
+        const writer = await key(['containers:write'])
+        admitted(await call('GET', preview('authz-a', unclaimedId), writer), 'containers-write')
+        notOwned(await call('GET', preview('authz-a', foreignId), writer), 'containers-write')
+      })
+
+      it('keeps the operator preview on its bound-installation rule', async () => {
+        const reader = await key(['git-deploy:read'])
+        const operator =
+          `/api/v1/cells/${CELL}/teams/authz-a/git-deploy/detection-preview?` +
+          new URLSearchParams({
+            installationId: unclaimedId,
+            repositoryOwner: 'acme',
+            repositoryName: 'site',
+            branch: 'main',
+            rootDirectory: '.',
+          }).toString()
+        notOwned(await call('GET', operator, reader), 'git-deploy-read operator')
+      })
+    })
   })
 
   describe('standalone app git source settings: containers authorization boundary', () => {

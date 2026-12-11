@@ -458,11 +458,12 @@ handler on `GET`) and `appPreviews.e2e.test.ts`.
 
 ## App GitHub source discovery
 
-`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations`
-and
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations`,
 `GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/catalog`
+and
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/detection-preview`
 sit under the `containers` API-key resource, but they keep the binding
-write's authorization even though they are GETs: the lists are derived
+write's authorization even though they are GETs: the reads are derived
 through the installation token while preparing an app source write, like
 the upload detection preview. API keys need `containers:write`; members
 need the `deployer` role on a team that sets `allowMemberContainerDeploy`.
@@ -476,7 +477,11 @@ binds, or one this team already binds. The catalog route applies the same
 rule to one installation and refuses another team's claimed installation
 with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
 an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
-inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`.
+inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`. The detection preview
+applies the same rule before any GitHub call, so a first app import can
+preview an installation the picker offered before the create claims it; it
+otherwise runs the operator detection preview's no-clone logic (see Git
+detection preview below) and returns the same result shape.
 
 Repositories (no `repositoryId`) and branches (with `repositoryId`) are
 read through the trusted runner catalog, which mints a short-lived
@@ -489,9 +494,11 @@ secret values or webhook material: installation entries carry only
 Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
 tokens and read/non-container keys get 403; a deployer without the team
 flag gets 403 and with it lists only usable installations; a
-`containers:write` key is admitted and claim-filtered) and
-`gitCatalog.test.ts` (claim filter, pagination, secret stripping, and no
-runner call for a foreign installation).
+`containers:write` key is admitted and claim-filtered; the detection preview
+admits a deployer on an unclaimed installation and refuses another team's
+claim), `gitCatalog.test.ts` (claim filter, pagination, secret stripping, and
+no runner call for a foreign installation) and `gitDetectionPreview.test.ts`
+(the preview's claim rule, with no GitHub call for a foreign installation).
 
 ## Standalone app GitHub source settings
 
@@ -569,7 +576,8 @@ outcomes).
 `GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits
 under the `git-deploy` API-key resource: the read needs `git-deploy:read` (or
 `git-deploy:write`). Members and worker tokens are not on the allow-list, so
-the route is operator-only.
+the route is operator-only. The app GitHub import uses the member-scoped
+preview under App GitHub source discovery above instead.
 
 The route previews framework detection for an existing GitHub App installation
 without cloning the repository. It reads only the selected branch tree, the

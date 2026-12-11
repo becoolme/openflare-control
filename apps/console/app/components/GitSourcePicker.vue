@@ -3,7 +3,11 @@ import type { GitBranchTip, GitCatalogRepository, GitSource } from '~/composable
 
 const props = defineProps<{
   installationId: string
-  /** Installations collection; app sources use the container-scoped route. */
+  /**
+   * Catalog endpoint override (the full `.../installations/{id}/catalog`
+   * path, e.g. the container-scoped route for app sources). Omit the query
+   * string; pagination is appended here.
+   */
   catalogBase?: string
 }>()
 const emit = defineEmits<{ select: [source: GitSource | null] }>()
@@ -19,6 +23,27 @@ const selectedRepo = computed(() =>
   repositories.value.find((repo) => repo.id === repositoryId.value)
 )
 let generation = 0
+/* Identity of the last emitted selection. Loading more branches grows
+ * `branches` without changing the selection, and parents reset dependent
+ * state (such as a detection preview) on every `select`. */
+let lastSelection: string | undefined
+
+function select(source: GitSource | null) {
+  const identity = source ? `${source.repository}\n${source.branch}\n${source.commitSha}` : ''
+  if (identity === lastSelection) return
+  lastSelection = identity
+  emit('select', source)
+}
+
+function catalogEndpoint(): string {
+  if (props.catalogBase) return props.catalogBase
+  return '/api/v1/git-deploy/installations/' + encodeURIComponent(props.installationId) + '/catalog'
+}
+
+function catalogUrl(page: number): string {
+  const base = catalogEndpoint()
+  return `${base}${base.includes('?') ? '&' : '?'}page=${page}`
+}
 
 async function load(kind: 'repositories' | 'branches', page: number) {
   if (!props.installationId) return
@@ -26,12 +51,7 @@ async function load(kind: 'repositories' | 'branches', page: number) {
   loading.value = true
   error.value = ''
   try {
-    const base =
-      (props.catalogBase ?? '/api/v1/git-deploy/installations') +
-      '/' +
-      encodeURIComponent(props.installationId) +
-      '/catalog?page=' +
-      page
+    const base = catalogUrl(page)
     if (kind === 'repositories') {
       const result = await consoleApi<{
         repositories: GitCatalogRepository[]
@@ -80,7 +100,7 @@ watch(
     loading.value = false
     nextRepos.value = 1
     nextBranches.value = null
-    emit('select', null)
+    select(null)
     if (props.installationId) void load('repositories', 1)
   },
   { immediate: true }
@@ -88,15 +108,14 @@ watch(
 watch(repositoryId, (id) => {
   branches.value = []
   branchName.value = ''
-  emit('select', null)
+  select(null)
   nextBranches.value = id ? 1 : null
   if (id) void load('branches', 1)
 })
 watch([selectedRepo, branchName, branches], () => {
   const repo = selectedRepo.value
   const branch = branches.value.find((entry) => entry.name === branchName.value)
-  emit(
-    'select',
+  select(
     repo && branch ? { repository: repo.name, branch: branch.name, commitSha: branch.sha } : null
   )
 })

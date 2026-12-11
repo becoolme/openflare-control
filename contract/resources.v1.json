@@ -188,6 +188,7 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",

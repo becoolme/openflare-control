@@ -250,12 +250,14 @@ const commitAuthor = (d: StandaloneDeployment) =>
   d.git?.authorLogin ?? d.git?.actorLogin ?? null
 
 const hasRunningBuild = computed(() =>
-  deployments.value.some(
-    (d) =>
-      !!d.buildId &&
-      deploymentStatus(d) === 'BUILDING' &&
-      (!d.build?.status || RUNNING_BUILD_STATUSES.has(d.build.status))
-  )
+  deployments.value.some((d) => {
+    if (deploymentStatus(d) !== 'BUILDING') return false
+    // GitHub creates reserve their first deployment before the runner hands it
+    // off to the image-build pipeline. Poll that buildless reservation too;
+    // otherwise the first build logs would never appear without a manual reload.
+    if (!d.buildId) return true
+    return !d.build?.status || RUNNING_BUILD_STATUSES.has(d.build.status)
+  })
 )
 let buildPollTimer: ReturnType<typeof setTimeout> | null = null
 let buildPollDisposed = false

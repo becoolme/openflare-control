@@ -476,17 +476,20 @@ export function staticScopeRequirement(
   ) {
     return anyOf(['containers:write'])
   }
-  // App GitHub source discovery (installations, repositories, branches)
-  // keeps the binding write's authorization even though it is a GET: the
-  // lists are derived through the installation token while preparing a
-  // binding write, like the upload detection preview above.
+  // App GitHub source discovery (installations, repositories, branches, and
+  // the detection preview of a selected source) keeps the binding write's
+  // authorization even though it is a GET: the reads are derived through
+  // the installation token while preparing a binding write, like the upload
+  // detection preview above.
   if (
     cellPath &&
     (method === 'GET' || method === 'HEAD') &&
     segments[6] === 'containers' &&
     segments[7] === 'git-deploy' &&
     segments[8] === 'installations' &&
-    (segments.length === 9 || (segments.length === 11 && segments[10] === 'catalog'))
+    (segments.length === 9 ||
+      (segments.length === 11 &&
+        (segments[10] === 'catalog' || segments[10] === 'detection-preview')))
   ) {
     return anyOf(['containers:write'])
   }
