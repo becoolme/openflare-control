@@ -326,7 +326,7 @@ async function submitCreate() {
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ dbName }}</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center">
         <span class="mono">{{ db?.database_id }}</span>
-        <UiIconButton icon="copy" :size="12" label="Copy ID" style="width: 22px; height: 22px" @click="copyId" />
+        <UiIconButton icon="copy" label="Copy ID" @click="copyId" />
         <span v-if="db">team <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
       </p>
     </div>
@@ -401,7 +401,7 @@ async function submitCreate() {
     <!-- ============ tables ============ -->
     <div v-else-if="tab === 'tables'" class="d1-main">
       <section class="card" style="padding: 12px">
-        <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">Tables</span><UiIconButton icon="redo" :size="12" label="Reload" style="width: 22px; height: 22px" @click="loadSchema" /></div>
+        <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">Tables</span><UiIconButton icon="redo" label="Reload" @click="loadSchema" /></div>
         <div v-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? 'No user tables yet.' : 'Loading schema…' }}</div>
         <NuxtLink
           v-for="t in tables"
@@ -541,7 +541,7 @@ async function submitCreate() {
             </UiSelect>
             <input v-model="col.pk" type="checkbox" style="justify-self: center" />
             <input v-model="col.notNull" type="checkbox" style="justify-self: center" />
-            <UiIconButton icon="trash" :size="12" label="Remove column" style="width: 24px; height: 24px" :disabled="createCols.length <= 1" @click="removeCol(i)" />
+            <UiIconButton icon="trash" label="Remove column" :disabled="createCols.length <= 1" @click="removeCol(i)" />
           </div>
           <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />Add column</UiButton>
         </div>

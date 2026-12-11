@@ -692,6 +692,25 @@ export function isInternal(hostnames: readonly string[] | null | undefined): boo
   return !hostnames || hostnames.length === 0
 }
 
+/**
+ * The public hostname an app header should show: a routed custom domain when
+ * one is attached, else the platform-managed domain, else the first hostname.
+ * `domains` preserves the kind/status the flat `hostnames` strings lose.
+ */
+export function canonicalStandaloneHostname(
+  container: Pick<StandaloneContainer, 'domains' | 'hostnames'> | null | undefined
+): string | null {
+  const domains = (container?.domains ?? []).filter(
+    (domain) => !domain.status || domain.status === 'VERIFIED'
+  )
+  return (
+    domains.find((domain) => domain.kind === 'CUSTOM')?.hostname ??
+    domains.find((domain) => domain.kind === 'MANAGED')?.hostname ??
+    container?.hostnames?.[0] ??
+    null
+  )
+}
+
 /** Preview of the auto-assigned hostname, `<name>.<team>.<base-domain>`. */
 export function autoDomainPreview(name: string, team: string, baseDomain?: string | null): string {
   return `${name || '<name>'}.${team || '<team>'}.${baseDomain || '<base-domain>'}`

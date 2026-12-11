@@ -79,8 +79,20 @@ describe('hostname helpers', () => {
     }
   })
 
-  it('prefers the platform-managed hostname as canonical', () => {
+  it('prefers a routed custom domain and falls back to the platform hostname', () => {
     expect(canonicalHostname(rows)?.hostname).toBe('demo.example.com')
+    expect(
+      canonicalHostname([
+        rows[0]!,
+        { hostname: 'www.customer.test', status: 'VERIFIED', kind: 'CUSTOM' },
+      ])?.hostname
+    ).toBe('www.customer.test')
+    expect(
+      canonicalHostname([
+        rows[0]!,
+        { hostname: 'pending.customer.test', status: 'PENDING', kind: 'CUSTOM' },
+      ])?.hostname
+    ).toBe('demo.example.com')
     expect(canonicalHostname([rows[1]!])).toBeNull()
     expect(canonicalHostname([{ ...rows[1]!, status: 'VERIFIED' }])?.hostname).toBe(
       'api.example.com'

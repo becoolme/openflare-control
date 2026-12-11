@@ -569,7 +569,7 @@ watch([activeCell, nsId], () => {
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ ns?.title ?? nsId }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
           <span class="mono">{{ nsId }}</span>
-          <UiIconButton icon="copy" :size="12" label="Copy ID" style="width: 22px; height: 22px" @click="copyId" />
+          <UiIconButton icon="copy" label="Copy ID" @click="copyId" />
           <span v-if="ns">team <span class="mono" style="color: var(--t2)">{{ ns.team_id }}</span></span>
           <span v-if="createdAt">created {{ createdAt }}</span>
         </p>
