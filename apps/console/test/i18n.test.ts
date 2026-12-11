@@ -83,7 +83,7 @@ describe('translate and useI18n', () => {
       'No workers on cell-a — create one above.'
     )
     expect(translate('zh-CN', 'workers.emptyCell', { cell: 'cell-a' })).toBe(
-      'cell-a 上没有 Worker — 可在上方创建。'
+      'cell-a \u4e0a\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
     )
     expect(translate('en', 'missing.key')).toBe('missing.key')
   })
@@ -94,7 +94,7 @@ describe('translate and useI18n', () => {
     expect(locale.value).toBe('zh-CN')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh-CN')
     expect(document.documentElement.lang).toBe('zh-CN')
-    expect(t('signIn.title')).toBe('登录')
+    expect(t('signIn.title')).toBe('\u767b\u5f55')
     setLocale('en')
     expect(document.documentElement.lang).toBe('en')
   })
@@ -110,7 +110,7 @@ describe('translate and useI18n', () => {
     expect(useI18n().locale.value).toBe('zh-CN')
     expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
       'English',
-      '简体中文',
+      '\u7b80\u4f53\u4e2d\u6587',
     ])
   })
 })
