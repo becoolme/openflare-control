@@ -4,6 +4,9 @@ import { type AdminDeps } from './context.js'
 
 // Each source supplies window deltas. Attribute requests by window start and
 // tenant CPU by collection time. Read both ledgers in one database snapshot.
+// Request totals come from the per-minute rollups folded in at meter ingest
+// (plane_meter_usage_rollups), keyed by team, so a month query sums only this
+// team's buckets instead of expanding every team's batch payloads.
 export function registerTeamUsage(app: Hono, deps: AdminDeps) {
   app.get('/api/v1/teams/:teamId/usage', async (c) => {
     const id = c.req.param('teamId')
@@ -26,19 +29,19 @@ export function registerTeamUsage(app: Hono, deps: AdminDeps) {
         where t.team_id=$1 and ($5::text is null or exists (
           select 1 from plane_team_members m where m.team_id=t.team_id and m.login=$5))
       ), entries as materialized (
-        select b.cell_id,b.window_start,e from team
-        join plane_meter_batches b on b.window_start>=greatest(team.created_at,$2::timestamptz)
-          and b.window_start<$3 and b.window_start<=$4
-        cross join lateral jsonb_array_elements(b.payload->'entries') e
-        where split_part(e->>'workerId',':',1)=team.team_id and strpos(e->>'workerId',':')>1
+        select r.cell_id,r.worker_id,r.requests,r.errors,r.response_bytes,r.cron_invocations,
+          r.subrequests,r.first_window_start,r.last_window_start from team
+        join plane_meter_usage_rollups r on r.team_id=team.team_id
+          and r.bucket_start>=date_trunc('minute',greatest(team.created_at,$2::timestamptz) at time zone 'UTC') at time zone 'UTC'
+          and r.bucket_start<$3 and r.bucket_start<=$4
       ), workers as (
-        select cell_id,e->>'workerId' as worker_id,sum((e->>'requests')::numeric) requests,
-          sum((e->>'errors')::numeric) errors,sum((e->>'responseBytes')::numeric) response_bytes,
-          sum((e->>'cronInvocations')::numeric) crons
+        select cell_id,worker_id,sum(requests) requests,
+          sum(errors) errors,sum(response_bytes) response_bytes,
+          sum(cron_invocations) crons
         from entries group by 1,2
       ), calls as (
         select k,sum(v::numeric)::text as total from entries
-        cross join lateral jsonb_each_text(e->'subrequests') s(k,v) group by k
+        cross join lateral jsonb_each_text(subrequests) s(k,v) group by k
       ), cpu_samples as (
         select a.cell_id,a.sampled_at,a.cpu_ms from team join plane_team_cpu_usage a using(team_id)
         where a.sampled_at>=greatest(team.created_at,$2) and a.sampled_at<$3 and a.sampled_at<=$4
@@ -46,7 +49,7 @@ export function registerTeamUsage(app: Hono, deps: AdminDeps) {
       select team.*, (select count(*) from plane_workers w where w.team_id=team.team_id) as worker_count,
         (select sum(requests)::text from workers) as requests,
         (select round(sum(cpu_ms))::text from cpu_samples) as cpu_ms,
-        (select min(window_start) from entries) as first_meter,(select max(window_start) from entries) as last_meter,
+        (select min(first_window_start) from entries) as first_meter,(select max(last_window_start) from entries) as last_meter,
         (select min(sampled_at) from cpu_samples) as first_cpu,(select max(sampled_at) from cpu_samples) as last_cpu,
         coalesce((select jsonb_agg(jsonb_build_object('cellId',cell_id,'workerId',worker_id,
           'requests',requests::text,'errors',errors::text,'responseBytes',response_bytes::text,'cronInvocations',crons::text)
