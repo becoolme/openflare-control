@@ -846,13 +846,6 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <GitHubAppSettings
-      :apps="gitHubApps"
-      :loading="gitHubAppsLoading"
-      :error="gitHubAppsError"
-      @refresh="refreshGitHubApps"
-    />
-
     <GitInstallations
       v-model:installation-id="gitInstallationForm.installationId"
       v-model:app-id="gitInstallationForm.appId"
@@ -876,6 +869,13 @@ onBeforeUnmount(() => {
       @cancel="closeGitInstallationDialog"
       @save="saveGitInstallation"
       @transition="transitionGitInstallation"
+    />
+
+    <GitHubAppSettings
+      :apps="gitHubApps"
+      :loading="gitHubAppsLoading"
+      :error="gitHubAppsError"
+      @refresh="refreshGitHubApps"
     />
 
     <Teleport to="body">
