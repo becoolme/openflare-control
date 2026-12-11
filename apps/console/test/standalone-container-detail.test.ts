@@ -492,6 +492,51 @@ describe('standalone container deployments', () => {
     expect(w.text()).toContain('image build complete')
   })
 
+  it('shows git commit details and a commit link on a git-built deployment', async () => {
+    const sha = 'c'.repeat(40)
+    const gitDeployment = {
+      deploymentId: 'dep_git',
+      cause: 'DEPLOY',
+      createdBy: 'octocat',
+      createdAt: '2026-12-08T00:00:00Z',
+      active: true,
+      status: 'ACTIVE',
+      source: 'github',
+      sourceRef: CONTEXT_SHA,
+      buildId: null,
+      error: null,
+      sourceCommit: sha,
+      spec: { image: 'ghcr.io/acme/api', imageDigest: 'ghcr.io/acme/api@sha256:cccc' },
+      git: {
+        provider: 'github',
+        repository: 'acme/api',
+        branch: 'main',
+        commitSha: sha,
+        commitMessage: 'feat: ship the app',
+        authorLogin: 'octocat',
+        actorLogin: 'octocat',
+        sourceJobId: 'gd_source',
+        rootDirectory: '.',
+        dockerfilePath: 'Dockerfile',
+      },
+    }
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [gitDeployment] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const row = w.get('[data-deployment="dep_git"]')
+    const source = row.get('[data-deployment-source]')
+    expect(source.text()).toContain('acme/api · main')
+    expect(source.get('[data-deployment-commit-message]').text()).toBe('feat: ship the app')
+    expect(source.get('[data-deployment-commit-author]').text()).toBe('by octocat')
+    expect(source.get('[data-deployment-commit-link]').attributes('href')).toBe(
+      `https://github.com/acme/api/commit/${sha}`
+    )
+  })
+
   it('offers upload deployments to a writer and hides them from a viewer', async () => {
     api.mockImplementation(async (path: string) => {
       if (path === `${PATH}/deployments`) return { deployments: [] }

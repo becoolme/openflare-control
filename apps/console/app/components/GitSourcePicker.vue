@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import type { GitBranchTip, GitCatalogRepository, GitSource } from '~/composables/useConsoleApi'
 
-const props = defineProps<{ installationId: string }>()
+const props = defineProps<{
+  installationId: string
+  /** Installations collection; app sources use the container-scoped route. */
+  catalogBase?: string
+}>()
 const emit = defineEmits<{ select: [source: GitSource | null] }>()
 const repositories = ref<GitCatalogRepository[]>([])
 const branches = ref<GitBranchTip[]>([])
@@ -23,7 +27,8 @@ async function load(kind: 'repositories' | 'branches', page: number) {
   error.value = ''
   try {
     const base =
-      '/api/v1/git-deploy/installations/' +
+      (props.catalogBase ?? '/api/v1/git-deploy/installations') +
+      '/' +
       encodeURIComponent(props.installationId) +
       '/catalog?page=' +
       page
@@ -64,7 +69,7 @@ async function load(kind: 'repositories' | 'branches', page: number) {
   }
 }
 watch(
-  () => props.installationId,
+  () => [props.installationId, props.catalogBase],
   () => {
     ++generation
     repositories.value = []
