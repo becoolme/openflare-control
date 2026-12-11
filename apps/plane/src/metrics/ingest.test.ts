@@ -429,6 +429,101 @@ describe('reportToPoints', () => {
   })
 })
 
+describe('DO usage counters', () => {
+  const set = (over: object = {}) => ({
+    declared: true,
+    instances: [{ id: 'b'.repeat(64), bytes: 8192 }],
+    instanceCount: 1,
+    storageBytes: 8192,
+    truncated: false,
+    sampledAtMs: TS - 42,
+    ...over,
+  })
+  const usage = {
+    rowsRead: 812,
+    rowsWritten: 26,
+    kvRowsReadEstimated: 120,
+    kvRowsWrittenEstimated: 40,
+    deleteAllCalls: 1,
+    requests: { http: 40, rpc: 12, alarm: 2, wsUpgrade: 1, wsMessagesIn: 3 },
+    activeSeconds: 12.5,
+    complete: false,
+  }
+  const out = () =>
+    bucket(
+      reportToPoints(
+        report({
+          resources: {
+            sampledAtMs: TS,
+            d1: {},
+            queues: {},
+            workflows: {},
+            durableObjects: {
+              'team:api': { Counter: set({ usage }), Room: set() },
+            },
+            errors: [],
+          },
+        })
+      ),
+      'resource'
+    )
+
+  it('writes per worker x class counters into the resource bucket', () => {
+    const labels = { cell: 'c1', kind: 'do', id: 'team:api/Counter' }
+    const usagePoints = out().filter((p) => p.metric.startsWith('do'))
+    expect(
+      Object.fromEntries(usagePoints.map((p) => [p.metric, p.value])),
+      'one point per metric'
+    ).toEqual({
+      doRowsRead: 812,
+      doRowsWritten: 26,
+      doKvRowsReadEstimated: 120,
+      doKvRowsWrittenEstimated: 40,
+      doDeleteAllCalls: 1,
+      doRequestsHttp: 40,
+      doRequestsRpc: 12,
+      doRequestsAlarm: 2,
+      doRequestsWsUpgrade: 1,
+      doWsMessagesIn: 3,
+      doActiveSeconds: 12.5,
+      doUsageIncomplete: 1,
+    })
+    expect(usagePoints).toHaveLength(12)
+    for (const p of usagePoints) {
+      // Counters, stamped with the class observation time like its gauges,
+      // and keyed by worker x class only: never an instance label.
+      expect(p).toMatchObject({ kind: 'counter', ts: TS - 42 })
+      expect(p.labels).toEqual(labels)
+    }
+  })
+
+  it('writes nothing for a class whose usage the runtime did not report', () => {
+    const room = out().filter((p) => p.labels.id === 'team:api/Room')
+    expect(room.map((p) => p.metric).sort()).toEqual(['instances', 'partial', 'storageBytes'])
+  })
+
+  it('writes a complete window as zero incomplete windows', () => {
+    const points = bucket(
+      reportToPoints(
+        report({
+          resources: {
+            sampledAtMs: TS,
+            d1: {},
+            queues: {},
+            workflows: {},
+            durableObjects: {
+              'team:api': { Counter: set({ usage: { ...usage, complete: true } }) },
+            },
+            errors: [],
+          },
+        })
+      ),
+      'resource'
+    )
+    expect(find(points, 'doUsageIncomplete')).toMatchObject([{ kind: 'counter', value: 0 }])
+  })
+})
+
 describe('cellReportSchema host/containers', () => {
   const base = report({ pods: [] })
 

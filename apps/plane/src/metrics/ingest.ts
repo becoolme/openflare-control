@@ -2,7 +2,7 @@
  * Split a validated cell report into per-bucket points. Pods are summed, never
  * a label. A retried report dedupes per bucket on `cellId:sampledAtMs`.
  */
-import { mergeBounds, type CellReport } from '../cellReport.js'
+import { mergeBounds, type CellReport, type CellReportInstanceSet } from '../cellReport.js'
 import { observations } from '../resourceHistory.js'
 import type { MetricsStore } from './store.js'
 import type { BucketName, Kind, Point } from './types.js'
@@ -200,6 +200,47 @@ function d1QueryPoints(report: CellReport): Point[] {
   return out.points
 }
 
+type DoUsage = NonNullable<CellReportInstanceSet['usage']>
+
+/** DO usage counters, also the history keys (`resourceHistory.ts`). */
+export const DO_USAGE_FIELDS: Array<[string, (u: DoUsage) => number]> = [
+  ['doRowsRead', (u) => u.rowsRead],
+  ['doRowsWritten', (u) => u.rowsWritten],
+  ['doKvRowsReadEstimated', (u) => u.kvRowsReadEstimated],
+  ['doKvRowsWrittenEstimated', (u) => u.kvRowsWrittenEstimated],
+  ['doDeleteAllCalls', (u) => u.deleteAllCalls],
+  ['doRequestsHttp', (u) => u.requests.http],
+  ['doRequestsRpc', (u) => u.requests.rpc],
+  ['doRequestsAlarm', (u) => u.requests.alarm],
+  ['doRequestsWsUpgrade', (u) => u.requests.wsUpgrade],
+  ['doWsMessagesIn', (u) => u.requests.wsMessagesIn],
+  ['doActiveSeconds', (u) => u.activeSeconds],
+  // A counter of windows whose active-time estimate missed a busy span, so a
+  // slot that sums many windows still shows that one was incomplete.
+  ['doUsageIncomplete', (u) => (u.complete ? 0 : 1)],
+]
+
+/** DO usage counters, per worker x class only (never per instance). Same
+ * `{cell, kind, id}` labels as the class gauges, and the same observation
+ * time, so the history read lines them up in one slot. Window deltas the cell
+ * already differenced, written like the D1 query counters. A class the host
+ * did not meter writes nothing, never zero. */
+function doUsagePoints(report: CellReport): Point[] {
+  if (!report.resources) return []
+  const points: Point[] = []
+  for (const [owner, classes] of Object.entries(report.resources.durableObjects)) {
+    for (const [name, set] of Object.entries(classes)) {
+      const u = set.usage
+      if (!u || !Number.isFinite(new Date(set.sampledAtMs).getTime())) continue
+      const out = new Points(set.sampledAtMs)
+      const labels = { cell: report.cellId, kind: 'do', id: `${owner}/${name}` }
+      for (const [metric, read] of DO_USAGE_FIELDS) out.add(metric, 'counter', labels, read(u))
+      points.push(...out.points)
+    }
+  }
+  return points
+}
+
 /** Host and container series carry `cell` so a cell delete clears them and two
  * cells reporting the same node name stay apart. */
 function hostPoints(report: CellReport, now: number): Point[] {
@@ -247,8 +288,12 @@ export function reportToPoints(report: CellReport, now = Date.now()): BucketPoin
     { bucket: 'tenant', points: tenantPoints(report) },
     { bucket: 'cell', points: cellPoints(report) },
     // One write per bucket per report (the dedupe key is per write), so the
-    // query counters fold into the resource bucket's single point list.
-    { bucket: 'resource', points: [...resourcePoints(report), ...d1QueryPoints(report)] },
+    // D1 query and DO usage counters fold into the resource bucket's single
+    // point list.
+    {
+      bucket: 'resource',
+      points: [...resourcePoints(report), ...d1QueryPoints(report), ...doUsagePoints(report)],
+    },
     { bucket: 'host', points: hostPoints(report, now) },
     { bucket: 'container', points: containerPoints(report, now) },
   ]
