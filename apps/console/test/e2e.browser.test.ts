@@ -1581,7 +1581,11 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const emptyGitSection = page.locator('section.card', { hasText: 'GitHub deployments' }).first()
     await waitText(page, 'section.card', /No installations/i)
     const addInstallationLink = emptyGitSection.getByRole('link', { name: /add installation/i })
-    expect(await addInstallationLink.count()).toBe(1)
+    // The empty state can render once before the first git refresh starts and
+    // then give way to the loading skeleton, so a bare count() here can catch
+    // the skeleton. waitFor() retries until the link is back and, being a
+    // strict locator, still fails if more than one link matches.
+    await addInstallationLink.waitFor({ state: 'visible' })
     await addInstallationLink.click()
     await waitText(page, 'body', /github installations/i)
     expect(page.url()).toContain('/settings')

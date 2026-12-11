@@ -782,6 +782,7 @@ OPENFLARE_CREATE_DNS_RECORDS=0
 OPENFLARE_ENABLE_UPDATER=0
 OPENFLARE_ENABLE_GIT_DEPLOY=0
 # OPENFLARE_GITHUB_WEBHOOK_HOST=hooks.example.com
+# 新安装可以只设置 webhook host，然后在控制台 Settings → GitHub App 创建 App：
 # OPENFLARE_GITHUB_APP_ID=123456
 # OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=/secure/github-app.pem
 # OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=/secure/github-webhook-secret
@@ -819,9 +820,10 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_UPDATER_URL`                 | 同名持久化 key；console 访问 updater 的 http(s) `host[:port]` origin，默认 `http://updater:8790`，不允许凭据、路径、query 或 fragment                              |
 | `OPENFLARE_ENABLE_GIT_DEPLOY=1`         | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置                                            |
 | `OPENFLARE_GITHUB_WEBHOOK_HOST`         | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在                                                                                  |
-| `OPENFLARE_GITHUB_APP_ID`               | plane GitHub App 配置                                                                                                                                              |
-| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
-| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
+| `OPENFLARE_GITHUB_APP_ID`               | 可选；旧版 installer App 配置。新安装可在控制台创建 App，无需提供                                                                                                  |
+| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | 可选；与 `OPENFLARE_GITHUB_APP_ID` 一起提供时 installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                        |
+| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | 可选；与 `OPENFLARE_GITHUB_APP_ID` 一起提供时 installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                        |
+| `PLANE_GITHUB_WEBHOOK_URL`              | 由 installer 从 `OPENFLARE_GITHUB_WEBHOOK_HOST` 派生，写入控制台 App manifest 的 webhook URL                                                                       |
 | `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                                                               |
 | `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                                                                          |
 | `OPENFLARE_OFCTL_PATH`                  | 同名持久化 key；已安装 `ofctl` 的宿主机路径，updater 升级成功后校验并原子替换该文件，默认 `/usr/local/bin/ofctl`                                                   |
@@ -1380,16 +1382,16 @@ rule: 'Host(`hooks.example.com`) && PathRegexp(`^/api/integrations/gitea/webhook
 - Webhooks: Read/Write（或创建 App 时集中配置 webhook）；
 - Deployments: Read/Write 可选，后续用于 GitHub Deployment UI。
 
-private key 使用：
+private key 使用（仅旧版 installer 配置；新安装可在控制台创建 App，无需提供 App id、private key 或 webhook secret）：
 
 ```env
 GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key
 GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret
 ```
 
-当前 compose 实现中，Docker Compose 不能按 profile 条件化 always-on plane 的 secret mount；禁用时 source 是零字节占位文件且上述变量为空，启用时 installer 才把 source 指到 `$OPENFLARE_CONFIG_ROOT/secrets` 下的外部文件。secret 内容不进入 `.env` 或 `docker compose config` 输出。
+当前 compose 实现中，Docker Compose 不能按 profile 条件化 always-on plane 的 secret mount；禁用时 source 是零字节占位文件且上述变量为空，启用时 installer 才把 source 指到 `$OPENFLARE_CONFIG_ROOT/secrets` 下的外部文件。secret 内容不进入 `.env` 或 `docker compose config` 输出。安装器仍要求公开 webhook host，并写入 `PLANE_GITHUB_WEBHOOK_URL` 供控制台创建 App 时填写 manifest。
 
-plane 用 App private key mint 短期 installation token。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。All-in-one 的 `plane` 服务同时挂载同一个 private key：detection preview、push compare fallback 和绑定时仓库检查都在 plane 内完成；`git-runner` 与 `plane` 是仅有的两个挂载该 key 的服务。
+控制台在 **Settings → GitHub App** 创建或连接 App，凭据使用 `PLANE_SECRETS_KEY` 加密保存，API 不返回。plane 用 App private key mint 短期 installation token；新版 runner 在 claim 时向 plane 换取按仓库和最小权限限定的 token，不再需要挂载 key。plane 自身也用同一个 key 完成 detection preview、push compare fallback 和绑定时仓库检查。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。详见 [在控制台创建并安装 GitHub App](github-app.md)。
 
 PAT/GitHub Actions 外部部署可以作为以后的 fallback，但不是 managed auto-deploy 的第一版主路径。
 

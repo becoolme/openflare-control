@@ -124,13 +124,14 @@ services:
       # webhook secret.
       GITHUB_WEBHOOK_SECRET_FILE: ${GITHUB_WEBHOOK_SECRET_FILE:-}
       # The plane also reads the App private key itself: detection preview,
-      # the push compare fallback and the bind-time repository check mint an
-      # installation token in the plane. Empty means disabled; the installer
-      # writes this path only for an explicit gitdeploy install. The secret
-      # mount below is the same zero-byte placeholder in that state, so a
-      # `file:` installation ref fails closed on an empty key instead of
-      # looking configured.
+      # the push compare fallback, the bind-time repository check and the
+      # console-managed install flow mint installation tokens in the plane.
+      # Empty means disabled; the installer writes this path only for an
+      # explicit gitdeploy install.
+      GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-}
+      # Public webhook URL placed in the App manifest (`hook_attributes.url`).
+      PLANE_GITHUB_WEBHOOK_URL: ${PLANE_GITHUB_WEBHOOK_URL:-}
       # Scoped runner credential. Empty means the pre-split admin fallback is
       # still tolerated; the installer always writes the file path when the
       # gitdeploy profile is enabled, after which plane accepts only this token.
@@ -276,7 +277,7 @@ services:
       GIT_RUNNER_ID: ${GIT_RUNNER_ID:-all-in-one}
       GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
       GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
-      GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-/run/secrets/github_app_private_key}
+      GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-}
       GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.15.0}
       GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}

@@ -242,10 +242,17 @@ export function loadConfig(env = process.env) {
   if (!validRunnerId(runnerId)) throw new Error('GIT_RUNNER_ID has an invalid shape')
 
   const githubAppId = env.GITHUB_APP_ID ?? ''
-  if (!/^[0-9]{1,39}$/.test(githubAppId)) throw new Error('GITHUB_APP_ID must be numeric')
-  const githubPrivateKey = envSecret('GITHUB_APP_PRIVATE_KEY', { env })
-  if (!githubPrivateKey) {
-    throw new Error('GITHUB_APP_PRIVATE_KEY_FILE/GITHUB_APP_PRIVATE_KEY is required')
+  const githubPrivateKey = envSecret('GITHUB_APP_PRIVATE_KEY', { env }) ?? ''
+  // A runner with neither a configured App id nor a key mints installation
+  // tokens through the plane. That is the console-managed App path: the key
+  // stays in the control plane and never enters the runner container.
+  if ((githubAppId === '') !== (githubPrivateKey === '')) {
+    throw new Error(
+      'GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE/GITHUB_APP_PRIVATE_KEY must be set together'
+    )
+  }
+  if (githubAppId !== '' && !/^[0-9]{1,39}$/.test(githubAppId)) {
+    throw new Error('GITHUB_APP_ID must be numeric')
   }
 
   const builderImage = env.GIT_BUILDER_IMAGE ?? ''

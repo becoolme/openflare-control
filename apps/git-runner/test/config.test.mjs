@@ -59,6 +59,16 @@ test('secret files fail closed when unreadable or empty', async () => {
   }
 })
 
+test('a runner without a mounted GitHub App key uses plane-issued tokens', () => {
+  const config = loadConfig(baseEnv({ GITHUB_APP_ID: '', GITHUB_APP_PRIVATE_KEY: '' }))
+  assert.equal(config.githubAppId, '')
+  assert.equal(config.githubPrivateKey, '')
+  assert.throws(
+    () => loadConfig(baseEnv({ GITHUB_APP_ID: '12345', GITHUB_APP_PRIVATE_KEY: '' })),
+    /must be set together/
+  )
+})
+
 test('plane admin token is only the documented transitional fallback', () => {
   const admin = 'plane-admin-token-0123456789abcdef'
   const config = loadConfig(

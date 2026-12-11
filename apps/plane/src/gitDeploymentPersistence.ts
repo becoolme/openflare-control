@@ -41,8 +41,9 @@ export interface GitInstallationUpsertInput {
   accountLogin: string
   accountType: 'User' | 'Organization'
   status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
-  privateKeySecretRef: string
-  webhookSecretRef: string
+  /** External secret references for the legacy installer flow. */
+  privateKeySecretRef?: string | null
+  webhookSecretRef?: string | null
 }
 
 export interface GitInstallationUpsertResult {
@@ -91,12 +92,14 @@ export async function upsertGitInstallation(
 ): Promise<GitInstallationUpsertResult> {
   return inTransaction(pool, async (client) => {
     await client.query('lock table plane_github_installations in share row exclusive mode')
-    if (input.status === 'ACTIVE') {
+    if (input.status === 'ACTIVE' && input.privateKeySecretRef && input.webhookSecretRef) {
       const conflict = await client.query(
         `select 1
            from plane_github_installations
           where status='ACTIVE'
             and installation_id <> $1
+            and private_key_secret_ref is not null
+            and webhook_secret_ref is not null
             and (app_id <> $2 or private_key_secret_ref <> $3 or webhook_secret_ref <> $4)
           limit 1`,
         [input.installationId, input.appId, input.privateKeySecretRef, input.webhookSecretRef]
@@ -135,8 +138,8 @@ export async function upsertGitInstallation(
         input.accountLogin,
         input.accountType,
         input.status,
-        input.privateKeySecretRef,
-        input.webhookSecretRef,
+        input.privateKeySecretRef ?? null,
+        input.webhookSecretRef ?? null,
       ]
     )
     return {

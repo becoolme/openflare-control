@@ -17,7 +17,7 @@ const fallbackLogger = createConsoleLogger(redactor)
 try {
   const config = loadConfig()
   redactor.addStatic(config.bearerToken)
-  redactor.addStatic(config.githubPrivateKey)
+  if (config.githubPrivateKey) redactor.addStatic(config.githubPrivateKey)
   const logger = createConsoleLogger(redactor)
 
   const processRunner = new SpawnProcessRunner()
@@ -26,12 +26,14 @@ try {
     token: config.bearerToken,
     timeoutMs: config.planeTimeoutMs,
   })
-  const githubClient = new GitHubAppClient({
-    appId: config.githubAppId,
-    privateKey: config.githubPrivateKey,
-    apiBaseUrl: config.githubApiUrl,
-    timeoutMs: config.githubTimeoutMs,
-  })
+  const githubClient = config.githubPrivateKey
+    ? new GitHubAppClient({
+        appId: config.githubAppId,
+        privateKey: config.githubPrivateKey,
+        apiBaseUrl: config.githubApiUrl,
+        timeoutMs: config.githubTimeoutMs,
+      })
+    : null
   const cloner = new GitCloner({
     processRunner,
     gitBinary: config.gitBinary,
@@ -87,7 +89,15 @@ try {
     // Forge providers need no runner config: the plane hands each claimed
     // GitLab/Gitea job its connection base URL and token.
     providers: new GitProviderRegistry([
-      new GitHubProvider(githubClient),
+      new GitHubProvider(
+        githubClient,
+        githubClient
+          ? {}
+          : {
+              tokenProvider: (job) =>
+                planeClient.createInstallationToken(job.installationId, job.repositoryName),
+            }
+      ),
       new GitLabProvider(),
       new GiteaProvider(),
     ]),
@@ -118,7 +128,9 @@ try {
     `git-runner ${config.runnerId} polling ${config.planeUrl}; build network=${config.build.networkEgress}`
   )
   const catalog =
-    process.env.GIT_RUNNER_CATALOG_PORT && config.bearerTokenName === 'GIT_RUNNER_TOKEN'
+    githubClient &&
+    process.env.GIT_RUNNER_CATALOG_PORT &&
+    config.bearerTokenName === 'GIT_RUNNER_TOKEN'
       ? createCatalogServer(githubClient, config.bearerToken)
       : null
   catalog?.listen(Number(process.env.GIT_RUNNER_CATALOG_PORT), '0.0.0.0')

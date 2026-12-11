@@ -44,6 +44,10 @@ export interface AdminDeps {
   buildRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
+  /** Public webhook URL the App manifest registers (`hook_attributes.url`). */
+  githubWebhookUrl?: string
+  /** GitHub API overrides for App manifest, connect and install flows. */
+  githubAppApi?: import('../gitProviders/githubAppApi.js').GitHubAppApiDeps
   /** GitHub API overrides for the clone-free detection preview. */
   gitDetection?: import('../gitDetectionPreview.js').GitDetectionPreviewDeps
   /** GitHub API overrides and credential hook for bind-time repository checks. */

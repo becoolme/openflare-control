@@ -3505,6 +3505,21 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/git-deploy/github-app",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/git-deploy/github-app/install/callback",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/git-deploy/github-app/manifest/callback",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "GET /api/v1/git-deploy/installations",
           "schema": null,
           "typed": false
@@ -3550,6 +3565,21 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/git-deploy/github-app/connect",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/git-deploy/github-app/installations/start",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/git-deploy/github-app/manifest",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
           "schema": null,
           "typed": false
@@ -3563,6 +3593,11 @@
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
+        },
+        {
+          "key": "PUT /api/v1/git-deploy/github-app/{appId}/key",
+          "schema": null,
+          "typed": false
         },
         {
           "key": "PUT /api/v1/git-deploy/installations/{installationId}",
@@ -3581,6 +3616,11 @@
           "repo": "control",
           "id": "git-detection-preview",
           "source": "contract/definitions/git-detection-preview.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "github-app-setup",
+          "source": "contract/definitions/github-app-setup.v1.json"
         }
       ],
       "bindingScenarios": [],

@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
-  composeProfilesForOverlays,
+  composeProfilesForEnv,
   ensureDaemonPathAlias,
   resolveDaemonRepoPath,
 } from './dockerCompose.mjs'
@@ -191,15 +191,7 @@ export async function performEdgeModeSwitch(job, store, options) {
       await store.transition(job, 'RUNNING', step)
       const envNow = await readFile(envFile, 'utf8')
       const overlays = composeOverlaysForEnv(envNow)
-      const profiles = [
-        ...new Set([
-          ...(readEnvValue(envNow, 'COMPOSE_PROFILES') ?? '')
-            .split(',')
-            .map((p) => p.trim())
-            .filter(Boolean),
-          ...composeProfilesForOverlays(overlays),
-        ]),
-      ]
+      const profiles = composeProfilesForEnv(envNow)
       const composeEnv = {
         PATH: process.env.PATH,
         HOME: process.env.HOME,

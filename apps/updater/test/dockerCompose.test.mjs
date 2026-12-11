@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   composeArgs,
   composeOverlaysForEnv,
+  composeProfilesForEnv,
   composeProfilesForOverlays,
   CONTAINERS_OVERLAY,
   STANDALONE_CONTAINERS_OVERLAY,
@@ -50,6 +51,40 @@ test('the containers overlay implies the containers profile for compose validity
   assert.deepEqual(
     composeProfilesForOverlays([CONTAINERS_OVERLAY, STANDALONE_CONTAINERS_OVERLAY]),
     ['containers']
+  )
+})
+
+test('env-file profiles resolve to configured profiles plus the overlay-implied profile', () => {
+  assert.deepEqual(composeProfilesForEnv(''), [])
+  assert.deepEqual(composeProfilesForEnv('COMPOSE_PROFILES=tls,update\n'), ['tls', 'update'])
+  assert.deepEqual(
+    composeProfilesForEnv('COMPOSE_PROFILES=tls,update,gitdeploy\nOPENFLARE_ENABLE_GIT_DEPLOY=1\n'),
+    ['tls', 'update', 'gitdeploy'],
+    'the gitdeploy profile passes through from COMPOSE_PROFILES without an overlay'
+  )
+  assert.deepEqual(
+    composeProfilesForEnv('COMPOSE_PROFILES=tls,update\nOPENFLARE_ENABLE_CONTAINERS=1\n'),
+    ['tls', 'update', 'containers']
+  )
+  assert.deepEqual(
+    composeProfilesForEnv(
+      'COMPOSE_PROFILES=tls,update\nOPENFLARE_ENABLE_CONTAINERS=1\nOPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n'
+    ),
+    ['tls', 'update', 'containers']
+  )
+  // An already-listed containers profile keeps its position and is not duplicated.
+  assert.deepEqual(
+    composeProfilesForEnv(
+      'COMPOSE_PROFILES=tls,containers,update\nOPENFLARE_ENABLE_CONTAINERS=1\n'
+    ),
+    ['tls', 'containers', 'update']
+  )
+  // Whitespace and duplicates in the configured list collapse in order.
+  assert.deepEqual(composeProfilesForEnv('COMPOSE_PROFILES=tls, update,tls\n'), ['tls', 'update'])
+  // Standalone containers alone selects no overlay and implies no profile.
+  assert.deepEqual(
+    composeProfilesForEnv('COMPOSE_PROFILES=tls\nOPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n'),
+    ['tls']
   )
 })
 
