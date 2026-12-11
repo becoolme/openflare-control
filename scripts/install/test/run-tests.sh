@@ -7021,6 +7021,207 @@ test_ofctl_uninstall_dry_run_keeps_data() {
   }
 }
 
+test_ofctl_uninstall_reinstall_adopts_existing_state() {
+  test_begin 'a real uninstall keeps volumes and config, and reinstall adopts them'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-uninstall-reinstall)
+  # Match the inputs the reinstall below supplies, so this test observes
+  # adoption rather than a deliberate feature rollback.
+  sed -e 's/^OPENFLARE_ENABLE_UPDATER=.*/OPENFLARE_ENABLE_UPDATER=0/' \
+    -e 's/^OPENFLARE_ENABLE_CONTAINERS=.*/OPENFLARE_ENABLE_CONTAINERS=0/' \
+    -e 's/^OPENFLARE_ENABLE_STANDALONE_CONTAINERS=.*/OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0/' \
+    -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls/' \
+    "$root/config/.env" >"$root/config/.env.next"
+  mv -f "$root/config/.env.next" "$root/config/.env"
+  chmod 600 "$root/config/.env"
+  local password='0123456789abcdef0123456789abcdef'
+  printf 'POSTGRES_PASSWORD=%s\n' "$password" >>"$root/config/.env"
+  local env_before
+  env_before=$(sha256_hex "$root/config/.env")
+
+  # `compose down` without `-v` in the real Docker engine leaves named
+  # volumes attached to the project. Represent that leftover volume with a
+  # real initialized data directory; the uninstall must not touch it.
+  local volume="$root/volume-plane-db"
+  mkdir -p "$volume"
+  printf '16\n' >"$volume/PG_VERSION"
+
+  local calls="$root/docker-calls"
+  : >"$calls"
+  local out
+  out=$(
+    exec 2>&1
+    INSTALLER_DRY_RUN=0
+    unset OPENFLARE_INSTALLER_DRY_RUN
+    CALLS=$calls
+    installer_controlled_docker() { return 0; }
+    installer_controlled_environment_exec() {
+      local IFS=' '
+      printf '%s\n' "$*" >>"$CALLS"
+      return 0
+    }
+    ofctl_cmd_uninstall --config-root "$root/config" --env-file "$root/config/.env"
+  ) || {
+    test_fail "a real uninstall failed: $out"
+    return 1
+  }
+  if [[ $out != *'stack removed; volumes and the config root were kept'* ]]; then
+    test_fail "uninstall did not report the data-preserving result: $out"
+    return 1
+  fi
+  grep -Fq -- 'down --remove-orphans' "$calls" || {
+    test_fail "uninstall did not run compose down: $(cat "$calls")"
+    return 1
+  }
+  if grep -Eq -- '(^| )(--volumes|-v)( |$)' "$calls"; then
+    test_fail "uninstall passed a volume-removal flag: $(cat "$calls")"
+    return 1
+  fi
+  [[ -s $volume/PG_VERSION ]] || {
+    test_fail 'uninstall removed the volume data'
+    return 1
+  }
+  [[ -f $root/config/.env ]] || {
+    test_fail 'uninstall removed the env file'
+    return 1
+  }
+  assert_eq "$env_before" "$(sha256_hex "$root/config/.env")" \
+    'uninstall changed the env file' || return 1
+  [[ -d $root/config ]] || {
+    test_fail 'uninstall removed the config root'
+    return 1
+  }
+  # The uninstall ran in a command substitution, so the installer's EXIT
+  # cleanup did not remove the lock it created.
+  rm -f -- "$root/config/.install.lock"
+
+  # The following install targets the same release. Docker still reports the
+  # project's container and the leftover data volume; the existing env is the
+  # proof that this tool owns the stack and the volume credential.
+  local reinstall_log="$root/reinstall.log"
+  local reinstall_err="$root/reinstall.err"
+  : >"$reinstall_log"
+  local reinstall_rc=0
+  (
+    trap - EXIT
+    set_valid_inputs
+    unset OPENFLARE_INSTALLER_DRY_RUN
+    OPENFLARE_INSTALL_DIR="$root/install"
+    OPENFLARE_CONFIG_ROOT="$root/config"
+    OPENFLARE_ENV_FILE="$root/config/.env"
+    OPENFLARE_TRAEFIK_STATIC_CONFIG="$root/config/config/traefik.yml"
+    OPENFLARE_TRAEFIK_DYNAMIC_DIR="$root/config/config/traefik-dynamic"
+    REINSTALL_LOG=$reinstall_log
+    REINSTALL_VOLUME=$volume
+    assert_full_install_integrations() { :; }
+    preflight_platform_gate() { :; }
+    preflight_all() { :; }
+    installer_updater_exclusion_check() { :; }
+    detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+    cloudflare_validate_and_verify() { :; }
+    cloudflare_zone_records_ssl_hook() { :; }
+    cloudflare_apply_wildcard_plan_or_die() { :; }
+    ensure_exact_release_checkout() { :; }
+    release_assert_m3_template_inputs() { :; }
+    compose_fetch_release_image_digests_early_or_die() { INSTALLER_RELEASE_DIGESTS_VERIFIED=1; }
+    render_traefik_configuration() { :; }
+    compose_verify_runnability_or_die() { printf 'verify\n' >>"$REINSTALL_LOG"; }
+    compose_start_install_or_die() { printf 'start\n' >>"$REINSTALL_LOG"; }
+    dns_validation_hook() { :; }
+    print_install_summary() { :; }
+    installer_controlled_docker() {
+      local IFS=' '
+      printf '%s\n' "$*" >>"$REINSTALL_LOG"
+      case $1 in
+        ps) printf 'aaaaaaaaaaaa\n' ;;
+        volume)
+          case $2 in
+            ls) printf 'openflare-all-in-one_plane-db\n' ;;
+            inspect) printf '%s\n' "$REINSTALL_VOLUME" ;;
+          esac
+          ;;
+        inspect) printf 'running\n' ;;
+      esac
+      return 0
+    }
+    command_exists() { [[ $1 == docker ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+    ofctl_cmd_install --non-interactive --stage install
+  ) >/dev/null 2>"$reinstall_err" || reinstall_rc=$?
+  if ((reinstall_rc != 0)); then
+    test_fail "reinstall over the kept state failed: $(cat "$reinstall_err")"
+    return 1
+  fi
+  grep -Fq -- 'ps -aq --filter label=com.docker.compose.project=openflare-all-in-one' \
+    "$reinstall_log" || {
+    test_fail "reinstall did not run the foreign-stack guard: $(cat "$reinstall_log")"
+    return 1
+  }
+  [[ -d $volume ]] || {
+    test_fail 'reinstall removed the volume'
+    return 1
+  }
+  assert_file_line "$root/config/.env" "POSTGRES_PASSWORD=$password" || \
+    { test_fail 'reinstall rotated the database password the existing volume needs'; return 1; }
+  assert_eq 600 "$(file_mode "$root/config/.env")" \
+    'reinstall changed the env file mode' || return 1
+}
+
+test_ofctl_install_pull_failure_leaves_stack_untouched() {
+  test_begin 'a failed compose pull exits with E_COMPOSE_PULL and never runs up, stop or down'
+  local calls="$TEST_TMP/pull-failure.calls"
+  local err="$TEST_TMP/pull-failure.err"
+  : >"$calls"
+  local rc=0
+  (
+    trap - EXIT
+    set_valid_inputs
+    use_isolated_install_paths ofctl-pull-failure
+    PULL_CALLS=$calls
+    assert_full_install_integrations() { :; }
+    preflight_platform_gate() { :; }
+    preflight_all() { :; }
+    installer_updater_exclusion_check() { :; }
+    postgres_volume_recovery_guard_or_die() { :; }
+    detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+    cloudflare_validate_and_verify() { :; }
+    cloudflare_zone_records_ssl_hook() { :; }
+    ensure_exact_release_checkout() { :; }
+    release_assert_m3_template_inputs() { :; }
+    compose_fetch_release_image_digests_early_or_die() { INSTALLER_RELEASE_DIGESTS_VERIFIED=1; }
+    prepare_config_layout() { :; }
+    write_env_configuration() { :; }
+    render_traefik_configuration() { :; }
+    compose_validate_static_or_die() { :; }
+    compose_print_failure_diagnostics() { :; }
+    compose_command() {
+      local IFS=' '
+      printf '%s\n' "$*" >>"$PULL_CALLS"
+      case $1 in
+        pull) return 1 ;;
+      esac
+      return 0
+    }
+    compose_start_install_or_die() { printf 'start\n' >>"$PULL_CALLS"; }
+    cloudflare_apply_wildcard_plan_or_die() { :; }
+    dns_validation_hook() { :; }
+    print_install_summary() { :; }
+    ofctl_cmd_install --non-interactive --stage install
+  ) >/dev/null 2>"$err" || rc=$?
+  assert_eq 69 "$rc" 'a failed pull exits as unavailable' || return 1
+  grep -Fq 'E_COMPOSE_PULL' "$err" || {
+    test_fail "pull failure did not report E_COMPOSE_PULL: $(cat "$err")"
+    return 1
+  }
+  grep -Fqx 'pull' "$calls" || {
+    test_fail "install never reached compose pull: $(cat "$calls")"
+    return 1
+  }
+  if grep -Eq -- '(^| )(up|stop|down)( |$)' "$calls"; then
+    test_fail "a failed pull still mutated the stack: $(cat "$calls")"
+    return 1
+  fi
+}
+
 test_ofctl_upgrade_delegates_to_updater() {
   test_begin 'ofctl upgrade starts and streams the updater job'
   local root
@@ -8086,6 +8287,8 @@ main() {
   test_ofctl_release_alignment_guard
   test_ofctl_foreign_stack_guard
   test_ofctl_uninstall_dry_run_keeps_data
+  test_ofctl_uninstall_reinstall_adopts_existing_state
+  test_ofctl_install_pull_failure_leaves_stack_untouched
   test_ofctl_json_field_parsing
   test_ofctl_config_get_and_set
   test_ofctl_backup_delegates_to_plane
