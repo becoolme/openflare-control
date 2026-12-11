@@ -1585,11 +1585,23 @@ begin
   return null;
 end
 $$;
-drop trigger if exists plane_meter_batches_rollup on plane_meter_batches;
-create trigger plane_meter_batches_rollup
-  after insert on plane_meter_batches
-  referencing new table as new_batches
-  for each statement execute function plane_meter_batches_rollup_trigger();
+-- Created only when missing: this schema is re-applied on every boot, and a
+-- drop + create would take a lock on plane_meter_batches each time, stalling
+-- meter ingest while the plane starts. The trigger function above is replaced
+-- in place, so body changes still apply without touching the trigger.
+do $$
+begin
+  if not exists (
+    select 1 from pg_trigger
+     where tgname = 'plane_meter_batches_rollup'
+       and tgrelid = 'plane_meter_batches'::regclass
+  ) then
+    create trigger plane_meter_batches_rollup
+      after insert on plane_meter_batches
+      referencing new table as new_batches
+      for each statement execute function plane_meter_batches_rollup_trigger();
+  end if;
+end $$;
 
 do $$
 begin
