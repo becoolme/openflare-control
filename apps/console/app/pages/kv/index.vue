@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 definePageMeta({
   nav: 'KV',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'kv' }],
 })
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
@@ -33,15 +36,15 @@ async function submitCreate() {
   createError.value = null
   const title = createName.value.trim()
   if (!title || title.length > 63) {
-    createError.value = '1-63 characters.'
+    createError.value = t('kv.nameHint')
     return
   }
-  const done = await action.run(() => apiCreateKv(activeCell.value, activeTeam.value, title), { success: `namespace ${title} created` })
+  const done = await action.run(() => apiCreateKv(activeCell.value, activeTeam.value, title), { success: t('kv.created', { name: title }) })
   if (done !== undefined) {
     createOpen.value = false
     createName.value = ''
     await refresh()
-  } else createError.value = 'Create failed — the title may already exist in this team.'
+  } else createError.value = t('kv.createFailed')
 }
 
 /* row menu + delete */
@@ -54,10 +57,10 @@ function openRowMenu(event: MouseEvent, it: KvNamespaceInfo) {
   rowMenu.item = it
   rowMenu.open = true
 }
-const rowActions = [
-  { key: 'open', label: 'Open namespace', icon: 'chev' },
-  { key: 'delete', label: 'Delete namespace', icon: 'trash', danger: true },
-]
+const rowActions = computed(() => [
+  { key: 'open', label: t('kv.open'), icon: 'chev' },
+  { key: 'delete', label: t('kv.delete'), icon: 'trash', danger: true },
+])
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
@@ -70,7 +73,7 @@ function pickRowAction(key: string) {
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespace_id), { success: 'namespace deleted' })
+  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespace_id), { success: t('kv.deleted') })
   if (done !== undefined) {
     confirmDelete.value = false
     await refresh()
@@ -81,28 +84,28 @@ async function submitDelete() {
 <template><div class="wrap pg-kv-list" style="display: flex; flex-direction: column; gap: 20px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Storage &amp; Databases</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">KV namespaces</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Key-value namespaces bound with <span class="mono" style="color: var(--t2)">[[kv_namespaces]]</span>.</p>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.storage') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('kv.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('kv.subtitle') }}</p>
       </div>
-      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />Create namespace</UiButton>
+      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('kv.create') }}</UiButton>
     </div>
 
     <section class="card" style="padding: 0">
       <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
         <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
           <UiIcon name="search" />
-          <input v-model="query" type="search" placeholder="Filter by title or id…" aria-label="Filter namespaces" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+          <input v-model="query" type="search" :placeholder="t('kv.filterPlaceholder')" :aria-label="t('kv.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
         <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Namespace</th><th>Team</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('kv.table.namespace') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="3" />
           <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? 'No KV namespaces — create one above.' : 'No matches.' }}</td></tr>
+          <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? t('kv.empty') : t('kv.noMatches') }}</td></tr>
           <UiLinkRow v-for="n in filtered" :key="n.namespace_id" :to="`/kv/${encodeURIComponent(n.namespace_id)}`" @contextmenu="openRowMenu($event, n)">
             <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespace_id)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespace_id }}</div></td>
             <td><span class="wk">{{ n.team_id }}</span></td>
@@ -113,23 +116,23 @@ async function submitDelete() {
     </section>
 
     <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
-      <template #title>Create KV namespace</template>
+      <template #title>{{ t('kv.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>Title <input v-model="createName" class="inp" placeholder="namespace title" autofocus /></label>
+            <label>{{ t('kv.titleLabel') }} <input v-model="createName" class="inp" :placeholder="t('kv.titlePlaceholder')" autofocus /></label>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>
+              <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
             </div>
           </form>
     </UiDialog>
     <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>Delete {{ rowMenu.item?.title }}?</template>
+      <template #title>{{ t('kv.deleteTitle', { name: rowMenu.item?.title ?? '' }) }}</template>
       <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">All keys in the namespace are lost. This cannot be undone.</p>
+            <p class="muted" style="font-size: 13px; margin: 0">{{ t('kv.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>

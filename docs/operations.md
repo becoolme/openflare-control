@@ -49,9 +49,10 @@ The plane samples its own append-only tables and every scheduled job into the
   collector's estimate; relation bytes are exact. Sampling runs every five
   minutes and is disabled with `PLANE_TABLE_GROWTH_MS=0`.
 - `plane_job_duration_seconds_sum`, `_count` and cumulative `_bucket` series
-  carry a `job` label. `plane_job_overlap_total` increments when a timer tick
-  starts while the same job is still running, which is the signal that a pass
-  no longer fits its interval.
+  carry a `job` label. `plane_job_skipped_total` with `outcome="skipped_overlap"`
+  increments when a timer tick fires while the same job is still running (the
+  tick is skipped), which is the signal that a pass no longer fits its
+  interval.
 
 `GET /api/v1/metrics/host` returns these series alongside CPU, memory, load and
 disk usage, so a table that only grows or a job whose duration climbs toward
@@ -275,6 +276,17 @@ Configuration (all optional, with production-safe defaults):
   to system roots with a boot warning (the file often appears only after a
   sidecar renders it); malformed content fails fast.
 
+Each sweep pass claims every verified custom hostname that has never been
+probed or whose last probe is older than the sweep cadence, oldest first;
+there is no fixed per-pass hostname cap. Claiming new probes stops after a
+soft wall-clock budget (80% of the cadence) so a healthy pass normally
+finishes before the next timer tick, while already-started handshakes always
+finish. If the budget expires first, the plane logs the sweep at warn with
+`candidates`, `deferred` and `truncated`; the remaining oldest hostnames are
+claimed first on the next pass. Periodic passes are single-flight in each
+process and leader-elected across plane replicas, so an overrunning pass
+never overlaps itself.
+
 **What the verdict does and does not prove.** The probe is single vantage
 point: `ACTIVE` proves the edge serves a valid, hostname-covering certificate
 **as reachable from the plane** — it does not prove public reachability
@@ -395,18 +407,24 @@ request is holding a lock for too long.
 The plane keeps several kinds of operator data, each with a deployment-level
 window (set these in the plane's Deployment/env):
 
-| Env                            | Default        | Data                                                                                                                                                                                                                                                                                              |
-| ------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PLANE_LOG_RETENTION_DAYS`     | `7`            | ingested worker logs (fallback request/error source)                                                                                                                                                                                                                                              |
-| `PLANE_OPS_RETENTION_DAYS`     | `30`           | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                                                                                                                                           |
-| `PLANE_METRICS_RETENTION_DAYS` | `14`           | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}`                                                                                                                          |
-| `PLANE_ASSET_RETENTION_DAYS`   | `7`            | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                                                                                                                                                   |
-| `PLANE_PUBLICATION_KEEP`       | `20`           | terminal-acked publications per cell                                                                                                                                                                                                                                                              |
-| `PLANE_AUDIT_RETENTION_DAYS`   | `365`          | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                                                                                                                                                   |
-| `PLANE_TRAFFIC_MINUTE_HOURS`   | `48`           | per-hostname traffic minute buckets; max `720`, `0` keeps them forever                                                                                                                                                                                                                            |
-| `PLANE_TRAFFIC_DAY_DAYS`       | `400`          | per-hostname traffic daily rollups; max `3650`, `0` keeps them forever                                                                                                                                                                                                                            |
-| `PLANE_RETENTION_SWEEP_MS`     | `3600000` (1h) | background sweep interval; `0` disables it. One pass also runs shortly after boot (30s warmup), so a frequently restarted plane still prunes and rolls up traffic days                                                                                                                            |
-| `PLANE_RETENTION_BUDGET_MS`    | `30000`        | per-table wall-clock budget for one sweep pass (`0` = unbounded, otherwise 1000–600000). Batched deletes continue until no rows qualify or the budget expires; a table that stops on its budget is reported as `truncated` with `truncatedTables` naming the backlog, and the next pass continues |
+| Env                                        | Default        | Data                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLANE_LOG_RETENTION_DAYS`                 | `7`            | ingested worker logs (fallback request/error source)                                                                                                                                                                                                                                              |
+| `PLANE_OPS_RETENTION_DAYS`                 | `30`           | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                                                                                                                                           |
+| `PLANE_METRICS_RETENTION_DAYS`             | `14`           | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}`                                                                                                                          |
+| `PLANE_ASSET_RETENTION_DAYS`               | `7`            | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                                                                                                                                                   |
+| `PLANE_PUBLICATION_KEEP`                   | `20`           | resolved publications (every status except `PENDING`) per cell; a cell's latest publication and its latest `APPLIED` one are always kept                                                                                                                                                          |
+| `PLANE_VERSION_KEEP`                       | `20`           | newest non-active version rows per worker; the active version and versions targeted by a non-terminal publication are always kept                                                                                                                                                                 |
+| `PLANE_BUNDLE_RETENTION_DAYS`              | `7`            | grace window for bundle registry rows and bytes no surviving version or retained publication references; `0` disables bundle GC                                                                                                                                                                   |
+| `PLANE_GIT_DEPLOYMENT_KEEP`                | `50`           | newest terminal Git deployment jobs per worker (events and stage logs cascade with the row)                                                                                                                                                                                                       |
+| `PLANE_GIT_DEPLOYMENT_RETENTION_DAYS`      | `30`           | age bound for terminal Git deployment jobs beyond the keep count; in-flight jobs are never deleted; `0` disables the age bound                                                                                                                                                                    |
+| `PLANE_GIT_WEBHOOK_RETENTION_DAYS`         | `30`           | Git webhook delivery receipts (the redelivery idempotency key)                                                                                                                                                                                                                                    |
+| `PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS` | `7`            | shorter window for ignored and deduplicated delivery receipts                                                                                                                                                                                                                                     |
+| `PLANE_AUDIT_RETENTION_DAYS`               | `365`          | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                                                                                                                                                   |
+| `PLANE_TRAFFIC_MINUTE_HOURS`               | `48`           | per-hostname traffic minute buckets; max `720`, `0` keeps them forever                                                                                                                                                                                                                            |
+| `PLANE_TRAFFIC_DAY_DAYS`                   | `400`          | per-hostname traffic daily rollups; max `3650`, `0` keeps them forever                                                                                                                                                                                                                            |
+| `PLANE_RETENTION_SWEEP_MS`                 | `3600000` (1h) | background sweep interval; `0` disables it. One pass also runs shortly after boot (30s warmup), so a frequently restarted plane still prunes and rolls up traffic days                                                                                                                            |
+| `PLANE_RETENTION_BUDGET_MS`                | `30000`        | per-table wall-clock budget for one sweep pass (`0` = unbounded, otherwise 1000–600000). Batched deletes continue until no rows qualify or the budget expires; a table that stops on its budget is reported as `truncated` with `truncatedTables` naming the backlog, and the next pass continues |
 
 The plane runs the sweep in-process (unref'd timers): one pass 30s after
 boot, then one per `PLANE_RETENTION_SWEEP_MS`. A pass that stops on a table
@@ -421,6 +439,8 @@ DATABASE_URL=... pnpm --filter openflare-plane exec tsx src/maintain.ts \
 ```
 
 The command also runs one metrics maintenance round (`PLANE_METRICS_DIR`). The plane runs it itself every `PLANE_METRICS_MAINTAIN_MS` (default 300000). The `plane-metrics` volume is not part of backups.
+
+For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and read `GET /metrics` over loopback or a private network. `PLANE_PROMETHEUS_WINDOW_MS` (default 900000) bounds the lookback and `PLANE_PROMETHEUS_MAX_SERIES` (default 5000) bounds the response. The endpoint is disabled when the token is unset. Naming, label handling and a scrape example are in [observability/prometheus.md](observability/prometheus.md).
 
 `POST /api/v1/maintenance/prune` accepts the same overrides for an on-demand
 run. Publication pruning deletes terminal rows beyond the newest N per cell and
@@ -684,8 +704,11 @@ the first-party registry lands.
    the package to public under the org's package settings — a one-time step.
    (In the rehearsal, packages pushed from a public repo's workflow were
    anonymously readable immediately, but verify rather than assume.)
-4. For `linux/arm64` images, dispatch the workflow manually with
-   `platform=linux/arm64`; the tag default publishes amd64 only.
+4. Every release tag is a multi-platform manifest list for `linux/amd64` and
+   `linux/arm64`; the `v*` tag trigger builds and publishes both without a
+   manual arm64 dispatch. The post-build verification job pulls and starts a
+   release image on a native runner for each platform before release assets are
+   published.
 
 ## Upgrades
 
@@ -924,6 +947,9 @@ Known follow-ups (not fixed here):
 
 - Publication retention prunes only `APPLIED` and `REJECTED` rows. `EXPIRED`
   and `SUPERSEDED` rows accumulate until retention learns about them.
+- Raw meter batches (`plane_meter_batches`) and per-team CPU deltas
+  (`plane_team_cpu_usage`) still grow indefinitely. Retention needs per-day
+  rollups first, because past-month team usage reads the raw rows directly.
 - Backup completion is fenced by job status, not by a per-claim lease token.
   This is correct because backup job ids are never requeued. If reclaiming a
   backup job is ever added, it needs a lease id the way git deployments have one.

@@ -13,6 +13,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { checkQuotaThresholds } from './notifications/evaluators.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
 
@@ -499,5 +500,168 @@ maybe('meter ingest e2e', () => {
     await expect(
       pool.query('delete from plane_worker_placements where worker_id=$1', [id])
     ).rejects.toMatchObject(forbidden)
+  })
+
+  it('serves quota, team usage, cell usage and series from the minute rollups, not the raw batches', async () => {
+    const team = 'rollup-' + suffix
+    const workerId = team + ':app'
+    const month = new Date().toISOString().slice(0, 7)
+    const start = Date.parse(month + '-01T00:00:00Z')
+    // A minute inside the current month and inside the 7d cell-usage window,
+    // even when the run happens in the first minutes of a month.
+    const at = Math.max(start, Math.floor(Date.now() / 60000) * 60000 - 5 * 60000)
+    await place(workerId, cell)
+    const api = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request('/api/v1/' + path, {
+        method,
+        headers: json,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      return { status: res.status, data: (await res.json()).data }
+    }
+    expect((await api('POST', 'teams', { teamId: team, name: team })).status).toBe(201)
+    await pool.query('update plane_teams set created_at=$1 where team_id=$2', [
+      new Date(start - 86_400_000),
+      team,
+    ])
+    expect((await api('PATCH', 'teams/' + team, { quotas: { requestsMonth: 100 } })).status).toBe(
+      200
+    )
+    const b = batch(900)
+    b.windowStart = new Date(at).toISOString()
+    b.windowEnd = new Date(at + 30_000).toISOString()
+    b.entries = [
+      {
+        workerId,
+        requests: 85,
+        requestBytes: 0,
+        responseBytes: 170,
+        subrequests: { kv: 2 },
+        cronInvocations: 0,
+        errors: 1,
+      },
+    ]
+    expect((await post(b)).body.data.stored).toBe(true)
+    // A retried push is deduped by the batch unique index and must not fold
+    // into the rollups a second time.
+    expect((await post(b)).body.data.stored).toBe(false)
+    const teamUsage = async () => (await api('GET', 'teams/' + team + '/usage')).data
+    expect((await teamUsage()).requests).toMatchObject({ used: '85', status: 'near' })
+    expect((await teamUsage()).subrequests).toEqual({ kv: '2' })
+
+    // The readers no longer expand plane_meter_batches payloads: deleting
+    // the raw batch (as a future retention sweep will) cannot change them.
+    await pool.query('delete from plane_meter_batches where cell_id=$1 and seq=900', [cell])
+    expect((await teamUsage()).requests).toMatchObject({ used: '85', status: 'near' })
+    const usageRes = await app.request(`/api/v1/cells/${cell}/usage?windowMs=604800000`, {
+      headers: json,
+    })
+    const usage = (await usageRes.json()).data
+    expect(usage.workers.find((w: { workerId: string }) => w.workerId === workerId)).toMatchObject({
+      requests: 85,
+      errors: 1,
+      responseBytes: 170,
+      subrequests: { kv: 2 },
+    })
+    const seriesRes = await app.request(
+      `/api/v1/cells/${cell}/teams/${team}/workers/app/usage/series?windowMs=604800000`,
+      { headers: json }
+    )
+    expect((await seriesRes.json()).data.points).toEqual([
+      {
+        startMs: Math.floor(at / 86_400_000) * 86_400_000,
+        requests: 85,
+        errors: 1,
+        responseBytes: 170,
+        cronInvocations: 0,
+        subrequests: { kv: 2 },
+      },
+    ])
+    const plan = await pool.query(
+      `explain select sum(requests)::text from plane_meter_usage_rollups r
+        where r.team_id=$1 and r.bucket_start>=$2::timestamptz and r.bucket_start<=$3`,
+      [team, new Date(start), new Date()]
+    )
+    expect(plan.rows.map((r) => r['QUERY PLAN']).join('\n')).not.toContain('plane_meter_batches')
+
+    // The quota evaluator reads the same rollups.
+    const channelId = `rollup-quota-${suffix}`
+    await pool.query(
+      `insert into plane_notification_channels (channel_id, kind, name, url_sealed, secret_sealed)
+       values ($1, 'webhook', 'rollup-quota', 'enc:v1:x', 'enc:v1:y')`,
+      [channelId]
+    )
+    await pool.query(
+      "insert into plane_notification_subscriptions (channel_id, event_type) values ($1, 'quota.threshold')",
+      [channelId]
+    )
+    try {
+      expect(
+        await checkQuotaThresholds(pool, new Date(Date.now() + 60_000))
+      ).toBeGreaterThanOrEqual(1)
+      const deliveries = await pool.query(
+        'select payload from plane_notification_deliveries where channel_id=$1 and dedupe_key=$2',
+        [channelId, `quota:${team}:requests:${month}:80`]
+      )
+      expect(deliveries.rows).toHaveLength(1)
+      expect(deliveries.rows[0].payload.data).toMatchObject({
+        metric: 'requests',
+        level: 80,
+        used: '85',
+      })
+    } finally {
+      await pool.query('delete from plane_notification_channels where channel_id=$1', [channelId])
+    }
+  })
+
+  it('backfills the rollups from existing batches exactly once on schema apply', async () => {
+    // Simulate a pre-rollup database: batches exist, rollups and the guard
+    // marker do not, and the ingest trigger is absent.
+    await pool.query('drop trigger if exists plane_meter_batches_rollup on plane_meter_batches')
+    await pool.query('truncate plane_meter_usage_rollups, plane_meter_batch_rollups')
+    await pool.query('delete from plane_meter_rollup_backfill')
+    await pool.query(
+      `insert into plane_meter_batches(cell_id,pod_id,boot_id,seq,window_start,window_end,payload)
+       values($1,'pod','boot',901,$2,$3,$4)`,
+      [
+        cell,
+        new Date(anchor),
+        new Date(anchor + 1000),
+        {
+          entries: [
+            {
+              workerId: WORKER,
+              requests: 11,
+              errors: 0,
+              responseBytes: 0,
+              subrequests: { kv: 1 },
+            },
+          ],
+        },
+      ]
+    )
+    const rolledRequests = async () =>
+      (
+        await pool.query(
+          'select coalesce(sum(requests),0)::text as n from plane_meter_usage_rollups where worker_id=$1',
+          [WORKER]
+        )
+      ).rows[0].n
+    expect(await rolledRequests()).toBe('0')
+    const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8')
+    await pool.query(schema)
+    const expected = (
+      await pool.query(
+        `select coalesce(sum((e->>'requests')::numeric),0)::text as n
+           from plane_meter_batches b
+           cross join lateral jsonb_array_elements(b.payload->'entries') e
+          where e->>'workerId'=$1`,
+        [WORKER]
+      )
+    ).rows[0].n
+    expect(await rolledRequests()).toBe(expected)
+    // Re-applying the schema must not fold the same batches in again.
+    await pool.query(schema)
+    expect(await rolledRequests()).toBe(expected)
   })
 })

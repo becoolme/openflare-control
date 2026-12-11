@@ -92,6 +92,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}"
     },
     {
@@ -532,6 +536,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect"
     },
     {
@@ -577,6 +589,10 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview"
     },
     {
       "method": "GET",
@@ -825,6 +841,30 @@
     {
       "method": "GET",
       "path": "/api/v1/notifications/event-types"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/fields"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/invocations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/invocations/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/logs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/logs/stats"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/tail"
     },
     {
       "method": "GET",
@@ -1193,6 +1233,18 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy"
     },
     {
       "method": "POST",
@@ -3771,6 +3823,20 @@
           "defaulted": false
         },
         {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "binding.overrides.build",
           "type": "string",
           "optional": true,
@@ -3980,6 +4046,234 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "preview.accessMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
+          },
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        {
+          "path": "preview.approvedSha",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseWorkerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.closedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headBranch",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.isFork",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.lastDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.prNumber",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "preview.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
+          "path": "preview.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.url",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
       "typed": true,
       "bodyFields": [],
@@ -4078,10 +4372,24 @@
           "defaulted": false
         },
         {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.baseWorkerId",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -4155,6 +4463,27 @@
           "defaulted": false
         },
         {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.previewId",
           "type": "string",
           "optional": false,
@@ -4194,6 +4523,23 @@
           "defaulted": false
         },
         {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
           "path": "preview.teamId",
           "type": "string",
           "optional": false,
@@ -4218,7 +4564,7 @@
           "path": "preview.workerName",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -8450,6 +8796,76 @@
           ]
         },
         {
+          "path": "deployments[].git.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.authorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.sourceJobId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "deployments[].imageDigest",
           "type": "string",
           "optional": false,
@@ -9254,6 +9670,20 @@
           "defaulted": false
         },
         {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "binding.overrides.build",
           "type": "string",
           "optional": true,
@@ -9600,6 +10030,491 @@
             "NONE",
             "EPHEMERAL"
           ]
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "limit",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9]{1,3}$"
+          }
+        },
+        {
+          "path": "state",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "live",
+              "all"
+            ]
+          },
+          "values": [
+            "live",
+            "all"
+          ]
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "previews[].accessMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
+          },
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        {
+          "path": "previews[].approvedSha",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].baseWorkerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].closedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].headBranch",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].headSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].isFork",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].lastDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].previewId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].prNumber",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "previews[].provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
+          "path": "previews[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].url",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "preview.accessMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
+          },
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        {
+          "path": "preview.approvedSha",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseWorkerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.closedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headBranch",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.isFork",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.lastDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.prNumber",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "preview.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
+          "path": "preview.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.url",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
         }
       ]
     },
@@ -10717,6 +11632,403 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 255,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "repositoryName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 100,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "repositoryOwner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 39,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "rootDirectory",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": ".",
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "check:custom": true
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "dockerfilePresent",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.error.checked[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.error.code",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "DOCKERFILE_MISSING",
+              "DOCKERFILE_PATH_INVALID",
+              "NO_FRAMEWORK_DETECTED",
+              "OVERRIDES_INVALID"
+            ]
+          },
+          "values": [
+            "DOCKERFILE_MISSING",
+            "DOCKERFILE_PATH_INVALID",
+            "NO_FRAMEWORK_DETECTED",
+            "OVERRIDES_INVALID"
+          ]
+        },
+        {
+          "path": "plan.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.ok",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.build",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.confidence",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "high",
+              "low"
+            ]
+          },
+          "values": [
+            "high",
+            "low"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.evidence[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.framework",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "nuxt",
+              "next",
+              "sveltekit",
+              "astro",
+              "vite-spa",
+              "cra",
+              "angular",
+              "node",
+              "python",
+              "go",
+              "static"
+            ]
+          },
+          "values": [
+            "nuxt",
+            "next",
+            "sveltekit",
+            "astro",
+            "vite-spa",
+            "cra",
+            "angular",
+            "node",
+            "python",
+            "go",
+            "static"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.hasPublicDir",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.install",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.lockfile",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.manifestFiles[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.outputDir",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.outputMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "standalone",
+              "server",
+              "node",
+              "static"
+            ]
+          },
+          "values": [
+            "standalone",
+            "server",
+            "node",
+            "static"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.packageManager",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "npm",
+              "pnpm",
+              "yarn"
+            ]
+          },
+          "values": [
+            "npm",
+            "pnpm",
+            "yarn"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.packageManagerVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.port",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "plan.plan.detection.runtimeVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.start",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.templateId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerfile",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerignore",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerignorePath",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.evidence[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.port",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "plan.plan.strategy",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "values": [
+            "dockerfile",
+            "generated"
+          ]
+        },
+        {
+          "path": "plan.plan.strategyVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.templateId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "portHint",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "portHintSource",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "detection",
+              "dockerfile"
+            ]
+          },
+          "values": [
+            "detection",
+            "dockerfile"
+          ]
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview",
       "typed": true,
       "bodyFields": [],
@@ -11562,10 +12874,24 @@
           "defaulted": false
         },
         {
+          "path": "previews[].baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "previews[].baseWorkerId",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -11639,6 +12965,27 @@
           "defaulted": false
         },
         {
+          "path": "previews[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "previews[].previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "previews[].previewId",
           "type": "string",
           "optional": false,
@@ -11678,6 +13025,23 @@
           "defaulted": false
         },
         {
+          "path": "previews[].targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
           "path": "previews[].teamId",
           "type": "string",
           "optional": false,
@@ -11702,7 +13066,7 @@
           "path": "previews[].workerName",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -11738,10 +13102,24 @@
           "defaulted": false
         },
         {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.baseWorkerId",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -11815,6 +13193,27 @@
           "defaulted": false
         },
         {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.previewId",
           "type": "string",
           "optional": false,
@@ -11854,6 +13253,23 @@
           "defaulted": false
         },
         {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
           "path": "preview.teamId",
           "type": "string",
           "optional": false,
@@ -11878,7 +13294,7 @@
           "path": "preview.workerName",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -13285,6 +14701,783 @@
           "defaulted": false
         }
       ]
+    },
+    {
+      "key": "GET /api/v1/observability/fields",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "hours",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 24,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "fields[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "hours",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/invocations",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "after",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "apps",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "clientIp",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "country",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "cursor",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "since",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "trigger",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "until",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "version",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "where",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "hasMore",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "nextCursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/invocations/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "team",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "invocationId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/logs",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "after",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "apps",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "clientIp",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "country",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "since",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "trigger",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "until",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "version",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "where",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "hasMore",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "nextCursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/logs/stats",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "after",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "apps",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "clientIp",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "country",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "groupBy",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "level",
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "interval",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 60000,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1000,
+            "minimumInclusive": true,
+            "maximum": 86400000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "since",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "trigger",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "until",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "version",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "where",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "groupBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "intervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/tail",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^([1-5]xx|\\d{3})$"
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": []
     },
     {
       "key": "GET /api/v1/teams",
@@ -14994,7 +17187,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -15036,7 +17231,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         },
         {
@@ -15085,7 +17282,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -15127,7 +17326,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         }
       ],
@@ -17942,7 +20143,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -17984,7 +20187,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         }
       ],
@@ -18216,7 +20421,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -18258,7 +20465,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         },
         {
@@ -18307,7 +20516,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -18349,7 +20560,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         },
         {
@@ -23489,6 +25702,20 @@
           "defaulted": false
         },
         {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "binding.overrides.build",
           "type": "string",
           "optional": true,
@@ -24799,6 +27026,13 @@
           "defaulted": false
         },
         {
+          "path": "job.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "job.attemptCount",
           "type": "number",
           "optional": false,
@@ -24810,6 +27044,13 @@
             "minimum": 0,
             "minimumInclusive": true
           }
+        },
+        {
+          "path": "job.beforeCommitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
         },
         {
           "path": "job.bindingId",
@@ -24851,6 +27092,27 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.claimedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.commitAuthorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -24911,6 +27173,27 @@
         },
         {
           "path": "job.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.errorMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.finishedAt",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -25046,6 +27329,20 @@
           ]
         },
         {
+          "path": "job.supersededByDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.supersedeRequestedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "job.target.id",
           "type": "string",
           "optional": false,
@@ -25094,6 +27391,13 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -26848,6 +29152,76 @@
           ]
         },
         {
+          "path": "deployment.git.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.authorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.sourceJobId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "deployment.imageDigest",
           "type": "string",
           "optional": false,
@@ -27735,6 +30109,899 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "headSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{40}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "outcome",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.accessMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
+          },
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        {
+          "path": "preview.approvedSha",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseWorkerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.closedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headBranch",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.isFork",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.lastDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.prNumber",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "preview.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
+          "path": "preview.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.url",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "accessUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.accessMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
+          },
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        {
+          "path": "preview.approvedSha",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseWorkerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.closedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headBranch",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.headSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.isFork",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.lastDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.prNumber",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "preview.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
+          "path": "preview.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.url",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preview.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "job.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.attemptCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "job.beforeCommitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.buildArgs.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.buildCommand",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.buildTarget",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.claimedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.commitAuthorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.connectionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.containerDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.deliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.errorMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.finishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.imageBuildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.installationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.installCommand",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.provider",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "github"
+            ]
+          },
+          "values": [
+            "github"
+          ]
+        },
+        {
+          "path": "job.ref",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.repositoryName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.repositoryOwner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "QUEUED",
+              "CLONING",
+              "BUILDING",
+              "PACKING",
+              "UPLOADING",
+              "DEPLOYING",
+              "VERIFYING",
+              "HANDED_OFF",
+              "SUCCEEDED",
+              "FAILED",
+              "SUPERSEDED",
+              "CANCELED",
+              "SKIPPED"
+            ]
+          },
+          "values": [
+            "QUEUED",
+            "CLONING",
+            "BUILDING",
+            "PACKING",
+            "UPLOADING",
+            "DEPLOYING",
+            "VERIFYING",
+            "HANDED_OFF",
+            "SUCCEEDED",
+            "FAILED",
+            "SUPERSEDED",
+            "CANCELED",
+            "SKIPPED"
+          ]
+        },
+        {
+          "path": "job.strategy",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "auto",
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        {
+          "path": "job.supersededByDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.supersedeRequestedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.target.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.target.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.target.type",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "app"
+            ]
+          },
+          "values": [
+            "app"
+          ]
+        },
+        {
+          "path": "job.targetType",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "app"
+            ]
+          },
+          "values": [
+            "app"
+          ]
+        },
+        {
+          "path": "job.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.workerId",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.workerName",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "supersededDeploymentIds[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -30431,10 +33698,24 @@
           "defaulted": false
         },
         {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.baseWorkerId",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -30508,6 +33789,27 @@
           "defaulted": false
         },
         {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.previewId",
           "type": "string",
           "optional": false,
@@ -30547,6 +33849,23 @@
           "defaulted": false
         },
         {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
           "path": "preview.teamId",
           "type": "string",
           "optional": false,
@@ -30571,7 +33890,7 @@
           "path": "preview.workerName",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -30614,10 +33933,24 @@
           "defaulted": false
         },
         {
+          "path": "preview.baseContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.baseContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.baseWorkerId",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -30691,6 +34024,27 @@
           "defaulted": false
         },
         {
+          "path": "preview.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "preview.previewContainerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "preview.previewId",
           "type": "string",
           "optional": false,
@@ -30730,6 +34084,23 @@
           "defaulted": false
         },
         {
+          "path": "preview.targetType",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "worker",
+              "app"
+            ]
+          },
+          "values": [
+            "worker",
+            "app"
+          ]
+        },
+        {
           "path": "preview.teamId",
           "type": "string",
           "optional": false,
@@ -30754,7 +34125,7 @@
           "path": "preview.workerName",
           "type": "string",
           "optional": false,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -35698,6 +39069,20 @@
           "type": "null",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {

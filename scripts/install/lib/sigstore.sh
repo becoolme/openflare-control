@@ -29,12 +29,22 @@ OPENFLARE_INSTALL_SIGSTORE_SH=1
 
 # Toolchain pin. Keep in byte-identical sync with scripts/release/cosign-pin.env
 # and apps/updater/lib/sigstorePin.mjs - scripts/test/sigstore-verification.test.mjs
-# fails on drift. The sha256 is authenticated upstream (see cosign-pin.env).
+# fails on drift. The sha256 values are authenticated upstream (see
+# cosign-pin.env).
 OPENFLARE_SIGSTORE_COSIGN_VERSION='v3.1.6'
 OPENFLARE_SIGSTORE_COSIGN_LINUX_AMD64_SHA256='318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6'
+OPENFLARE_SIGSTORE_COSIGN_LINUX_ARM64_SHA256='bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334'
 
 OPENFLARE_SIGSTORE_ISSUER='https://token.actions.githubusercontent.com'
 OPENFLARE_SIGSTORE_WORKFLOW_URL='https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml'
+
+sigstore_cosign_arch_or_die() {
+  case $(uname -m 2>/dev/null || printf 'unknown') in
+    x86_64|amd64) printf 'amd64' ;;
+    aarch64|arm64) printf 'arm64' ;;
+    *) die_unavailable 'E_COSIGN_UNAVAILABLE' "unsupported cosign host architecture: $(uname -m 2>/dev/null || printf unknown)" ;;
+  esac
+}
 
 sigstore_release_certificate_identity() {
   printf '%s@refs/tags/%s' "$OPENFLARE_SIGSTORE_WORKFLOW_URL" "$1"
@@ -49,12 +59,19 @@ sigstore_cosign_download_url() {
     printf '%s' "$OPENFLARE_COSIGN_URL"
     return 0
   fi
-  printf 'https://github.com/sigstore/cosign/releases/download/%s/cosign-linux-amd64' \
-    "$OPENFLARE_SIGSTORE_COSIGN_VERSION"
+  printf 'https://github.com/sigstore/cosign/releases/download/%s/cosign-linux-%s' \
+    "$OPENFLARE_SIGSTORE_COSIGN_VERSION" "$(sigstore_cosign_arch_or_die)"
 }
 
 sigstore_cosign_expected_sha256() {
-  printf '%s' "${OPENFLARE_COSIGN_SHA256:-$OPENFLARE_SIGSTORE_COSIGN_LINUX_AMD64_SHA256}"
+  if [[ -n ${OPENFLARE_COSIGN_SHA256:-} ]]; then
+    printf '%s' "$OPENFLARE_COSIGN_SHA256"
+    return 0
+  fi
+  case $(sigstore_cosign_arch_or_die) in
+    amd64) printf '%s' "$OPENFLARE_SIGSTORE_COSIGN_LINUX_AMD64_SHA256" ;;
+    arm64) printf '%s' "$OPENFLARE_SIGSTORE_COSIGN_LINUX_ARM64_SHA256" ;;
+  esac
 }
 
 # sha256 of a file, portable across the installer target matrix (coreutils

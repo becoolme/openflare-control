@@ -36,3 +36,9 @@ export function legacyContainersRedirect(
   if (tail.length === 0) return null
   return to('/apps', rest)
 }
+
+/** Old Usage entry. Query and hash are preserved because time-window links
+ * remain meaningful on the moved Metrics page. */
+export function legacyUsageRedirect(query: LocationQuery, hash = ''): RouteLocationRaw {
+  return { path: '/observability/metrics', query, hash }
+}

@@ -431,6 +431,35 @@ export function buildNetworkInspectArguments(networkName) {
 }
 
 /**
+ * First host address (network + 1) of a subnet, or null when unparsable.
+ *
+ * @param {unknown} subnet
+ * @returns {string | null}
+ */
+function firstHostAddress(subnet) {
+  if (typeof subnet !== 'string') return null
+  const slash = subnet.indexOf('/')
+  if (slash <= 0) return null
+  const parsed = parseIpAddress(subnet.slice(0, slash))
+  if (!parsed) return null
+  let cidr
+  try {
+    cidr = parseCidr(subnet)
+  } catch {
+    return null
+  }
+  const bits = parsed.version === 4 ? 32 : 128
+  if (cidr.prefix >= bits) return null
+  const value = cidr.start + 1n
+  if (parsed.version === 4) {
+    return [24n, 16n, 8n, 0n].map((shift) => String((value >> shift) & 0xffn)).join('.')
+  }
+  return Array.from({ length: 8 }, (_, index) =>
+    ((value >> BigInt((7 - index) * 16)) & 0xffffn).toString(16)
+  ).join(':')
+}
+
+/**
  * @param {string} stdout
  * @returns {string[]}
  */
@@ -449,8 +478,16 @@ export function parseNetworkGatewayAddresses(stdout) {
   const gateways = []
   for (const entry of decoded) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const gateway = /** @type {Record<string, unknown>} */ (entry).Gateway
-    if (typeof gateway !== 'string' || !parseIpAddress(gateway)) continue
+    const record = /** @type {Record<string, unknown>} */ (entry)
+    // Docker 28 omits an auto-assigned gateway from IPAM.Config (29 reports
+    // it). The default IPAM driver always gives the bridge the first host
+    // address of the subnet, so derive it rather than leave the gateway
+    // undenied.
+    const gateway =
+      typeof record.Gateway === 'string' && parseIpAddress(record.Gateway)
+        ? record.Gateway
+        : firstHostAddress(record.Subnet)
+    if (gateway === null) continue
     if (!gateways.includes(gateway)) gateways.push(gateway)
   }
   return gateways

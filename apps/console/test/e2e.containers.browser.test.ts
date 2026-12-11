@@ -360,7 +360,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.waitForURL((u) => u.pathname === '/apps/web/deployments', T)
     await expect.poll(() => page.locator('[data-deployment]').count(), T).toBe(2)
     expect(await page.locator('[data-deployment="dep_1"]').innerText()).toContain('created')
-    await page.getByRole('link', { name: 'Logs', exact: true }).click()
+    // The app's own Logs tab, not the side-nav Observability > Logs entry.
+    await page.getByRole('main').getByRole('link', { name: 'Logs', exact: true }).click()
     await expect.poll(() => page.locator('[data-log-row]').count(), T).toBe(2)
     expect(await page.locator('[data-log-row]').first().innerText()).toContain('boom')
     await page.context().close()
@@ -372,11 +373,14 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     const chooser = page.locator('[data-source-chooser]')
     await chooser.waitFor(T)
-    // Sources that exist today get a card.
-    expect(await chooser.locator('[data-source]').count()).toBe(2)
+    // Sources that exist today get a card; GitHub import is listed first.
+    expect(await chooser.locator('[data-source]').count()).toBe(3)
+    expect(await chooser.locator('[data-source]').first().getAttribute('data-source')).toBe(
+      'github'
+    )
     await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
     // The upload card carries a browser drop zone and the CLI command; it is
-    // not a source link, so the source count above stays at two.
+    // not a source link, so the source count above stays at three.
     const upload = chooser.locator('[data-upload-card]')
     await expect.poll(() => upload.count(), T).toBe(1)
     await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')

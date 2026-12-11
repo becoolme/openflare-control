@@ -1,6 +1,9 @@
 # openflare-control
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 [![CI](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml/badge.svg)](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/becoolme/openflare-control/badge)](https://securityscorecards.dev/viewer/?uri=github.com/becoolme/openflare-control)
 
 A self-hostable control plane for [OpenFlare](https://github.com/becoolme/openflare)
 (the open-source `workerd` runtime), deployable on Kubernetes or Docker Compose.
@@ -78,6 +81,10 @@ answers `127.0.0.1`. It is not a general resolver and does not affect other
 domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
 for ports, verification, removal and custom-domain setup.
 
+A Chinese quickstart is available at
+[docs/quickstart.zh-CN.md](docs/quickstart.zh-CN.md), with the full
+[one-click installation guide](docs/one-click-installation.zh-CN.md).
+
 ### Developer CLI vs operator CLI
 
 `of` (in [becoolme/openflare](https://github.com/becoolme/openflare)) is the
@@ -145,10 +152,11 @@ Details:
   `v*` tag trigger publishes the whole release train — cell images build from
   the _pinned_ openflare contract revision, so the wire bytes always match the
   plane.
-  Releases are **linux/amd64 only**; on arm64 hosts (Apple Silicon, ARM
-  servers) either run them under emulation (`docker pull --platform
-linux/amd64 …` first, then compose uses the local images) or build for
-  your arch with the dev override.
+  Releases are multi-arch manifest lists for **`linux/amd64` and
+  `linux/arm64`**, built on native runners and signed per platform. On either
+  architecture Compose pulls the matching image automatically; no emulation
+  or local build is required. Verify a manifest list with
+  `docker buildx imagetools inspect ghcr.io/becoolme/openflare-plane:<tag>`.
 - **In-panel updates**: the console has a read/write updater integration,
   but the privileged updater sidecar is opt-in and requires the external
   config contract (`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, normally
@@ -275,6 +283,10 @@ cell API is in [docs/api.md](docs/api.md).
 - Deployment manifests contain no private addresses or credentials
   (`pnpm run check:sanitized` enforces it).
 
+The guarantees, explicit non-guarantees, trust boundaries and the test that
+supports each claim are in
+[docs/security/assurance-case.md](docs/security/assurance-case.md).
+
 Rotating the signing key, retention, backups and failure modes:
 [docs/operations.md](docs/operations.md).
 
@@ -340,13 +352,17 @@ store conformance cases.
 - Multi-cell: one plane serves any number of cells keyed by `cellId`; one cell
   is one pod (see the manifests).
 
-## Contributing
+## Project
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+- [Roadmap](ROADMAP.md)
+- [Governance](GOVERNANCE.md)
+- [AI declaration](AI-DECLARATION.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+
 License: MIT.
 
 ## Roadmap
 
-- D1 / cell-op / log resource manager in the reference plane.
-- A remote-base example overlay for private deployments.
-- Published `openflare-control` package and digest-pinned images on every tag.
+The roadmap themes and explicit non-goals live in [ROADMAP.md](ROADMAP.md).
+The issue tracker is authoritative for individual items and priorities.

@@ -85,6 +85,93 @@ test('s3 upload deadlines scale with artifact size and remain capped', () => {
   assert.equal(s3UploadTimeoutMs(1024 * 1024 * 1024 * 1024), S3_UPLOAD_MAX_TIMEOUT_MS)
 })
 
+test('multipart upload creates, uploads every part and completes', async () => {
+  const { dir, file } = await artifactFile()
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url)
+    calls.push({ method: init.method, url: parsed, body: init.body })
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return new Response(
+        '<InitiateMultipartUploadResult><UploadId>up-1</UploadId></InitiateMultipartUploadResult>',
+        { status: 200 }
+      )
+    }
+    if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      const number = parsed.searchParams.get('partNumber')
+      return new Response('', { status: 200, headers: { etag: `"etag-${number}"` } })
+    }
+    if (init.method === 'POST' && parsed.searchParams.get('uploadId') === 'up-1') {
+      return new Response('<CompleteMultipartUploadResult/>', { status: 200 })
+    }
+    if (init.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-1') {
+      return new Response('', { status: 204 })
+    }
+    throw new Error(`unexpected request ${init.method} ${url}`)
+  }
+  try {
+    const result = await uploadToS3(target, file, 'artifact.tar.gz', {
+      fetchImpl,
+      multipartThresholdBytes: 1,
+      partBytes: 3,
+    })
+    assert.equal(result.multipart, true)
+    assert.equal(result.bytes, 'payload'.length)
+    assert.equal(calls.length, 5, 'initiate + three parts + complete')
+    assert.equal(calls[0].method, 'POST')
+    assert.ok(calls[0].url.searchParams.has('uploads'))
+    assert.deepEqual(
+      calls.slice(1, -1).map((call) => call.url.searchParams.get('partNumber')),
+      ['1', '2', '3']
+    )
+    const complete = calls.at(-1)
+    assert.equal(complete.method, 'POST')
+    assert.equal(complete.url.searchParams.get('uploadId'), 'up-1')
+    const body = complete.body.toString()
+    assert.match(body, /<ETag>&quot;etag-1&quot;<\/ETag>/)
+    assert.match(body, /<ETag>&quot;etag-3&quot;<\/ETag>/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed multipart part aborts the upload and keeps the original error', async () => {
+  const { dir, file } = await artifactFile()
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url)
+    calls.push({ method: init.method, url: parsed })
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return new Response('<UploadId>up-2</UploadId>', { status: 200 })
+    }
+    if (init.method === 'PUT' && parsed.searchParams.get('partNumber') === '1') {
+      return new Response('', { status: 200, headers: { etag: '"one"' } })
+    }
+    if (init.method === 'PUT' && parsed.searchParams.get('partNumber') === '2') {
+      return new Response('part failed', { status: 500 })
+    }
+    if (init.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-2') {
+      return new Response('', { status: 204 })
+    }
+    throw new Error(`unexpected request ${init.method} ${url}`)
+  }
+  try {
+    await assert.rejects(
+      uploadToS3(target, file, 'artifact.tar.gz', {
+        fetchImpl,
+        multipartThresholdBytes: 1,
+        partBytes: 3,
+      }),
+      /S3 multipart part 2 failed: HTTP 500/
+    )
+    const abort = calls.at(-1)
+    assert.equal(abort.method, 'DELETE')
+    assert.equal(abort.url.searchParams.get('uploadId'), 'up-2')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('a large s3 error body is canceled after its bounded prefix', async () => {
   const { dir, file } = await artifactFile()
   let pulls = 0

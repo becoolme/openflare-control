@@ -351,6 +351,11 @@ async function copy(text: string) {
       />
     </section>
 
+    <DoUsageMetrics
+      v-if="activeCell && owner"
+      :path="historyPath"
+      :refresh-key="String(refreshKey)"
+    />
     <ResourceMetricHistory
       v-if="activeCell && owner"
       kind="do"

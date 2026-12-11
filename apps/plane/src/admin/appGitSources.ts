@@ -28,7 +28,12 @@ import {
   type AppGitBindingInput,
 } from './appGitBinding.js'
 import { containerName } from '../containerSpec.js'
-import { mapGitRepositoryBinding, normalizeRootDirectory } from '../gitDeploymentModel.js'
+import {
+  mapGitRepositoryBinding,
+  normalizeRootDirectory,
+  providerValue,
+} from '../gitDeploymentModel.js'
+import { redeployAppGitDeployment } from '../gitDeployments.js'
 import { readBuildEnvironment, secretBuildVariableNames } from '../gitBuildEnvironment.js'
 import { appGitScope } from './gitPreviews.js'
 import {
@@ -105,8 +110,40 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     if (!binding) {
       throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
     }
+    // Match the redeploy predicate: only a commit recorded for the binding's
+    // current repository, branch and installation/connection can be
+    // redeployed, so an edited source must not surface the old repo's commit.
+    const [latest] = await rows(
+      deps,
+      `select deployment_id, commit_sha from plane_git_deployments
+        where target_type='app' and container_id=$1
+          and lower(repo_owner)=lower($2)
+          and lower(repo_name)=lower($3)
+          and branch=$4
+          and installation_id is not distinct from $5
+          and provider=$6
+          and connection_id is not distinct from $7
+        order by created_at desc, deployment_id desc limit 1`,
+      [
+        s(container.container_id),
+        binding.repo_owner,
+        binding.repo_name,
+        binding.branch,
+        binding.installation_id ?? null,
+        providerValue(binding.provider),
+        binding.connection_id ?? null,
+      ]
+    )
     c.header('Cache-Control', 'no-store')
-    return c.json({ data: { binding: mapGitRepositoryBinding(binding) } })
+    return c.json({
+      data: {
+        binding: mapGitRepositoryBinding({
+          ...binding,
+          latest_deployment_id: latest?.deployment_id ?? null,
+          latest_commit_sha: latest?.commit_sha ?? null,
+        }),
+      },
+    })
   })
 
   app.put(base, async (c) => {
@@ -213,6 +250,26 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
+  })
+
+  /**
+   * Rebuild the newest commit already recorded for the binding. The digest
+   * rollback path stays separate and never rebuilds. Image builds must be
+   * enabled because this queues a source job whose only outcome is a build.
+   */
+  app.post(`${appGitScope}/redeploy`, async (c) => {
+    const params = appScope(c)
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    if (deps.imageBuilds?.enabled !== true) {
+      throw new OfControlError(
+        409,
+        'Image builds are disabled on this control plane',
+        'OF_IMAGE_BUILDS_DISABLED'
+      )
+    }
+    const container = await loadAppContainer(deps, params)
+    const result = await redeployAppGitDeployment(deps.pool, s(container.container_id))
+    return c.json({ data: result }, 201)
   })
 
   app.delete(base, async (c) => {

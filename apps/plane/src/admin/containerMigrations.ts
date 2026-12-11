@@ -45,6 +45,7 @@ import {
   createContainerMigration,
   createPostgresContainerMigrationStore,
 } from '../containerMigrationStore.js'
+import { preflightContainerMigration } from '../containerMigrationPreflight.js'
 import { ContainerMigrationTransitionError } from '../containerMigrationState.js'
 import type { ContainerSpec } from '../containerSpec.js'
 import { decryptEnvSnapshot, specWithFrozenEnv } from '../containerRollbackState.js'
@@ -320,6 +321,26 @@ async function frozenActiveDeployment(
   }
 }
 
+/** Runtime evidence that the source still runs the frozen deployment. A
+ * missing row means a rollback could not restart the workload in place. */
+async function sourceContainerPresent(
+  deps: AdminDeps,
+  container: Row,
+  deploymentId: string
+): Promise<boolean> {
+  const present = await rows(
+    deps,
+    `select 1 from plane_container_runtime
+      where container_id=$1 and deployment_id=$2 and cluster_id=$3
+     union
+     select 1 from plane_container_instances
+      where container_id=$1 and deployment_id=$2 and cluster_id=$3
+     limit 1`,
+    [container.container_id, deploymentId, container.cluster_id]
+  )
+  return present.length > 0
+}
+
 interface TargetCell {
   capabilities: OfCellCapabilities | null
   publicTcp: ReturnType<typeof publicTcpCapabilityOf>
@@ -514,6 +535,42 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
     const target = await checkTargetCell(deps, container, body.targetCellId, frozen.spec)
     await assertTargetNameFree(deps, container, body.targetCellId)
     await assertNoServiceConsumers(deps, container)
+
+    // A cross-cell move is only safe when the rollback planner can still
+    // obtain the frozen image where it is about to run and restart the source
+    // container in place. The target has no container before deployment and
+    // image-cache state is not reported to the plane, so the target is planned
+    // exactly like a rollback preview: a frozen digest is a registry re-pull
+    // and a source commit is the rebuild fallback. The source is only
+    // in-place when runtime evidence names the frozen deployment.
+    const frozenRollbackTarget = {
+      status: 'ACTIVE' as const,
+      hasSpec: true,
+      frozen: true,
+      imageDigest: `sha256:${frozen.imageDigest}`,
+      sourceCommit: frozen.sourceCommit,
+    }
+    const preflight = preflightContainerMigration({
+      source: {
+        target: frozenRollbackTarget,
+        facts: {
+          containerPresent: await sourceContainerPresent(deps, container, frozen.deploymentId),
+          imageCached: false,
+          registryDigestAvailable: true,
+        },
+      },
+      target: {
+        target: frozenRollbackTarget,
+        facts: { containerPresent: false, imageCached: false, registryDigestAvailable: true },
+      },
+    })
+    if (!preflight.ok)
+      throw new OfControlError(
+        409,
+        `Container migration preflight failed on the ${preflight.side} ` +
+          `(${preflight.reason}): ${preflight.explanation}`,
+        'OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE'
+      )
 
     const [sourceCell] = await rows(
       deps,

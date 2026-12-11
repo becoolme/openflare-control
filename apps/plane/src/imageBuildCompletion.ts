@@ -37,6 +37,7 @@ import {
   type ImageBuildRegistryCredentials,
   type TerminalCollector,
 } from './imageBuilds.js'
+import { enqueueAppPreviewBuildCommitStatus } from './gitCommitStatuses.js'
 import { emitImageBuildTerminals } from './metrics/imageBuilds.js'
 import { publishCellInTransaction } from './publish.js'
 import { runPlaneCellClientTransaction } from './store.js'
@@ -524,6 +525,10 @@ async function activateImageBuild(
           ...(publicationRevision === null ? {} : { publicationRevision }),
         },
       })
+      // Success is reported only after digest verification and activation
+      // committed in this transaction. The helper is a no-op for non-preview
+      // builds.
+      await enqueueAppPreviewBuildCommitStatus(client, input.buildId, { outcome: 'SUCCEEDED' })
       await recordAudit(
         c,
         {

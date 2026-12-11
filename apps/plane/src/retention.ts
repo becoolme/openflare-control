@@ -7,19 +7,28 @@
  *   PLANE_OPS_RETENTION_DAYS=30      # terminal ops only; pending is never deleted
  *   PLANE_METRICS_RETENTION_DAYS=14  # DEPRECATED, ignored: see PLANE_METRICS_<BUCKET>_* in metrics/config.ts
  *   PLANE_ASSET_RETENTION_DAYS=7     # unreferenced asset manifests/objects
- *   PLANE_PUBLICATION_KEEP=20        # rows per cell (existing prune semantics)
+ *   PLANE_PUBLICATION_KEEP=20        # newest resolved rows per cell; latest and latest APPLIED always kept
+ *   PLANE_VERSION_KEEP=20            # newest non-active version rows per worker
+ *   PLANE_BUNDLE_RETENTION_DAYS=7    # unreferenced bundle registry rows/bytes
+ *   PLANE_GIT_DEPLOYMENT_KEEP=50     # newest Git deployment jobs per worker
+ *   PLANE_GIT_DEPLOYMENT_RETENTION_DAYS=30  # older terminal jobs beyond keep
+ *   PLANE_GIT_WEBHOOK_RETENTION_DAYS=30     # delivery receipts
+ *   PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS=7 # ignored/deduplicated receipts
  *   PLANE_AUDIT_RETENTION_DAYS=365   # audit log (plane_audit_events); 0 = keep forever
  *   PLANE_RETENTION_SWEEP_MS=3600000 # 1h; first pass runs shortly after boot; 0 disables
  *   PLANE_RETENTION_BUDGET_MS=30000  # per-table delete budget per pass; 0 = unbounded
  */
 import type { Pool } from 'pg'
-import type { OfControlStore } from 'openflare-control'
+import type { BundleStore, OfControlStore } from 'openflare-control'
 import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
+import { backfillPublicationAssets } from './publicationAssetBackfill.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
 import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
+import { pruneVersionHistory } from './bundleRetention.js'
+import { pruneGitHistory } from './gitRetention.js'
 import {
   emitImageBuildMetrics,
   imageBuildUploadsExpiredByCellPoints,
@@ -27,6 +36,21 @@ import {
 } from './metrics/imageBuilds.js'
 import { logPlaneEvent, runWithJobContext } from './observability.js'
 import type { Point } from './metrics/types.js'
+import {
+  DEFAULT_RETENTION_BUDGET_MS,
+  deleteBatched,
+  resolveBatchedDeleteOptions,
+  type BatchedDeleteOptions,
+  type BatchedDeleteResult,
+} from './retentionBatch.js'
+
+export {
+  DEFAULT_RETENTION_BUDGET_MS,
+  RETENTION_DELETE_BATCH_SIZE,
+  deleteBatched,
+  type BatchedDeleteOptions,
+  type BatchedDeleteResult,
+} from './retentionBatch.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -34,6 +58,18 @@ export interface RetentionConfig {
   metricsRetentionDays: number
   assetRetentionDays: number
   keepPerCell: number
+  /** Newest `plane_versions` rows kept per worker; 0 keeps all. */
+  versionKeep: number
+  /** Grace window for unreferenced bundle registry rows/bytes; 0 disables GC. */
+  bundleRetentionDays: number
+  /** Newest Git deployment jobs kept per worker; 0 removes the count bound. */
+  gitDeploymentKeep: number
+  /** Age bound for terminal Git deployment jobs beyond the keep count; 0 disables. */
+  gitDeploymentRetentionDays: number
+  /** Webhook delivery receipt window in days; 0 keeps receipts forever. */
+  gitWebhookRetentionDays: number
+  /** Shorter webhook window for ignored/deduplicated deliveries; 0 disables. */
+  gitWebhookIgnoredRetentionDays: number
   sweepMs: number
   /**
    * Per-table wall-clock budget for one retention pass. Batched deletes keep
@@ -53,13 +89,16 @@ export interface RetentionConfig {
 export const DEFAULT_AUDIT_RETENTION_DAYS = 365
 export const DEFAULT_TRAFFIC_MINUTE_HOURS = 48
 export const DEFAULT_TRAFFIC_DAY_DAYS = 400
+export const DEFAULT_VERSION_KEEP = 20
+export const DEFAULT_BUNDLE_RETENTION_DAYS = 7
+export const DEFAULT_GIT_DEPLOYMENT_KEEP = 50
+export const DEFAULT_GIT_DEPLOYMENT_RETENTION_DAYS = 30
+export const DEFAULT_GIT_WEBHOOK_RETENTION_DAYS = 30
+export const DEFAULT_GIT_WEBHOOK_IGNORED_RETENTION_DAYS = 7
 /** Hourly by default: log ingest can exceed the old 6h cadence between passes. */
 export const DEFAULT_RETENTION_SWEEP_MS = 60 * 60 * 1000
-/** Per-table delete budget for one pass unless PLANE_RETENTION_BUDGET_MS is set. */
-export const DEFAULT_RETENTION_BUDGET_MS = 30_000
 /** First sweep runs this long after boot so startup warmup is not competing with deletes. */
 export const DEFAULT_RETENTION_BOOT_DELAY_MS = 30_000
-export const RETENTION_DELETE_BATCH_SIZE = 5_000
 const MAX_RETENTION_BUDGET_MS = 600_000
 
 const int = (value: string | undefined, fallback: number): number => {
@@ -81,6 +120,21 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   }
   const assetRetentionDays = int(env.PLANE_ASSET_RETENTION_DAYS, 7)
   const keepPerCell = int(env.PLANE_PUBLICATION_KEEP, 20)
+  const versionKeep = int(env.PLANE_VERSION_KEEP, DEFAULT_VERSION_KEEP)
+  const bundleRetentionDays = int(env.PLANE_BUNDLE_RETENTION_DAYS, DEFAULT_BUNDLE_RETENTION_DAYS)
+  const gitDeploymentKeep = int(env.PLANE_GIT_DEPLOYMENT_KEEP, DEFAULT_GIT_DEPLOYMENT_KEEP)
+  const gitDeploymentRetentionDays = int(
+    env.PLANE_GIT_DEPLOYMENT_RETENTION_DAYS,
+    DEFAULT_GIT_DEPLOYMENT_RETENTION_DAYS
+  )
+  const gitWebhookRetentionDays = int(
+    env.PLANE_GIT_WEBHOOK_RETENTION_DAYS,
+    DEFAULT_GIT_WEBHOOK_RETENTION_DAYS
+  )
+  const gitWebhookIgnoredRetentionDays = int(
+    env.PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS,
+    DEFAULT_GIT_WEBHOOK_IGNORED_RETENTION_DAYS
+  )
   const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, DEFAULT_RETENTION_SWEEP_MS)
   const budgetMs = int(env.PLANE_RETENTION_BUDGET_MS, DEFAULT_RETENTION_BUDGET_MS)
   const auditRetentionDays = int(env.PLANE_AUDIT_RETENTION_DAYS, DEFAULT_AUDIT_RETENTION_DAYS)
@@ -89,6 +143,20 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   if (logRetentionDays > 365) throw new Error('PLANE_LOG_RETENTION_DAYS must be <= 365')
   if (opsRetentionDays > 3650) throw new Error('PLANE_OPS_RETENTION_DAYS must be <= 3650')
   if (assetRetentionDays > 3650) throw new Error('PLANE_ASSET_RETENTION_DAYS must be <= 3650')
+  if (versionKeep > 10_000) throw new Error('PLANE_VERSION_KEEP must be <= 10000')
+  if (bundleRetentionDays > 3650) {
+    throw new Error('PLANE_BUNDLE_RETENTION_DAYS must be <= 3650')
+  }
+  if (gitDeploymentKeep > 10_000) throw new Error('PLANE_GIT_DEPLOYMENT_KEEP must be <= 10000')
+  if (gitDeploymentRetentionDays > 3650) {
+    throw new Error('PLANE_GIT_DEPLOYMENT_RETENTION_DAYS must be <= 3650')
+  }
+  if (gitWebhookRetentionDays > 3650) {
+    throw new Error('PLANE_GIT_WEBHOOK_RETENTION_DAYS must be <= 3650')
+  }
+  if (gitWebhookIgnoredRetentionDays > 3650) {
+    throw new Error('PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS must be <= 3650')
+  }
   if (auditRetentionDays > 3650) throw new Error('PLANE_AUDIT_RETENTION_DAYS must be <= 3650')
   if (trafficMinuteHours > 24 * 30) {
     throw new Error('PLANE_TRAFFIC_MINUTE_HOURS must be <= 720')
@@ -109,6 +177,12 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
     metricsRetentionDays,
     assetRetentionDays,
     keepPerCell,
+    versionKeep,
+    bundleRetentionDays,
+    gitDeploymentKeep,
+    gitDeploymentRetentionDays,
+    gitWebhookRetentionDays,
+    gitWebhookIgnoredRetentionDays,
     sweepMs,
     budgetMs,
     auditRetentionDays,
@@ -137,6 +211,10 @@ export interface RetentionReport {
   containerUploadObjectsDeleted: number
   publicationsDeleted: number
   publicationsTruncated: boolean
+  versionsDeleted: number
+  bundleObjectsDeleted: number
+  gitDeploymentsDeleted: number
+  gitWebhookDeliveriesDeleted: number
   d1QueryBucketsDeleted: number
   d1QueryShapesDeleted: number
   /**
@@ -152,62 +230,41 @@ export interface RetentionReport {
   trafficDayDeleted: number
 }
 
-export interface BatchedDeleteOptions {
-  batchSize?: number
-  /** Wall-clock budget for this call; 0 = unbounded. Default DEFAULT_RETENTION_BUDGET_MS. */
-  budgetMs?: number
-  /** Clock seam for tests; defaults to Date.now. */
-  now?: () => number
-}
-
-export interface BatchedDeleteResult {
-  deleted: number
-  /** True when the loop stopped on the time budget after a full batch, so more rows may remain. */
-  truncated: boolean
-}
-
-interface ResolvedBatchedDeleteOptions {
-  batchSize: number
-  deadline: number
-  now: () => number
-}
-
-function resolveBatchedDeleteOptions(opts: BatchedDeleteOptions): ResolvedBatchedDeleteOptions {
-  const batchSize = opts.batchSize ?? RETENTION_DELETE_BATCH_SIZE
-  if (!Number.isSafeInteger(batchSize) || batchSize <= 0) {
-    throw new Error('retention batchSize must be a positive integer')
+/** An all-zero report. Callers that run a pass under the plane job runner
+ * (main.ts) substitute this when the runner skips the pass — overlapping
+ * tick, or the leader lock held by another replica — so the retention
+ * sweeper sees a quiet no-op pass instead of a failure. */
+export function emptyRetentionReport(): RetentionReport {
+  return {
+    gitStageLogsDeleted: 0,
+    logsDeleted: 0,
+    d1OpsDeleted: 0,
+    cellOpsDeleted: 0,
+    expiredD1OpsDeleted: 0,
+    expiredCellOpsDeleted: 0,
+    browserRunTokensScrubbed: 0,
+    resourceHistoryDeleted: 0,
+    metricsDeleted: 0,
+    assetManifestsDeleted: 0,
+    assetObjectsDeleted: 0,
+    browserArtifactsDeleted: 0,
+    d1TransferArtifactsDeleted: 0,
+    containerUploadsDeleted: 0,
+    containerUploadObjectsDeleted: 0,
+    publicationsDeleted: 0,
+    publicationsTruncated: false,
+    versionsDeleted: 0,
+    bundleObjectsDeleted: 0,
+    gitDeploymentsDeleted: 0,
+    gitWebhookDeliveriesDeleted: 0,
+    d1QueryBucketsDeleted: 0,
+    d1QueryShapesDeleted: 0,
+    truncated: false,
+    truncatedTables: [],
+    auditEventsDeleted: 0,
+    trafficMinuteDeleted: 0,
+    trafficDayDeleted: 0,
   }
-  const budgetMs = opts.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS
-  if (!Number.isSafeInteger(budgetMs) || budgetMs < 0) {
-    throw new Error('retention budgetMs must be a non-negative integer')
-  }
-  const now = opts.now ?? Date.now
-  return { batchSize, deadline: budgetMs > 0 ? now() + budgetMs : Number.POSITIVE_INFINITY, now }
-}
-
-/**
- * Delete in bounded batches until no rows qualify or the time budget expires.
- * At least one batch always runs, so a pass always makes progress; a pass that
- * stops on the budget reports `truncated` so the sweep can surface the backlog
- * and the next pass can continue. Ingest above the old fixed 20-round cap
- * (100,000 rows per table per pass) is no longer silently undeletable.
- */
-export async function deleteBatched(
-  pool: Pool,
-  sql: (limit: number) => { text: string; values: unknown[] },
-  opts: BatchedDeleteOptions = {}
-): Promise<BatchedDeleteResult> {
-  const { batchSize, deadline, now } = resolveBatchedDeleteOptions(opts)
-  let deleted = 0
-  for (;;) {
-    const q = sql(batchSize)
-    const res = await pool.query(q.text, q.values)
-    const count = res.rowCount ?? 0
-    deleted += count
-    if (count < batchSize) break
-    if (now() >= deadline) return { deleted, truncated: true }
-  }
-  return { deleted, truncated: false }
 }
 
 /**
@@ -345,7 +402,7 @@ export async function pruneRetention(
   browserArtifacts?: BrowserRunArtifactStore,
   d1TransferArtifacts?: D1TransferArtifactStore,
   containerUploads?: ContainerUploadStore,
-  options: { metrics?: ImageBuildMetricsSink } = {}
+  options: { metrics?: ImageBuildMetricsSink; bundleStore?: BundleStore } = {}
 ): Promise<RetentionReport> {
   // Per-table time budget: one hot table hitting its budget reports truncated
   // and the pass moves on, so logs cannot starve the ops/audit/traffic steps
@@ -524,6 +581,32 @@ export async function pruneRetention(
     deadlineMs: 30_000,
   })
   if (publications.truncated) truncatedTables.push('plane_publications')
+  // Version rows and their content-addressed bundles share one live set:
+  // versions first, then registry/bytes. A publication that survived the
+  // publication prune still authorizes a cell bundle fetch
+  // (internal/cellRoutes.ts), so bundle GC reads the remaining envelopes.
+  const versions = await pruneVersionHistory(
+    pool,
+    options.bundleStore,
+    { keepPerWorker: cfg.versionKeep, retentionDays: cfg.bundleRetentionDays },
+    batched
+  )
+  if (versions.versionsTruncated) truncatedTables.push('plane_versions')
+  if (versions.bundleObjectsTruncated) truncatedTables.push('plane_bundle_objects')
+  // Git jobs cascade their events and stage logs; webhook receipts back the
+  // redelivery idempotency key, so their window is independent.
+  const git = await pruneGitHistory(
+    pool,
+    {
+      deploymentKeep: cfg.gitDeploymentKeep,
+      deploymentRetentionDays: cfg.gitDeploymentRetentionDays,
+      webhookRetentionDays: cfg.gitWebhookRetentionDays,
+      webhookIgnoredRetentionDays: cfg.gitWebhookIgnoredRetentionDays,
+    },
+    batched
+  )
+  if (git.gitDeploymentsTruncated) truncatedTables.push('plane_git_deployments')
+  if (git.gitWebhookDeliveriesTruncated) truncatedTables.push('plane_git_webhook_deliveries')
   const auditEventsDeleted = noteTruncated(
     'plane_audit_events',
     await pruneAuditEventsBatched(
@@ -532,6 +615,12 @@ export async function pruneRetention(
       batched
     )
   )
+  // Finish indexing pre-upgrade publications before asset retention reads the
+  // side table, so fewer rows take its envelope fallback.
+  const assetBackfill = await backfillPublicationAssets(pool, {
+    budgetMs: cfg.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS,
+  })
+  if (!assetBackfill.done) truncatedTables.push('plane_publication_assets')
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
     : { manifestsDeleted: 0, objectsDeleted: 0 }
@@ -542,13 +631,20 @@ export async function pruneRetention(
     ? await pruneD1TransferArtifacts(pool, d1TransferArtifacts)
     : 0
   // Roll up the finished UTC day before retention can prune its minutes, then
-  // drop traffic data outside the configured windows.
-  await rollupTrafficDay(pool)
-  const traffic = await pruneTraffic(
-    pool,
-    cfg.trafficMinuteHours ?? DEFAULT_TRAFFIC_MINUTE_HOURS,
-    cfg.trafficDayDays ?? DEFAULT_TRAFFIC_DAY_DAYS
-  )
+  // drop traffic data outside the configured windows. When another process
+  // holds the rollup lock this pass skips the traffic prune entirely: deleting
+  // minute buckets while that rollup is mid-flight could lose rows it still
+  // needs to read, and the next pass retries both steps together.
+  const rollup = await rollupTrafficDay(pool)
+  const traffic = rollup.skipped
+    ? { minuteDeleted: 0, dayDeleted: 0, truncated: false, truncatedTables: [] as string[] }
+    : await pruneTraffic(
+        pool,
+        cfg.trafficMinuteHours ?? DEFAULT_TRAFFIC_MINUTE_HOURS,
+        cfg.trafficDayDays ?? DEFAULT_TRAFFIC_DAY_DAYS,
+        batched
+      )
+  for (const table of traffic.truncatedTables) truncatedTables.push(table)
   const containerUploadsResult = containerUploads
     ? await pruneContainerUploads(pool, containerUploads)
     : { expiredUploads: 0, objectsDeleted: 0, expiredByCell: {} }
@@ -576,6 +672,10 @@ export async function pruneRetention(
     containerUploadObjectsDeleted: containerUploadsResult.objectsDeleted,
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
+    versionsDeleted: versions.versionsDeleted,
+    bundleObjectsDeleted: versions.bundleObjectsDeleted,
+    gitDeploymentsDeleted: git.gitDeploymentsDeleted,
+    gitWebhookDeliveriesDeleted: git.gitWebhookDeliveriesDeleted,
     d1QueryBucketsDeleted: d1Insights.bucketsDeleted,
     d1QueryShapesDeleted: d1Insights.shapesDeleted,
     truncated: truncatedTables.length > 0,

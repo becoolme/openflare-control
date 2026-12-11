@@ -1,7 +1,8 @@
 /**
  * Retention maintenance. Deletes rows outside the deployment retention policy:
  * logs (the request/error stats source), terminal D1/cell ops (op stats source)
- * and terminal publications beyond N per cell. Pending ops are never deleted.
+ * and resolved publications beyond N per cell (the latest and latest APPLIED
+ * publication always stay). Pending ops are never deleted.
  *
  * Run from cron (daily is plenty) or let the plane's background sweep do it.
  *
@@ -67,6 +68,9 @@ try {
       `expiredD1=${report.expiredD1OpsDeleted} expiredCell=${report.expiredCellOpsDeleted} ` +
       `browserRunTokens=${report.browserRunTokensScrubbed} ` +
       `publications=${report.publicationsDeleted} audit=${report.auditEventsDeleted}` +
+      ` versions=${report.versionsDeleted} bundles=${report.bundleObjectsDeleted}` +
+      ` gitDeployments=${report.gitDeploymentsDeleted}` +
+      ` gitWebhooks=${report.gitWebhookDeliveriesDeleted}` +
       ` trafficMinute=${report.trafficMinuteDeleted} trafficDay=${report.trafficDayDeleted}` +
       (report.publicationsTruncated ? ' (publication budget reached, run again)' : '') +
       (report.truncated

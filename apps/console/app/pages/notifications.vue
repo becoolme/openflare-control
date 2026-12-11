@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
@@ -7,6 +8,8 @@ definePageMeta({
   nav: 'Notifications',
   crumbs: () => [{ label: 'notifications' }],
 })
+
+const { t } = useI18n()
 
 interface EventType {
   type: string
@@ -250,15 +253,10 @@ async function copySecret(secret: string) {
       <div>
         <div class="gl" style="margin-bottom: 6px">Operations</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-          Notifications
+          {{ t('notifications.title') }}
         </h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          Send deploy, backup, certificate, cell and quota events to a signed webhook, Slack,
-          Discord, Gotify, Telegram, ntfy, Pushover, Lark, Mattermost or email. Team channels receive
-          that team's events; installation-wide channels also receive
-          operator events such as backup failures and offline cells. Generic webhook bodies are
-          signed with HMAC-SHA256 and the signing secret is shown only once; the other URL channels
-          authenticate through their secret target URLs instead.
+          {{ t('notifications.subtitle') }}
         </p>
       </div>
       <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">

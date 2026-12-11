@@ -3997,6 +3997,25 @@
           "proof": "event"
         }
       ]
+    },
+    {
+      "id": "metrics.observability.logs-stats",
+      "fixture": "control-plane-unit",
+      "actions": [],
+      "assertions": [
+        {
+          "endpoint": "observabilityLogStats",
+          "path": "groupBy",
+          "op": "nonempty",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "observabilityLogStats",
+          "path": "intervalMs",
+          "op": "positive",
+          "proof": "observation"
+        }
+      ]
     }
   ]
 }

@@ -11,6 +11,7 @@ const caps = ref<Record<string, boolean> | null>({
   browser: true,
   containers: true,
   standaloneContainers: true,
+  analyticsEngine: true,
 })
 vi.stubGlobal('useCellCapabilities', () => ({
   caps,
@@ -67,13 +68,19 @@ describe('ShellSideNav', () => {
       const nav = mountNav()
       expect(nav.find('[data-k="Apps"]').exists()).toBe(false)
       expect(nav.find('[data-k="BrowserRun"]').exists()).toBe(false)
+      expect(nav.find('[data-k="Analytics"]').exists()).toBe(false)
       expect(nav.find('[data-k="Workflows"]').exists()).toBe(true)
     }
     // Worker-declared containers live on the worker; they add no nav entry.
     caps.value = { containers: true }
     expect(mountNav().find('[data-k="Apps"]').exists()).toBe(false)
     expect(mountNav().find('[data-k="Projects"]').exists()).toBe(false)
-    caps.value = { browser: true, containers: true, standaloneContainers: true }
+    caps.value = {
+      browser: true,
+      containers: true,
+      standaloneContainers: true,
+      analyticsEngine: true,
+    }
   })
 
   it('shows Apps right after Workers and Projects for cells that run apps', () => {
@@ -83,7 +90,12 @@ describe('ShellSideNav', () => {
     expect(nav.find('[data-k="Projects"]').attributes('href')).toBe('/projects')
     const keys = nav.findAll('[data-k]').map((el) => el.attributes('data-k'))
     expect(keys.indexOf('Apps')).toBe(keys.indexOf('Workers') + 1)
-    caps.value = { browser: true, containers: true, standaloneContainers: true }
+    caps.value = {
+      browser: true,
+      containers: true,
+      standaloneContainers: true,
+      analyticsEngine: true,
+    }
   })
 
   it('has no Containers entry any more', () => {

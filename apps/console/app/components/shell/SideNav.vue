@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS, type NavItem, type NavKey } from '../../utils/nav'
 import UiNavIcon from '../ui/NavIcon.vue'
 
 const NuxtLink = resolveComponent('NuxtLink')
+const { t } = useI18n()
+const label = (item: NavItem) =>
+  t(`nav.${item.key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`)
 
 const props = defineProps<{ active?: NavKey }>()
 const { has } = useCellCapabilities()
@@ -43,9 +47,11 @@ useUpdatePolling()
 </script>
 
 <template>
-  <nav class="side" aria-label="Sections">
+  <nav class="side" :aria-label="t('nav.sections')">
     <template v-for="(group, gi) in groups" :key="gi">
-      <div v-if="group.heading" class="side-h">{{ group.heading }}</div>
+      <div v-if="group.heading" class="side-h">
+        {{ group.headingKey ? t(group.headingKey) : group.heading }}
+      </div>
       <component
         :is="item.to ? NuxtLink : 'a'"
         v-for="item in group.items"
@@ -56,7 +62,7 @@ useUpdatePolling()
         :class="{ on: item.key === active }"
         :aria-current="item.key === active ? 'page' : undefined"
         :data-k="item.key"
-        ><UiNavIcon :name="item.key" /><span>{{ item.label }}</span
+        ><UiNavIcon :name="item.key" /><span>{{ label(item) }}</span
         ><span v-if="item.count !== undefined" class="cnt">{{ item.count }}</span></component
       >
     </template>
@@ -71,10 +77,10 @@ useUpdatePolling()
       :class="{ on: item.key === active }"
       :aria-current="item.key === active ? 'page' : undefined"
       :data-k="item.key"
-      ><UiNavIcon :name="item.key" /><span>{{ item.label }}</span></component
+      ><UiNavIcon :name="item.key" /><span>{{ label(item) }}</span></component
     >
     <div ref="wrap" class="nv-set">
-      <div v-if="menuOpen" class="menu nv-pop" role="menu" aria-label="Settings">
+      <div v-if="menuOpen" class="menu nv-pop" role="menu" :aria-label="t('nav.Settings')">
         <NuxtLink
           v-for="item in settingsPages"
           :key="item.key"
@@ -84,7 +90,7 @@ useUpdatePolling()
           :aria-current="item.key === active ? 'page' : undefined"
           :data-k="item.key === 'Settings' ? 'General' : item.key"
           @click="menuOpen = false"
-          >{{ item.label }}</NuxtLink
+          >{{ item.key === 'Settings' ? t('nav.general') : label(item) }}</NuxtLink
         >
       </div>
       <button
@@ -96,13 +102,13 @@ useUpdatePolling()
         :data-k="settingsItem.key"
         @click="menuOpen = !menuOpen"
       >
-        <UiNavIcon :name="settingsItem.key" /><span>{{ settingsItem.label }}</span
+        <UiNavIcon :name="settingsItem.key" /><span>{{ label(settingsItem) }}</span
         ><span
           v-if="updateLatest"
           class="upd-dot"
           role="img"
-          :aria-label="`Update available: ${updateLatest}`"
-          :title="`Update available: ${updateLatest}`"
+          :aria-label="t('nav.updateAvailable', { version: updateLatest })"
+          :title="t('nav.updateAvailable', { version: updateLatest })"
           ><UiIcon name="arrup" :size="11" /></span
         ><UiIcon name="chev" :size="12" class="nv-chev" :class="{ open: menuOpen }" />
       </button>

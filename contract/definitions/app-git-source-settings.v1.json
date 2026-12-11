@@ -53,6 +53,8 @@
         "binding.dockerfilePath",
         "binding.installationId",
         "binding.installCommand",
+        "binding.latestCommitSha",
+        "binding.latestDeploymentId",
         "binding.overrides.build",
         "binding.overrides.framework",
         "binding.overrides.install",
@@ -81,7 +83,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered OpenAPI response schema AppGitBinding in apps/plane/src/openapi/registry.ts mirrors mapGitRepositoryBinding from apps/plane/src/gitDeploymentModel.ts. apps/plane/src/appGitSources.e2e.test.ts reads every stored setting back through the real route."
+      "evidence": "Registered OpenAPI response schema AppGitBinding in apps/plane/src/openapi/registry.ts mirrors mapGitRepositoryBinding from apps/plane/src/gitDeploymentModel.ts; the GET route adds the newest recorded source job so the console can gate redeploy and show the commit. apps/plane/src/appGitSources.e2e.test.ts reads every stored setting and that latest commit back through the real route."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
@@ -101,6 +103,8 @@
         "binding.dockerfilePath",
         "binding.installationId",
         "binding.installCommand",
+        "binding.latestCommitSha",
+        "binding.latestDeploymentId",
         "binding.overrides.build",
         "binding.overrides.framework",
         "binding.overrides.install",
@@ -149,6 +153,8 @@
         "binding.dockerfilePath",
         "binding.installationId",
         "binding.installCommand",
+        "binding.latestCommitSha",
+        "binding.latestDeploymentId",
         "binding.overrides.build",
         "binding.overrides.framework",
         "binding.overrides.install",

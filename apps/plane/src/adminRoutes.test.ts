@@ -15,6 +15,7 @@ import { MemoryAssetStore } from './assetStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { testLogStore, TailHub } from './logstore/index.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -75,6 +76,8 @@ maybe('management API edges', () => {
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     const deps = {
       metrics: testMetricsStore(),
+      logstore: testLogStore(),
+      tailHub: new TailHub(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles(),
@@ -592,13 +595,112 @@ maybe('management API edges', () => {
             kind: 'k',
             message: 'm',
             truncated: true,
+            invocationId: 'inv-edge-1',
+            meta: {
+              trigger: 'http',
+              method: 'GET',
+              url: 'https://example.test/path?token=secret',
+              status: 200,
+              cpuMs: 1,
+              wallMs: 4,
+              scriptVersion: 'v-edge',
+              clientIp: '203.0.113.8',
+              geo: { country: 'DE', asn: 64500 },
+              headers: { authorization: 'secret', 'user-agent': 'edge-test' },
+            },
+            fields: { cacheStatus: 'HIT' },
           },
         ],
       },
       json
     )
     expect(log.body.data.accepted).toBe(1)
-    expect((await call(app, 'GET', `${base}/logs?limit=1`)).status).toBe(200)
+    expect(log.body.data.fastDrain).toEqual([])
+    const latest = await call(app, 'GET', `${base}/logs?limit=1`)
+    expect(latest.status).toBe(200)
+    // Tailing pages page back with `<tsMs>:<row id>` built from the oldest row.
+    const [stored] = latest.body.data.logs
+    const older = await call(
+      app,
+      'GET',
+      `${base}/logs?before=${encodeURIComponent(`${stored.tsMs}:${stored.id}`)}`
+    )
+    expect(older.status).toBe(200)
+    expect(older.body.data.logs).toEqual([])
+    const observability = await call(
+      app,
+      'GET',
+      `/api/v1/observability/logs?team=${team}&workers=${team}:${worker}&where=${encodeURIComponent('fields.cacheStatus = HIT')}`
+    )
+    expect(observability.status).toBe(200)
+    expect(observability.body.data.logs).toHaveLength(1)
+    expect(observability.body.data.logs[0]).toMatchObject({
+      invocationId: 'inv-edge-1',
+      trigger: 'http',
+      clientIp: '203.0.113.8',
+      country: 'DE',
+      asn: 64500,
+    })
+    expect(observability.body.data.logs[0].meta.url).not.toContain('secret')
+    expect(observability.body.data.logs[0].meta.headers).toEqual({ 'user-agent': 'edge-test' })
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}`)).body.data
+        .invocations[0]
+    ).toMatchObject({ invocationId: 'inv-edge-1', workerId: `${team}:${worker}` })
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/invocations/inv-edge-1?team=${team}`)).status
+    ).toBe(200)
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/logs/stats?team=${team}&groupBy=level`)).body
+        .data.buckets.length
+    ).toBeGreaterThan(0)
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/fields?team=${team}`)).body.data.fields
+    ).toContain('cacheStatus')
+    // The invocation listing defaults to the last 24 hours, so a record from
+    // two days ago needs an explicit `since` to appear.
+    const old = await call(
+      app,
+      'POST',
+      `/api/internal/clusters/${cell}/of/logs`,
+      {
+        podId: 'p',
+        bootId: 'b',
+        records: [
+          {
+            seq: 2,
+            workerId: `${team}:${worker}`,
+            tsMs: Date.now() - 48 * 3_600_000,
+            level: 'info',
+            kind: 'k',
+            message: 'old',
+            invocationId: 'inv-old',
+          },
+        ],
+      },
+      json
+    )
+    expect(old.body.data.accepted).toBe(1)
+    const bounded = (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}`)).body
+      .data.invocations as { invocationId: string }[]
+    expect(bounded.map((row) => row.invocationId)).not.toContain('inv-old')
+    const unbounded = (
+      await call(app, 'GET', `/api/v1/observability/invocations?team=${team}&since=0`)
+    ).body.data.invocations as { invocationId: string }[]
+    expect(unbounded.map((row) => row.invocationId)).toContain('inv-old')
+    expect(
+      (
+        await call(
+          app,
+          'GET',
+          `/api/v1/observability/logs/stats?team=${team}&since=1&until=${Date.now()}&interval=1000`
+        )
+      ).status
+    ).toBe(400)
+    const [legacyCount] = (
+      await pool.query('select count(*)::int as count from plane_logs where cell_id=$1', [cell])
+    ).rows
+    expect(legacyCount.count).toBe(0)
     expect((await call(app, 'POST', '/api/v1/maintenance/prune', { keepPerCell: -1 })).status).toBe(
       400
     )
@@ -1392,7 +1494,11 @@ maybe('management API edges', () => {
       g('plane_table_bytes', 4096, { cell: 'plane', table: 'plane_logs' }),
       g('plane_job_duration_seconds_sum', 5, { cell: 'plane', job: 'retention' }),
       g('plane_job_duration_seconds_count', 1, { cell: 'plane', job: 'retention' }),
-      g('plane_job_overlap_total', 1, { cell: 'plane', job: 'retention' }),
+      g('plane_job_skipped_total', 1, {
+        cell: 'plane',
+        job: 'retention',
+        outcome: 'skipped_overlap',
+      }),
     ])
     const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
     const ok = await call(app, 'GET', path, undefined, json)
@@ -1411,7 +1517,7 @@ maybe('management API edges', () => {
     expect(latest('plane_table_rows')).toBe(42)
     expect(latest('plane_table_bytes')).toBe(4096)
     expect(latest('plane_job_duration_seconds_sum')).toBe(5)
-    expect(latest('plane_job_overlap_total')).toBe(1)
+    expect(latest('plane_job_skipped_total')).toBe(1)
     expect(ok.body.data.series.find((s: any) => s.metric === 'disk_used_ratio').labels).toEqual({
       node,
       mount: '/',

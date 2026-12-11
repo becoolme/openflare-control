@@ -17,9 +17,9 @@ function normalizeSecret(secret) {
  * cover common GitHub token forms, JWTs, and credential-bearing HTTPS remotes.
  *
  * Static secrets are registered through `addStatic` and survive
- * `remove`, which exists for per-job credentials: installation tokens are
- * minted per job, and the long-lived redactor must not accumulate them for the
- * life of the process.
+ * `remove`, which exists for per-job and per-delivery credentials: installation
+ * tokens are minted for each use, and the long-lived redactor must not
+ * accumulate them for the life of the process.
  */
 export class Redactor {
   /** @param {readonly string[]} [secrets] */

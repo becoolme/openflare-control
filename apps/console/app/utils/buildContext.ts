@@ -1233,16 +1233,23 @@ export async function readDroppedBuildContextInputs(
   }
   for (let i = 0; i < list.length; i++) {
     const entry = roots[i]
-    if (entry) {
-      await walkFileSystemEntry(entry, entry.isDirectory ? '' : entry.name, state, inputs)
+    // Prefer the file content the item carries unless it is a directory.
+    // WebKit reports a file-system entry for a synthesized drop but
+    // `entry.file()` rejects for it, so reading the entry first would break a
+    // drop WebKit can otherwise deliver. A directory still needs the walk (its
+    // own name is not a path).
+    const file = list[i]!.getAsFile?.() as DroppedFile | null | undefined
+    if (file && entry?.isDirectory !== true) {
+      // Browsers report `webkitRelativePath` as an empty string on a plain File
+      // (and synthesized drops have no path at all), so an empty value must
+      // fall through to `name` instead of becoming an empty context path.
+      const relative = file.webkitRelativePath || file.path || file.name
+      const parts = relative.split('/').filter(Boolean)
+      const path = file.webkitRelativePath && parts.length > 1 ? parts.slice(1).join('/') : relative
+      inputs.push(lazyFileInput(file, path))
       continue
     }
-    const file = list[i]!.getAsFile?.() as DroppedFile | null | undefined
-    if (!file) continue
-    const relative = file.webkitRelativePath ?? file.path ?? file.name
-    const parts = relative.split('/').filter(Boolean)
-    const path = file.webkitRelativePath && parts.length > 1 ? parts.slice(1).join('/') : relative
-    inputs.push(lazyFileInput(file, path))
+    if (entry) await walkFileSystemEntry(entry, entry.isDirectory ? '' : entry.name, state, inputs)
   }
   return { inputs, matcher }
 }

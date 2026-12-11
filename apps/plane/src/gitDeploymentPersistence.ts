@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
-import { enqueueDeploymentCommitStatus } from './gitCommitStatuses.js'
+import { enqueueDeploymentCommitStatus, isAppPreviewDeployment } from './gitCommitStatuses.js'
 import { enqueueNotification } from './notifications/outbox.js'
 import {
   GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
@@ -244,6 +244,45 @@ export const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
   'DEPLOYING',
   'VERIFYING',
 ] as const
+
+/**
+ * Give already-running app checkouts explicit supersede intent. Only QUEUED
+ * rows become terminally SUPERSEDED at enqueue time; an executing checkout is
+ * inert until handoff, so it keeps its state and observes the request on the
+ * next heartbeat or at the handoff fence. The replacement row must already
+ * exist because the immediate foreign key points at it.
+ */
+export async function requestAppSupersede(
+  client: PoolClient,
+  containerId: string,
+  replacementDeploymentId: string,
+  message: string
+): Promise<string[]> {
+  const signaled = await client.query(
+    `update plane_git_deployments
+        set supersede_requested_at=coalesce(supersede_requested_at,now()),
+            superseded_by_deployment_id=$2,
+            updated_at=now()
+      where target_type='app' and container_id=$1
+        and deployment_id<>$2
+        and status in ('CLONING','BUILDING','PACKING','UPLOADING')
+        and supersede_requested_at is null
+      returning deployment_id, status`,
+    [containerId, replacementDeploymentId]
+  )
+  const ids: string[] = []
+  for (const row of signaled.rows as SqlRow[]) {
+    const deploymentId = text(row.deployment_id)
+    ids.push(deploymentId)
+    await insertDeploymentEvent(client, deploymentId, {
+      state: text(row.status) as GitDeploymentStatus,
+      step: 'queue',
+      message,
+      metadata: { supersededByDeploymentId: replacementDeploymentId, supersedeRequested: true },
+    })
+  }
+  return ids
+}
 
 export interface GitDeploymentLeaseExpiryResult {
   requeuedDeploymentIds: string[]
@@ -540,10 +579,10 @@ export async function insertDeploymentEvent(
     [deploymentId]
   )
   const row = current.rows[0] as SqlRow | undefined
-  // App checkouts hand off to an image build rather than deploying directly;
-  // until image-build completion reports statuses, do not publish a misleading
-  // worker-style deploy status for that checkout lifecycle.
-  if (row && gitTargetTypeValue(row.target_type) === 'worker') {
+  // Worker deployments publish their own lifecycle. App checkouts hand off to
+  // an image build, so only app pull request previews report checkout progress;
+  // production app statuses keep waiting for their own context.
+  if (row && (gitTargetTypeValue(row.target_type) === 'worker' || isAppPreviewDeployment(row))) {
     await enqueueDeploymentCommitStatus(client, row)
   }
 }

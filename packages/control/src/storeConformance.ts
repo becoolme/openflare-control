@@ -166,11 +166,12 @@ export const storeConformanceCases: readonly StoreConformanceCase[] = [
     },
   },
   {
-    name: 'retention prunes only terminal publications beyond keep-N',
+    name: 'retention prunes resolved publications beyond keep-N',
     async run(h) {
+      const statuses = ['APPLIED', 'PARTIAL', 'REJECTED', 'APPLIED', 'REJECTED'] as const
       const digests: string[] = []
       const created: number[] = []
-      for (let i = 0; i < 4; i += 1) {
+      for (let i = 0; i < statuses.length; i += 1) {
         const digest = `${i}`.repeat(1).padStart(64, '0')
         const revision = await h.store.runCellTransaction(h.clusterId, async (tx) => {
           const rev = await tx.allocateRevision()
@@ -189,7 +190,7 @@ export const storeConformanceCases: readonly StoreConformanceCase[] = [
         created.push(revision)
         digests.push(digest)
         const ack = await h.store.recordPublicationAck(h.cellId, revision, {
-          status: 'APPLIED',
+          status: statuses[i]!,
           ackedAt: new Date(),
           envelopeDigest: digest,
         })
@@ -205,13 +206,15 @@ export const storeConformanceCases: readonly StoreConformanceCase[] = [
         deadlineMs: 5_000,
       })
       assert(
-        result.deletedRows >= 2,
-        `expected at least two pruned rows, got ${result.deletedRows}`
+        result.deletedRows >= 3,
+        `expected at least three pruned rows, got ${result.deletedRows}`
       )
       assert(!result.truncated, 'the tiny batch must not hit the budget')
       const oldest = await h.store.findPublication(h.cellId, created[0]!)
-      const newest = await h.store.findPublication(h.cellId, created[3]!)
-      assert(oldest === null, 'the oldest terminal publication must be pruned')
+      const partial = await h.store.findPublication(h.cellId, created[1]!)
+      const newest = await h.store.findPublication(h.cellId, created[4]!)
+      assert(oldest === null, 'the oldest resolved publication must be pruned')
+      assert(partial === null, 'a PARTIAL publication outside the keep window must be pruned')
       assert(newest !== null, 'the newest publication must survive retention')
       assert((await h.store.countCellStates()) >= 1, 'the cell state row must be counted')
     },

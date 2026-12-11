@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows } from './context.js'
 import { pruneRetention, retentionFromEnv } from '../retention.js'
+import { LOG_CURSOR_PATTERN } from '../logstore/index.js'
 
 const logId = z
   .string()
@@ -16,6 +17,22 @@ const historyCursor = z
     const [time, id] = value.split(':')
     return logTime.safeParse(time).success && logId.safeParse(id).success
   })
+/** Log-store row id behind a `before` cursor. Pages tailing the store build
+ *  their own `<tsMs>:<row id>` cursor from the oldest visible row, so the
+ *  millisecond prefix is accepted and dropped; the row id alone positions it. */
+function storeCursor(value: string) {
+  if (LOG_CURSOR_PATTERN.test(value)) return value
+  const id = value.slice(value.indexOf(':') + 1)
+  return /^\d{1,16}:/.test(value) && LOG_CURSOR_PATTERN.test(id) ? id : undefined
+}
+const legacyCompatibleCursor = z
+  .string()
+  .max(48)
+  .refine((value) => historyCursor.safeParse(value).success || storeCursor(value) !== undefined)
+const legacyCompatibleAfterId = z
+  .string()
+  .max(38)
+  .refine((value) => logId.safeParse(value).success || LOG_CURSOR_PATTERN.test(value))
 export const logQuery = z
   .object({
     workerId: z.string().min(1).max(128).optional(),
@@ -27,8 +44,8 @@ export const logQuery = z
       .transform((n) => Math.max(1, Math.min(n, 1000))),
     since: logTime.optional(),
     until: logTime.optional(),
-    before: historyCursor.optional(),
-    afterId: logId.optional(),
+    before: legacyCompatibleCursor.optional(),
+    afterId: legacyCompatibleAfterId.optional(),
     level: z.string().min(1).max(32).optional(),
     outcome: z.string().min(1).max(64).optional(),
     kind: z.string().min(1).max(32).optional(),
@@ -47,6 +64,39 @@ export async function listLogs(
   owner: string | undefined,
   q: LogQuery
 ) {
+  if (deps.logstore) {
+    const page = deps.logstore.query({
+      cellId: cell,
+      workerIds: owner ? [owner] : undefined,
+      level: q.level,
+      outcome: q.outcome,
+      kind: q.kind,
+      q: q.q,
+      since: q.since,
+      until: q.until,
+      before: q.before ? storeCursor(q.before) : undefined,
+      after: q.afterId && LOG_CURSOR_PATTERN.test(q.afterId) ? q.afterId : undefined,
+      limit: q.limit,
+    })
+    return {
+      logs: page.logs.map((row) => ({
+        id: row.id,
+        workerId: row.workerId,
+        bootId: row.bootId,
+        seq: row.seq,
+        tsMs: row.tsMs,
+        level: row.level,
+        kind: row.kind,
+        message: row.message,
+        outcome: row.outcome,
+        status: row.status,
+        code: row.code,
+        truncated: row.truncated,
+      })),
+      hasMore: page.hasMore,
+      nextCursor: page.nextCursor,
+    }
+  }
   const values: (string | number)[] = [cell]
   const param = (value: string | number) => '$' + values.push(value)
   const where = ['cell_id=$1']
@@ -57,12 +107,15 @@ export async function listLogs(
   if (q.q) where.push(`strpos(lower(message),lower(${param(q.q)}))>0`)
   if (q.since !== undefined) where.push(`ts_ms>=${param(q.since)}`)
   if (q.until !== undefined) where.push(`ts_ms<=${param(q.until)}`)
-  if (q.before) {
-    const [time, id] = q.before.split(':')
+  // Log-store cursors only position log-store pages; the SQL path ignores them.
+  const before = q.before && historyCursor.safeParse(q.before).success ? q.before : undefined
+  const afterId = q.afterId && logId.safeParse(q.afterId).success ? q.afterId : undefined
+  if (before) {
+    const [time, id] = before.split(':')
     where.push(`(ts_ms,id)<(${param(time!)},${param(id!)})`)
   }
-  if (q.afterId !== undefined) where.push(`id>${param(q.afterId)}`)
-  const sort = q.afterId !== undefined ? 'id asc' : 'ts_ms desc, id desc'
+  if (afterId !== undefined) where.push(`id>${param(afterId)}`)
+  const sort = afterId !== undefined ? 'id asc' : 'ts_ms desc, id desc'
   const list = await rows(
     deps,
     `select id, worker_id, boot_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated
@@ -75,7 +128,7 @@ export async function listLogs(
     logs: page.map((r) => ({ ...mapLog(r), id: String(r.id) })),
     hasMore: list.length > page.length,
     nextCursor:
-      q.afterId === undefined && list.length > page.length && last
+      afterId === undefined && list.length > page.length && last
         ? `${last.ts_ms}:${last.id}`
         : null,
   }
@@ -115,7 +168,7 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
       deps.browserRunArtifactStore,
       deps.d1TransferArtifactStore,
       deps.containerUploadStore,
-      { metrics: deps.metrics }
+      { metrics: deps.metrics, bundleStore: deps.bundleStore }
     )
     return c.json({ data: result })
   })

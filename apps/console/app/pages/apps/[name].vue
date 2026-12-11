@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { APPS_PAGE, appSource, containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
+import {
+  APPS_PAGE,
+  appSource,
+  canonicalStandaloneHostname,
+  containerStatusTone,
+  isInternal,
+  standalonePath,
+} from '~/utils/standaloneContainers'
 /**
  * App (standalone container) detail shell: header (identity, status, public URL or
  * Internal) + tabs. Tabs share state through useStandaloneContainer.
@@ -24,7 +31,7 @@ const tabs = computed(() =>
     { label: 'Settings', name: 'apps-name-settings', path: '/settings' },
   ].map((tab) => ({ ...tab, to: container.value ? standalonePath(container.value, tab.path) : APPS_PAGE }))
 )
-const host = computed(() => container.value?.hostnames?.[0] ?? null)
+const host = computed(() => canonicalStandaloneHostname(container.value))
 const { copy } = useCopy()
 </script>
 
@@ -57,7 +64,7 @@ const { copy } = useCopy()
             <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">
               <template v-if="host">
                 <a :href="`https://${host}`" target="_blank" rel="noopener" style="color: var(--t2)">{{ host }}</a>
-                <UiIconButton icon="copy" :size="12" label="Copy URL" style="width: 22px; height: 22px" @click="copy(`https://${host}`)" />
+                <UiIconButton icon="copy" label="Copy URL" @click="copy(`https://${host}`)" />
                 <span class="dim">·</span>
               </template>
               <span style="overflow: hidden; text-overflow: ellipsis">{{ container.image }}</span>

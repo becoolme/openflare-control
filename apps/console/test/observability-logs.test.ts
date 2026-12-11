@@ -1,0 +1,246 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import LogsExplorer from '~/components/observability/LogsExplorer.vue'
+
+enableAutoUnmount(afterEach)
+vi.stubGlobal('computed', computed)
+vi.stubGlobal('ref', ref)
+vi.stubGlobal('watch', watch)
+vi.stubGlobal('reactive', reactive)
+vi.stubGlobal('onMounted', onMounted)
+vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
+
+const api = vi.fn()
+const push = vi.fn()
+const route = reactive({ path: '/observability/logs', query: {}, fullPath: '/observability/logs' })
+vi.stubGlobal('consoleApi', api)
+vi.stubGlobal('useRoute', () => route)
+vi.stubGlobal('useRouter', () => ({
+  push,
+  resolve: (value: { fullPath?: string }) => ({ fullPath: value.fullPath ?? '' }),
+}))
+vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
+
+const stubs = {
+  UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
+  UiBadge: { template: '<span><slot /></span>' },
+  UiSegmented: { template: '<div><slot /></div>' },
+  UiSegment: { template: '<button v-bind="$attrs"><slot /></button>' },
+  UiSelect: { template: '<select v-bind="$attrs"><slot /></select>' },
+  UiIcon: { template: '<i />' },
+  UiSkeleton: { template: '<span />' },
+}
+
+async function flush() {
+  for (let index = 0; index < 12; index++) await Promise.resolve()
+  await nextTick()
+}
+
+function mountExplorer() {
+  return mount(LogsExplorer, { global: { components: stubs } })
+}
+
+describe('observability logs URL state', () => {
+  beforeEach(() => {
+    route.query = {}
+    api.mockReset()
+    push.mockReset().mockResolvedValue(undefined)
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+  })
+
+  it('reads filters from the URL into the initial query', async () => {
+    route.query = {
+      q: 'timeout',
+      level: 'error',
+      country: 'DE',
+      status: '5xx',
+      trigger: 'http',
+      version: 'v1',
+    }
+    mountExplorer()
+    await flush()
+    const logCall = api.mock.calls
+      .map(([path]) => String(path))
+      .find((path) => path.includes('/observability/logs?'))
+    expect(logCall).toContain('q=timeout')
+    expect(logCall).toContain('level=error')
+    expect(logCall).toContain('country=DE')
+    expect(logCall).toContain('status=5xx')
+    expect(logCall).toContain('trigger=http')
+    expect(logCall).toContain('version=v1')
+  })
+
+  it('opens the invocation drawer from a row and mirrors it in the URL', async () => {
+    const row = {
+      id: 'l1',
+      cursor: 'c1',
+      workerId: 'team-1:shop',
+      teamId: 'team-1',
+      tsMs: 1_700_000_000_000,
+      level: 'error',
+      kind: 'exception',
+      message: 'boom',
+      outcome: null,
+      status: 502,
+      invocationId: 'inv-1',
+      trigger: 'http',
+      method: 'GET',
+      url: 'https://app.example.test/checkout?token=[REDACTED]',
+      cpuMs: 7,
+      wallMs: 42,
+      scriptVersion: 'v7',
+      clientIp: '203.0.113.9',
+      country: 'DE',
+      asn: 64500,
+      meta: {
+        headers: { 'user-agent': 'agent/1.0', referer: 'https://ref.test/' },
+        geo: { city: 'Berlin' },
+      },
+      fields: null,
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-1'))
+        return Promise.resolve({ invocationId: 'inv-1', logs: [row] })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [row], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    await wrapper.find('tbody tr').trigger('click')
+    await flush()
+
+    expect(push).toHaveBeenCalled()
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query.invocation).toBe('inv-1')
+
+    const drawer = wrapper.find('[aria-label="Invocation detail"]')
+    expect(drawer.exists()).toBe(true)
+    const text = drawer.text()
+    expect(text).toContain('GET')
+    expect(text).toContain('/checkout')
+    expect(text).toContain('502')
+    expect(text).toContain('42ms')
+    expect(text).toContain('203.0.113.9')
+    expect(text).toContain('DE · Berlin')
+    expect(text).toContain('AS64500')
+    expect(text).toContain('agent/1.0')
+    expect(text).toContain('https://ref.test/')
+    expect(text).toContain('v7')
+    expect(text).toContain('Request bodies are not captured')
+  })
+
+  it('closes the drawer on Escape and with the close button', async () => {
+    const row = {
+      id: 'l1',
+      cursor: 'c1',
+      workerId: 'team-1:shop',
+      teamId: 'team-1',
+      tsMs: 1_700_000_000_000,
+      level: 'info',
+      kind: 'log',
+      message: 'hello',
+      outcome: null,
+      status: 200,
+      invocationId: 'inv-1',
+      trigger: 'http',
+      method: 'GET',
+      url: '/health',
+      cpuMs: null,
+      wallMs: 3,
+      scriptVersion: null,
+      clientIp: null,
+      country: null,
+      asn: null,
+      meta: null,
+      fields: null,
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-1'))
+        return Promise.resolve({ invocationId: 'inv-1', logs: [row] })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [row], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    await wrapper.find('tbody tr').trigger('click')
+    await flush()
+    expect(wrapper.find('[aria-label="Invocation detail"]').exists()).toBe(true)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flush()
+    expect(wrapper.find('[aria-label="Invocation detail"]').exists()).toBe(false)
+    const afterEsc = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(afterEsc.query.invocation).toBeUndefined()
+  })
+
+  it('reopens the drawer from the URL and follows browser back', async () => {
+    const row = {
+      id: 'l1',
+      cursor: 'c1',
+      workerId: 'team-1:shop',
+      teamId: 'team-1',
+      tsMs: 1_700_000_000_000,
+      level: 'info',
+      kind: 'log',
+      message: 'hello',
+      outcome: null,
+      status: 200,
+      invocationId: 'inv-1',
+      trigger: 'http',
+      method: 'GET',
+      url: '/health',
+      cpuMs: null,
+      wallMs: 3,
+      scriptVersion: null,
+      clientIp: null,
+      country: null,
+      asn: null,
+      meta: null,
+      fields: null,
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-1'))
+        return Promise.resolve({ invocationId: 'inv-1', logs: [row] })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    route.query = { invocation: 'inv-1' }
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[aria-label="Invocation detail"]').exists()).toBe(true)
+    expect(api).toHaveBeenCalledWith(expect.stringContaining('/observability/invocations/inv-1'))
+
+    route.query = {}
+    await flush()
+    expect(wrapper.find('[aria-label="Invocation detail"]').exists()).toBe(false)
+  })
+
+  it('writes edited filters back to the route query', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    await wrapper.find('input[aria-label="Search messages"]').setValue('timeout')
+    await wrapper.find('input[aria-label="Status"]').setValue('5xx')
+    await wrapper.find('input[aria-label="Country"]').setValue('DE')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flush()
+    expect(push).toHaveBeenCalled()
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query).toMatchObject({ q: 'timeout', status: '5xx', country: 'DE' })
+  })
+})

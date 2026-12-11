@@ -433,17 +433,19 @@ Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
 
-## Standalone app preview settings
+## Standalone app previews
 
 `GET` and `PUT
 /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings`
-sit under the `containers` API-key resource: reads need `containers:read` or
-`containers:write`, and the mutation needs `containers:write`. Members follow
-the existing container rule: any team grant reads, and a `deployer` writes only
-when the team sets `allowMemberContainerDeploy`. The app target must be the
-container's own `target_type='app'` git binding; another team's container, a
-worker-only binding and an unbound container all answer `404
-OF_GIT_BINDING_NOT_FOUND`.
+and the sibling `previews`, `previews/:previewId`,
+`previews/:previewId/link`, `previews/:previewId/approve` and `DELETE
+previews/:previewId` routes sit under the `containers` API-key resource: reads
+need `containers:read` or `containers:write`, and a mutation needs
+`containers:write`. Members follow the existing container rule: any team grant
+reads, and a `deployer` writes only when the team sets
+`allowMemberContainerDeploy`. The app target must be the container's own
+`target_type='app'` git binding; another team's container, a worker-only
+binding and an unbound container all answer `404 OF_GIT_BINDING_NOT_FOUND`.
 
 The response never contains preview secret values. The `environment` array is
 the sealed preview-only variable set; secret entries are reduced to
@@ -458,11 +460,12 @@ handler on `GET`) and `appPreviews.e2e.test.ts`.
 
 ## App GitHub source discovery
 
-`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations`
-and
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations`,
 `GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/catalog`
+and
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/detection-preview`
 sit under the `containers` API-key resource, but they keep the binding
-write's authorization even though they are GETs: the lists are derived
+write's authorization even though they are GETs: the reads are derived
 through the installation token while preparing an app source write, like
 the upload detection preview. API keys need `containers:write`; members
 need the `deployer` role on a team that sets `allowMemberContainerDeploy`.
@@ -476,7 +479,11 @@ binds, or one this team already binds. The catalog route applies the same
 rule to one installation and refuses another team's claimed installation
 with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
 an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
-inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`.
+inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`. The detection preview
+applies the same rule before any GitHub call, so a first app import can
+preview an installation the picker offered before the create claims it; it
+otherwise runs the operator detection preview's no-clone logic (see Git
+detection preview below) and returns the same result shape.
 
 Repositories (no `repositoryId`) and branches (with `repositoryId`) are
 read through the trusted runner catalog, which mints a short-lived
@@ -489,9 +496,11 @@ secret values or webhook material: installation entries carry only
 Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
 tokens and read/non-container keys get 403; a deployer without the team
 flag gets 403 and with it lists only usable installations; a
-`containers:write` key is admitted and claim-filtered) and
-`gitCatalog.test.ts` (claim filter, pagination, secret stripping, and no
-runner call for a foreign installation).
+`containers:write` key is admitted and claim-filtered; the detection preview
+admits a deployer on an unclaimed installation and refuses another team's
+claim), `gitCatalog.test.ts` (claim filter, pagination, secret stripping, and
+no runner call for a foreign installation) and `gitDetectionPreview.test.ts`
+(the preview's claim rule, with no GitHub call for a foreign installation).
 
 ## Standalone app GitHub source settings
 
@@ -536,12 +545,41 @@ on `GET`) and `appGitSources.e2e.test.ts` (connect/read/replace/disconnect
 round-trip, ownership and repository refusals, secret collision, flag-off
 behavior, audit events and unchanged app configuration).
 
+## Standalone app manual redeploy
+
+`POST
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/redeploy`
+sits under the `containers` API-key resource and is a mutation, so it needs
+`containers:write`. Members use the same container rule as every other app
+deployment: any team grant reads, and a `deployer` writes only when the team
+sets `allowMemberContainerDeploy`. Worker tokens, other-team members and
+non-container keys are refused.
+
+The route queues one build of the newest commit already recorded for the app's
+current repository, branch and provider binding. It does not fetch a moving
+branch head and does not accept a commit parameter. Queue mutation takes the
+per-app ordering lock used by webhook intake, supersedes every queued app job
+(including one for the same commit) and records supersede intent for an
+executing checkout. An unknown container is `404 OF_CONTAINER_NOT_FOUND`; an
+unbound app is `404 OF_GIT_BINDING_NOT_FOUND`; a disabled binding is
+`409 OF_GIT_BINDING_DISABLED`; no known commit is
+`409 OF_GIT_REDEPLOY_COMMIT_UNKNOWN`; a disabled image-build feature is
+`409 OF_IMAGE_BUILDS_DISABLED`. Rollback to a previous digest is a separate
+deployment operation and never enters this build path.
+
+Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
+keys and a read key get 403; a `containers:write` key reaches the handler) and
+`appGitSources.e2e.test.ts` (newest-commit selection, copied binding settings,
+queued supersede, executing-checkout intent, flag-off and unknown-binding
+outcomes).
+
 ## Git detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits
 under the `git-deploy` API-key resource: the read needs `git-deploy:read` (or
 `git-deploy:write`). Members and worker tokens are not on the allow-list, so
-the route is operator-only.
+the route is operator-only. The app GitHub import uses the member-scoped
+preview under App GitHub source discovery above instead.
 
 The route previews framework detection for an existing GitHub App installation
 without cloning the repository. It reads only the selected branch tree, the
@@ -876,7 +914,11 @@ preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
 when the frozen spec has tcp ports, a public TCP pool when the container
 exposes ports, a registered edge endpoint when verified hostnames exist, a
 free team/cell/name allocation, and no source-cell service-binding
-consumers). The caller key is the idempotency key: replaying it against the
+consumers). It also runs the rollback planner: the frozen image must be
+re-pullable or rebuildable for the target and the source container must still
+be present for an in-place restore, otherwise plan creation answers
+`409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The
+caller key is the idempotency key: replaying it against the
 same target resumes the existing plan (`200` with `resumed: true`); reusing
 it for a different target is `409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`,
 and a second active migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.

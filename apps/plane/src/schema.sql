@@ -441,6 +441,10 @@ create table if not exists plane_versions (
   created_at timestamptz not null default now(),
   unique (worker_id, bundle_sha256, bindings_fingerprint)
 );
+create index if not exists plane_versions_worker_created
+  on plane_versions (worker_id, created_at desc, version_id desc);
+create index if not exists plane_versions_bundle_sha
+  on plane_versions (bundle_sha256);
 
 -- Wire storage targets captured when a version binds a newly managed KV namespace.
 alter table plane_versions add column if not exists kv_binding_routes jsonb not null default '{}';
@@ -469,11 +473,43 @@ create table if not exists plane_publications (
   unique (cell_id, revision)
 );
 alter table plane_publications add column if not exists scoped_worker_env boolean not null default false;
+-- True once the asset bindings in `envelope` have a row in
+-- plane_publication_assets. Rows written before that side table existed start
+-- false, are extracted once by the post-commit backfill, then never expanded again.
+alter table plane_publications add column if not exists assets_indexed boolean not null default false;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
+-- The job sweeper resolves PENDING rows past their signature deadline; this
+-- partial index keeps that sweep proportional to stale rows, not table size.
+create index if not exists plane_publications_expires_pending on plane_publications (expires_at) where ack_status='PENDING';
 
 create index if not exists plane_publications_worker_rev on plane_publications (cell_id, worker_id, revision desc);
+create index if not exists plane_publications_version
+  on plane_publications (version_id) where version_id is not null;
+
+-- Asset manifests named by a retained publication, extracted at publish time.
+-- Asset retention asks only this narrow table instead of expanding every
+-- stored envelope on every pass. Rows belong to the publication and disappear
+-- with it.
+create table if not exists plane_publication_assets (
+  publication_id uuid not null references plane_publications(id) on delete cascade,
+  team_id text not null,
+  digest text not null,
+  primary key (publication_id, team_id, digest)
+);
+create index if not exists plane_publication_assets_manifest
+  on plane_publication_assets (team_id, digest);
+
+-- Publications written before the side table existed carry their asset
+-- references only inside `envelope`. They are extracted after this schema
+-- transaction commits, in small batches (publicationAssetBackfill.ts), so an
+-- upgrade never expands every stored envelope while holding the
+-- plane_publications locks taken above. Until a row is indexed, asset
+-- retention falls back to its envelope. This partial index lets the batches
+-- and that fallback find unindexed rows without scanning the whole table.
+create index if not exists plane_publications_assets_unindexed
+  on plane_publications (id) where not assets_indexed;
 
 create table if not exists plane_vars (
   worker_id text not null references plane_workers(id) on delete cascade,
@@ -526,6 +562,12 @@ alter table plane_hostnames add column if not exists cert_expires_at timestamptz
 -- handshake classification may set or clear them.
 alter table plane_hostnames add column if not exists tls_action_required boolean not null default false;
 alter table plane_hostnames add column if not exists tls_next_retry_at timestamptz;
+-- The TLS verification sweep orders eligible custom hostnames by their last
+-- probe on every pass. Keep that ordering inside a partial index so a large
+-- hostname fleet does not sort unrelated or ineligible rows each interval.
+create index if not exists plane_hostnames_tls_sweep
+  on plane_hostnames (tls_checked_at asc nulls first)
+  where kind='CUSTOM' and status='VERIFIED' and route_enabled;
 
 -- Certificates imported from an operator's existing Traefik acme.json store.
 -- The private key is sealed with PLANE_SECRETS_KEY exactly like worker
@@ -788,6 +830,8 @@ create table if not exists plane_git_webhook_deliveries (
 -- Receipt snapshot includes jobs reused from an earlier delivery. Legacy
 -- receipts have NULL here and callers fall back to their single deployment_id.
 alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
+create index if not exists plane_git_webhook_deliveries_received
+  on plane_git_webhook_deliveries (received_at, outcome);
 
 -- SKIPPED is the changed-file routing outcome: a complete changed-file set
 -- proved this service had no relevant change, so it is recorded in history
@@ -972,6 +1016,8 @@ create table if not exists plane_bundle_objects (
   created_at timestamptz not null default now(),
   last_referenced_at timestamptz not null default now()
 );
+create index if not exists plane_bundle_objects_last_referenced
+  on plane_bundle_objects (last_referenced_at);
 
 create table if not exists plane_vectorize_indexes (
   index_id text primary key,
@@ -1436,6 +1482,180 @@ create unique index if not exists plane_meter_batches_dedupe
 create index if not exists plane_meter_batches_cell_window on plane_meter_batches (cell_id, window_start);
 create index if not exists plane_meter_batches_usage_time on plane_meter_batches(window_start);
 create index if not exists plane_meter_batches_cell_created on plane_meter_batches (cell_id, created_at desc);
+
+-- Minute rollups maintained at ingest from plane_meter_batches. Quota
+-- checks and the team/cell usage endpoints used to expand every batch's
+-- payload jsonb in the requested window, for every team on every read; the
+-- cost grew with cells, pods, teams and days elapsed in the month. Now an
+-- after-insert statement trigger folds each accepted batch into narrow
+-- per-(minute, cell, worker) counters exactly once (rows skipped by the
+-- batches dedupe unique index never reach the trigger's transition table,
+-- so a retried push cannot double-count), and the readers sum rollup rows
+-- keyed by team or by cell instead. Window bounds are applied to the
+-- minute bucket a batch window starts in, so a bound falling inside a
+-- minute may include that whole minute (at most 59s of drift at an edge);
+-- bounds at or after the current minute are unaffected. The raw batches
+-- stay unpruned here (retention is handled separately) and the counters
+-- do not depend on them once rolled up.
+create table if not exists plane_meter_usage_rollups (
+  bucket_start timestamptz not null,
+  cell_id text not null,
+  worker_id text not null,
+  team_id text,
+  requests numeric not null default 0,
+  errors numeric not null default 0,
+  request_bytes numeric not null default 0,
+  response_bytes numeric not null default 0,
+  cron_invocations numeric not null default 0,
+  subrequests jsonb not null default '{}'::jsonb,
+  entries bigint not null default 0,
+  first_window_start timestamptz not null,
+  last_window_start timestamptz not null,
+  primary key (bucket_start, cell_id, worker_id)
+);
+create index if not exists plane_meter_usage_rollups_team_window
+  on plane_meter_usage_rollups (team_id, bucket_start, worker_id) where team_id is not null;
+create index if not exists plane_meter_usage_rollups_cell_worker_window
+  on plane_meter_usage_rollups (cell_id, worker_id, bucket_start);
+
+-- Per-cell batch counts and window extents, so the cell usage endpoint does
+-- not have to scan plane_meter_batches rows for its batches/entries header
+-- (entries are counted on the worker rollups above).
+create table if not exists plane_meter_batch_rollups (
+  bucket_start timestamptz not null,
+  cell_id text not null,
+  batches bigint not null default 0,
+  first_window_start timestamptz not null,
+  last_window_end timestamptz not null,
+  primary key (bucket_start, cell_id)
+);
+
+-- Rows already in plane_meter_batches when the rollups were introduced are
+-- backfilled exactly once; the marker row is the guard, so re-applying this
+-- schema on every boot never folds them in again.
+create table if not exists plane_meter_rollup_backfill (
+  applied_at timestamptz not null default now()
+);
+
+-- Fold the given batches (all of them when p_batch_ids is null, which only
+-- the one-time backfill passes) into both rollup tables. The upserts are
+-- ordered by key so concurrent ingests lock rollup rows in the same order.
+create or replace function plane_meter_rollup_apply(p_batch_ids bigint[])
+returns void language plpgsql as $$
+begin
+  insert into plane_meter_batch_rollups (bucket_start, cell_id, batches, first_window_start, last_window_end)
+  select date_trunc('minute', b.window_start at time zone 'UTC') at time zone 'UTC',
+         b.cell_id, count(*), min(b.window_start), max(b.window_end)
+    from plane_meter_batches b
+   where p_batch_ids is null or b.id = any (p_batch_ids)
+   group by 1, 2
+   order by 1, 2
+  on conflict (bucket_start, cell_id) do update set
+    batches = plane_meter_batch_rollups.batches + excluded.batches,
+    first_window_start = least(plane_meter_batch_rollups.first_window_start, excluded.first_window_start),
+    last_window_end = greatest(plane_meter_batch_rollups.last_window_end, excluded.last_window_end);
+
+  insert into plane_meter_usage_rollups
+    (bucket_start, cell_id, worker_id, team_id, requests, errors, request_bytes,
+     response_bytes, cron_invocations, subrequests, entries, first_window_start, last_window_start)
+  with entries as (
+    select date_trunc('minute', b.window_start at time zone 'UTC') at time zone 'UTC' as bucket_start,
+           b.cell_id,
+           e->>'workerId' as worker_id,
+           case when strpos(e->>'workerId', ':') > 1
+             then split_part(e->>'workerId', ':', 1) end as team_id,
+           b.window_start,
+           e
+      from plane_meter_batches b
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(b.payload->'entries') = 'array'
+          then b.payload->'entries' else '[]'::jsonb end) e
+     where (p_batch_ids is null or b.id = any (p_batch_ids))
+       and jsonb_typeof(e->'workerId') = 'string' and e->>'workerId' <> ''
+  ), totals as (
+    select bucket_start, cell_id, worker_id, min(team_id) as team_id,
+           sum(coalesce((e->>'requests')::numeric, 0)) as requests,
+           sum(coalesce((e->>'errors')::numeric, 0)) as errors,
+           sum(coalesce((e->>'requestBytes')::numeric, 0)) as request_bytes,
+           sum(coalesce((e->>'responseBytes')::numeric, 0)) as response_bytes,
+           sum(coalesce((e->>'cronInvocations')::numeric, 0)) as crons,
+           count(*) as entries,
+           min(window_start) as first_window_start,
+           max(window_start) as last_window_start
+      from entries group by 1, 2, 3
+  ), kinds as (
+    select en.bucket_start, en.cell_id, en.worker_id, s.k, sum(s.v::numeric) as total
+      from entries en
+      cross join lateral jsonb_each_text(
+        case when jsonb_typeof(en.e->'subrequests') = 'object'
+          then en.e->'subrequests' else '{}'::jsonb end) s(k, v)
+     group by 1, 2, 3, 4
+  ), kind_maps as (
+    select bucket_start, cell_id, worker_id, jsonb_object_agg(k, total) as subrequests
+      from kinds group by 1, 2, 3
+  )
+  select t.bucket_start, t.cell_id, t.worker_id, t.team_id, t.requests, t.errors,
+         t.request_bytes, t.response_bytes, t.crons,
+         coalesce(km.subrequests, '{}'::jsonb), t.entries,
+         t.first_window_start, t.last_window_start
+    from totals t left join kind_maps km using (bucket_start, cell_id, worker_id)
+   order by 1, 2, 3
+  on conflict (bucket_start, cell_id, worker_id) do update set
+    team_id = excluded.team_id,
+    requests = plane_meter_usage_rollups.requests + excluded.requests,
+    errors = plane_meter_usage_rollups.errors + excluded.errors,
+    request_bytes = plane_meter_usage_rollups.request_bytes + excluded.request_bytes,
+    response_bytes = plane_meter_usage_rollups.response_bytes + excluded.response_bytes,
+    cron_invocations = plane_meter_usage_rollups.cron_invocations + excluded.cron_invocations,
+    subrequests = coalesce((
+      select jsonb_object_agg(k, to_jsonb(
+        coalesce((plane_meter_usage_rollups.subrequests->>k)::numeric, 0)
+        + coalesce((excluded.subrequests->>k)::numeric, 0)))
+        from jsonb_object_keys(plane_meter_usage_rollups.subrequests || excluded.subrequests) as keys(k)),
+      '{}'::jsonb),
+    entries = plane_meter_usage_rollups.entries + excluded.entries,
+    first_window_start = least(plane_meter_usage_rollups.first_window_start, excluded.first_window_start),
+    last_window_start = greatest(plane_meter_usage_rollups.last_window_start, excluded.last_window_start);
+end
+$$;
+
+create or replace function plane_meter_batches_rollup_trigger() returns trigger
+language plpgsql as $$
+declare
+  batch_ids bigint[];
+begin
+  select array_agg(id) into batch_ids from new_batches;
+  if batch_ids is not null then
+    perform plane_meter_rollup_apply(batch_ids);
+  end if;
+  return null;
+end
+$$;
+-- Created only when missing: this schema is re-applied on every boot, and a
+-- drop + create would take a lock on plane_meter_batches each time, stalling
+-- meter ingest while the plane starts. The trigger function above is replaced
+-- in place, so body changes still apply without touching the trigger.
+do $$
+begin
+  if not exists (
+    select 1 from pg_trigger
+     where tgname = 'plane_meter_batches_rollup'
+       and tgrelid = 'plane_meter_batches'::regclass
+  ) then
+    create trigger plane_meter_batches_rollup
+      after insert on plane_meter_batches
+      referencing new table as new_batches
+      for each statement execute function plane_meter_batches_rollup_trigger();
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from plane_meter_rollup_backfill) then
+    perform plane_meter_rollup_apply(null);
+    insert into plane_meter_rollup_backfill default values;
+  end if;
+end $$;
 
 -- Worker placement history: which cell owned a worker id, and when. Meter
 -- ingest accepts a usage entry only when the reporting cell owned the worker
@@ -3940,3 +4160,16 @@ create index if not exists plane_container_execs_container
   on plane_container_execs (container_id, created_at desc);
 create index if not exists plane_container_execs_active_cell
   on plane_container_execs (cluster_id) where status in ('PENDING','RUNNING');
+
+-- Cell snapshot rebuilds (planeCellView) run under the plane_cells row lock
+-- on every publish and renewal. The active-worker projection filters
+-- plane_workers by cluster_id, which no existing key led with, and the
+-- per-cell hostname lookup filters plane_hostnames by worker_id, which only
+-- led the (hostname, worker_id) unique key. These indexes keep both lookups
+-- off sequential scans; the hostname index is deliberately not partial so it
+-- also serves the ON DELETE CASCADE from plane_workers and the other
+-- worker_id lookups, not only the VERIFIED/route_enabled projection.
+create index if not exists plane_workers_cluster
+  on plane_workers (cluster_id) where runtime='OF' and status='ACTIVE';
+create index if not exists plane_hostnames_worker
+  on plane_hostnames (worker_id);

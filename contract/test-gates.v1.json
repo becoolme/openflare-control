@@ -111,6 +111,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/observability-drawer.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires a real Postgres database, the built Console SPA, a real plane and Chromium; run with DATABASE_URL after a Console build"
+    },
+    {
       "file": "apps/plane/src/adminRoutes.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -513,6 +519,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/planeCellViewBatch.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/projects.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -679,6 +691,18 @@
       "owner": "traffic-analytics",
       "environment": "scratch-postgres",
       "reason": "requires a real Postgres database to exercise bucket upserts, daily rollups, retention and the project path opt-out"
+    },
+    {
+      "file": "apps/console/test/e2e.upload.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
+      "file": "apps/plane/src/appPreviewLifecycle.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because preview creation, queue handoff, hostname ownership, published deletions and sealed preview variables are SQL transaction and constraint semantics; run with DATABASE_URL in CI or a disposable local container"
     }
   ]
 }

@@ -2,7 +2,7 @@
 
 ## 2026-12-10 — 0.15.0: Durable Object restore fixes, app image builds and git push-to-deploy, and plane hardening
 
-0.15.0 moves the Runtime pin from OpenFlare `dbd8df0` to `07044e3`. The most important change is in Durable Object storage durability; operators running SQLite-backed Durable Objects should upgrade.
+0.15.0 moves the Runtime pin from OpenFlare `dbd8df0` to `9661abb`. The most important change is in Durable Object storage durability; operators running SQLite-backed Durable Objects should upgrade.
 
 ### Durable Objects (Runtime)
 
@@ -20,7 +20,7 @@
 ### Runtime (other)
 
 - Per-host traffic analytics counters collected by the cell controller and pushed to the control plane.
-- Host isolation hardening across containers, providers, workerd and SQL; tenant uid allocation without collisions; R2 client cache partitioned per owner.
+- Host isolation hardening across containers, providers, workerd and SQL (tenant containers drop all Linux capabilities and get back a minimal baseline: CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETGID, SETUID); tenant uid allocation without collisions; R2 client cache partitioned per owner.
 - Idle queue lease writes stopped and lanes isolated in the cell controller; filesystem KV listings indexed.
 
 ### Plane and operations

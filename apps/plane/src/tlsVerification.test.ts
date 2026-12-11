@@ -5,6 +5,7 @@ import {
   classifyProbeOutcome,
   mapTlsWireFields,
   probeAndPersistTlsState,
+  runTlsVerificationSweep,
   withTlsHostnameLock,
 } from './tlsVerification.js'
 import type { TlsProbeResult } from './tlsProbe.js'
@@ -349,5 +350,157 @@ describe('probeAndPersistTlsState inside the lock', () => {
     )
     expect(state).toMatchObject({ outcome: 'busy', hostname: 'app.example.com' })
     expect(db.queries).toHaveLength(1)
+  })
+})
+
+interface RecordedSweepQuery {
+  sql: string
+  values: unknown[] | undefined
+}
+
+/** In-memory pool double for sweep scheduling tests. The initial pool query
+ * honours the LIMIT parameter; each probe then runs through the same lock,
+ * re-read and update sequence shape used against Postgres. */
+function fakeSweepPool(rows: Array<Record<string, unknown>>) {
+  const selections: RecordedSweepQuery[] = []
+  const clients: Array<{ queries: RecordedSweepQuery[]; releases: unknown[] }> = []
+  const pool = {
+    query: async (sql: string, values?: unknown[]) => {
+      selections.push({ sql, values })
+      const matching = sql.includes('tls_checked_at is not null')
+        ? rows.filter((row) => row.tls_checked_at !== null)
+        : sql.includes('tls_checked_at is null')
+          ? rows.filter((row) => row.tls_checked_at === null)
+          : rows
+      const limit = typeof values?.[0] === 'number' ? values[0] : matching.length
+      return { rows: matching.slice(0, limit) }
+    },
+    connect: async () => {
+      const client = {
+        queries: [] as RecordedSweepQuery[],
+        releases: [] as unknown[],
+        query: async (sql: string, values?: unknown[]) => {
+          client.queries.push({ sql, values })
+          if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] }
+          if (sql.includes('pg_advisory_unlock')) return { rows: [{ unlocked: true }] }
+          if (sql.includes('from plane_hostnames where id')) {
+            const id = String(values?.[0])
+            return { rows: rows.filter((row) => row.id === id) }
+          }
+          if (sql.includes('update plane_hostnames')) {
+            return { rows: [{ team_id: null, owner_name: null }] }
+          }
+          throw new Error(`unexpected query: ${sql}`)
+        },
+        release: (arg?: unknown) => {
+          client.releases.push(arg)
+        },
+      }
+      clients.push(client)
+      return client
+    },
+  } as unknown as Pool
+  return { pool, selections, clients }
+}
+
+const sweepRow = (index: number): Record<string, unknown> => ({
+  id: `h${index}`,
+  hostname: `scale-${index}.example.net`,
+  verified_at: oldVerify,
+  tls_status: null,
+  status: 'VERIFIED',
+  kind: 'CUSTOM',
+  route_enabled: true,
+  tls_error: null,
+  tls_error_kind: null,
+  tls_checked_at: null,
+  cert_expires_at: null,
+  tls_action_required: false,
+  tls_next_retry_at: null,
+})
+
+describe('runTlsVerificationSweep scheduling', () => {
+  const depsFor = (
+    pool: Pool,
+    probe: (hostname: string) => Promise<TlsProbeResult> = async () => success
+  ) => ({
+    pool,
+    probe,
+    probeConfig: { timeoutMs: 1000, port: 443 },
+    pendingWindowMs: windowMs,
+    intervalMs: 600_000,
+  })
+
+  it('scans every due candidate instead of stopping at the legacy fixed batch size', async () => {
+    const rows = Array.from({ length: 201 }, (_, index) => sweepRow(index))
+    const db = fakeSweepPool(rows)
+    const probed: string[] = []
+
+    const report = await runTlsVerificationSweep(
+      depsFor(db.pool, async (hostname) => {
+        probed.push(hostname)
+        return success
+      }),
+      { concurrency: 8, budgetMs: 0 }
+    )
+
+    expect(report.scanned).toBe(201)
+    expect(report.candidates).toBe(201)
+    expect(report.truncated).toBe(false)
+    expect(probed).toHaveLength(201)
+  })
+
+  it('stops claiming new hostnames when the pass time budget expires', async () => {
+    const rows = Array.from({ length: 5 }, (_, index) => sweepRow(index))
+    const db = fakeSweepPool(rows)
+    let clock = 0
+
+    const report = await runTlsVerificationSweep(
+      depsFor(db.pool, async () => {
+        clock = 20
+        return success
+      }),
+      { concurrency: 1, budgetMs: 10, now: () => clock }
+    )
+
+    expect(report.scanned).toBe(1)
+    expect(report.candidates).toBe(5)
+    expect(report.truncated).toBe(true)
+  })
+
+  it('applies an explicit batch cap to never-probed rows before stale rows', async () => {
+    const stale = (index: number) => ({
+      ...sweepRow(index),
+      tls_status: 'ACTIVE',
+      tls_checked_at: new Date(Date.now() - 20 * 60_000),
+    })
+    const rows = [sweepRow(0), sweepRow(1), stale(2), stale(3)]
+    const db = fakeSweepPool(rows)
+    const probed: string[] = []
+
+    const report = await runTlsVerificationSweep(
+      depsFor(db.pool, async (hostname) => {
+        probed.push(hostname)
+        return success
+      }),
+      { batchSize: 3, concurrency: 1, budgetMs: 0 }
+    )
+
+    expect(report.candidates).toBe(3)
+    expect(report.scanned).toBe(3)
+    expect(probed).toEqual(['scale-0.example.net', 'scale-1.example.net', 'scale-2.example.net'])
+  })
+
+  it('treats a zero time budget as unbounded', async () => {
+    const rows = Array.from({ length: 3 }, (_, index) => sweepRow(index))
+    const db = fakeSweepPool(rows)
+
+    const report = await runTlsVerificationSweep(depsFor(db.pool), {
+      concurrency: 1,
+      budgetMs: 0,
+    })
+
+    expect(report.scanned).toBe(3)
+    expect(report.truncated).toBe(false)
   })
 })

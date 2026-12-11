@@ -69,8 +69,8 @@ maybe('auto-publish on lifecycle mutations', () => {
       [cell]
     )
     await pool.query(
-      `insert into plane_cell_tokens (cell_id, token_hash) values ($1, 'x') on conflict do nothing`,
-      [cell]
+      'insert into plane_cell_tokens (cell_id, token_hash) values ($1, $2) on conflict do nothing',
+      [cell, createHash('sha256').update(TOKEN).digest('hex')]
     )
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'AP' })).status).toBe(201)
     expect((await call('POST', `${base}/workers`, { teamId: team, name: worker })).status).toBe(201)
@@ -175,11 +175,42 @@ maybe('auto-publish on lifecycle mutations', () => {
     expect(create.body.data.revision).toEqual(expect.any(Number))
     const afterCreate = await revisionCount()
     expect(afterCreate).toBe(before + 1)
-    expect(
-      (await call('DELETE', `${base}/teams/${team}/workers/${worker}/workflows/wfPublishTest`))
-        .status
-    ).toBe(200)
+    const deleted = await call(
+      'DELETE',
+      `${base}/teams/${team}/workers/${worker}/workflows/wfPublishTest`
+    )
+    expect(deleted.status).toBe(200)
     expect(await revisionCount()).toBe(afterCreate + 1)
+
+    const classKey = createHash('sha256')
+      .update(`${team}:${worker}:workflow:wfPublishTest`)
+      .digest('hex')
+    const tombstone = await pool.query(
+      `select tenant_id, worker_id, class_key, revision from plane_do_tombstones
+       where cell_id=$1 and worker_id=$2 and class_key=$3`,
+      [cell, `${team}:${worker}`, classKey]
+    )
+    expect(tombstone.rows).toEqual([
+      expect.objectContaining({
+        tenant_id: team,
+        worker_id: `${team}:${worker}`,
+        class_key: classKey,
+        revision: String(deleted.body.data.revision),
+      }),
+    ])
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(desired.status).toBe(200)
+    const desiredBody = (await desired.json()) as { payload: { deletions?: unknown[] } }
+    expect(desiredBody.payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:${worker}`,
+        classKey,
+        revision: deleted.body.data.revision,
+      })
+    )
   })
 
   it('publishes when a worker is suspended', async () => {

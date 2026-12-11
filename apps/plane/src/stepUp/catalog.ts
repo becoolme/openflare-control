@@ -712,10 +712,34 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${CONTAINER}/git-deploy/binding`],
     ],
     [
+      'containers.git.redeploy',
+      'medium',
+      'Redeploy a container from git',
+      [`POST ${CONTAINER}/git-deploy/redeploy`],
+    ],
+    [
       'containers.git.preview_settings.set',
       'medium',
       'Change standalone app preview settings',
       [`PUT ${CONTAINER}/git-deploy/preview-settings`],
+    ],
+    [
+      'containers.git.preview.approve',
+      'medium',
+      'Approve a standalone app preview',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/approve`],
+    ],
+    [
+      'containers.git.preview.link',
+      'low',
+      'Create a standalone app preview link',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
+    ],
+    [
+      'containers.git.preview.delete',
+      'low',
+      'Delete a standalone app preview',
+      [`DELETE ${CONTAINER}/git-deploy/previews/:previewId`],
     ],
     [
       'containers.build_environment.set',

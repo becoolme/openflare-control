@@ -8,7 +8,9 @@
  *  console swaps the password-only session for the verified one. */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import ShellLogo from '~/components/shell/Logo.vue'
+import { useI18n } from '~/composables/useI18n'
 import { safeNext, type ConsolePrincipal } from '~/composables/useConsoleAuth'
 import {
   PasskeyRequestError,
@@ -22,6 +24,7 @@ import {
 definePageMeta({ layout: false })
 
 const route = useRoute()
+const { t } = useI18n()
 const login = ref('admin')
 const password = ref('')
 const pending = ref(false)
@@ -85,19 +88,19 @@ function describe(status: number, code: string | undefined, retryAfter: string |
   if (status === 429) {
     const seconds = Number(retryAfter)
     return Number.isFinite(seconds) && seconds > 0
-      ? `Too many attempts. Try again in ${seconds} seconds.`
-      : 'Too many attempts. Try again later.'
+      ? t('signIn.error.tooManySeconds', { seconds })
+      : t('signIn.error.tooMany')
   }
   if (status === 401 && step.value === 'second') {
-    if (method.value === 'passkey') return 'That passkey was not accepted.'
-    return method.value === 'totp' ? 'That code did not work.' : 'That recovery code did not work.'
+    if (method.value === 'passkey') return t('signIn.error.passkeyRejected')
+    return method.value === 'totp'
+      ? t('signIn.error.codeRejected')
+      : t('signIn.error.recoveryRejected')
   }
-  if (status === 401) return 'Invalid login or password.'
-  if (code === 'OF_CONSOLE_INSECURE_ORIGIN')
-    return 'Sign-in needs HTTPS. Open the console over https://, or on localhost for development.'
-  if (status === 502 || status === 503)
-    return 'The control plane is unreachable. Try again shortly.'
-  return 'Sign-in failed. Try again.'
+  if (status === 401) return t('signIn.error.invalidCredentials')
+  if (code === 'OF_CONSOLE_INSECURE_ORIGIN') return t('signIn.error.insecureOrigin')
+  if (status === 502 || status === 503) return t('signIn.error.unreachablePlane')
+  return t('signIn.error.generic')
 }
 
 async function submit() {
@@ -126,7 +129,7 @@ async function submit() {
     }
     error.value = describe(res.status, body?.error?.code, res.headers.get('retry-after'))
   } catch {
-    error.value = 'The console is unreachable. Check your connection and try again.'
+    error.value = t('signIn.error.consoleUnreachable')
   } finally {
     pending.value = false
   }
@@ -150,7 +153,7 @@ async function verify() {
           }
           if (['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(e.code ?? '')) {
             startOver()
-            error.value = 'The sign-in expired. Sign in again.'
+            error.value = t('signIn.error.expired')
             return
           }
           // Unavailable: the notice under the hint already says why.
@@ -180,12 +183,12 @@ async function verify() {
     const ended = ['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'].includes(body?.error?.code ?? '')
     if (ended) {
       startOver()
-      error.value = 'The sign-in expired. Sign in again.'
+      error.value = t('signIn.error.expired')
       return
     }
     error.value = describe(res.status, body?.error?.code, res.headers.get('retry-after'))
   } catch {
-    error.value = 'The console is unreachable. Check your connection and try again.'
+    error.value = t('signIn.error.consoleUnreachable')
   } finally {
     pending.value = false
   }
@@ -196,11 +199,11 @@ function useMethod(next: SecondFactorMethod) {
   code.value = ''
   error.value = null
 }
-const methodLabel: Record<SecondFactorMethod, string> = {
-  passkey: 'Use a passkey',
-  totp: 'Use the authenticator app',
-  recovery: 'Use a recovery code',
-}
+const methodLabel = computed<Record<SecondFactorMethod, string>>(() => ({
+  passkey: t('signIn.method.passkey'),
+  totp: t('signIn.method.totp'),
+  recovery: t('signIn.method.recovery'),
+}))
 
 /** Back to the password step; the half-finished session is dropped. */
 function startOver() {
@@ -221,13 +224,14 @@ function startOver() {
 <template>
   <main class="signin-page">
     <div class="signin-card card" :aria-busy="checking">
-      <div class="signin-head">
+      <div class="signin-head" style="display: flex; justify-content: space-between; align-items: center">
         <ShellLogo />
+        <LanguageSwitcher />
       </div>
       <div>
-        <div class="gl" style="margin-bottom: 6px">Console</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('signIn.console') }}</div>
         <h1 style="margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em">{{
-          step === 'second' ? 'Two-factor authentication' : 'Sign in'
+          step === 'second' ? t('signIn.twoFactor') : t('signIn.title')
         }}</h1>
       </div>
       <form
@@ -237,17 +241,19 @@ function startOver() {
         @submit.prevent="verify"
       >
         <p v-if="method === 'passkey'" class="muted signin-hint" style="font-size: 13px">
-          Use your passkey to finish signing in<template v-if="signedInAs">
-            as <code class="mono">{{ signedInAs.login }}</code></template
-          >.
+          <template v-if="signedInAs">{{
+            t('signIn.passkeyHint', { login: signedInAs.login })
+          }}</template>
+          <template v-else>{{ t('signIn.passkeyHintNoLogin') }}</template>
         </p>
         <p v-else class="muted signin-hint" style="font-size: 13px">
-          <template v-if="method === 'totp'"
-            >Enter the 6-digit code from your authenticator app<template v-if="signedInAs">
-              for <code class="mono">{{ signedInAs.login }}</code></template
-            >.</template
-          >
-          <template v-else>Enter one of your unused recovery codes.</template>
+          <template v-if="method === 'totp'">
+            <template v-if="signedInAs">{{
+              t('signIn.totpHint', { login: signedInAs.login })
+            }}</template>
+            <template v-else>{{ t('signIn.totpHintNoLogin') }}</template>
+          </template>
+          <template v-else>{{ t('signIn.recoveryHint') }}</template>
         </p>
         <p
           v-if="passkeyBlocked && method !== 'passkey'"
@@ -256,7 +262,7 @@ function startOver() {
           >{{ passkeyBlocked }}</p
         >
         <label v-if="method !== 'passkey'" class="control-field"
-          >{{ method === 'totp' ? 'Authentication code' : 'Recovery code'
+          >{{ method === 'totp' ? t('signIn.authCode') : t('signIn.recoveryCode')
           }}<input
             v-model="code"
             name="code"
@@ -270,10 +276,10 @@ function startOver() {
         /></label>
         <p v-if="error" role="alert" class="signin-error">{{ error }}</p>
         <UiButton v-if="method === 'passkey'" variant="primary" type="submit" :disabled="pending">{{
-          pending ? 'Waiting for the passkey…' : 'Use passkey'
+          pending ? t('signIn.waitingPasskey') : t('signIn.usePasskey')
         }}</UiButton>
         <UiButton v-else variant="primary" type="submit" :disabled="pending">{{
-          pending ? 'Verifying…' : 'Verify'
+          pending ? t('signIn.verifying') : t('signIn.verify')
         }}</UiButton>
         <div class="signin-alt">
           <span class="signin-alt-methods">
@@ -287,12 +293,14 @@ function startOver() {
               >{{ methodLabel[m] }}</button
             >
           </span>
-          <button type="button" class="signin-link" @click="startOver">Start over</button>
+          <button type="button" class="signin-link" @click="startOver">{{
+            t('signIn.startOver')
+          }}</button>
         </div>
       </form>
       <form v-else class="signin-form" @submit.prevent="submit">
         <label class="control-field"
-          >Login<input
+          >{{ t('signIn.login') }}<input
             v-model="login"
             name="login"
             class="inp"
@@ -303,7 +311,7 @@ function startOver() {
             maxlength="128"
         /></label>
         <label class="control-field"
-          >Password<input
+          >{{ t('signIn.password') }}<input
             v-model="password"
             name="password"
             type="password"
@@ -314,12 +322,11 @@ function startOver() {
         /></label>
         <p v-if="error" role="alert" class="signin-error">{{ error }}</p>
         <UiButton variant="primary" type="submit" :disabled="pending || checking">{{
-          pending ? 'Signing in…' : 'Sign in'
+          pending ? t('signIn.signingIn') : t('signIn.signIn')
         }}</UiButton>
       </form>
       <p v-if="step === 'password'" class="muted signin-hint">
-        Administrators sign in as <code class="mono">admin</code> with the console password. Team
-        members use their member login and credential.
+        {{ t('signIn.adminHint') }}
       </p>
     </div>
   </main>
