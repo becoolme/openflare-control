@@ -340,13 +340,17 @@ store conformance cases.
 - Multi-cell: one plane serves any number of cells keyed by `cellId`; one cell
   is one pod (see the manifests).
 
-## Contributing
+## Project
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+- [Roadmap](ROADMAP.md)
+- [Governance](GOVERNANCE.md)
+- [AI declaration](AI-DECLARATION.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+
 License: MIT.
 
 ## Roadmap
 
-- D1 / cell-op / log resource manager in the reference plane.
-- A remote-base example overlay for private deployments.
-- Published `openflare-control` package and digest-pinned images on every tag.
+The roadmap themes and explicit non-goals live in [ROADMAP.md](ROADMAP.md).
+The issue tracker is authoritative for individual items and priorities.
