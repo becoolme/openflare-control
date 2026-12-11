@@ -7,14 +7,14 @@ GitHub Actions run:
 `.github/workflows/real-install.yml`
 
 It is **never** triggered by a push or schedule. It downloads the published
-`install.sh` from a release tag, verifies its checksum, copies it over SSH,
-and runs one of three modes:
+`ofctl` asset and the `install.sh` compatibility asset from a release tag,
+verifies both checksums, copies them over SSH, and runs one of three modes:
 
-| Mode                  | What it does                                                        | Changes the host? |
-| --------------------- | ------------------------------------------------------------------- | ----------------- |
-| `preflight` (default) | OS, Docker, disk and installer preflight via `--stage preflight`    | No                |
-| `doctor`              | post-install health report via `install.sh doctor`                  | No                |
-| `install`             | full non-interactive install with `--install-docker`, then `doctor` | Yes               |
+| Mode                  | What it does                                                                                                                                                          | Changes the host? |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `preflight` (default) | OS, Docker, disk and operator-CLI preflight via `ofctl install --stage preflight`                                                                                     | No                |
+| `doctor`              | post-install health report via `ofctl doctor`, then machine-readable state via `ofctl status --json`                                                                  | No                |
+| `install`             | full non-interactive install via `ofctl install --non-interactive --config`, then `ofctl doctor`, `ofctl status --json` and one `install.sh doctor` compatibility run | Yes               |
 
 ## Prerequisites
 
@@ -38,8 +38,17 @@ and runs one of three modes:
    and any optional flags (`OPENFLARE_ENABLE_UPDATER`, container settings, …).
    Loopback-only installs can leave the Cloudflare values out; the installer
    fails closed when they are required and missing.
+5. On the host, a non-secret answer file (default
+   `~/.openflare-test/answers.env`) for `install` mode. It uses the installer's
+   dotenv answer-file syntax and is passed to `ofctl install --config`. That
+   parser refuses secret keys, so Cloudflare tokens, passwords and other
+   secrets stay in the environment file above. The two files must agree on the
+   installation layout (`OPENFLARE_CONFIG_ROOT`, `OPENFLARE_INSTALL_DIR` and
+   `OPENFLARE_ENV_FILE`) because the post-install `ofctl doctor` and
+   `ofctl status --json` calls read the installation through the environment
+   file.
 
-The workflow never prints the env file. The installer is responsible for
+The workflow never prints either file. The installer is responsible for
 redacting secrets from its own output.
 
 ## Running it
@@ -47,10 +56,11 @@ redacting secrets from its own output.
 Use **Actions → Real-machine installer verification → Run workflow**:
 
 ```text
-release_tag:      v0.14.1
-mode:             preflight
-confirm:          (empty)
-remote_env_file:  ~/.openflare-test/env
+release_tag:        v0.14.1
+mode:               preflight
+confirm:            (empty)
+remote_env_file:    ~/.openflare-test/env
+remote_config_file: ~/.openflare-test/answers.env
 ```
 
 For a full install, the confirmation string must match the tag exactly:
@@ -65,13 +75,15 @@ A mismatch fails before any SSH connection is opened. A successful run uploads
 
 ## What it proves
 
-- the published asset downloads, its `.sha256` verifies, and `bash -n` accepts it;
+- the published `ofctl` and `install.sh` assets download, their `.sha256`
+  sidecars verify, and `bash -n` accepts both;
 - the exact bytes arrive on the host (remote checksum comparison);
 - the host is Ubuntu 24.04 and the client's SSH trust is pinned;
-- the installer's real preflight runs against Docker, disk, ports, systemd and
-  the network rather than mocked shell functions;
-- a full install can run unattended with the same env contract users use,
-  followed by `install.sh doctor`.
+- `ofctl install --stage preflight` runs against Docker, disk, ports, systemd
+  and the network rather than mocked shell functions;
+- a full install runs unattended with the same env and `--config` contract
+  users use, followed by `ofctl doctor`, `ofctl status --json`, and exactly one
+  `install.sh doctor` run through the backward-compatible shim.
 
 ## What it does not prove
 
