@@ -52,8 +52,8 @@ describe('renderPrometheus', () => {
 
     const out = renderPrometheus(store, { now: NOW })
 
-    expect(out).toContain('# TYPE openflare_worker_requests_total counter')
-    expect(out).toContain('openflare_worker_requests_total{route="a\\"b",worker="hello"} 3')
+    expect(out).toContain('# TYPE openflare_worker_requests_window_sum gauge')
+    expect(out).toContain('openflare_worker_requests_window_sum{route="a\\"b",worker="hello"} 3')
     expect(out).toContain('# TYPE openflare_worker_inflight gauge')
     expect(out).toContain('openflare_worker_inflight{worker="hello"} 2')
     expect(out).toContain('openflare_metrics_store_series{bucket="worker"} 2')
@@ -71,7 +71,7 @@ describe('renderPrometheus', () => {
     ])
 
     const out = renderPrometheus(store, { now: NOW, windowMs: 5 * MIN })
-    expect(out).not.toContain('openflare_worker_requests_total{')
+    expect(out).not.toContain('openflare_worker_requests_window_sum{')
     expect(out).toContain('openflare_metrics_store_series{bucket="worker"} 1')
   })
 
@@ -89,6 +89,57 @@ describe('renderPrometheus', () => {
     const out = renderPrometheus(store, { now: NOW })
     expect(out).toContain('weird_label="line\\nbreak"')
     expect(out).not.toContain('\nbreak"')
+  })
+
+  it('exports a counter as the sum of its deltas over the window, not a fake monotonic counter', () => {
+    store.write('worker', [
+      { metric: 'requests', kind: 'counter', labels: { worker: 'a' }, ts: NOW - 3 * MIN, value: 4 },
+      { metric: 'requests', kind: 'counter', labels: { worker: 'a' }, ts: NOW - 2 * MIN, value: 5 },
+      { metric: 'requests', kind: 'counter', labels: { worker: 'a' }, ts: NOW - 30_000, value: 1 },
+      // Outside the window: not part of the sum.
+      {
+        metric: 'requests',
+        kind: 'counter',
+        labels: { worker: 'a' },
+        ts: NOW - 30 * MIN,
+        value: 100,
+      },
+    ])
+
+    const out = renderPrometheus(store, { now: NOW, windowMs: 10 * MIN })
+    expect(out).toContain('openflare_worker_requests_window_sum{worker="a"} 10')
+    expect(out).not.toMatch(/_total/)
+    expect(out).not.toMatch(/# TYPE \S+ counter/)
+  })
+
+  it('emits each metric family once, as one contiguous group', () => {
+    store.registerBucket('tenant', opts())
+    for (const bucket of ['worker', 'tenant'] as const) {
+      store.write(bucket, [
+        { metric: 'in_flight', kind: 'gauge', labels: { id: 'x' }, ts: NOW - 30_000, value: 1 },
+        // Sanitizes onto the same name and label set as `in_flight`.
+        { metric: 'in.flight', kind: 'gauge', labels: { id: 'x' }, ts: NOW - 30_000, value: 2 },
+      ])
+    }
+
+    const out = renderPrometheus(store, { now: NOW })
+    const lines = out.trim().split('\n')
+    const helps = lines.filter((l) => l.startsWith('# HELP ')).map((l) => l.split(' ')[2])
+    expect(new Set(helps).size).toBe(helps.length)
+    // Every sample line sits under its own family's HELP/TYPE header.
+    let current = ''
+    for (const line of lines) {
+      if (line.startsWith('# HELP ')) {
+        current = line.split(' ')[2] ?? ''
+        continue
+      }
+      if (line.startsWith('#')) continue
+      const name = line.split(/[{ ]/)[0] ?? ''
+      expect(name).toBe(current)
+    }
+    expect(out).toContain('openflare_metrics_store_series{bucket="worker"} 2')
+    expect(out).toContain('openflare_metrics_store_series{bucket="tenant"} 2')
+    expect(out.match(/openflare_worker_in_flight\{id="x"\}/g)).toHaveLength(1)
   })
 
   it('marks a scrape truncated when the series cap is reached', () => {
@@ -111,7 +162,7 @@ describe('renderPrometheus', () => {
 
     const out = renderPrometheus(store, { now: NOW, maxSeries: 1 })
     expect(out).toContain('openflare_metrics_truncated 1')
-    expect(out.match(/openflare_worker_requests_total\{/g)).toHaveLength(1)
+    expect(out.match(/openflare_worker_requests_window_sum\{/g)).toHaveLength(1)
   })
 
   it('serves the endpoint only with the configured bearer token', async () => {
@@ -138,6 +189,6 @@ describe('renderPrometheus', () => {
     })
     expect(ok.status).toBe(200)
     expect(ok.headers.get('content-type')).toContain('text/plain')
-    expect(await ok.text()).toContain('openflare_worker_requests_total{worker="hello"} 3')
+    expect(await ok.text()).toContain('openflare_worker_requests_window_sum{worker="hello"} 3')
   })
 })

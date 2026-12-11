@@ -21,9 +21,15 @@ interface MetricRow {
 
 const sanitizePart = (value: string): string => value.replace(/[^A-Za-z0-9_]/g, '_')
 
+/**
+ * Stored counters are per-interval deltas (samples at the same timestamp add
+ * up), not monotonic totals, so exporting them as Prometheus counters would
+ * make `rate()` see a reset on almost every scrape. They are exported as
+ * gauges holding the sum over the lookback window instead.
+ */
 const metricName = (bucket: BucketName, metric: string, kind: Kind): string => {
   const name = `openflare_${sanitizePart(bucket)}_${sanitizePart(metric)}`
-  return kind === 'counter' && !name.endsWith('_total') ? `${name}_total` : name
+  return kind === 'counter' ? `${name}_window_sum` : name
 }
 
 const escapeLabel = (value: string): string =>
@@ -49,35 +55,57 @@ const lastValue = (series: Series): number | null => {
   return null
 }
 
+const windowSum = (series: Series): number | null => {
+  let sum: number | null = null
+  for (const point of series.points) {
+    const value = point.v
+    if (value !== null && value !== undefined && Number.isFinite(value)) sum = (sum ?? 0) + value
+  }
+  return sum
+}
+
+interface Family {
+  help: string
+  type: 'gauge'
+  samples: string[]
+}
+
 const formatValue = (value: number): string => (Object.is(value, -0) ? '0' : String(value))
 
 /**
  * Render a bounded Prometheus snapshot of the plane's metrics store.
  *
- * This is deliberately a snapshot, not a time-series query language: for each
- * series it exports the latest sample in the lookback window. The console
- * remains the place for history and per-path breakdowns. Every series is
- * exported under `openflare_<bucket>_<metric>`; counter series get a `_total`
- * suffix when they do not already have one. Label names and values are
- * sanitized so a compromised or buggy cell report cannot break the exposition
- * format.
+ * This is deliberately a snapshot, not a time-series query language. Gauge
+ * series export their latest sample in the lookback window as
+ * `openflare_<bucket>_<metric>`. Counter series export the sum of their
+ * per-interval deltas over the window as the gauge
+ * `openflare_<bucket>_<metric>_window_sum`. The console remains the place for
+ * history and per-path breakdowns. Label names and values are sanitized so a
+ * compromised or buggy cell report cannot break the exposition format, and
+ * every metric family is emitted as one contiguous group.
  */
 export function renderPrometheus(store: MetricsStore, options: PrometheusRenderOptions): string {
   const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS
   const maxSeries = options.maxSeries ?? DEFAULT_MAX_SERIES
   const from = options.now - windowMs
-  const lines: string[] = []
+  const families = new Map<string, Family>()
+  const seenSamples = new Set<string>()
+  const storeSeries: Family = {
+    help: 'Number of series retained in each metrics bucket.',
+    type: 'gauge',
+    samples: [],
+  }
+  families.set('openflare_metrics_store_series', storeSeries)
   let emitted = 0
   let truncated = false
 
   for (const bucket of store.bucketNames()) {
     const db = store.bucketHandle(bucket).db
     const countRow = db.prepare('select count(*) as n from series').get() as { n: number }
-    lines.push(
-      `# HELP openflare_metrics_store_series Number of series retained in the ${bucket} metrics bucket.`
+    storeSeries.samples.push(
+      `openflare_metrics_store_series{bucket="${escapeLabel(bucket)}"} ${Number(countRow.n)}`
     )
-    lines.push('# TYPE openflare_metrics_store_series gauge')
-    lines.push(`openflare_metrics_store_series{bucket="${bucket}"} ${Number(countRow.n)}`)
+    if (truncated) continue
 
     const metrics = db
       .prepare(
@@ -86,6 +114,20 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
       .all() as unknown as MetricRow[]
 
     for (const row of metrics) {
+      const name = metricName(bucket, row.metric, row.kind)
+      // Two stored metrics can sanitize to one name; they share the family.
+      let family = families.get(name)
+      if (!family) {
+        family = {
+          help:
+            row.kind === 'counter'
+              ? `Sum of OpenFlare ${bucket} counter ${row.metric} over the last ${windowMs}ms.`
+              : `OpenFlare ${bucket} gauge ${row.metric} (latest sample).`,
+          type: 'gauge',
+          samples: [],
+        }
+        families.set(name, family)
+      }
       // `query` only returns labels named in `groupBy`, so collect every label
       // key that appears on this metric first. Without that, a metric with two
       // workers would collapse into one unlabeled sample.
@@ -98,7 +140,7 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
           const parsed = JSON.parse(labelRow.labels) as Record<string, string>
           for (const key of Object.keys(parsed)) labelKeys.add(key)
         } catch {
-          // ignore: a corrupt label row is skipped; it must not fail the scrape.
+          // ignore: a corrupt label row is skipped; it must not fail the scrape
         }
       }
       let series: Series[]
@@ -108,40 +150,45 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
           from,
           to: options.now,
           step: MIN,
-          agg: 'last',
+          agg: row.kind === 'counter' ? 'sum' : 'last',
           groupBy: [...labelKeys],
         })
       } catch {
-        // ignore: a malformed metric name or a bucket with no readable tier must not take the whole scrape down.
+        // ignore: a malformed metric name or an unreadable tier must not take the whole scrape down
         continue
       }
-      const name = metricName(bucket, row.metric, row.kind)
-      let announced = false
       for (const item of series) {
-        const value = lastValue(item)
+        const value = row.kind === 'counter' ? windowSum(item) : lastValue(item)
         if (value === null) continue
+        const sample = `${name}${renderLabels(item.labels)}`
+        // Sanitizing can map distinct label sets onto one; keep the first.
+        if (seenSamples.has(sample)) continue
         if (emitted >= maxSeries) {
           truncated = true
           break
         }
-        if (!announced) {
-          lines.push(`# HELP ${name} OpenFlare ${bucket} metric ${row.metric}.`)
-          lines.push(`# TYPE ${name} ${row.kind}`)
-          announced = true
-        }
-        lines.push(`${name}${renderLabels(item.labels)} ${formatValue(value)}`)
+        seenSamples.add(sample)
+        family.samples.push(`${sample} ${formatValue(value)}`)
         emitted++
       }
       if (truncated) break
     }
-    if (truncated) break
   }
 
   if (truncated) {
-    lines.push('# HELP openflare_metrics_truncated 1 when a scrape hit the series cap.')
-    lines.push('# TYPE openflare_metrics_truncated gauge')
-    lines.push('openflare_metrics_truncated 1')
+    families.set('openflare_metrics_truncated', {
+      help: '1 when a scrape hit the series cap.',
+      type: 'gauge',
+      samples: ['openflare_metrics_truncated 1'],
+    })
   }
 
+  const lines: string[] = []
+  for (const [name, family] of families) {
+    if (family.samples.length === 0) continue
+    lines.push(`# HELP ${name} ${family.help}`)
+    lines.push(`# TYPE ${name} ${family.type}`)
+    lines.push(...family.samples)
+  }
   return `${lines.join('\n')}\n`
 }
