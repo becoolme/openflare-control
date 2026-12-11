@@ -3775,6 +3775,20 @@
           "defaulted": false
         },
         {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "binding.overrides.build",
           "type": "string",
           "optional": true,
@@ -8454,6 +8468,76 @@
           ]
         },
         {
+          "path": "deployments[].git.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.authorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].git.sourceJobId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "deployments[].imageDigest",
           "type": "string",
           "optional": false,
@@ -9255,6 +9339,20 @@
           "type": "null",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -23493,6 +23591,20 @@
           "defaulted": false
         },
         {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "binding.overrides.build",
           "type": "string",
           "optional": true,
@@ -26927,6 +27039,76 @@
             "legacy",
             "frozen"
           ]
+        },
+        {
+          "path": "deployment.git.actorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.authorLogin",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.commitMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.provider",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.git.sourceJobId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "deployment.imageDigest",
@@ -36183,6 +36365,20 @@
           "type": "null",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestCommitSha",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.latestDeploymentId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {

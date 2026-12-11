@@ -668,6 +668,13 @@ maybe('app GitHub source settings', () => {
       sourceDeploymentId: queuedId,
     })
 
+    const current = await read()
+    expect(current.status).toBe(200)
+    expect(current.body.data.binding).toMatchObject({
+      latestDeploymentId: result.body.data.job.deploymentId,
+      latestCommitSha: newestSha,
+    })
+
     const jobs = await pool.query(
       `select deployment_id, status, superseded_by_deployment_id, supersede_requested_at
          from plane_git_deployments where container_id=$1`,
@@ -679,6 +686,53 @@ maybe('app GitHub source settings', () => {
       supersede_requested_at: null,
     })
     expect(jobs.rows.filter((job) => job.status === 'QUEUED')).toHaveLength(1)
+  })
+
+  it('serves the repository summary in the app list and commit details in deployments', async () => {
+    await connect(body())
+    const sha = 'd'.repeat(40)
+    const jobId = await seedSourceJob(sha, {
+      status: 'SUCCEEDED',
+      commitMessage: 'feat: deployed app',
+    })
+    const deploymentId = `dep_${randomBytes(10).toString('hex')}`
+    await pool.query(
+      `insert into plane_container_deployments
+         (deployment_id, container_id, spec, cause, created_by, status, source, source_commit, created_at)
+       values ($1,$2,'{}'::jsonb,'DEPLOY','octocat','ACTIVE','github',$3,now())`,
+      [deploymentId, fixture.containerId, sha]
+    )
+    await pool.query(
+      'update plane_git_deployments set container_deployment_id=$2 where deployment_id=$1',
+      [jobId, deploymentId]
+    )
+
+    const list = await api(app, 'GET', `/api/v1/cells/${fixture.cell}/containers?kind=standalone`)
+    expect(list.status).toBe(200)
+    const listed = list.body.data.containers.find(
+      (row: any) => row.containerId === fixture.containerId
+    )
+    expect(listed.git).toEqual({
+      repository: 'OpenFlare-Test/app-source',
+      branch: 'main',
+      status: 'ACTIVE',
+    })
+
+    const deployments = await api(app, 'GET', `${fixture.scope}/deployments`)
+    expect(deployments.status).toBe(200)
+    const row = deployments.body.data.deployments.find(
+      (entry: any) => entry.deploymentId === deploymentId
+    )
+    expect(row.git).toMatchObject({
+      provider: 'github',
+      repository: 'OpenFlare-Test/app-source',
+      branch: 'main',
+      commitSha: sha,
+      commitMessage: 'feat: deployed app',
+      sourceJobId: jobId,
+      rootDirectory: 'apps/web',
+      dockerfilePath: 'apps/web/Dockerfile',
+    })
   })
 
   it('moves a never-activated app parked in ERROR back to BUILDING on redeploy', async () => {

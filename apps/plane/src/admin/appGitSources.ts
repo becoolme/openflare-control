@@ -106,8 +106,23 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     if (!binding) {
       throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
     }
+    const [latest] = await rows(
+      deps,
+      `select deployment_id, commit_sha from plane_git_deployments
+        where container_id=$1
+        order by created_at desc, deployment_id desc limit 1`,
+      [s(container.container_id)]
+    )
     c.header('Cache-Control', 'no-store')
-    return c.json({ data: { binding: mapGitRepositoryBinding(binding) } })
+    return c.json({
+      data: {
+        binding: mapGitRepositoryBinding({
+          ...binding,
+          latest_deployment_id: latest?.deployment_id ?? null,
+          latest_commit_sha: latest?.commit_sha ?? null,
+        }),
+      },
+    })
   })
 
   app.put(base, async (c) => {
