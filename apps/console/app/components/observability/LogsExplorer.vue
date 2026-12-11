@@ -263,9 +263,19 @@ const summary = computed(() => {
   const pick = <K extends keyof LogRow>(key: K): LogRow[K] =>
     (outcomeRow?.[key] ?? requestRow?.[key]) as LogRow[K]
   if (!requestRow) return null
-  const metaRow = (outcomeRow?.meta ? outcomeRow : requestRow) as LogRow
-  const headers = (metaRow.meta?.headers ?? {}) as Record<string, unknown>
-  const geo = (metaRow.meta?.geo ?? {}) as Record<string, unknown>
+  // Pick headers and geo per key, not per row: the outcome row can carry its
+  // own meta (a captured request body, say) without repeating the request
+  // row's headers or geo.
+  const metaObject = (key: 'headers' | 'geo') => {
+    for (const row of [outcomeRow, requestRow]) {
+      const value = row?.meta?.[key]
+      if (value && typeof value === 'object' && !Array.isArray(value))
+        return value as Record<string, unknown>
+    }
+    return {}
+  }
+  const headers = metaObject('headers')
+  const geo = metaObject('geo')
   const header = (name: string) =>
     typeof headers[name] === 'string' && headers[name] ? String(headers[name]) : null
   return {

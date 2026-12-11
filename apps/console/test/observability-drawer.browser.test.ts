@@ -148,7 +148,9 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
     expect(text).toContain('checkout failed')
     // The captured body arrived with its password unmasked; the plane
     // re-masks it at ingest, so only the redacted marker reaches the drawer.
-    expect(text).toContain('Request body')
+    // The section title is upper-cased by CSS, so innerText can't match it
+    // verbatim; look the section up by its accessible name instead.
+    expect(await drawer(page).getByRole('region', { name: 'Request body' }).count()).toBe(1)
     expect(text).toContain('1 value masked (password)')
     expect(text).toContain('[REDACTED]')
     expect(text).not.toContain('planted-secret')
