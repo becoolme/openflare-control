@@ -1136,6 +1136,10 @@ parameterized; raw SQL fragments are rejected. Request URL query-string
 values in log metadata are redacted before storage, and request headers are
 limited to a fixed allowlist.
 
+`invocations` and `logs/stats` aggregate matching rows in memory, so they
+default to the last 24 hours when `since` is absent. `logs/stats` also rejects
+a range wider than 10,000 buckets at the requested `interval`.
+
 Tenant isolation is enforced in the query layer rather than by trusting
 `workerId`: member credentials are restricted to their team grants, worker
 `ofw_` tokens are restricted to their own worker, and master-token callers
