@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { VersionInfo } from '~/composables/useConsoleApi'
-/** Field-by-field diff of two worker versions. Rendered inside the
+import { diffVersions } from '~/utils/versionDiff'
+/** Human-readable diff of two worker versions. Rendered inside the
  *  deployments page's Compare dialog; `from`/`to` seed the selectors. */
 const props = defineProps<{ versions: VersionInfo[]; from?: string | null; to?: string | null }>()
 const ids = computed(() => props.versions.map((v) => v.versionId))
@@ -15,52 +16,7 @@ watch(
   },
   { immediate: true }
 )
-const fields = [
-  'bundleSha256',
-  'bundleBytes',
-  'mainModule',
-  'modules',
-  'compatibilityDate',
-  'compatibilityFlags',
-  'bindings',
-  'varValues',
-  'jsonVars',
-  'crons',
-  'quotas',
-  'queueConsumers',
-  'tailConsumers',
-  'streamingTailConsumers',
-  'tag',
-  'versionMetadata',
-  'observability',
-  'cache',
-  'assetsRouting',
-  'assetsRunWorkerFirst',
-  'assetsBasePath',
-  'exportedClassNames',
-] as const
-function printable(value: unknown) {
-  if (value === undefined) return '—'
-  return JSON.stringify(
-    value,
-    (_, val) => {
-      if (val && typeof val === 'object' && !Array.isArray(val))
-        return Object.fromEntries(
-          Object.entries(val).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        )
-      return val
-    },
-    2
-  )
-}
-const differences = computed(() => {
-  const previous = props.versions.find((v) => v.versionId === from.value)
-  const next = props.versions.find((v) => v.versionId === to.value)
-  if (!previous || !next) return []
-  return fields
-    .map((key) => ({ key, before: printable(previous[key]), after: printable(next[key]) }))
-    .filter((row) => row.before !== row.after)
-})
+const rows = computed(() => diffVersions(props.versions, from.value, to.value))
 </script>
 <template>
   <div class="version-diff">
@@ -78,24 +34,32 @@ const differences = computed(() => {
         ></label
       >
     </div>
-    <p v-if="!differences.length" class="pnl-empty">No configuration or bundle changes</p>
-    <div v-else class="vd-scroll"
-      ><table class="tbl">
+    <p v-if="!rows.length" class="pnl-empty">No configuration or bundle changes</p>
+    <div v-else class="vd-scroll">
+      <table class="tbl" data-testid="version-diff-summary">
         <thead
-          ><tr><th>Field</th><th>From</th><th>To</th></tr></thead
+          ><tr><th>Change</th><th>Summary</th></tr></thead
         >
         <tbody
-          ><tr v-for="row in differences" :key="row.key"
-            ><th scope="row" class="mono">{{ row.key }}</th
-            ><td>
-              <pre>{{ row.before }}</pre></td
-            ><td>
-              <pre>{{ row.after }}</pre>
-            </td></tr
+          ><tr v-for="row in rows" :key="row.key"
+            ><th scope="row"
+              >{{ row.label }}<div class="mono vd-key">{{ row.key }}</div></th
+            ><td class="sm">{{ row.summary }}</td></tr
           ></tbody
         >
-      </table></div
-    >
+      </table>
+      <details v-for="row in rows" :key="'raw-' + row.key" class="vd-raw">
+        <summary>{{ row.label }}: raw values</summary>
+        <div class="vd-raw-grid">
+          <div
+            ><div class="muted sm">From</div><pre>{{ row.before }}</pre>
+          </div>
+          <div
+            ><div class="muted sm">To</div><pre>{{ row.after }}</pre>
+          </div>
+        </div>
+      </details>
+    </div>
   </div>
 </template>
 <style scoped>
@@ -107,6 +71,27 @@ const differences = computed(() => {
 }
 .vd-scroll {
   overflow-x: auto;
+}
+.vd-key {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted, #6b7280);
+}
+.vd-raw {
+  margin-top: 4px;
+  border-top: 1px solid var(--b1);
+  padding-top: 8px;
+}
+.vd-raw summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--muted, #6b7280);
+}
+.vd-raw-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 8px;
 }
 .version-diff pre {
   margin: 0;

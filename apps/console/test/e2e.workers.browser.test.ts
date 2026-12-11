@@ -708,15 +708,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await polled
     await pendingBanner.waitFor({ state: 'detached', timeout: 10_000 })
 
-    // no detached publication history / compare panels on the page
-    expect(await page.getByText('Publication history').count()).toBe(0)
+    // the rollout history is inline; the diff stays inside the dialog
+    expect(await page.getByText('Publication history').count()).toBeGreaterThan(0)
     expect(await page.locator('details.version-diff').count()).toBe(0)
-    // the active row has no Compare; another row opens the dialog comparing
+    // the active row has no Review; another row opens the dialog comparing
     // the active version (From) to that row's version (To)
     expect(
-      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Compare' }).count()
+      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Review' }).count()
     ).toBe(0)
-    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Compare' }).click()
+    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Review' }).click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
     await diff.waitFor()
     // Anchored, case-sensitive: the accessible name includes the selected
