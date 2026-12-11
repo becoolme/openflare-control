@@ -280,7 +280,17 @@ jobs:
           docker buildx build "${args[@]}" .
           {
             printf '# platform: %s\n' "$OF_PLATFORM"
-            node -e 'const m=require("/tmp/meta.json");const d=m["containerimage.digest"];const c=m["containerimage.config.digest"];if(!/^sha256:[0-9a-f]{64}$/.test(d)||!/^sha256:[0-9a-f]{64}$/.test(c)){console.error("missing buildx digest metadata",m);process.exit(1)}process.stdout.write(`IMAGE ${process.env.OF_REGISTRY}/openflare-${{ matrix.leg }}@${d} CONFIG ${c}\n`)'
+            # With attestations buildx omits containerimage.config.digest
+            # (the pushed artifact is a single-platform index), so read the
+            # config digest back from the registry by exact digest.
+            digest=$(node -e 'process.stdout.write(String(require("/tmp/meta.json")["containerimage.digest"] ?? ""))')
+            config=$(node -e 'process.stdout.write(String(require("/tmp/meta.json")["containerimage.config.digest"] ?? ""))')
+            image="${OF_REGISTRY}/openflare-${{ matrix.leg }}"
+            printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "FATAL: buildx metadata carries no valid containerimage.digest" >&2; exit 1; }
+            if ! printf '%s' "$config" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+              config=$(node scripts/lib/multiarch-release.mjs config --reference "${image}@${digest}" --platform "$OF_PLATFORM")
+            fi
+            printf 'IMAGE %s@%s CONFIG %s\n' "$image" "$digest" "$config"
           } > "release-digests/${{ matrix.leg }}-${OF_ARCH}.txt"
       - name: Keyless-sign the pushed platform images
         # Every platform manifest this leg pushed is signed by exact digest —

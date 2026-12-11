@@ -23,6 +23,7 @@ import {
   formatPlatformDigestComment,
   formatSinglePlatformArtifact,
   isMissingManifestError,
+  main as multiarchMain,
   parsePlatformDigestComments,
   parseSinglePlatformArtifact,
   resolvePlatformManifest,
@@ -573,4 +574,36 @@ test('documentation publishes the supported platforms and verification command',
   assert.match(doc, /linux\/arm64/)
   assert.match(doc, /docker buildx imagetools inspect/)
   assert.match(doc, /platform-digest:/)
+})
+
+test('config subcommand reads the platform config digest of an attested build back from the registry', () => {
+  // buildx omits containerimage.config.digest from its metadata file when
+  // provenance/SBOM attestations are attached; the image legs call this.
+  const registry = fakeRegistry()
+  const written = []
+  const write = process.stdout.write
+  process.stdout.write = (chunk) => (written.push(String(chunk)), true)
+  try {
+    multiarchMain(
+      [
+        'config',
+        '--reference',
+        `${planeRepository}@${registry.pushed['linux/arm64'].reference}`,
+        '--platform',
+        'linux/arm64',
+      ],
+      { execFile: registry.execFile }
+    )
+  } finally {
+    process.stdout.write = write
+  }
+  assert.equal(written.join(''), `${registry.pushed['linux/arm64'].config}\n`)
+})
+
+test('release image legs do not hard-require containerimage.config.digest from buildx metadata', () => {
+  const workflow = readFileSync(join(root, '.github/workflows/release-images.yml'), 'utf8')
+  const bake = readFileSync(join(root, 'scripts/of-build-images.sh'), 'utf8')
+  assert.match(workflow, /multiarch-release\.mjs config --reference/)
+  assert.match(bake, /multiarch-release\.mjs" config --reference/)
+  assert.doesNotMatch(bake, /carries no valid containerimage\.config\.digest/)
 })
