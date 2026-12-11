@@ -35,6 +35,7 @@ test('real-machine installer workflow is manual, env-gated and checksum-pinned',
     'doctor',
     'install:$TAG',
     'actions/upload-artifact',
+    'remote_env_file must be an absolute or ~/ path',
   ]) {
     assert.ok(text.includes(needle), `workflow missing ${needle}`)
   }

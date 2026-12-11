@@ -82,6 +82,12 @@ jobs:
               exit 1
             fi
           done
+          # The env path is interpolated into the remote shell command, so only
+          # plain path characters are accepted (no quotes, $, backticks or spaces).
+          if [[ ! "$REMOTE_ENV_FILE" =~ ^(~/|/)[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::remote_env_file must be an absolute or ~/ path of [A-Za-z0-9._/-]"
+            exit 1
+          fi
           if [[ "$REMOTE_HOST" == *[[:space:]]* || "$REMOTE_USER" == *[[:space:]]* ]]; then
             echo "::error::Host and user must not contain whitespace"
             exit 1
