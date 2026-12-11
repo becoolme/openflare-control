@@ -28,7 +28,11 @@ import {
   type AppGitBindingInput,
 } from './appGitBinding.js'
 import { containerName } from '../containerSpec.js'
-import { mapGitRepositoryBinding, normalizeRootDirectory } from '../gitDeploymentModel.js'
+import {
+  mapGitRepositoryBinding,
+  normalizeRootDirectory,
+  providerValue,
+} from '../gitDeploymentModel.js'
 import { redeployAppGitDeployment } from '../gitDeployments.js'
 import { readBuildEnvironment, secretBuildVariableNames } from '../gitBuildEnvironment.js'
 import { appGitScope } from './gitPreviews.js'
@@ -106,12 +110,29 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     if (!binding) {
       throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
     }
+    // Match the redeploy predicate: only a commit recorded for the binding's
+    // current repository, branch and installation/connection can be
+    // redeployed, so an edited source must not surface the old repo's commit.
     const [latest] = await rows(
       deps,
       `select deployment_id, commit_sha from plane_git_deployments
-        where container_id=$1
+        where target_type='app' and container_id=$1
+          and lower(repo_owner)=lower($2)
+          and lower(repo_name)=lower($3)
+          and branch=$4
+          and installation_id is not distinct from $5
+          and provider=$6
+          and connection_id is not distinct from $7
         order by created_at desc, deployment_id desc limit 1`,
-      [s(container.container_id)]
+      [
+        s(container.container_id),
+        binding.repo_owner,
+        binding.repo_name,
+        binding.branch,
+        binding.installation_id ?? null,
+        providerValue(binding.provider),
+        binding.connection_id ?? null,
+      ]
     )
     c.header('Cache-Control', 'no-store')
     return c.json({

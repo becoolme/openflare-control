@@ -217,6 +217,23 @@ describe('app source settings', () => {
     expect(toastOk).toHaveBeenCalledWith('Repository connected')
   })
 
+  it('does not offer Connect when the binding read fails', async () => {
+    gitApi.getBinding.mockRejectedValueOnce(new ConsoleApiError(500, 'plane unavailable'))
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+
+    const w = mountSettings()
+    await flushPromises()
+    expect(w.find('form[aria-label="App source"]').exists()).toBe(false)
+    expect(w.get('[role="alert"]').text()).toContain('plane unavailable')
+
+    gitApi.getBinding.mockResolvedValue({ binding: binding() })
+    await w.get('[data-source-retry]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-source-retry]').exists()).toBe(false)
+    expect(w.find('[data-source-binding]').exists()).toBe(true)
+    expect(gitApi.putBinding).not.toHaveBeenCalled()
+  })
+
   it('disconnects an active binding', async () => {
     let current = binding()
     gitApi.getBinding.mockImplementation(async () => ({ binding: current }))

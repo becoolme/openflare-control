@@ -30,6 +30,9 @@ const installations = ref<AppGitSourceInstallation[]>([])
 const loading = ref(true)
 const unavailable = ref(false)
 const error = ref<string | null>(null)
+/** True once the binding read returned a binding or a definite 404. A failed
+ *  read leaves it false so the Connect form never replaces an existing source. */
+const bindingKnown = ref(false)
 const formError = ref<string | null>(null)
 const editing = ref(false)
 const browsing = ref(false)
@@ -66,7 +69,11 @@ const canRedeploy = computed(
 )
 const showForm = computed(
   () =>
-    editing.value || (!binding.value && !unavailable.value && installationOptions.value.length > 0)
+    editing.value ||
+    (!binding.value &&
+      bindingKnown.value &&
+      !unavailable.value &&
+      installationOptions.value.length > 0)
 )
 
 function applyDraft(next: AppGitBindingDraft) {
@@ -89,15 +96,18 @@ async function load() {
   loading.value = true
   error.value = null
   unavailable.value = false
+  bindingKnown.value = false
   let bindingMissing = false
   let installationsMissing = false
   try {
     const result = await apiAppGitBinding(props.cell, props.teamId, props.name)
     binding.value = result.binding
+    bindingKnown.value = true
   } catch (e) {
     if (isMissingBinding(e)) {
       binding.value = null
       bindingMissing = true
+      bindingKnown.value = true
     } else {
       error.value = e instanceof Error ? e.message : String(e)
     }
@@ -280,6 +290,16 @@ watch(
     <template v-else>
       <div v-if="error" role="alert" style="padding: 10px 16px; color: var(--err); font-size: 13px">
         {{ error }}
+        <UiButton
+          v-if="!bindingKnown"
+          variant="secondary"
+          size="sm"
+          style="margin-left: 10px"
+          data-source-retry
+          @click="load"
+        >
+          Retry
+        </UiButton>
       </div>
 
       <div
@@ -329,7 +349,7 @@ watch(
       </div>
 
       <div
-        v-else-if="!showForm && installations.length === 0"
+        v-else-if="!showForm && bindingKnown && installations.length === 0"
         class="muted"
         style="padding: 14px 16px; font-size: 13px"
         data-source-no-installations

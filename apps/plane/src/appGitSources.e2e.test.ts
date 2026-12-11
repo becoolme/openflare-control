@@ -368,7 +368,12 @@ maybe('app GitHub source settings', () => {
 
     const fetched = await read()
     expect(fetched.status).toBe(200)
-    expect(fetched.body.data.binding).toEqual(created.body.data.binding)
+    // The read also reports the newest recorded commit; none exists yet.
+    expect(fetched.body.data.binding).toEqual({
+      ...created.body.data.binding,
+      latestDeploymentId: null,
+      latestCommitSha: null,
+    })
 
     const replaced = await connect(
       body({
@@ -718,7 +723,11 @@ maybe('app GitHub source settings', () => {
       status: 'ACTIVE',
     })
 
-    const deployments = await api(app, 'GET', `${fixture.scope}/deployments`)
+    const deployments = await api(
+      app,
+      'GET',
+      `${fixture.scope.replace(/\/git-deploy$/, '')}/deployments`
+    )
     expect(deployments.status).toBe(200)
     const row = deployments.body.data.deployments.find(
       (entry: any) => entry.deploymentId === deploymentId
@@ -834,6 +843,13 @@ maybe('app GitHub source settings', () => {
 
     const moved = await connect(body({ repository: 'OpenFlare-Test/moved-source' }))
     expect(moved.status).toBe(200)
+    // The old repository's commit must not be offered for the moved binding.
+    const movedRead = await read()
+    expect(movedRead.status).toBe(200)
+    expect(movedRead.body.data.binding).toMatchObject({
+      latestDeploymentId: null,
+      latestCommitSha: null,
+    })
     const unknown = await redeploy()
     expect(unknown.status).toBe(409)
     expect(unknown.body.error.code).toBe('OF_GIT_REDEPLOY_COMMIT_UNKNOWN')
