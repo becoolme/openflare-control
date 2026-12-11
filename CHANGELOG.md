@@ -14,7 +14,7 @@
 
 - A queued image build that the plane cannot cancel at boot no longer crashes the plane. The boot-time sweep logs the error and keeps serving (#754).
 - The build network's bridge gateway is now added to the egress deny list on Docker 28 hosts, which omit an auto-assigned gateway from the network inspect output (#756).
-- Release gate fixes: the matrix fixtures for Hyperdrive and Postgres work under the Runtime's private-origin guard, the real metric matrix supports plane-only scenarios, and the build network test no longer relies on traffic between containers on the build bridge (#755, #761, #762). Tests also cover R2 public-bucket serving and real-machine installs (#742, #745).
+- Release gate fixes: the matrix fixtures for Hyperdrive and Postgres work under the Runtime's private-origin guard, the real metric matrix supports plane-only scenarios, and the build network test no longer relies on traffic between containers on the build bridge (#755, #761, #762). The all-in-one backup drill expects the manifest entry, and the invocation-metrics check waits for the usage meter to settle before taking its baseline (#764, #770). Tests also cover R2 public-bucket serving and real-machine installs (#742, #745).
 
 ### Upgrade notes
 
