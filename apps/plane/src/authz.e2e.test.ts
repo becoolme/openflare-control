@@ -553,11 +553,20 @@ maybe('authorization negative matrix e2e', () => {
          values ($1,'authz-a',$2,$3,$4,'ACTIVE')`,
         [containerId, CELL, environmentId, containerName]
       )
+      // A container with no active deployment always reserves the spec its
+      // first build activates; a spec-less pending row is not a state the
+      // plane produces, and the boot-time queued-build cancel of a later
+      // plane started on this database could never make it terminal.
       await pool.query(
         `insert into plane_container_deployments
            (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
-         values ($1,$2,null,'DEPLOY','test','BUILDING','upload',$3)`,
-        [deploymentId, containerId, 'a'.repeat(64)]
+         values ($1,$2,$3::jsonb,'DEPLOY','test','BUILDING','upload',$4)`,
+        [
+          deploymentId,
+          containerId,
+          JSON.stringify({ image: `registry.invalid/authz-a/${containerName}:pending` }),
+          'a'.repeat(64),
+        ]
       )
       await pool.query(
         `insert into plane_image_builds
