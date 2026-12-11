@@ -32192,6 +32192,18 @@
               "string",
               "null"
             ]
+          },
+          "latestDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latestCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -32225,6 +32237,66 @@
           "updatedAt"
         ],
         "description": "GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here."
+      },
+      "AppGitDeployment": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commitSha": {
+            "type": "string"
+          },
+          "commitMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceJobId": {
+            "type": "string"
+          },
+          "rootDirectory": {
+            "type": "string"
+          },
+          "dockerfilePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "repository",
+          "branch",
+          "commitSha",
+          "commitMessage",
+          "authorLogin",
+          "actorLogin",
+          "sourceJobId",
+          "rootDirectory",
+          "dockerfilePath"
+        ],
+        "description": "Immutable GitHub source provenance for one git-built standalone app deployment."
       },
       "AppGitSourceJob": {
         "type": "object",
@@ -34619,6 +34691,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ContainerBuildSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppGitDeployment"
               },
               {
                 "type": "null"

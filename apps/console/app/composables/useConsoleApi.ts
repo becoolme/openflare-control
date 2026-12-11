@@ -17,6 +17,12 @@ import {
   requestStepUp,
 } from '~/composables/useStepUp'
 import type { ContainerDeclaration } from '~/utils/containers'
+import type {
+  AppGitBindingInfo,
+  AppGitBindingPayload,
+  AppGitSourceInstallation,
+  AppGitSourceJobInfo,
+} from '~/utils/appGitSource'
 
 export interface CellInfo {
   cellId: string
@@ -1028,6 +1034,50 @@ export function apiGitCancelDeploymentJob(
 ) {
   return consoleApi<{ outcome: GitDeploymentCancelOutcome; job: GitDeploymentJobInfo }>(
     `${workerGitDeployPath(cell, teamId, name)}/jobs/${enc(jobId)}/cancel`,
+    { method: 'POST', body: {} }
+  )
+}
+
+const appGitDeployPath = (cell: string, teamId: string, name: string) =>
+  `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/containers/${enc(name)}/git-deploy`
+
+const appGitDiscoveryPath = (cell: string, teamId: string) =>
+  `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/containers/git-deploy`
+
+export function apiAppGitInstallations(cell: string, teamId: string) {
+  return consoleApi<{ installations: AppGitSourceInstallation[]; nextPage?: number | null }>(
+    `${appGitDiscoveryPath(cell, teamId)}/installations`
+  )
+}
+
+export function apiAppGitBinding(cell: string, teamId: string, name: string) {
+  return consoleApi<{ binding: AppGitBindingInfo }>(
+    `${appGitDeployPath(cell, teamId, name)}/binding`
+  )
+}
+
+export function apiPutAppGitBinding(
+  cell: string,
+  teamId: string,
+  name: string,
+  input: AppGitBindingPayload
+) {
+  return consoleApi<{ binding: AppGitBindingInfo }>(
+    `${appGitDeployPath(cell, teamId, name)}/binding`,
+    { method: 'PUT', body: input }
+  )
+}
+
+export function apiDeleteAppGitBinding(cell: string, teamId: string, name: string) {
+  return consoleApi<{ binding: AppGitBindingInfo }>(
+    `${appGitDeployPath(cell, teamId, name)}/binding`,
+    { method: 'DELETE' }
+  )
+}
+
+export function apiAppGitRedeploy(cell: string, teamId: string, name: string) {
+  return consoleApi<{ job: AppGitSourceJobInfo; supersededDeploymentIds: string[] }>(
+    `${appGitDeployPath(cell, teamId, name)}/redeploy`,
     { method: 'POST', body: {} }
   )
 }

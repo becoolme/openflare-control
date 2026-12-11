@@ -97,13 +97,23 @@
         "deployment.build.strategyPreference",
         "deployment.build.strategyVersion",
         "deployment.build.target",
-        "deployment.build.templateId"
+        "deployment.build.templateId",
+        "deployment.git.actorLogin",
+        "deployment.git.authorLogin",
+        "deployment.git.branch",
+        "deployment.git.commitMessage",
+        "deployment.git.commitSha",
+        "deployment.git.dockerfilePath",
+        "deployment.git.provider",
+        "deployment.git.repository",
+        "deployment.git.rootDirectory",
+        "deployment.git.sourceJobId"
       ],
       "owner": "containers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered OpenAPI response schemas ContainerBuild and ContainerDeployment in apps/plane/src/openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts asserts the enqueued build carries strategyPreference, framework, overrides and empty evidence, and apps/plane/src/imageBuilds.e2e.test.ts claims a generated build and reports resolvedStrategy, detection and the effective Dockerfile through the internal state endpoint."
+      "evidence": "Registered OpenAPI response schemas ContainerBuild and ContainerDeployment in apps/plane/src/openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts asserts the enqueued build carries strategyPreference, framework, overrides and empty evidence, and apps/plane/src/imageBuilds.e2e.test.ts claims a generated build and reports resolvedStrategy, detection and the effective Dockerfile through the internal state endpoint. Git-built deployment rows also carry the exact source job's repository, branch, commit message, author and commit link."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
@@ -147,13 +157,23 @@
         "deployments[].build.strategyPreference",
         "deployments[].build.strategyVersion",
         "deployments[].build.target",
-        "deployments[].build.templateId"
+        "deployments[].build.templateId",
+        "deployments[].git.actorLogin",
+        "deployments[].git.authorLogin",
+        "deployments[].git.branch",
+        "deployments[].git.commitMessage",
+        "deployments[].git.commitSha",
+        "deployments[].git.dockerfilePath",
+        "deployments[].git.provider",
+        "deployments[].git.repository",
+        "deployments[].git.rootDirectory",
+        "deployments[].git.sourceJobId"
       ],
       "owner": "containers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/imageBuilds.e2e.test.ts reports detection through the runner state endpoint and then reads the deployment list and the dockerfile download route; apps/plane/src/authz.e2e.test.ts pins the download route authorization boundary."
+      "evidence": "apps/plane/src/imageBuilds.e2e.test.ts reports detection through the runner state endpoint and then reads the deployment list and the dockerfile download route; apps/plane/src/authz.e2e.test.ts pins the download route authorization boundary. Git-built deployment rows join the exact source job so the deployment list also carries its repository, branch, commit message, author and commit link; apps/plane/src/appGitSources.e2e.test.ts covers that readback."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile",
