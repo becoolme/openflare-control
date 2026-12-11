@@ -36,4 +36,35 @@ describe('startJobSweeper', () => {
       vi.useRealTimers()
     }
   })
+
+  it('skips the sweep body when the run guard skips the tick', async () => {
+    const query = vi.fn(async () => ({ rows: [] }))
+    const pool = { connect: vi.fn(async () => ({})), query } as unknown as Pool
+    const guardNames: string[] = []
+    const runGuard = async <T>(name: string, _work: () => Promise<T>): Promise<T | undefined> => {
+      guardNames.push(name)
+      return undefined
+    }
+    const sweeper = startJobSweeper({ pool, intervalMs: 0, log: vi.fn(), runGuard })
+    await sweeper.firstSweep
+    expect(guardNames).toEqual(['job-sweeper'])
+    expect(query).not.toHaveBeenCalled()
+    sweeper.stop()
+  })
+
+  it('runs the sweep body through a passthrough guard', async () => {
+    const query = vi.fn(async () => {
+      throw new Error('database unavailable')
+    })
+    const pool = { connect: vi.fn(async () => ({})), query } as unknown as Pool
+    const log = vi.fn()
+    const runGuard = async <T>(_name: string, work: () => Promise<T>): Promise<T | undefined> => {
+      await work()
+      return undefined
+    }
+    const sweeper = startJobSweeper({ pool, intervalMs: 0, log, runGuard })
+    await sweeper.firstSweep
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('job sweep failed'))
+    sweeper.stop()
+  })
 })

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import {
   deleteBatched,
+  emptyRetentionReport,
   pruneAuditEvents,
   pruneAuditEventsBatched,
   pruneD1QueryInsights,
@@ -38,6 +39,14 @@ const makeReport = (overrides: Partial<RetentionReport> = {}): RetentionReport =
   trafficMinuteDeleted: 0,
   trafficDayDeleted: 0,
   ...overrides,
+})
+
+describe('emptyRetentionReport', () => {
+  it('is an all-zero report with the same shape as a real pass', () => {
+    const empty = emptyRetentionReport()
+    expect(empty).toEqual(makeReport())
+    expect(Object.keys(empty).sort()).toEqual(Object.keys(makeReport()).sort())
+  })
 })
 
 describe('retention config', () => {
