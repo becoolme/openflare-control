@@ -381,15 +381,6 @@
       "fingerprint": "d1TransferArtifacts.ts:bf29573c5995f5dc:1"
     },
     {
-      "file": "gitCommitStatuses.ts",
-      "line": 290,
-      "column": 5,
-      "hash": "c8f56d4eab7e2c66",
-      "enclosing": "previewMetadata",
-      "occurrence": 1,
-      "fingerprint": "gitCommitStatuses.ts:c8f56d4eab7e2c66:1"
-    },
-    {
       "file": "gitDeployRunner.e2e.test.ts",
       "line": 91,
       "column": 7,
