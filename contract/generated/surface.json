@@ -1276,6 +1276,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads"
     },
     {
@@ -7805,13 +7813,15 @@
             "values": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "values": [
             "ACTIVE",
             "BUILDING",
-            "ERROR"
+            "ERROR",
+            "STOPPED"
           ]
         },
         {
@@ -8170,13 +8180,15 @@
             "values": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "values": [
             "ACTIVE",
             "BUILDING",
-            "ERROR"
+            "ERROR",
+            "STOPPED"
           ]
         },
         {
@@ -18131,13 +18143,15 @@
             "values": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "values": [
             "ACTIVE",
             "BUILDING",
-            "ERROR"
+            "ERROR",
+            "STOPPED"
           ]
         },
         {
@@ -23457,13 +23471,15 @@
             "values": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "values": [
             "ACTIVE",
             "BUILDING",
-            "ERROR"
+            "ERROR",
+            "STOPPED"
           ]
         },
         {
@@ -26678,13 +26694,15 @@
             "values": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "values": [
             "ACTIVE",
             "BUILDING",
-            "ERROR"
+            "ERROR",
+            "STOPPED"
           ]
         },
         {
@@ -28570,13 +28588,15 @@
             "values": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "values": [
             "ACTIVE",
             "BUILDING",
-            "ERROR"
+            "ERROR",
+            "STOPPED"
           ]
         },
         {
@@ -32377,13 +32397,15 @@
             "values": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "values": [
             "ACTIVE",
             "BUILDING",
-            "ERROR"
+            "ERROR",
+            "STOPPED"
           ]
         },
         {
@@ -32763,6 +32785,762 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "container.activeDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.environmentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.environmentName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].kind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "PENDING",
+              "FAILED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "PENDING",
+            "FAILED"
+          ]
+        },
+        {
+          "path": "container.hostnames[].verification.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].verification.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].verification.value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.projectName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
+        },
+        {
+          "path": "container.publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.rollbackRetention",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.secrets[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "BUILDING",
+              "ERROR",
+              "STOPPED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "BUILDING",
+            "ERROR",
+            "STOPPED"
+          ]
+        },
+        {
+          "path": "container.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.major",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.passwordEnv",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "container.activeDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.environmentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.environmentName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].kind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "PENDING",
+              "FAILED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "PENDING",
+            "FAILED"
+          ]
+        },
+        {
+          "path": "container.hostnames[].verification.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].verification.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].verification.value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.projectName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
+        },
+        {
+          "path": "container.publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.rollbackRetention",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.secrets[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "BUILDING",
+              "ERROR",
+              "STOPPED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "BUILDING",
+            "ERROR",
+            "STOPPED"
+          ]
+        },
+        {
+          "path": "container.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.major",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.passwordEnv",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         }
       ]
     },
