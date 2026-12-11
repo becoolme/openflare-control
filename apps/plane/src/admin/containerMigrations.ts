@@ -4,10 +4,11 @@
  * This slice exposes the operator surface of the persisted migration state
  * machine: create a `planned` migration from the active frozen deployment,
  * read one migration with its step evidence, request a pre-cutover rollback
- * and confirm cutover from `awaiting-cutover`. Target deploy/verify executors
- * run through the periodic migration reconciler; quiesce, backup, restore and
- * placement cutover remain separate slices. Nothing in this management route
- * itself drives a migration forward.
+ * and confirm cutover from `awaiting-cutover`. Target deploy/verify,
+ * placement cutover and rollback-compensation executors run through the
+ * periodic migration reconciler; quiesce, backup and restore remain
+ * separate slices. Nothing in this management route itself drives a
+ * migration forward.
  *
  * Authorization is inherited from the container route template: API keys
  * need `containers:write` for the mutations and `containers:read` (or write)

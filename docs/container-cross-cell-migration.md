@@ -3,7 +3,20 @@
 Issue: #536. Parent design: #364.
 
 This document defines how the control plane moves a stateful standalone container from one
-cell to another. It is a design only; it does not change the implementation.
+cell to another.
+
+Implementation status: the persisted state machine, management API, and the
+`deploying`/`verifying` target executors are implemented, as are the plane-side
+`cutover` placement transaction (container, live volumes, public-TCP release
+and target allocation, source retention arming) and the pre-cutover
+`rolling-back` compensation. Public ports are allocated at cutover rather
+than reserved at plan time; allocations that differ from the source port are
+recorded in the cutover step output. Still blocked on runtime work: the
+quiesce executor (needs the stopped desired state) and the data-move
+executor (needs cell-executed staged restore, including the
+unknown-target-volume conflict rule), plus the stopped source-shadow
+retention that depends on the same stopped state. See the runbook in
+`docs/operations.md`.
 
 The migration is intentionally a **move with downtime**, not live replication. A container
 volume has one authoritative writer. The source is quiesced before the final backup, the
