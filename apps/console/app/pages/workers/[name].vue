@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
 import { declaredContainerClasses } from '~/utils/containers'
+import { useI18n } from '~/composables/useI18n'
 import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useConsoleApi'
 /**
  * Worker detail shell. Resolves the real worker by name (no fixture
@@ -9,6 +10,7 @@ import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useCons
  * Visit, copy URL, delete.
  */
 const route = useRoute()
+const { t } = useI18n()
 definePageMeta({ key: (route) => JSON.stringify([(route.params as { name?: string }).name, route.query.team]) })
 const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -20,20 +22,20 @@ const action = useAction()
 watch([name, activeCell, () => route.query.team], () => void refresh(), { immediate: true })
 
 const tabs = computed(() => [
-  { label: 'Overview', name: 'workers-name', path: '' },
-  { label: 'Deployments', name: 'workers-name-deployments', path: '/deployments' },
-  { label: 'Logs', name: 'workers-name-logs', path: '/logs' },
-  { label: 'Cron', name: 'workers-name-cron', path: '/cron' },
-  { label: 'Variables', name: 'workers-name-variables', path: '/variables' },
-  { label: 'Bindings', name: 'workers-name-bindings', path: '/bindings' },
-  { label: 'Files', name: 'workers-name-files', path: '/files' },
-  { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
-  { label: 'Analytics', name: 'workers-name-analytics', path: '/analytics' },
+  { label: t('worker.tab.overview'), name: 'workers-name', path: '' },
+  { label: t('worker.tab.deployments'), name: 'workers-name-deployments', path: '/deployments' },
+  { label: t('worker.tab.logs'), name: 'workers-name-logs', path: '/logs' },
+  { label: t('worker.tab.cron'), name: 'workers-name-cron', path: '/cron' },
+  { label: t('worker.tab.variables'), name: 'workers-name-variables', path: '/variables' },
+  { label: t('worker.tab.bindings'), name: 'workers-name-bindings', path: '/bindings' },
+  { label: t('worker.tab.files'), name: 'workers-name-files', path: '/files' },
+  { label: t('worker.tab.domains'), name: 'workers-name-domains', path: '/domains' },
+  { label: t('worker.tab.analytics'), name: 'workers-name-analytics', path: '/analytics' },
   // Only when the active version declares `[[containers]]` and the cell runs them.
   ...(has('containers') && declaredContainerClasses(detail.value).length > 0
-    ? [{ label: 'Containers', name: 'workers-name-containers', path: '/containers' }]
+    ? [{ label: t('worker.tab.containers'), name: 'workers-name-containers', path: '/containers' }]
     : []),
-  { label: 'Settings', name: 'workers-name-settings', path: '/settings' },
+  { label: t('worker.tab.settings'), name: 'workers-name-settings', path: '/settings' },
 ].map((tab) => ({ ...tab, to: detail.value ? workerPath(detail.value.worker, tab.path) : '/workers' })))
 // Tabs that reload their own data after a deploy. Remounting them on every new
 // version would wipe in-flight state (Variables drafts, the Files rollout status).
@@ -71,9 +73,9 @@ async function resumeTemplate() {
   resumeError.value = null
   const deployed = await action.run(
     () => apiDeployTemplate(activeCell.value, w.teamId, w.name, attempt.attemptId),
-    { success: `Deployed ${w.name}` }
+    { success: t('worker.deployed', { name: w.name }) }
   )
-  if (!deployed) resumeError.value = action.error.value ?? 'Template deployment failed.'
+  if (!deployed) resumeError.value = action.error.value ?? t('workers.templateFailed')
   await refresh()
 }
 
@@ -134,7 +136,7 @@ async function submitDeploy() {
   const w = worker.value
   if (!w || !activeCell.value || action.pending.value || loadingModule.value || invalidConfig.value || (activate.value && unsupportedJson.value)) return
   if (!modules.value.length) {
-    deployError.value = 'Source is empty.'
+    deployError.value = t('worker.sourceEmpty')
     return
   }
   const generation = editorGeneration
@@ -154,14 +156,14 @@ async function submitDeploy() {
         publish: activate.value,
       })
     },
-    { success: activate.value ? `deployed ${w.name}` : 'Version saved' }
+    { success: activate.value ? t('worker.deployed', { name: w.name }) : t('worker.versionSaved') }
   )
   if (generation !== editorGeneration) return
   if (r !== undefined) {
     deployOpen.value = false
     await refresh()
   } else {
-    deployError.value = action.error.value ?? 'Deploy failed'
+    deployError.value = action.error.value ?? t('worker.deployFailed')
   }
 }
 
@@ -184,7 +186,7 @@ async function submitDelete() {
   const w = worker.value
   if (!w) return
   const done = await action.run(() => apiDeleteWorker(activeCell.value, w.teamId, w.name), {
-    success: `worker ${w.name} deleted`,
+    success: t('worker.deleted', { name: w.name }),
   })
   if (done !== undefined) {
     confirmDelete.value = false
@@ -194,11 +196,11 @@ async function submitDelete() {
 </script>
 
 <template><div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <UiSkeletonPage v-if="pending && !detail" label="Loading worker…" />
+    <UiSkeletonPage v-if="pending && !detail" :label="t('worker.loading')" />
     <div v-else-if="notFound" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Worker not found</h1>
-      <p class="muted" style="font-size: 13.5px">No worker named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>
-      <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px">← Back to workers</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.notFound') }}</h1>
+      <p class="muted" style="font-size: 13.5px">{{ t('worker.notFoundBody', { name, cell: activeCell ?? '' }) }}</p>
+      <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px">{{ t('worker.back') }}</NuxtLink>
     </div>
     <div v-else-if="error" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
 
@@ -219,31 +221,31 @@ async function submitDelete() {
               <span style="color: var(--t2)">{{ primaryHostname }}</span>
               <UiIconButton icon="copy" :size="12" label="Copy URL" style="width: 22px; height: 22px" @click="copyUrl" />
             </template>
-            <span v-else class="dim">no ingress hostname</span>
-            <span class="dim">·</span>{{ worker.activeVersionId ?? 'no active version' }}
+            <span v-else class="dim">{{ t('worker.noIngress') }}</span>
+            <span class="dim">·</span>{{ worker.activeVersionId ?? t('worker.noActiveVersion') }}
           </div>
         </div>
       </div>
       <div style="display: flex; gap: 8px; flex: none">
-        <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />Visit</UiButton>
-        <UiButton variant="primary" @click="openDeploy"><UiIcon name="upload" :size="13" />Deploy</UiButton>
-        <UiIconButton icon="more" :size="15" label="More" style="width: 34px; height: 34px; border-color: var(--b2)" @click="toggleMenu" />
+        <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />{{ t('worker.visit') }}</UiButton>
+        <UiButton variant="primary" @click="openDeploy"><UiIcon name="upload" :size="13" />{{ t('worker.deploy') }}</UiButton>
+        <UiIconButton icon="more" :size="15" :label="t('worker.more')" style="width: 34px; height: 34px; border-color: var(--b2)" @click="toggleMenu" />
       </div>
     </div>
     <Teleport to="body">
       <template v-if="menuOpen">
         <div style="position: fixed; inset: 0; z-index: 250" @click="menuOpen = false" @contextmenu.prevent="menuOpen = false" />
         <div class="menu" :style="{ position: 'fixed', left: `${menuPos.x}px`, top: `${menuPos.y}px`, zIndex: 260, minWidth: '180px' }" role="menu">
-          <a href="#" role="menuitem" style="color: var(--err)" @click.prevent="menuOpen = false; confirmDelete = true"><UiIcon name="trash" :size="14" />Delete worker</a>
+          <a href="#" role="menuitem" style="color: var(--err)" @click.prevent="menuOpen = false; confirmDelete = true"><UiIcon name="trash" :size="14" />{{ t('worker.delete') }}</a>
         </div>
       </template>
     </Teleport>
     <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
       <div style="font-size: 13px; min-width: 0">
-        <div>The <span class="mono">{{ pendingTemplate.name }}</span> template has not been deployed, so this Worker has no version yet.</div>
+        <div>{{ t('worker.pendingTemplate', { name: pendingTemplate.name }) }}</div>
         <div v-if="resumeError" role="alert" style="color: var(--err); font-size: 12.5px; margin-top: 4px">{{ resumeError }}</div>
       </div>
-      <UiButton size="sm" :disabled="action.pending.value" @click="resumeTemplate">Resume template</UiButton>
+      <UiButton size="sm" :disabled="action.pending.value" @click="resumeTemplate">{{ t('worker.resumeTemplate') }}</UiButton>
     </div>
     <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
     </div>
@@ -251,16 +253,16 @@ async function submitDelete() {
     <NuxtPage :key="`${activeCell}:${worker.workerId}:${selfRefreshingTabs.has(String(route.name)) ? '' : detail?.versions.length ?? 0}`" />
 
     <!-- deploy dialog -->
-    <UiDialog :open="deployOpen" label="Deploy worker" dlg-class="dd" @close="deployOpen = false">
-          <div class="dd-h">Deploy {{ worker.name }}</div>
+    <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" @close="deployOpen = false">
+          <div class="dd-h">{{ t('worker.deployTitle', { name: worker.name }) }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy">
             <div class="dd-body">
             <p v-if="pendingTemplate" role="status" class="muted" style="font-size: 12.5px; margin: 0">
-              The <span class="mono">{{ pendingTemplate.name }}</span> template was never deployed. This is starter code, not the template; deploying it replaces the template.
+              {{ t('worker.templateReplaced', { name: pendingTemplate.name }) }}
             </p>
             <label class="dd-src">
-              <span v-if="loadingSource">Loading source…</span>
-              <UiSelect v-if="modules.length" v-model="selectedFile" aria-label="Module" class="mono">
+              <span v-if="loadingSource">{{ t('worker.loadingSource') }}</span>
+              <UiSelect v-if="modules.length" v-model="selectedFile" :aria-label="t('worker.module')" class="mono">
                 <option v-for="file in modules" :key="file.name" :value="file.name">{{ file.name }} · {{ file.type }}</option>
               </UiSelect>
               <textarea
@@ -271,29 +273,29 @@ async function submitDelete() {
                 class="mono dd-code"
               />
             </label>
-            <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">Binary module · {{ selectedModule.name }}</span>
+            <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">{{ t('worker.binaryModule', { name: selectedModule.name }) }}</span>
             <WorkerModules v-if="modules.length" v-model="modules" v-model:main="mainModule" v-model:selected="selectedFile" v-model:loading="loadingModule" />
             <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" />
             <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" />
-            <p v-if="unsupportedJson" role="status" class="pnl-note">This cell supports saving JSON variables as a candidate only.</p>
+            <p v-if="unsupportedJson" role="status" class="pnl-note">{{ t('worker.jsonCandidate') }}</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
             </div>
             <div class="dd-foot">
-              <label class="dd-act"><input v-model="activate" type="checkbox"> Activate on save</label>
-              <UiButton variant="secondary" type="button" @click="deployOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? 'Saving…' : activate ? 'Deploy' : 'Save version' }}</UiButton>
+              <label class="dd-act"><input v-model="activate" type="checkbox"> {{ t('worker.activateOnSave') }}</label>
+              <UiButton variant="secondary" type="button" @click="deployOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? t('worker.saving') : activate ? t('worker.deploy') : t('worker.saveVersion') }}</UiButton>
             </div>
           </form>
     </UiDialog>
 
     <!-- delete confirmation -->
-    <UiDialog :open="confirmDelete" label="Delete worker" width="400px" alert @close="confirmDelete = false">
-      <template #title>Delete {{ worker.name }}?</template>
+    <UiDialog :open="confirmDelete" :label="t('worker.delete')" width="400px" alert @close="confirmDelete = false">
+      <template #title>{{ t('worker.deleteTitle', { name: worker.name }) }}</template>
       <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.</p>
+            <p class="muted" style="font-size: 13px; margin: 0">{{ t('worker.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete worker' }}</UiButton>
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('worker.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>

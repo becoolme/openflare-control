@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
+import { useI18n } from '~/composables/useI18n'
 definePageMeta({
   nav: 'Backups',
   crumbs: () => [{ label: 'backups' }],
 })
+
+const { t } = useI18n()
 
 interface BackupJob {
   id: string
@@ -30,11 +33,11 @@ type BackupTab = 'system' | 'apps' | 'destinations'
 const tab = computed<BackupTab>(() =>
   route.query.tab === 'apps' || route.query.tab === 'destinations' ? route.query.tab : 'system'
 )
-const TABS: { key: BackupTab; label: string }[] = [
-  { key: 'system', label: 'System' },
-  { key: 'apps', label: 'Apps' },
-  { key: 'destinations', label: 'Destinations' },
-]
+const TABS = computed<{ key: BackupTab; label: string }[]>(() => [
+  { key: 'system', label: t('backups.tab.system') },
+  { key: 'apps', label: t('backups.tab.apps') },
+  { key: 'destinations', label: t('backups.tab.destinations') },
+])
 
 const action = useAction()
 const { data, pending, error, refresh } = useLazyAsyncData('backups', () =>
@@ -186,7 +189,7 @@ async function download(job: BackupJob) {
     <div class="pg-head">
       <div>
         <div class="gl" style="margin-bottom: 6px">Infrastructure</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Backups</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('backups.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           <template v-if="tab === 'system'">
             Control-plane restore points: the postgres database, worker bundle/asset stores, and the

@@ -1,5 +1,7 @@
 # openflare-control
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 [![CI](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml/badge.svg)](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/becoolme/openflare-control/badge)](https://securityscorecards.dev/viewer/?uri=github.com/becoolme/openflare-control)
 
@@ -78,6 +80,10 @@ suffix to the compose `worker-dns` container on loopback, and that container
 answers `127.0.0.1`. It is not a general resolver and does not affect other
 domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
 for ports, verification, removal and custom-domain setup.
+
+A Chinese quickstart is available at
+[docs/quickstart.zh-CN.md](docs/quickstart.zh-CN.md), with the full
+[one-click installation guide](docs/one-click-installation.zh-CN.md).
 
 ### Developer CLI vs operator CLI
 

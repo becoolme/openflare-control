@@ -10,6 +10,8 @@ import {
   type LogRow,
 } from '~/composables/useLogTail'
 
+import { useI18n } from '~/composables/useI18n'
+
 definePageMeta({
   nav: 'Workers',
   crumbs: (r) => [
@@ -22,6 +24,7 @@ definePageMeta({
   ],
 })
 const route = useRoute()
+const { t } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
@@ -54,7 +57,7 @@ const workerId = computed(() => detail.value?.worker.workerId ?? '')
         variant="secondary"
         size="sm"
         :to="`/observability/logs?workers=${encodeURIComponent(workerId)}`"
-        >Open in Observability</UiButton
+        >{{ t('logs.openInObservability') }}</UiButton
       >
     </div>
     <LogViewer
@@ -66,6 +69,7 @@ const workerId = computed(() => detail.value?.worker.workerId ?? '')
       :historical="historical"
       :has-end-time="hasEndTime"
       :form="form"
+      :empty-text="t('logs.empty')"
       @update:live="live = $event"
       @refresh="load('latest')"
       @apply="applyFilters"
@@ -73,25 +77,25 @@ const workerId = computed(() => detail.value?.worker.workerId ?? '')
       @latest="load('latest')"
     >
       <template #filters>
-        <UiSelect v-model="form.kind" aria-label="Kind"
-          ><option value="">All kinds</option
+        <UiSelect v-model="form.kind" :aria-label="t('common.kind')"
+          ><option value="">{{ t('logs.allKinds') }}</option
           ><option v-for="k in ['log', 'exception', 'outcome', 'cron']" :key="k">{{ k }}</option></UiSelect
         >
         <input
           v-model="form.outcome"
           class="log-outcome"
-          placeholder="Outcome"
-          aria-label="Outcome"
+          :placeholder="t('logs.outcomePlaceholder')"
+          :aria-label="t('logs.outcomePlaceholder')"
           maxlength="64"
         />
       </template>
       <template #columns>
-        <th style="width: 100px">Time</th>
-        <th style="width: 80px">Level</th>
-        <th style="width: 110px">Kind</th>
-        <th>Message</th>
-        <th style="width: 90px">Outcome</th>
-        <th style="width: 70px">Status</th>
+        <th style="width: 100px">{{ t('common.time') }}</th>
+        <th style="width: 80px">{{ t('common.level') }}</th>
+        <th style="width: 110px">{{ t('common.kind') }}</th>
+        <th>{{ t('common.message') }}</th>
+        <th style="width: 90px">{{ t('common.outcome') }}</th>
+        <th style="width: 70px">{{ t('common.status') }}</th>
       </template>
       <template #row="{ row: l }">
         <td class="mono sm">{{ fmtTs(l.tsMs) }}</td>
