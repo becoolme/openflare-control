@@ -597,6 +597,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/scale/scale.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres-seeded-scale",
+      "reason": "requires a disposable Postgres database because it seeds a multi-million-row fixture, runs EXPLAIN plan assertions and one real sweep of each background job; run with PLANE_SCALE_TEST=1 and DATABASE_URL in the nightly scale workflow or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/securityRelease.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

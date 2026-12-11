@@ -45,6 +45,7 @@ import { openLogStore, TailHub } from './logstore/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
 import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
+import { jobRunPoints, startTableGrowthSampler } from './metrics/growth.js'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
@@ -518,7 +519,29 @@ const runPlaneJob = <T>(
   jobName: string,
   work: () => Promise<T>,
   opts?: { intervalMs?: number }
-): Promise<T | undefined> => planeJobRunner.run(jobName, work, opts)
+): Promise<T | undefined> =>
+  planeJobRunner.run(
+    jobName,
+    async () => {
+      // Duration histogram for passes that actually ran. Overlapping ticks
+      // never reach here (the runner skips them and counts
+      // plane_job_skipped_total), so overlapped is always false.
+      const started = Date.now()
+      try {
+        return await work()
+      } finally {
+        try {
+          metrics.write(
+            'host',
+            jobRunPoints({ job: jobName, durationMs: Date.now() - started, overlapped: false })
+          )
+        } catch {
+          // ignore: job metrics are best-effort observability and must not fail the job
+        }
+      }
+    },
+    opts
+  )
 
 // Notifications: SMTP is optional (email channels are refused without it);
 // plain-http webhook targets are a test/dev escape hatch only.
@@ -681,6 +704,20 @@ const hostSampler =
   process.env.PLANE_HOST_METRICS?.trim().toLowerCase() === 'on'
     ? startHostSampler(metrics, {
         mounts: ['/', metricsDir(process.env)],
+        log: (msg, extra) =>
+          logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
+        reportError: (error) => reportError(error, { exporter: errorExporter }),
+      })
+    : undefined
+
+// Per-table growth gauges. The row count is the stats collector's estimate;
+// relation bytes are exact. A bounded table allowlist keeps label cardinality
+// tied to this code rather than to the catalog.
+const tableGrowthMs = intEnv('PLANE_TABLE_GROWTH_MS', 300_000, 0, 86_400_000)
+const tableGrowthSampler =
+  tableGrowthMs > 0
+    ? startTableGrowthSampler(pool, metrics, {
+        intervalMs: tableGrowthMs,
         log: (msg, extra) =>
           logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
         reportError: (error) => reportError(error, { exporter: errorExporter }),
@@ -985,6 +1022,7 @@ const shutdown = async (signal: string): Promise<void> => {
   })
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
+  tableGrowthSampler?.stop()
   imageBuildQueueSampler.stop()
   retentionSweeper.stop()
   jobSweeper.stop()
