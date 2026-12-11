@@ -154,6 +154,8 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
       `/observability/logs?workers=${encodeURIComponent(workerId)}&invocation=${encodeURIComponent(invocationId)}`
     )
     await drawer(linked).waitFor({ state: 'visible' })
+    // Same as above: wait past the Loading placeholder for the detail.
+    await drawer(linked).getByText('checkout failed').waitFor()
     expect(await drawer(linked).innerText()).toContain('checkout failed')
   })
 })
