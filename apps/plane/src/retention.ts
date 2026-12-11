@@ -7,7 +7,7 @@
  *   PLANE_OPS_RETENTION_DAYS=30      # terminal ops only; pending is never deleted
  *   PLANE_METRICS_RETENTION_DAYS=14  # DEPRECATED, ignored: see PLANE_METRICS_<BUCKET>_* in metrics/config.ts
  *   PLANE_ASSET_RETENTION_DAYS=7     # unreferenced asset manifests/objects
- *   PLANE_PUBLICATION_KEEP=20        # rows per cell (existing prune semantics)
+ *   PLANE_PUBLICATION_KEEP=20        # newest resolved rows per cell; latest and latest APPLIED always kept
  *   PLANE_VERSION_KEEP=20            # newest non-active version rows per worker
  *   PLANE_BUNDLE_RETENTION_DAYS=7    # unreferenced bundle registry rows/bytes
  *   PLANE_GIT_DEPLOYMENT_KEEP=50     # newest Git deployment jobs per worker
@@ -22,6 +22,7 @@ import type { Pool } from 'pg'
 import type { BundleStore, OfControlStore } from 'openflare-control'
 import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
+import { backfillPublicationAssets } from './publicationAssetBackfill.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
@@ -614,6 +615,12 @@ export async function pruneRetention(
       batched
     )
   )
+  // Finish indexing pre-upgrade publications before asset retention reads the
+  // side table, so fewer rows take its envelope fallback.
+  const assetBackfill = await backfillPublicationAssets(pool, {
+    budgetMs: cfg.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS,
+  })
+  if (!assetBackfill.done) truncatedTables.push('plane_publication_assets')
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
     : { manifestsDeleted: 0, objectsDeleted: 0 }

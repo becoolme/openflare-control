@@ -313,6 +313,61 @@ maybe('asset retention', () => {
     ).toBe(1)
   })
 
+  it('keeps manifests recorded in the publication asset index until the publication is gone', async () => {
+    const indexedManifest = sha(`indexed-${suffix}`)
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects, created_at)
+       values ($1,$2,1,'[]',now() - interval '30 days')`,
+      [team, indexedManifest]
+    )
+    const {
+      rows: [publication],
+    } = await pool.query(
+      `insert into plane_publications
+         (cell_id, revision, envelope, payload_digest, envelope_digest, cause,
+          issued_at, expires_at, assets_indexed)
+       values ($1,900001,'{"schemaVersion":1}'::jsonb,$2,$2,'INDEXED',now(),now() + interval '1 hour',true)
+       returning id`,
+      [cell, sha(`indexed-pub-${suffix}`)]
+    )
+    await pool.query(
+      `insert into plane_publication_assets (publication_id, team_id, digest)
+       values ($1,$2,$3)`,
+      [publication.id, team, indexedManifest]
+    )
+
+    await pruneAssets(pool, new MemoryAssetStore(), 7)
+    expect(
+      (
+        await pool.query('select 1 from plane_asset_manifests where team_id=$1 and digest=$2', [
+          team,
+          indexedManifest,
+        ])
+      ).rowCount
+    ).toBe(1)
+
+    // Deleting the publication cascades the index row, so the next pass no
+    // longer counts the manifest live.
+    await pool.query('delete from plane_publications where id=$1', [publication.id])
+    expect(
+      (
+        await pool.query('select 1 from plane_publication_assets where publication_id=$1', [
+          publication.id,
+        ])
+      ).rowCount
+    ).toBe(0)
+    const second = await pruneAssets(pool, new MemoryAssetStore(), 7)
+    expect(second.manifestsDeleted).toBeGreaterThanOrEqual(1)
+    expect(
+      (
+        await pool.query('select 1 from plane_asset_manifests where team_id=$1 and digest=$2', [
+          team,
+          indexedManifest,
+        ])
+      ).rowCount
+    ).toBe(0)
+  })
+
   it('reclaims rows with corrupt stored digests instead of aborting the sweep', async () => {
     // A malformed digest can't name a file: assertDigest would throw and
     // wedge every future sweep behind the same poisoned row. The sweep must

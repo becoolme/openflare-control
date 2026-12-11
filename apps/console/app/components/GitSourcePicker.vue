@@ -3,7 +3,11 @@ import type { GitBranchTip, GitCatalogRepository, GitSource } from '~/composable
 
 const props = defineProps<{
   installationId: string
-  /** Catalog endpoint override. Omit the query string; pagination is appended here. */
+  /**
+   * Catalog endpoint override (the full `.../installations/{id}/catalog`
+   * path, e.g. the container-scoped route for app sources). Omit the query
+   * string; pagination is appended here.
+   */
   catalogBase?: string
 }>()
 const emit = defineEmits<{ select: [source: GitSource | null] }>()
@@ -85,7 +89,7 @@ async function load(kind: 'repositories' | 'branches', page: number) {
   }
 }
 watch(
-  () => props.installationId,
+  () => [props.installationId, props.catalogBase],
   () => {
     ++generation
     repositories.value = []

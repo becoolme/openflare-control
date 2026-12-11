@@ -63,13 +63,14 @@ const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   return apps.value.filter((c) => {
     if (project.value && c.projectName !== project.value) return false
-    return !q || [c.name, c.image, ...c.hostnames].some((v) => v.toLowerCase().includes(q))
+    const sourceText = c.git ? [c.git.repository, c.git.branch] : []
+    return !q || [c.name, c.image, ...c.hostnames, ...sourceText].some((v) => v.toLowerCase().includes(q))
   })
 })
 const running = computed(() => apps.value.filter((c) => containerStatusTone(c.status) === 'ok').length)
 const withDomains = computed(() => apps.value.filter((c) => !isInternal(c.hostnames)).length)
 
-const SOURCE_LABEL: Record<AppSource, string> = { image: 'Image' }
+const SOURCE_LABEL: Record<AppSource, string> = { image: 'Image', git: 'GitHub' }
 function updatedLabel(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -131,7 +132,7 @@ const splitImage = splitContainerImage
           </UiSelect>
           <div class="inp" style="width: 280px; max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px">
             <UiIcon name="search" />
-            <input v-model="query" type="search" placeholder="Filter by name, image or domain…" aria-label="Filter apps" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+            <input v-model="query" type="search" placeholder="Filter by name, image, repository or domain…" aria-label="Filter apps" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
           </div>
           <div style="flex: 1"></div>
           <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ apps.length }}</span>
@@ -146,7 +147,20 @@ const splitImage = splitContainerImage
                 <NuxtLink class="nm" :to="standalonePath(c)">{{ c.name }}</NuxtLink>
                 <div v-if="c.projectName" class="sm">{{ c.projectName }}<template v-if="c.environmentName"> / {{ c.environmentName }}</template></div>
               </td>
-              <td><UiBadge tone="neu" :data-source="appSource(c)">{{ SOURCE_LABEL[appSource(c)] }}</UiBadge></td>
+              <td data-app-source :data-source="appSource(c)">
+                <template v-if="c.git">
+                  <NuxtLink
+                    class="mono sm"
+                    :to="standalonePath(c, '/settings')"
+                    style="display: block; overflow-wrap: anywhere"
+                    >{{ c.git.repository }} · {{ c.git.branch }}</NuxtLink
+                  >
+                  <UiBadge :tone="c.git.status === 'ACTIVE' ? 'ok' : 'neu'" dot style="margin-top: 3px">{{
+                    c.git.status
+                  }}</UiBadge>
+                </template>
+                <UiBadge v-else tone="neu">{{ SOURCE_LABEL[appSource(c)] }}</UiBadge>
+              </td>
               <td>
                 <template v-if="c.image">
                   <div class="nm" style="overflow-wrap: anywhere">{{ splitImage(c.image).name }}</div>

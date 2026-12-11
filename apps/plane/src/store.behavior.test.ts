@@ -67,7 +67,7 @@ maybe('reference store behaviour', () => {
     expect(['APPLIED', 'REJECTED']).toContain(row?.ackStatus)
   })
 
-  it('retains non-terminal publications regardless of keep-N', async () => {
+  it('retains pending publications and the latest APPLIED one regardless of keep-N', async () => {
     const terminal1 = await publish('1'.repeat(64))
     const terminal2 = await publish('2'.repeat(64))
     const pending = await publish('3'.repeat(64))
@@ -88,8 +88,105 @@ maybe('reference store behaviour', () => {
       deadlineMs: 5_000,
     })
     expect(await store.findPublication(cluster, terminal1)).toBeNull()
-    expect(await store.findPublication(cluster, terminal2)).toBeNull()
+    // The latest APPLIED revision rebuilds render inputs, so it survives even
+    // when newer unresolved revisions exist.
+    expect(await store.findPublication(cluster, terminal2)).not.toBeNull()
     expect(await store.findPublication(cluster, pending)).not.toBeNull()
+  })
+
+  it('prunes every resolved status beyond keep-N but keeps the newest revisions', async () => {
+    const pruneCluster = `${cluster}-prune`
+    const publishPrune = (envelopeDigest: string): Promise<number> =>
+      store.runCellTransaction(pruneCluster, async (tx) => {
+        const revision = await tx.allocateRevision()
+        await tx.createPublication({
+          cause: 'DEPLOY',
+          publishedById: null,
+          revision,
+          envelope: { schemaVersion: 1, revision },
+          payloadDigest: 'a'.repeat(64),
+          envelopeDigest,
+          issuedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        })
+        return revision
+      })
+    const revisions = []
+    const statuses = ['APPLIED', 'EXPIRED', 'SUPERSEDED', 'ACKED', 'PARTIAL', 'REJECTED']
+    for (const [index, status] of statuses.entries()) {
+      const revision = await publishPrune(String(index + 1).repeat(64))
+      await pool.query(
+        'update plane_publications set ack_status=$3 where cell_id=$1 and revision=$2',
+        [pruneCluster, revision, status]
+      )
+      revisions.push(revision)
+    }
+    const latestApplied = revisions[0]! // the only APPLIED row, older than keep
+    const result = await store.pruneTerminalPublications({
+      keepPerCell: 2,
+      batchSize: 10,
+      maxRows: 100,
+      deadlineMs: 5_000,
+    })
+    expect(result.deletedRows).toBeGreaterThanOrEqual(3)
+    expect(result.truncated).toBe(false)
+    // The newest two revisions and the latest APPLIED row survive; the older
+    // resolved statuses (including EXPIRED/SUPERSEDED/ACKED/PARTIAL) go.
+    expect(await store.findPublication(pruneCluster, latestApplied)).not.toBeNull()
+    expect(await store.findPublication(pruneCluster, revisions[1]!)).toBeNull()
+    expect(await store.findPublication(pruneCluster, revisions[2]!)).toBeNull()
+    expect(await store.findPublication(pruneCluster, revisions[3]!)).toBeNull()
+    for (const revision of revisions.slice(4)) {
+      expect(await store.findPublication(pruneCluster, revision)).not.toBeNull()
+    }
+  })
+
+  it('indexes publication asset references for retention', async () => {
+    const manifest = 'd'.repeat(64)
+    const team = `${cluster}-team`
+    await pool.query(
+      'insert into plane_asset_manifests (team_id, digest, objects) values ($1,$2,$3)',
+      [team, manifest, '[]']
+    )
+    const revision = await store.runCellTransaction(cluster, async (tx) => {
+      const rev = await tx.allocateRevision()
+      await tx.createPublication({
+        cause: 'DEPLOY',
+        publishedById: null,
+        revision: rev,
+        envelope: {
+          schemaVersion: 1,
+          revision: rev,
+          payload: {
+            tenants: [
+              {
+                tenantId: team,
+                workers: [
+                  {
+                    workerId: `${team}:w`,
+                    bindings: [{ type: 'assets', manifestDigest: manifest }],
+                  },
+                  { workerId: `${team}:x`, bindings: [{ type: 'assets' }] },
+                ],
+              },
+            ],
+          },
+        },
+        payloadDigest: 'b'.repeat(64),
+        envelopeDigest: 'c'.repeat(64),
+        issuedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      })
+      return rev
+    })
+    const indexed = await pool.query(
+      `select p.assets_indexed, a.team_id, a.digest
+         from plane_publications p
+         left join plane_publication_assets a on a.publication_id=p.id
+        where p.cell_id=$1 and p.revision=$2`,
+      [cluster, revision]
+    )
+    expect(indexed.rows).toEqual([{ assets_indexed: true, team_id: team, digest: manifest }])
   })
 
   it('keeps hostnames unique across workers', async () => {

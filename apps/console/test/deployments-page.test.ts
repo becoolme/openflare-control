@@ -154,7 +154,12 @@ describe('worker deployments publications', () => {
 
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Activate')!
+      .find((button) => button.text() === 'Review')!
+      .trigger('click')
+    await flush()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Activate this version')!
       .trigger('click')
     await flush()
     expect(consoleApiMock.mock.calls.some(([path]) => String(path).includes('/activate'))).toBe(
@@ -227,7 +232,7 @@ describe('worker deployments publications', () => {
     await flush()
     expect(wrapper.text()).not.toContain('Publication history')
     expect(wrapper.find('details').exists()).toBe(false)
-    const compare = wrapper.findAll('button').filter((b) => b.text() === 'Compare')
+    const compare = wrapper.findAll('button').filter((b) => b.text() === 'Review')
     expect(compare).toHaveLength(1) // only the inactive row
     await compare[0]!.trigger('click')
     await flush()
