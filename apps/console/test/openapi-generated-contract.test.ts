@@ -37,8 +37,8 @@ const mappedConsoleTypes = new Set(
 const consoleOnlyTypes = {
   // Cell-wide aggregates and page view models assembled by the Console.
   aggregates: ['CellInfo', 'WorkerDetail', 'ServiceCatalog'],
-  // Git-deploy jobs, installation records and preview rows. Their routes
-  // publish no component schemas; `GitPreviewSettingsInfo` is mapped above.
+  // Git-deploy jobs and installation records publish no component schemas;
+  // preview rows and settings are mapped above.
   gitDeploy: [
     'GitDeploymentStatus',
     'GitInstallationStatus',
@@ -56,7 +56,6 @@ const consoleOnlyTypes = {
     'GitInstallationInput',
     'GitDeploymentCancelOutcome',
     'GitPreviewStatus',
-    'GitPreviewInfo',
     'GitImportInput',
     'GitCatalogRepository',
     'GitBranchTip',
@@ -194,10 +193,12 @@ describe('generated Console/OpenAPI contract types', () => {
 
   it('covers resource schemas beyond Queue and Worker', () => {
     expect(Object.keys(consoleOpenApiContract).sort()).toEqual([
+      'AppPreviewSettings',
       'ContainerBuildEnvironment',
       'D1Database',
       'GitConnection',
       'KvNamespace',
+      'Preview',
       'PreviewSettings',
       'Queue',
       'R2Bucket',
