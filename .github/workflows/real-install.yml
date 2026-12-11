@@ -1,0 +1,199 @@
+name: Real-machine installer verification
+
+# Manual, destructive-capable verification of a published installer on a real
+# host (colo001 by default). This is deliberately workflow_dispatch-only: it
+# talks to a machine outside the GitHub runner, may install Docker and may
+# reconfigure an existing installation.
+#
+# The default mode is `preflight`, which exercises the release asset download,
+# checksum, SSH transport and the installer's real host checks without changing
+# the machine. `install` requires an explicit confirmation string and is meant
+# for the post-release smoke run.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published release tag to verify (e.g. v0.14.1)
+        required: true
+        type: string
+      mode:
+        description: preflight (read-only), doctor (read-only), or install
+        required: true
+        default: preflight
+        type: choice
+        options:
+          - preflight
+          - doctor
+          - install
+      confirm:
+        description: For install, type install:<release_tag>; ignored otherwise
+        required: false
+        default: ''
+        type: string
+      remote_env_file:
+        description: Remote file with the installer env (Cloudflare tokens, domains)
+        required: false
+        default: '~/.openflare-test/env'
+        type: string
+
+permissions:
+  contents: read
+
+# One real machine, one run at a time. A queued run must not race a live
+# install or its rollback.
+concurrency:
+  group: real-machine-install-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  real-install:
+    name: ${{ inputs.mode }} on the real host
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Configure this environment with required reviewers before enabling the
+    # `install` mode. The preflight/doctor modes are read-only but still touch
+    # the host over SSH.
+    environment: real-install
+    env:
+      TAG: ${{ inputs.release_tag }}
+      MODE: ${{ inputs.mode }}
+      CONFIRM: ${{ inputs.confirm }}
+      REMOTE_ENV_FILE: ${{ inputs.remote_env_file }}
+      REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+      REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+      SSH_KEY: ${{ secrets.REAL_INSTALL_SSH_KEY }}
+      KNOWN_HOSTS: ${{ secrets.REAL_INSTALL_KNOWN_HOSTS }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Validate inputs and required secrets
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::release_tag must be a strict release tag, got '$TAG'"
+            exit 1
+          fi
+          if [[ "$MODE" == "install" && "$CONFIRM" != "install:$TAG" ]]; then
+            echo "::error::install requires confirm=install:$TAG (got '$CONFIRM')"
+            exit 1
+          fi
+          for name in REMOTE_HOST REMOTE_USER SSH_KEY KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing secret $name; configure the real-install environment"
+              exit 1
+            fi
+          done
+          # The env path is interpolated into the remote shell command, so only
+          # plain path characters are accepted (no quotes, $, backticks or spaces).
+          if [[ ! "$REMOTE_ENV_FILE" =~ ^(~/|/)[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::remote_env_file must be an absolute or ~/ path of [A-Za-z0-9._/-]"
+            exit 1
+          fi
+          if [[ "$REMOTE_HOST" == *[[:space:]]* || "$REMOTE_USER" == *[[:space:]]* ]]; then
+            echo "::error::Host and user must not contain whitespace"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Prepare SSH trust and key
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+          test -s "$HOME/.ssh/id_ed25519"
+          test -s "$HOME/.ssh/known_hosts"
+
+      - name: Download and verify the published installer
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern install.sh --pattern install.sh.sha256 --dir dist
+          cd dist
+          sha256sum -c install.sh.sha256
+          bash -n install.sh
+          printf 'installer_sha256=%s\n' "$(sha256sum install.sh | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Copy the installer and confirm the bytes on the host
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_install="/tmp/openflare-install-$TAG.sh"
+          scp -q "${ssh_opts[@]}" dist/install.sh "$REMOTE_USER@$REMOTE_HOST:$remote_install"
+          remote_sha=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
+            "sha256sum '$remote_install' | cut -d' ' -f1")
+          if [[ "$remote_sha" != "$installer_sha256" ]]; then
+            echo "::error::installer checksum changed in transit"
+            exit 1
+          fi
+
+      - name: Preflight the real host
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
+            'set -euo pipefail; . /etc/os-release; printf "os=%s %s\n" "$ID" "$VERSION_ID"; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04; uname -m; (docker version --format "{{.Server.Version}}" 2>/dev/null || echo docker-missing)'
+
+      - name: Resolve the remote env path
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_home=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" 'printf %s "$HOME"')
+          env_file="$REMOTE_ENV_FILE"
+          if [[ "$env_file" == "~/"* ]]; then
+            env_file="$remote_home/${env_file#\~/}"
+          fi
+          case "$env_file" in
+            /*) ;;
+            *) echo "::error::remote_env_file must be absolute or start with ~/"; exit 1 ;;
+          esac
+          echo "REMOTE_ENV_FILE=$env_file" >> "$GITHUB_ENV"
+          echo "Using remote installer env $env_file"
+
+      - name: Run the installer
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_install="/tmp/openflare-install-$TAG.sh"
+          runner="set -euo pipefail
+            if [[ -f \"$REMOTE_ENV_FILE\" ]]; then
+              set -a; . \"$REMOTE_ENV_FILE\"; set +a
+            elif [[ \"$MODE\" == \"install\" ]]; then
+              echo \"FATAL: installer env file $REMOTE_ENV_FILE is missing\" >&2
+              exit 1
+            fi
+            case \"$MODE\" in
+              preflight)
+                sudo -E bash \"$remote_install\" --release-tag \"$TAG\" --stage preflight --non-interactive --verbose
+                ;;
+              doctor)
+                sudo -E bash \"$remote_install\" doctor
+                ;;
+              install)
+                sudo -E bash \"$remote_install\" --release-tag \"$TAG\" --non-interactive --yes --install-docker
+                sudo -E bash \"$remote_install\" doctor
+                ;;
+              *)
+                echo \"FATAL: unsupported mode $MODE\" >&2; exit 1
+                ;;
+            esac"
+          ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" "$runner" 2>&1 | tee "real-install-$TAG-$MODE.log"
+
+      - name: Remove the copied installer
+        if: always()
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            "$REMOTE_USER@$REMOTE_HOST" "rm -f '/tmp/openflare-install-$TAG.sh'" || true
+
+      - name: Preserve the run log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: real-install-${{ inputs.release_tag }}-${{ inputs.mode }}
+          path: real-install-*.log
+          if-no-files-found: warn
+          retention-days: 14
