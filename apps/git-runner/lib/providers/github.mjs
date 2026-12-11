@@ -14,7 +14,7 @@ import { isValidGitHubOwner, isValidGitHubRepositoryName, RunnerError } from 'op
 export class GitHubProvider {
   /**
    * @param {Pick<import('../githubApp.mjs').GitHubAppClient, 'createInstallationToken' | 'createCommitStatus'> | null} client
-   * @param {{ tokenProvider?: (job: { installationId: string, repositoryName: string }) => Promise<{ token: string }> }} [options]
+   * @param {{ tokenProvider?: (job: { jobId: string, runnerId: string, installationId: string, repositoryName: string }) => Promise<{ token: string }> }} [options]
    */
   constructor(client, options = {}) {
     this.client = client
@@ -53,12 +53,23 @@ export class GitHubProvider {
    */
   async createCloneCredential(job) {
     // `forJob` has already checked the installation id shape.
-    const { token } = this.tokenProvider
-      ? await this.tokenProvider({
-          installationId: String(job.installationId),
-          repositoryName: job.repositoryName,
-        })
-      : await this.requireClient().createInstallationToken(String(job.installationId))
+    if (this.tokenProvider) {
+      if (typeof job.runnerId !== 'string' || job.runnerId.length === 0) {
+        throw new RunnerError(
+          'PLANE_JOB_INVALID',
+          'a plane-issued installation token requires a claimed job and runner',
+          { step: 'github-token' }
+        )
+      }
+      const { token } = await this.tokenProvider({
+        jobId: job.deploymentId,
+        runnerId: job.runnerId,
+        installationId: String(job.installationId),
+        repositoryName: job.repositoryName,
+      })
+      return { token, secrets: [token, gitHubBasicCredential(token)] }
+    }
+    const { token } = await this.requireClient().createInstallationToken(String(job.installationId))
     return { token, secrets: [token, gitHubBasicCredential(token)] }
   }
 

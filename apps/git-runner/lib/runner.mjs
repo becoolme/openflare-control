@@ -198,6 +198,8 @@ export class GitRunnerService {
       deploymentId: delivery.deploymentId ?? 'commit-status',
       provider: delivery.provider,
       installationId: delivery.installationId ?? null,
+      // A plane-issued token is scoped to the job this runner still holds.
+      runnerId: this.config.runnerId,
       connectionId: delivery.connectionId ?? null,
       ...(delivery.connection ? { connection: delivery.connection } : {}),
       repositoryOwner: delivery.repoOwner,

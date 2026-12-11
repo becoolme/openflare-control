@@ -210,18 +210,25 @@ export class PlaneClient {
   }
 
   /**
-   * Mint a short-lived installation token scoped to one repository. Used when
+   * Mint a short-lived installation token scoped to one claimed job. Used when
    * the runner has no mounted App key; the console-managed key stays in plane.
+   * The plane refuses the request unless that job is still claimed by this
+   * runner for the same installation and repository.
    *
-   * @param {string} installationId numeric GitHub installation id
-   * @param {string} repositoryName repository name without the owner
+   * @param {{ jobId: string, runnerId: string, installationId: string, repositoryName: string }} input
    * @returns {Promise<{ token: string, expiresAt: string | null }>}
    */
-  async createInstallationToken(installationId, repositoryName) {
+  async createInstallationToken(input) {
     const payload = await this.request(
       'POST',
-      '/api/internal/git-deploy/installations/' + encodeURIComponent(installationId) + '/token',
-      { repositoryName },
+      '/api/internal/git-deploy/installations/' +
+        encodeURIComponent(input.installationId) +
+        '/token',
+      {
+        jobId: input.jobId,
+        runnerId: input.runnerId,
+        repositoryName: input.repositoryName,
+      },
       'github-token'
     )
     const data = this.dataObject(payload, 'github-token')
