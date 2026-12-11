@@ -30,7 +30,7 @@ describe('R2 object transfer', () => {
     expect(publicR2ObjectUrl('files.example.com', 'docs/hello world.txt')).toBe(
       'https://files.example.com/docs/hello%20world.txt'
     )
-    expect(publicR2ObjectUrl('files.example.com', 'a/b?c#d/雪.txt')).toBe(
+    expect(publicR2ObjectUrl('files.example.com', 'a/b?c#d/\u96ea.txt')).toBe(
       'https://files.example.com/a/b%3Fc%23d/%E9%9B%AA.txt'
     )
   })
@@ -38,11 +38,11 @@ describe('R2 object transfer', () => {
 
 describe('R2 object preview text', () => {
   it('keeps multi-byte text that the preview cap splits mid-character', () => {
-    const text = '雪'.repeat(20_000) // 3 bytes each → 60 000 bytes
+    const text = '\u96ea'.repeat(20_000) // 3 bytes each → 60 000 bytes
     const out = previewText(new TextEncoder().encode(text), 32 * 1024)
     expect(out).not.toBeNull()
     expect(out!.truncated).toBe(true)
-    expect(out!.text).toBe('雪'.repeat(Math.floor((32 * 1024) / 3)))
+    expect(out!.text).toBe('\u96ea'.repeat(Math.floor((32 * 1024) / 3)))
   })
 
   it('returns short text whole and rejects real binary', () => {

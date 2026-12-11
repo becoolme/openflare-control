@@ -1,4 +1,6 @@
 import type { MetricsStore } from './metrics/store.js'
+import type { LogStore, TailHub } from './logstore/index.js'
+import { createPrometheusApp } from './metrics/prometheusRoute.js'
 import { Hono, type Context } from 'hono'
 import { createHash } from 'node:crypto'
 import { OfControlError, type BundleStore, type OfControlStore } from 'openflare-control'
@@ -37,6 +39,12 @@ export interface AppDeps {
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Plane-local observability log store. Undefined only in legacy tests. */
+  logstore?: LogStore
+  /** In-process live-log fanout fed by successful ingest. */
+  tailHub?: TailHub
+  /** Optional Prometheus exporter. Absent: /metrics is not registered. */
+  prometheus?: { token: string; windowMs?: number; maxSeries?: number }
   errorExporter?: ErrorExportQueue
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
@@ -279,7 +287,8 @@ export function createApp(deps: AppDeps): Hono {
            left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
            join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
            left join plane_git_previews pv
-             on pv.worker_id=h.worker_id and pv.access_mode='TOKEN'
+             on pv.access_mode='TOKEN'
+            and (pv.worker_id=h.worker_id or pv.preview_container_id=h.container_id)
             and pv.status in ${PREVIEW_LIVE_SQL}
           where (w.id is not null or ct.container_id is not null)
             and h.status='VERIFIED' and h.route_enabled
@@ -318,6 +327,14 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   app.get('/healthz', (c) => c.json({ ok: true }))
+
+  // Optional Prometheus exposition. The endpoint is not registered at all
+  // without a token, so a stock installation cannot leak metrics by accident.
+  // Scrape it over loopback or a private network; the bearer token is a
+  // second gate, not a substitute for network placement.
+  if (deps.prometheus) {
+    app.route('/', createPrometheusApp(deps.metrics, deps.prometheus))
+  }
 
   // Fixed-path GitHub webhook ingress. This is deliberately separate from the
   // bearer-authenticated management API; the edge proxy is expected to expose

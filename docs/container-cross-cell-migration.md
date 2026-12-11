@@ -408,22 +408,27 @@ after success returns the recorded result; it never executes the side effect aga
 1. Validate target cell existence, `ACTIVE` status, capabilities, and compatibility. If the
    container has verified route-enabled hostnames, the target must already have at least one
    registered edge endpoint.
-2. Validate the frozen deployment and registry credential references, and prove that the
+2. Prove with the rollback planner that the frozen version can still run where it is about to
+   go — a cached redeploy, a registry re-pull of the pinned digest, or a rebuild from the
+   recorded source commit — and that the source container is still present for the in-place
+   restart a rollback needs. If the planner finds no usable mode, planning is refused with the
+   planner reason before the migration leaves `planned`; the source is never stopped.
+3. Validate the frozen deployment and registry credential references, and prove that the
    target `(team_id, cluster_id, name)` allocation is free. Per-environment uniqueness is
    global, but the additional team/cell/name unique index can still collide with a container
    of the same team and name in another environment on the target cell.
-3. Enumerate service-binding consumers and fail closed if any exist.
-4. Reserve target public TCP ports and compute the endpoint diff. Reservations copy the exact
+4. Enumerate service-binding consumers and fail closed if any exist.
+5. Reserve target public TCP ports and compute the endpoint diff. Reservations copy the exact
    `allowCidrs` policy of their source exposures.
-5. Require every volume to have no active manual, scheduled, or pre-deploy backup, and make
+6. Require every volume to have no active manual, scheduled, or pre-deploy backup, and make
    the backup scheduler skip the volumes while the migration is non-terminal. Manual backup
    creation is blocked by the same mutation freeze.
-6. Mint `CONTAINER_MIGRATION_PREPARE` on the target. The target generates an ephemeral age
+7. Mint `CONTAINER_MIGRATION_PREPARE` on the target. The target generates an ephemeral age
    keypair for the migration, persists the private key locally, returns only the public
    recipient, refreshes its migration-aware render inputs, pre-pulls the pinned image where
    possible, and inspects target volumes. A missing registry credential is a retryable
    prepare failure, not a reason to continue without validating the image pull.
-7. If any target volume is non-empty or unknown, record the conflict before the source is
+8. If any target volume is non-empty or unknown, record the conflict before the source is
    stopped.
 
 Only after those checks does `quiescing` begin:

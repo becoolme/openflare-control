@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { applySchema } from './applySchema.js'
+import { backfillPublicationAssets } from './publicationAssetBackfill.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -38,6 +39,183 @@ maybe('applySchema', () => {
           and indexname='plane_git_deployments_lease_expiry'`
     )
     expect(leaseIndex.rowCount).toBe(1)
+    const tlsSweepIndex = await pool.query(
+      `select indexdef
+         from pg_indexes
+        where tablename='plane_hostnames'
+          and indexname='plane_hostnames_tls_sweep'`
+    )
+    expect(tlsSweepIndex.rowCount).toBe(1)
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain('tls_checked_at')
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain('NULLS FIRST')
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain(`kind = 'CUSTOM'::text`)
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain(`status = 'VERIFIED'::text`)
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain('route_enabled')
+    const publicationIndexes = await pool.query(
+      `select indexname from pg_indexes
+        where tablename='plane_publications'
+          and indexname in ('plane_publications_cell_rev','plane_publications_expires_pending','plane_publications_assets_unindexed')
+        order by indexname`
+    )
+    expect(publicationIndexes.rows.map((row) => row.indexname)).toEqual([
+      'plane_publications_assets_unindexed',
+      'plane_publications_cell_rev',
+      'plane_publications_expires_pending',
+    ])
+  })
+
+  it('serves TLS sweep selection from the partial hostname index', async () => {
+    // enable_seqscan=off proves the index shape is usable without depending on
+    // the small shared test database making a sequential scan look cheaper.
+    const client = await pool.connect()
+    try {
+      await client.query('set enable_seqscan=off')
+      const stale = await client.query<{ 'QUERY PLAN': string }>(
+        `explain select id, hostname, verified_at, tls_status
+           from plane_hostnames
+          where kind='CUSTOM' and status='VERIFIED' and route_enabled
+            and tls_checked_at is not null and tls_checked_at < $1
+          order by tls_checked_at asc nulls first
+          limit 10`,
+        [new Date()]
+      )
+      expect(stale.rows.map((row) => row['QUERY PLAN']).join('\n')).toContain(
+        'plane_hostnames_tls_sweep'
+      )
+      const neverProbed = await client.query<{ 'QUERY PLAN': string }>(
+        `explain select id, hostname, verified_at, tls_status
+           from plane_hostnames
+          where kind='CUSTOM' and status='VERIFIED' and route_enabled
+            and tls_checked_at is null
+          limit 10`
+      )
+      expect(neverProbed.rows.map((row) => row['QUERY PLAN']).join('\n')).toContain(
+        'plane_hostnames_tls_sweep'
+      )
+    } finally {
+      await client.query('reset enable_seqscan').catch(() => {})
+      client.release()
+    }
+  })
+
+  it('backfills publication asset references once on boot', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `asset-index-${suffix}`
+    const digest = suffix.padEnd(64, 'a').slice(0, 64)
+    const {
+      rows: [publication],
+    } = await pool.query(
+      `insert into plane_publications
+         (cell_id, revision, envelope, payload_digest, envelope_digest, cause, issued_at, expires_at)
+       values ($1,1,$2,$3,$3,'BACKFILL',now(),now() + interval '1 hour')
+       returning id`,
+      [
+        cell,
+        {
+          schemaVersion: 1,
+          payload: {
+            tenants: [
+              {
+                tenantId: 'legacy-team',
+                workers: [
+                  {
+                    workerId: 'legacy-team:w',
+                    bindings: [{ type: 'assets', manifestDigest: digest }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        'b'.repeat(64),
+      ]
+    )
+    try {
+      await applySchema(pool)
+      const row = await pool.query(
+        `select p.assets_indexed, a.team_id, a.digest
+           from plane_publications p
+           left join plane_publication_assets a on a.publication_id=p.id
+          where p.id=$1`,
+        [publication.id]
+      )
+      expect(row.rows).toEqual([{ assets_indexed: true, team_id: 'legacy-team', digest }])
+      // A second boot must not add a duplicate reference.
+      await applySchema(pool)
+      const again = await pool.query(
+        'select count(*)::int as n from plane_publication_assets where publication_id=$1',
+        [publication.id]
+      )
+      expect(again.rows[0]?.n).toBe(1)
+    } finally {
+      await pool.query('delete from plane_publications where id=$1', [publication.id])
+    }
+  })
+
+  it('backfills unindexed publications in bounded batches outside the schema transaction', async () => {
+    await applySchema(pool)
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const ids: string[] = []
+    const digests: string[] = []
+    try {
+      for (let revision = 1; revision <= 3; revision++) {
+        const digest = `${suffix}${revision}`.padEnd(64, 'c').slice(0, 64)
+        digests.push(digest)
+        const {
+          rows: [publication],
+        } = await pool.query(
+          `insert into plane_publications
+             (cell_id, revision, envelope, payload_digest, envelope_digest, cause, issued_at, expires_at)
+           values ($1,$2,$3,$4,$4,'BACKFILL',now(),now() + interval '1 hour')
+           returning id`,
+          [
+            `asset-batch-${suffix}`,
+            revision,
+            {
+              schemaVersion: 1,
+              payload: {
+                tenants: [
+                  {
+                    tenantId: 'batch-team',
+                    workers: [
+                      {
+                        workerId: 'batch-team:w',
+                        bindings: [{ type: 'assets', manifestDigest: digest }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+            'd'.repeat(64),
+          ]
+        )
+        ids.push(publication.id)
+      }
+      // A budget that is already spent still finishes the batch it started,
+      // then stops without claiming the backlog is done.
+      let clock = 0
+      const partial = await backfillPublicationAssets(pool, {
+        batchSize: 1,
+        budgetMs: 1,
+        now: () => (clock += 5),
+      })
+      expect(partial).toEqual({ indexed: 1, done: false })
+
+      const rest = await backfillPublicationAssets(pool, { batchSize: 2, budgetMs: 0 })
+      expect(rest.done).toBe(true)
+      const indexed = await pool.query(
+        `select p.assets_indexed, a.digest
+           from plane_publications p
+           left join plane_publication_assets a on a.publication_id=p.id
+          where p.id = any($1::uuid[])
+          order by p.revision`,
+        [ids]
+      )
+      expect(indexed.rows).toEqual(digests.map((digest) => ({ assets_indexed: true, digest })))
+    } finally {
+      await pool.query('delete from plane_publications where id = any($1::uuid[])', [ids])
+    }
   })
 
   it('adds the stage-log size constraint without validating legacy rows', async () => {

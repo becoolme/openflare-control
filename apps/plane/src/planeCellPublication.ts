@@ -149,8 +149,8 @@ export async function createPlaneCellPublication(
   const [r] = await rows(
     `insert into plane_publications
       (cell_id, revision, envelope, payload_digest, envelope_digest, cause, worker_id, version_id,
-       published_by_id, published_by_source, issued_at, expires_at, scoped_worker_env)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)
+       published_by_id, published_by_source, issued_at, expires_at, scoped_worker_env, assets_indexed)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true,true)
      returning *`,
     [
       cellId,
@@ -168,6 +168,18 @@ export async function createPlaneCellPublication(
     ]
   )
   const pub = mapPublication(r!)
+  // Record the asset references in the same transaction as the publication.
+  // Asset retention reads these rows instead of expanding every stored
+  // envelope; they cascade away with the publication.
+  if (manifestPins.length > 0) {
+    await rows(
+      `insert into plane_publication_assets (publication_id, team_id, digest)
+       select $1, ref.team_id, ref.digest
+         from unnest($2::text[], $3::text[]) as ref(team_id, digest)
+       on conflict do nothing`,
+      [pub.id, manifestPins.map((pin) => pin.teamId), manifestPins.map((pin) => pin.digest)]
+    )
+  }
   return {
     id: pub.id,
     cellId: pub.cellId,

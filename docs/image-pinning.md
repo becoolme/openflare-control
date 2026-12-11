@@ -36,6 +36,85 @@ The complete train has thirteen entries:
 - `openflare-backup-runner`
 - `openflare-build-runner`
 
+### Supported platforms
+
+Every release tag is a manifest list for **`linux/amd64`** and
+**`linux/arm64`**. Both platforms are built on native GitHub runners; no
+release image is built under emulation. The canonical release tag is written
+only by the manifest-assembly step from the two platform digests, never by a
+single-platform build, so one platform build cannot overwrite the other.
+
+A published release tag is immutable. Before writing a tag, the
+manifest-assembly step inspects it: an absent tag is created; a tag that
+already holds exactly this run's platform manifests is left untouched (a safe
+re-run); a tag that points anywhere else fails the run instead of being
+re-pointed. Cut a new tag rather than retagging a release. Runs for the same
+tag are also serialized, so two runs cannot race on one tag.
+
+Each platform build also pushes BuildKit SBOM and provenance attestations,
+which makes the per-platform push an index (image manifest plus attestation
+manifest). The assembly step resolves the platform image manifest out of that
+index and records it, so `manifest=` below is always the image manifest
+Docker selects for the platform, never the attestation wrapper.
+
+The running host architecture decides which platform record applies:
+`x86_64`/`amd64` selects `linux/amd64`, `aarch64`/`arm64` selects
+`linux/arm64`. Verification fails closed if the release evidence does not list
+the running platform, if the platform record for any first-party image is
+missing, or if the pulled image platform or image ID does not match the
+signed record.
+
+`image-digests.txt` keeps the existing line-oriented format: comments plus one
+`repository@sha256:<manifest-list-digest>` token per train image. Older
+installers and updaters still parse and verify that record exactly as before.
+Multi-platform releases add comment-only evidence, which those clients ignore:
+
+```text
+# platforms: linux/amd64,linux/arm64
+# image: openflare-plane
+ghcr.io/becoolme/openflare-plane@sha256:<manifest-list-digest>
+# platform-digest: linux/amd64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
+# platform-digest: linux/arm64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
+```
+
+The `config` digest is the digest of the platform image config. It uniquely
+identifies the platform artifact, including its layer diff IDs.
+
+Verification compares it with Docker's local image ID, which is available
+after a pull without a registry round trip. What the image ID means depends on
+Docker's image store:
+
+- **overlay2 (classic store):** the image ID is the config digest.
+- **containerd image store** (the default for fresh Docker Engine 29 installs
+  and Docker Desktop): the image ID is the digest of the pulled target — the
+  manifest list when the image is pulled by tag, as the compose file does, or
+  the platform image manifest when pulled by digest.
+
+The installer and updater therefore accept a local image ID equal to the
+signed platform `config`, the signed platform `manifest`, or the signed
+manifest-list digest for that image, and nothing else. Combined with the
+OS/architecture check this is equally strict on both stores: each accepted
+value is a signed, content-addressed digest, the manifest names its config,
+and a published manifest list holds exactly one image manifest per platform.
+Any other image ID fails closed.
+
+Check a published manifest list with:
+
+```sh
+docker buildx imagetools inspect ghcr.io/becoolme/openflare-plane:vX.Y.Z
+```
+
+Both `linux/amd64` and `linux/arm64` must appear. The release workflow runs
+the same assertion for every train image on both native platforms before it
+publishes release assets, and also pulls and starts a release image on each
+platform. An independent post-publication check is available by dispatching
+the `Release resource matrix` workflow with the `release_tag` input.
+
+A release record without a `# platforms:` header is a legacy single-platform
+record. It remains verifiable by the index digest, but a multi-platform
+installer/updater must never treat a missing platform entry as permission to
+proceed on an arbitrary platform.
+
 The installer downloads the exact-tag `image-digests.txt` before pulling. After
 the pull it compares Docker's post-pull `RepoDigests` with that record and
 refuses to start the stack on a missing entry, malformed evidence, a truncated
@@ -179,9 +258,11 @@ implemented end to end:
    `.sigstore.json` bundles as release assets in the same upload transaction
    as the evidence itself. The digest record additionally carries a signed
    `# commit: <sha>` binding line recording the release commit. Every pushed
-   train image is also signed by digest (`cosign sign`) as defense in depth
-   for consumers that verify images directly; the installer/updater chain
-   below does not depend on image signatures.
+   platform image is signed by digest and the assembled manifest list is signed
+   by digest too (`cosign sign`) as defense in depth for consumers that verify
+   images directly; the installer/updater chain below does not depend on image
+   signatures. The pinned cosign binary is selected per host architecture
+   (`amd64` or `arm64`), with both sha256 pins in `cosign-pin.env`.
 2. The one-line bootstrap (`install`) enforces the same verification for
    the asset it executes. It downloads `ofctl` and `ofctl.sigstore.json` for
    the resolved tag, acquires a cosign binary whose sha256 must match the
@@ -253,6 +334,57 @@ is itself digest-verified release-train content, so its embedded pin is
 trusted by transitivity from the initial installation. No step vouches for
 itself, and no network transport is ever the authenticator.
 
+### Supply-chain evidence
+
+A release publishes four independent kinds of evidence. They answer different
+questions and are not interchangeable:
+
+| Evidence          | Question it answers                                                   | Where it lives                                                                  |
+| ----------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| cosign signature  | Did the release workflow at this exact tag sign these bytes?          | `*.sigstore.json` assets and registry signatures                                |
+| SPDX SBOM         | What packages and files are inside this image?                        | `sboms/*.spdx.json` release assets and a BuildKit SBOM attestation on the image |
+| Build provenance  | Which repository, commit, workflow and inputs produced this artifact? | GitHub attestation store                                                        |
+| OpenSSF Scorecard | How does the repository's supply-chain posture look?                  | Code scanning and the public badge                                              |
+
+The workflow generates an SPDX SBOM for every release-train image on every
+release platform (`<image>-amd64.spdx.json`, `<image>-arm64.spdx.json`) and
+writes `sboms.manifest.txt` listing the set. Each SBOM and the manifest are keyless
+signed with the same exact-tag identity as the rest of the release evidence, so
+a replaced SBOM is detectable:
+
+```sh
+cosign verify-blob --bundle openflare-plane-amd64.spdx.json.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  openflare-plane-amd64.spdx.json
+```
+
+The image also carries a BuildKit SBOM and provenance attestation in the
+registry. The release assets carry a GitHub build-provenance attestation:
+
+```sh
+gh attestation verify image-digests.txt --repo becoolme/openflare-control
+gh attestation verify openflare-plane-amd64.spdx.json --repo becoolme/openflare-control
+```
+
+For an image:
+
+```sh
+gh attestation verify oci://ghcr.io/becoolme/openflare-plane:<tag> \
+  --repo becoolme/openflare-control
+```
+
+The practical chain is still the signed `image-digests.txt` record: it binds
+the tag to the exact image digests, and the installer/updater fail closed if a
+pulled image does not match. SBOM and provenance are additional evidence for
+operators, scanners and admission controllers; they do not replace the digest
+comparison.
+
+The Scorecard workflow runs on `main`, on branch-protection changes and weekly.
+It uploads SARIF to code scanning and publishes the public result; the README
+badge links to the viewer. A low score is an actionable finding, not an install
+blocker.
+
 ### Escape hatch and air-gap operation
 
 `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` disables signature verification
@@ -273,6 +405,13 @@ Air-gap and mirror operators can stage verification offline:
   same absolute path.
 
 ### Test and fixture posture
+
+`scripts/test/multiarch-release.test.mjs` covers the per-platform evidence
+format, manifest-list assembly, the legacy digest-line compatibility contract,
+and the workflow guardrails that keep a single-platform build away from the
+canonical tag. `scripts/install/test/run-tests.sh` covers installer selection
+and failure for missing/mismatched platform records, and
+`apps/updater/test/releaseImageDigests.test.mjs` covers the updater side.
 
 `scripts/test/sigstore-verification.test.mjs` verifies a real keyless fixture
 bundle (produced by the `sign-test-fixture.yml` workflow) with the real cosign

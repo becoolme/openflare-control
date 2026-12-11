@@ -423,3 +423,11 @@ without their own authentication. That probe is deliberately not part of the
 shipped UI: it would turn any managed public hostname into a browser-control
 proxy. Binding-level verification should instead be performed by an ordinary
 tenant Worker with application-controlled authentication.
+
+## Localization
+
+The console ships in English and Simplified Chinese. Message catalogs live in
+`apps/console/app/locales/`, the language choice is saved in localStorage, and
+the first visit follows the browser language. See
+[console localization](console-i18n.md) for the architecture, the English-only
+source policy and the steps to add a locale.

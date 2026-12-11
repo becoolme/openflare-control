@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
   nav: 'Queues',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'queues' }],
 })
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
@@ -82,28 +84,28 @@ async function submitDelete() {
 <template><div class="wrap pg-queues-list" style="display: flex; flex-direction: column; gap: 20px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Storage &amp; Databases</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Queues</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Message queues with at-least-once delivery to worker consumers.</p>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.storage') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('queues.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('queues.subtitle') }}</p>
       </div>
-      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />Create queue</UiButton>
+      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('queues.create') }}</UiButton>
     </div>
 
     <section class="card" style="padding: 0">
       <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
         <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
           <UiIcon name="search" />
-          <input v-model="query" type="search" placeholder="Filter…" aria-label="Filter" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+          <input v-model="query" type="search" :placeholder="t('queues.filterPlaceholder')" :aria-label="t('queues.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
         <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Queue</th><th>Team</th><th>Delivery delay</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('queues.table.queue') }}</th><th>{{ t('common.team') }}</th><th>{{ t('queues.table.delay') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" />
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">No queues — create one above.</td></tr>
+          <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('queues.empty') }}</td></tr>
           <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
             <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>
@@ -115,23 +117,23 @@ async function submitDelete() {
     </section>
 
     <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
-      <template #title>Create queue</template>
+      <template #title>{{ t('queues.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>Queue name <input v-model="createName" class="inp mono" placeholder="my-queue" autofocus /></label>
+            <label>{{ t('queues.queueName') }} <input v-model="createName" class="inp mono" placeholder="my-queue" autofocus /></label>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>
+              <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
             </div>
           </form>
     </UiDialog>
     <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>Delete {{ rowMenu.item?.name }}?</template>
+      <template #title>{{ t('queues.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
       <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">Undelivered messages are lost. This cannot be undone.</p>
+            <p class="muted" style="font-size: 13px; margin: 0">{{ t('queues.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>

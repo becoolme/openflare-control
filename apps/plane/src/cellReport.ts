@@ -76,6 +76,27 @@ const podSchema = z
 
 const instanceSchema = z.object({ id: z.string().min(1).max(256), bytes: count }).strict()
 
+/** One DO class's usage for this report window, per worker x class. Already
+ * differenced by the cell (never cumulative, never negative). SQL rows are
+ * exact and `rowsWritten` includes one row per `setAlarm()`; the KV row
+ * counts are the wrapper's estimates and stay separate; `deleteAllCalls` has
+ * no known row count. `activeSeconds` is the class's approximate billable
+ * active time and `complete` is false when that estimate missed a busy span. */
+const doUsageSchema = z
+  .object({
+    rowsRead: count,
+    rowsWritten: count,
+    kvRowsReadEstimated: count,
+    kvRowsWrittenEstimated: count,
+    deleteAllCalls: count,
+    requests: z
+      .object({ http: count, rpc: count, alarm: count, wsUpgrade: count, wsMessagesIn: count })
+      .strict(),
+    activeSeconds: z.number().min(0),
+    complete: z.boolean(),
+  })
+  .strict()
+
 const instanceSetSchema = z
   .object({
     declared: z.boolean(),
@@ -94,6 +115,9 @@ const instanceSetSchema = z
       .object({ running: count, waiting: count, completed: count, errored: count })
       .strict()
       .optional(),
+    // DO classes only: this window's usage. Absent when the host did not
+    // meter the class (older runtimes included), never zero-filled.
+    usage: doUsageSchema.optional(),
   })
   .strict()
 

@@ -51,15 +51,28 @@ interface SqlRow {
 const text = (value: unknown): string => (value == null ? '' : String(value))
 
 /**
- * Preview one repository path for a team. The installation must already be
- * used by a binding in that team; installations are installation-wide
- * credentials, so the team scope cannot be inferred from the id alone.
+ * How a team may use an installation for a preview.
+ *
+ * - `bound`: the team already binds the installation through a repository
+ *   binding (the operator `git-deploy` route).
+ * - `usable`: the first-team claim rule of app GitHub source discovery — the
+ *   team binds the installation, or no other team binds it yet. This lets a
+ *   first import preview an installation the picker offered before the
+ *   create claims it.
+ */
+export type GitInstallationClaim = 'bound' | 'usable'
+
+/**
+ * Preview one repository path for a team. Installations are
+ * installation-wide credentials, so the team scope cannot be inferred from
+ * the id alone: `claim` selects which ownership rule the team must meet.
  */
 export async function previewGitAppBuild(
   pool: Pick<Pool, 'query'>,
   teamId: string,
   input: GitDetectionPreviewInput,
-  deps: GitDetectionPreviewDeps = {}
+  deps: GitDetectionPreviewDeps = {},
+  claim: GitInstallationClaim = 'bound'
 ): Promise<GitDetectionPreviewResult> {
   const installation = await pool.query(
     `select app_id, status, private_key_secret_ref
@@ -83,13 +96,20 @@ export async function previewGitAppBuild(
     )
   }
   const owned = await pool.query(
-    `select 1
-       from plane_git_repositories
-      where team_id=$1 and installation_id=$2
-      limit 1`,
-    [teamId, input.installationId]
+    `select exists(
+       select 1 from plane_git_repositories
+        where installation_id=$1 and team_id=$2
+     ) as own_team,
+     exists(
+       select 1 from plane_git_repositories
+        where installation_id=$1 and team_id<>$2
+     ) as other_team`,
+    [input.installationId, teamId]
   )
-  if ((owned.rowCount ?? 0) === 0) {
+  const ownership = owned.rows[0] as SqlRow | undefined
+  const ownTeam = ownership?.own_team === true
+  const otherTeam = ownership?.other_team === true
+  if (!ownTeam && (claim === 'bound' || otherTeam)) {
     throw new OfControlError(
       403,
       'GitHub installation is not owned by this team',

@@ -89,6 +89,7 @@ services:
       # derived, high-churn telemetry (backup-runner mounts only bundles and
       # assets), and it rebuilds from fresh cell reports after a restore.
       PLANE_METRICS_DIR: /var/lib/openflare/plane-metrics
+      PLANE_LOGS_DIR: /var/lib/openflare/plane-logs
       # Plane's own host sampling (node=plane). Off by default.
       PLANE_HOST_METRICS: ${PLANE_HOST_METRICS:-off}
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
@@ -122,6 +123,14 @@ services:
       # envSecret fails closed on the empty file instead of enabling a known
       # webhook secret.
       GITHUB_WEBHOOK_SECRET_FILE: ${GITHUB_WEBHOOK_SECRET_FILE:-}
+      # The plane also reads the App private key itself: detection preview,
+      # the push compare fallback and the bind-time repository check mint an
+      # installation token in the plane. Empty means disabled; the installer
+      # writes this path only for an explicit gitdeploy install. The secret
+      # mount below is the same zero-byte placeholder in that state, so a
+      # `file:` installation ref fails closed on an empty key instead of
+      # looking configured.
+      GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-}
       # Scoped runner credential. Empty means the pre-split admin fallback is
       # still tolerated; the installer always writes the file path when the
       # gitdeploy profile is enabled, after which plane accepts only this token.
@@ -137,6 +146,7 @@ services:
       - plane_signing_secret
       - plane_secrets_key
       - github_webhook_secret
+      - github_app_private_key
       - git_runner_token
       - plane_backup_token
       - console_auth_password
@@ -151,6 +161,7 @@ services:
       - 'plane-browser-artifacts:/data/browser-artifacts'
       - 'plane-container-uploads:/data/container-uploads'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
+      - 'plane-logs:/var/lib/openflare/plane-logs'
       # Backup artifacts are written by backup-runner; the plane only streams
       # them for GET /api/v1/backups/:id/download, so it reads the same volume
       # at PLANE_BACKUP_DIR, read-only. Without this mount every download is a
@@ -1027,7 +1038,9 @@ secrets:
   # one-click installer rewrites these source variables to files under
   # OPENFLARE_CONFIG_ROOT/secrets only for an explicit gitdeploy install;
   # secret contents never pass through environment interpolation or the
-  # rendered compose model.
+  # rendered compose model. The plane and git-runner are the only services
+  # that mount this key: the plane mints installation tokens for repository
+  # reads, the runner for clone and commit-status work.
   github_app_private_key:
     file: ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
   github_webhook_secret:
@@ -1045,6 +1058,7 @@ volumes:
   plane-browser-artifacts:
   plane-container-uploads:
   plane-metrics:
+  plane-logs:
   cell-run:
   cell-config:
   cell-data:

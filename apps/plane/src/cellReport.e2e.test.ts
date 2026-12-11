@@ -739,6 +739,17 @@ maybe('cell report e2e', () => {
         },
       }
       resources.durableObjects[workerId].MyDO.sampledAtMs = ms - 42
+      // Per-window DO usage (becoolme/openflare#525 wire shape).
+      resources.durableObjects[workerId].MyDO.usage = {
+        rowsRead: 812,
+        rowsWritten: 26,
+        kvRowsReadEstimated: 120,
+        kvRowsWrittenEstimated: 40,
+        deleteAllCalls: 1,
+        requests: { http: 40, rpc: 12, alarm: 2, wsUpgrade: 1, wsMessagesIn: 3 },
+        activeSeconds: 12.5,
+        complete: ms !== latestMs,
+      }
       const res = await call('POST', `/api/internal/clusters/${cell}/of/metrics`, {
         ...source,
         sampledAtMs: ms,
@@ -785,7 +796,27 @@ maybe('cell report e2e', () => {
       (await history('/durable-objects/MyDO/stats?workerId=' + encodeURIComponent(workerId))).find(
         (p) => p.startMs === slot
       )
-    ).toMatchObject({ sampledAtMs: latestMs - 42, values: { instances: 1, storageBytes: 8192 } })
+    ).toMatchObject({
+      sampledAtMs: latestMs - 42,
+      // Gauges read the newest sample; usage counters sum the slot's three
+      // distinct windows, and the deduped retry adds nothing.
+      values: {
+        instances: 1,
+        storageBytes: 8192,
+        doRowsRead: 3 * 812,
+        doRowsWritten: 3 * 26,
+        doKvRowsReadEstimated: 3 * 120,
+        doKvRowsWrittenEstimated: 3 * 40,
+        doDeleteAllCalls: 3,
+        doRequestsHttp: 3 * 40,
+        doRequestsRpc: 3 * 12,
+        doRequestsAlarm: 3 * 2,
+        doRequestsWsUpgrade: 3,
+        doWsMessagesIn: 3 * 3,
+        doActiveSeconds: 3 * 12.5,
+        doUsageIncomplete: 1,
+      },
+    })
     expect(
       (
         await history('/teams/' + team + '/workers/' + worker + '/workflows/OrderWorkflow/stats')

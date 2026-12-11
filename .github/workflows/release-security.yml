@@ -156,6 +156,7 @@ jobs:
           export PLANE_BROWSER_ARTIFACT_DIR="$tmpdir/browser-artifacts"
           export PLANE_D1_TRANSFER_ARTIFACT_DIR="$tmpdir/d1-transfer-artifacts"
           export PLANE_METRICS_DIR="$tmpdir/metrics"
+          export PLANE_LOGS_DIR="$tmpdir/logs"
           node apps/plane/dist/main.js >"$tmpdir/plane.log" 2>&1 &
           pid=$!
           cleanup() {

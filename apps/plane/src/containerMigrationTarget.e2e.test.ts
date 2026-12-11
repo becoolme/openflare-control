@@ -185,6 +185,11 @@ maybe('container migration target deploy/verify e2e', () => {
     })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const container = created.body.data.container
+    await pushRuntime(
+      source,
+      container.containerId as string,
+      container.activeDeploymentId as string
+    )
     const migration = await call(
       'POST',
       `/api/v1/cells/${source}/teams/${team}/containers/${name}/migrations`,

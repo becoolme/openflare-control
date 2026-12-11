@@ -24,6 +24,34 @@ const periods = {
 }
 type Period = keyof typeof periods
 
+const usage = (n: number) => ({
+  rowsRead: 10 * n,
+  rowsWritten: n,
+  kvRowsReadEstimated: 3 * n,
+  kvRowsWrittenEstimated: 2 * n,
+  deleteAllCalls: n % 2,
+  requests: { http: 4 * n, rpc: n, alarm: 1, wsUpgrade: n % 2, wsMessagesIn: 5 * n },
+  activeSeconds: n / 4,
+  complete: n % 4 !== 0,
+})
+
+/** History keys for the DO usage counters, read from one usage block. */
+const usageValues = (u: ReturnType<typeof usage>): Record<string, number> => ({
+  doRowsRead: u.rowsRead,
+  doRowsWritten: u.rowsWritten,
+  doKvRowsReadEstimated: u.kvRowsReadEstimated,
+  doKvRowsWrittenEstimated: u.kvRowsWrittenEstimated,
+  doDeleteAllCalls: u.deleteAllCalls,
+  doRequestsHttp: u.requests.http,
+  doRequestsRpc: u.requests.rpc,
+  doRequestsAlarm: u.requests.alarm,
+  doRequestsWsUpgrade: u.requests.wsUpgrade,
+  doWsMessagesIn: u.requests.wsMessagesIn,
+  doActiveSeconds: u.activeSeconds,
+  doUsageIncomplete: u.complete ? 0 : 1,
+})
+const usageKeys = Object.keys(usageValues(usage(1)))
+
 function resources(ms: number, n: number): CellReportResources {
   return {
     sampledAtMs: ms,
@@ -59,6 +87,8 @@ function resources(ms: number, n: number): CellReportResources {
           storageBytes: 100 * n,
           truncated: n % 2 === 1,
           sampledAtMs: ms - 42,
+          // Every third sample comes from a host that does not meter usage.
+          ...(n % 3 ? { usage: usage(n) } : {}),
         },
       },
     },
@@ -76,21 +106,36 @@ const report = (ms: number, n: number): CellReport => ({
 })
 
 /** The replaced SQL: per slot, the newest observation with sampled_ms in
- * [max(createdAt, since), until]; empty slots carry nulls. */
+ * [max(createdAt, since), until]; empty slots carry nulls. DO usage counters
+ * are window deltas, so a DO slot carries their sum over the slot instead
+ * (null when no observation in it reported usage). */
 function expected(list: CellReport[], kind: string, id: string, createdAt: Date, period: Period) {
   const range = periods[period]
   const untilMs = NOW
   const sinceMs = untilMs - range.window
   const lo = Math.max(createdAt.getTime(), sinceMs)
   const latest = new Map<number, ReturnType<typeof observations>[number]>()
+  const sums = new Map<number, Record<string, number>>()
   for (const r of list) {
     for (const o of observations(r.resources!)) {
       if (o.kind !== kind || (o.owner ? `${o.owner}/${o.name}` : o.name) !== id) continue
       if (o.ms < lo || o.ms > untilMs) continue
       const slot = Math.floor(o.ms / range.step) * range.step
       if ((latest.get(slot)?.ms ?? -1) < o.ms) latest.set(slot, o)
+      const u = kind === 'do' ? r.resources!.durableObjects[o.owner]?.[o.name]?.usage : undefined
+      if (!u) continue
+      const acc = sums.get(slot) ?? {}
+      for (const [key, v] of Object.entries(usageValues(u))) acc[key] = (acc[key] ?? 0) + v
+      sums.set(slot, acc)
     }
   }
+  const withUsage = (slot: number, o: ReturnType<typeof observations>[number]) =>
+    kind === 'do'
+      ? {
+          ...o.values,
+          ...Object.fromEntries(usageKeys.map((k) => [k, sums.get(slot)?.[k] ?? null])),
+        }
+      : o.values
   const points = []
   for (
     let startMs = Math.floor(sinceMs / range.step) * range.step;
@@ -101,7 +146,7 @@ function expected(list: CellReport[], kind: string, id: string, createdAt: Date,
     points.push({
       startMs,
       sampledAtMs: o ? o.ms : null,
-      values: o ? o.values : null,
+      values: o ? withUsage(startMs, o) : null,
       partial: o ? o.partial : null,
     })
   }
@@ -159,6 +204,11 @@ describe('resourceHistory', () => {
         const want = expected(list, kind, id, createdAt, period)
         expect(want.points.some((p) => p.values === null)).toBe(true)
         expect(want.points.some((p) => p.values !== null)).toBe(true)
+        if (kind === 'do') {
+          // Both shapes occur: summed usage and a slot with no metered sample.
+          expect(want.points.some((p) => p.values?.doRowsRead)).toBe(true)
+          expect(want.points.some((p) => p.values && p.values.doRowsRead === null)).toBe(true)
+        }
         const actual = await resourceHistory(
           { pool, metrics },
           CELL,

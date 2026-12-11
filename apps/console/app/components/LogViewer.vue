@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="Row extends LogRow">
 import type { LogRow } from '~/composables/useLogTail'
+import { useI18n } from '~/composables/useI18n'
 
 /**
  * Shared log table shell: row count, refresh, filter bar, loading/error/empty
@@ -7,20 +8,19 @@ import type { LogRow } from '~/composables/useLogTail'
  * filter controls, columns and cells through slots; polling and URL sync live
  * in `useLogTail`.
  */
-withDefaults(
-  defineProps<{
-    logs: readonly Row[]
-    loading: boolean
-    fetchError: string
-    nextCursor: string | null
-    live: boolean
-    historical: boolean
-    hasEndTime: boolean
-    form: Record<string, string>
-    emptyText?: string
-  }>(),
-  { emptyText: 'No matching logs.' }
-)
+defineProps<{
+  logs: readonly Row[]
+  loading: boolean
+  fetchError: string
+  nextCursor: string | null
+  live: boolean
+  historical: boolean
+  hasEndTime: boolean
+  form: Record<string, string>
+  emptyText?: string
+}>()
+
+const { t } = useI18n()
 
 const emit = defineEmits<{
   refresh: []
@@ -52,11 +52,13 @@ function onLiveChange(event: Event) {
         border-bottom: 1px solid var(--b1);
       "
     >
-      <span class="sec-t" style="font-size: 14px">Logs</span>
-      <span class="mono dim" style="font-size: 12px">{{ logs.length }} rows</span>
+      <span class="sec-t" style="font-size: 14px">{{ t('logs.title') }}</span>
+      <span class="mono dim" style="font-size: 12px">{{
+        t('logs.rows', { count: logs.length })
+      }}</span>
       <div style="flex: 1"></div>
       <UiButton variant="secondary" size="sm" @click="emit('refresh')"
-        ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
       >
     </div>
     <form class="tbar" @submit.prevent="emit('apply')">
@@ -64,12 +66,12 @@ function onLiveChange(event: Event) {
         v-model="form.q"
         class="tbar-q"
         type="search"
-        placeholder="Search messages"
-        aria-label="Search messages"
+        :placeholder="t('logs.searchPlaceholder')"
+        :aria-label="t('logs.searchAria')"
         maxlength="256"
       />
-      <UiSelect v-model="form.level" aria-label="Level"
-        ><option value="">All levels</option
+      <UiSelect v-model="form.level" :aria-label="t('common.level')"
+        ><option value="">{{ t('logs.allLevels') }}</option
         ><option v-for="level in ['debug', 'info', 'warn', 'error']" :key="level">
           {{ level }}
         </option></UiSelect
@@ -77,19 +79,21 @@ function onLiveChange(event: Event) {
       <slot name="filters" />
       <div class="tbar-range">
         <label class="inp-grp" title="UTC"
-          >From<input
+          >{{ t('logs.from')
+          }}<input
             v-model="form.since"
             type="datetime-local"
             step="0.001"
-            aria-label="From (UTC)"
+            :aria-label="t('logs.fromAria')"
         /></label>
         <label class="inp-grp" title="UTC"
-          >To<input
+          >{{ t('logs.to')
+          }}<input
             v-model="form.until"
             type="datetime-local"
             step="0.001"
             :min="form.since"
-            aria-label="To (UTC)"
+            :aria-label="t('logs.toAria')"
         /></label>
       </div>
       <div class="tbar-end">
@@ -99,16 +103,16 @@ function onLiveChange(event: Event) {
             :checked="live && !hasEndTime && !historical"
             :disabled="hasEndTime || historical"
             @change="onLiveChange"
-          />Live</label
+          />{{ t('logs.live') }}</label
         >
-        <UiButton type="submit" variant="primary" size="sm">Apply</UiButton>
+        <UiButton type="submit" variant="primary" size="sm">{{ t('common.apply') }}</UiButton>
       </div>
     </form>
     <div v-if="fetchError" role="status" style="padding: 16px; color: var(--err)">
       {{ fetchError }}
     </div>
     <div v-if="loading && !logs.length" style="padding: 16px">
-      <UiSkeleton :lines="6" label="Loading logs…" />
+      <UiSkeleton :lines="6" :label="t('logs.loading')" />
     </div>
     <div
       v-else-if="!fetchError && !logs.length"
@@ -116,7 +120,7 @@ function onLiveChange(event: Event) {
       style="padding: 16px"
       data-logs-empty
     >
-      {{ emptyText }}
+      {{ emptyText || t('logs.empty') }}
     </div>
     <table v-else-if="logs.length" class="tbl">
       <thead>
@@ -129,10 +133,12 @@ function onLiveChange(event: Event) {
       </tbody>
     </table>
     <div v-if="historical || nextCursor" class="log-pager">
-      <UiButton v-if="historical" size="sm" @click="emit('latest')">Latest</UiButton>
-      <UiButton v-if="nextCursor" size="sm" :disabled="loading" @click="emit('older')"
-        >Older logs</UiButton
-      >
+      <UiButton v-if="historical" size="sm" @click="emit('latest')">{{
+        t('logs.latest')
+      }}</UiButton>
+      <UiButton v-if="nextCursor" size="sm" :disabled="loading" @click="emit('older')">{{
+        t('logs.older')
+      }}</UiButton>
     </div>
   </section>
 </template>

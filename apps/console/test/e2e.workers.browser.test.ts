@@ -677,15 +677,14 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage(`/workers/${name}/deployments?team=${team}`, depCell)
-    const banner = page.getByText(/^Rollout rejected/)
+    const bannerBox = page.getByRole('status', { name: 'Rollout status' })
+    const banner = bannerBox.getByText(/^Rollout rejected/)
     await banner.waitFor()
-    const bannerBox = page.locator('div', { has: banner }).last()
-    expect(
-      await page
-        .getByText('tenant boot failed. The cell reported a rollout failure.', { exact: false })
-        .count()
-    ).toBe(1)
-    await page.getByText('ReferenceError: x is not defined').waitFor()
+    // the banner states the cell's reason exactly once, plus the tenant's own
+    // error and what to do next (the inline history may repeat the reason)
+    expect(await bannerBox.getByText('tenant boot failed', { exact: true }).count()).toBe(1)
+    await bannerBox.getByText('ReferenceError: x is not defined').waitFor()
+    await bannerBox.getByText(/^Review the cell-reported error/).waitFor()
     expect(await bannerBox.isVisible()).toBe(true)
 
     // REJECTED is terminal, so that banner does not poll. A rollout still in
@@ -708,15 +707,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await polled
     await pendingBanner.waitFor({ state: 'detached', timeout: 10_000 })
 
-    // no detached publication history / compare panels on the page
-    expect(await page.getByText('Publication history').count()).toBe(0)
+    // the rollout history is inline; the diff stays inside the dialog
+    expect(await page.getByText('Publication history').count()).toBeGreaterThan(0)
     expect(await page.locator('details.version-diff').count()).toBe(0)
-    // the active row has no Compare; another row opens the dialog comparing
+    // the active row has no Review; another row opens the dialog comparing
     // the active version (From) to that row's version (To)
     expect(
-      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Compare' }).count()
+      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Review' }).count()
     ).toBe(0)
-    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Compare' }).click()
+    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Review' }).click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
     await diff.waitFor()
     // Anchored, case-sensitive: the accessible name includes the selected
@@ -725,7 +724,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const to = diff.getByLabel(/^To\b/)
     expect(await from.inputValue()).toBe(v3)
     expect(await to.inputValue()).toBe(v1)
-    const fieldRows = () => diff.locator('tbody th').allTextContents()
+    const fieldRows = () => diff.locator('tbody th .vd-key').allTextContents()
     await expect.poll(fieldRows).toContain('bundleSha256')
     await to.selectOption(v3)
     await diff.getByText('No configuration or bundle changes').waitFor()
@@ -841,19 +840,18 @@ describe.skipIf(!run)('workers browser e2e', () => {
     let seq = 0
     const t0 = Date.parse('2026-12-01T00:00:00.000Z')
     async function seedRun(at: number, outcome: string) {
-      await h.pool.query(
-        `insert into plane_logs(cell_id,worker_id,boot_id,seq,ts_ms,level,kind,message,outcome)
-         values ($1,$2,'b',$3,$4,$5,'cron',$6,$7)`,
-        [
-          cell,
+      h.seedLogs(cell, [
+        {
           workerId,
-          ++seq,
-          at + 500,
-          outcome === 'ok' ? 'info' : 'error',
-          `cron */5 * * * * scheduled ${new Date(at).toISOString()}`,
+          bootId: 'b',
+          seq: ++seq,
+          tsMs: at + 500,
+          level: outcome === 'ok' ? 'info' : 'error',
+          kind: 'cron',
+          message: `cron */5 * * * * scheduled ${new Date(at).toISOString()}`,
           outcome,
-        ]
-      )
+        },
+      ])
     }
     await seedRun(t0, 'ok')
     await seedRun(t0 + 300_000, 'exception')

@@ -47,7 +47,10 @@ import {
   previewListQuery,
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
-import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
+import {
+  appGitDetectionPreviewQuery,
+  gitDetectionPreviewQuery,
+} from '../admin/gitDetectionPreview.js'
 import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../admin/gitCatalog.js'
 import { appGitBindingInput } from '../admin/appGitSources.js'
 import {
@@ -96,6 +99,13 @@ import { deployBody, versionBody } from '../admin/workers.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
+import {
+  baseQuery as observabilityLogsQuery,
+  statsQuery as observabilityStatsQuery,
+  fieldsQuery as observabilityFieldsQuery,
+  invocationsQuery as observabilityInvocationsQuery,
+  tailQuery as observabilityTailQuery,
+} from '../admin/observability.js'
 
 /**
  * Typed request/response contracts for the stable management surface.
@@ -1002,6 +1012,23 @@ export const ContainerBuildStageLog = named(
   'One retained, already-redacted image-build stage capture.'
 )
 
+export const AppGitDeployment = named(
+  'AppGitDeployment',
+  z.looseObject({
+    provider: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    commitSha: z.string(),
+    commitMessage: z.string().nullable(),
+    authorLogin: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    sourceJobId: z.string(),
+    rootDirectory: z.string(),
+    dockerfilePath: z.string().nullable(),
+  }),
+  'Immutable GitHub source provenance for one git-built standalone app deployment.'
+)
+
 export const ContainerDeployment = named(
   'ContainerDeployment',
   z.looseObject({
@@ -1095,6 +1122,11 @@ export const ContainerDeploymentWithBuild = named(
     build: ContainerBuildSummary.nullable().describe(
       'Linked image build with strategy, framework, template id, detection evidence and overrides; null for image deployments.'
     ),
+    git: AppGitDeployment.nullable()
+      .optional()
+      .describe(
+        'Source-checkout provenance when the deployment image or its configuration came from a git build.'
+      ),
   })
 )
 
@@ -1414,6 +1446,8 @@ export const AppGitBinding = named(
     status: z.enum(['ACTIVE', 'DISABLED']),
     createdAt: timestamp,
     updatedAt: timestamp,
+    latestDeploymentId: z.string().nullable().optional(),
+    latestCommitSha: z.string().nullable().optional(),
   }),
   'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
 )
@@ -1479,7 +1513,13 @@ export const Preview = named(
   z.looseObject({
     previewId: z.string(),
     bindingId: z.string().nullable(),
-    baseWorkerId: z.string(),
+    targetType: z.enum(['worker', 'app']),
+    baseWorkerId: z.string().nullable(),
+    baseContainerId: z.string().nullable(),
+    baseContainerName: z.string().nullable(),
+    previewContainerId: z.string().nullable(),
+    previewContainerName: z.string().nullable(),
+    portName: z.string().nullable(),
     teamId: z.string(),
     cellId: z.string(),
     provider: z.string(),
@@ -1488,7 +1528,7 @@ export const Preview = named(
     headBranch: z.string().nullable(),
     headSha: z.string(),
     approvedSha: z.string().nullable(),
-    workerName: z.string(),
+    workerName: z.string().nullable(),
     hostname: z.string(),
     url: z.string(),
     accessMode: z.enum(['TOKEN', 'PUBLIC']),
@@ -1500,7 +1540,7 @@ export const Preview = named(
     updatedAt: timestamp,
     closedAt: timestamp,
   }),
-  'A pull request preview: a short-lived Worker deployed from a pull request head.'
+  'A pull request preview: a short-lived Worker or standalone app container deployed from a pull request head.'
 )
 
 const deleted = z.looseObject({ deleted: z.literal(true) })
@@ -1561,6 +1601,51 @@ const TN = '/api/v1/teams/:teamId/notifications/channels'
 
 /** Keyed by `METHOD <hono route path>`. */
 export const contracts: Record<string, OperationContract> = {
+  // ------------------------------------------------------- observability
+  'GET /api/v1/observability/logs': {
+    summary: 'Query observability logs',
+    description:
+      'Cross-cell log search over the plane-local UTC-day store. `where` clauses use `<key> <op> [value]`; values are compared as JSON values but never echo credentials because meta URLs have redacted query values.',
+    query: observabilityLogsQuery,
+    response: z.looseObject({
+      logs: z.array(z.looseObject({})),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'GET /api/v1/observability/invocations': {
+    summary: 'List invocation summaries',
+    query: observabilityInvocationsQuery,
+    response: z.looseObject({
+      invocations: z.array(z.looseObject({})),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'GET /api/v1/observability/invocations/:id': {
+    summary: 'Get all stored logs for one invocation',
+    query: z.looseObject({ team: z.string().optional(), workers: z.string().optional() }),
+    response: z.looseObject({ invocationId: z.string(), logs: z.array(z.looseObject({})) }),
+  },
+  'GET /api/v1/observability/logs/stats': {
+    summary: 'Aggregate observability log counts',
+    query: observabilityStatsQuery,
+    response: z.looseObject({
+      intervalMs: z.number().int(),
+      groupBy: z.string(),
+      buckets: z.array(z.looseObject({})),
+    }),
+  },
+  'GET /api/v1/observability/fields': {
+    summary: 'List structured log field keys',
+    query: observabilityFieldsQuery,
+    response: z.looseObject({ fields: z.array(z.string()), hours: z.number().int() }),
+  },
+  'GET /api/v1/observability/tail': {
+    summary: 'Live-tail observability logs over server-sent events',
+    query: observabilityTailQuery,
+    response: z.looseObject({}),
+  },
   // ------------------------------------------------------------- backups
   'GET /api/v1/backups/settings': {
     summary: 'Get system backup settings',
@@ -2655,6 +2740,33 @@ export const contracts: Record<string, OperationContract> = {
     body: appPreviewSettingsInput,
     response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
   },
+  [`GET ${C}/:name/git-deploy/previews`]: {
+    summary: 'List standalone app pull request previews',
+    query: previewListQuery,
+    response: z.looseObject({ previews: z.array(Preview) }),
+  },
+  [`GET ${C}/:name/git-deploy/previews/:previewId`]: {
+    summary: 'Get a standalone app pull request preview',
+    response: z.looseObject({ preview: Preview }),
+  },
+  [`DELETE ${C}/:name/git-deploy/previews/:previewId`]: {
+    summary: 'Tear down a standalone app pull request preview',
+    response: z.looseObject({ preview: Preview.nullable() }),
+  },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/link`]: {
+    summary: 'Get a shareable standalone app preview link',
+    description: 'For `TOKEN` previews the link carries the preview access token.',
+    response: z.looseObject({ preview: Preview, accessUrl: z.string().nullable() }),
+  },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/approve`]: {
+    summary: 'Approve a fork standalone app preview at a head commit',
+    body: approvePreviewInput,
+    response: z.looseObject({
+      outcome: z.string(),
+      deploymentId: z.string().nullable(),
+      preview: Preview.nullable(),
+    }),
+  },
   [`GET ${C}/git-deploy/installations`]: {
     summary: 'List GitHub App installations usable by the team for an app source',
     description:
@@ -2681,6 +2793,18 @@ export const contracts: Record<string, OperationContract> = {
       branches: z.array(GitSourceBranch).optional(),
       nextPage: z.number().int().positive().nullable(),
     }),
+  },
+  [`GET ${C}/git-deploy/installations/:installationId/detection-preview`]: {
+    summary: 'Preview app build detection for a team-usable GitHub App installation',
+    description:
+      'The app GitHub import preview: reads the selected branch tree and the detector allowlist through ' +
+      'the installation, with no clone, checkout or build job, and returns the same result as the ' +
+      'operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source ' +
+      'discovery authorization and its first-team claim rule: an installation no other team binds, or ' +
+      'one this team already binds, is accepted; one another team has claimed is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+    query: appGitDetectionPreviewQuery,
+    response: GitDetectionPreview,
   },
   [`GET ${C}/:name/git-deploy/binding`]: {
     summary: 'Get the GitHub source settings of a standalone app',
@@ -3072,7 +3196,10 @@ export const contracts: Record<string, OperationContract> = {
       '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
       'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
       'registered edge endpoint when verified hostnames exist, ' +
-      'and have no same-name container or source service-binding consumer. The same `callerKey` with the ' +
+      'and have no same-name container or source service-binding consumer. The rollback planner must ' +
+      'prove the frozen image can be re-pulled or rebuilt for the target and that the source container ' +
+      'is still present for an in-place restore; otherwise planning answers 409 ' +
+      '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The same `callerKey` with the ' +
       'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
       'workload; step executors drive the persisted state machine separately.',
     body: createContainerMigrationInput,

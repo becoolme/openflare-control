@@ -10,6 +10,13 @@ import {
 
 test('required-token detector is sensitive to a removed invariant', () => {
   assert.deepEqual(missingRequiredTokens('alpha beta', ['alpha', 'gamma']), ['gamma'])
+  assert.deepEqual(
+    missingRequiredTokens('alpha beta alpha', [
+      { token: 'alpha', min: 2 },
+      { token: 'beta', min: 2 },
+    ]),
+    ['beta']
+  )
 })
 
 test('forbidden-pattern detector catches shell execution and unbounded Hono body parsing', () => {

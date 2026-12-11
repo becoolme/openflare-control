@@ -256,6 +256,17 @@ Configuration (all optional, with production-safe defaults):
   to system roots with a boot warning (the file often appears only after a
   sidecar renders it); malformed content fails fast.
 
+Each sweep pass claims every verified custom hostname that has never been
+probed or whose last probe is older than the sweep cadence, oldest first;
+there is no fixed per-pass hostname cap. Claiming new probes stops after a
+soft wall-clock budget (80% of the cadence) so a healthy pass normally
+finishes before the next timer tick, while already-started handshakes always
+finish. If the budget expires first, the plane logs the sweep at warn with
+`candidates`, `deferred` and `truncated`; the remaining oldest hostnames are
+claimed first on the next pass. Periodic passes are single-flight in each
+process and leader-elected across plane replicas, so an overrunning pass
+never overlaps itself.
+
 **What the verdict does and does not prove.** The probe is single vantage
 point: `ACTIVE` proves the edge serves a valid, hostname-covering certificate
 **as reachable from the plane** — it does not prove public reachability
@@ -382,7 +393,7 @@ window (set these in the plane's Deployment/env):
 | `PLANE_OPS_RETENTION_DAYS`                 | `30`           | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                                                                                                                                           |
 | `PLANE_METRICS_RETENTION_DAYS`             | `14`           | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}`                                                                                                                          |
 | `PLANE_ASSET_RETENTION_DAYS`               | `7`            | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                                                                                                                                                   |
-| `PLANE_PUBLICATION_KEEP`                   | `20`           | terminal-acked publications per cell                                                                                                                                                                                                                                                              |
+| `PLANE_PUBLICATION_KEEP`                   | `20`           | resolved publications (every status except `PENDING`) per cell; a cell's latest publication and its latest `APPLIED` one are always kept                                                                                                                                                          |
 | `PLANE_VERSION_KEEP`                       | `20`           | newest non-active version rows per worker; the active version and versions targeted by a non-terminal publication are always kept                                                                                                                                                                 |
 | `PLANE_BUNDLE_RETENTION_DAYS`              | `7`            | grace window for bundle registry rows and bytes no surviving version or retained publication references; `0` disables bundle GC                                                                                                                                                                   |
 | `PLANE_GIT_DEPLOYMENT_KEEP`                | `50`           | newest terminal Git deployment jobs per worker (events and stage logs cascade with the row)                                                                                                                                                                                                       |
@@ -408,6 +419,8 @@ DATABASE_URL=... pnpm --filter openflare-plane exec tsx src/maintain.ts \
 ```
 
 The command also runs one metrics maintenance round (`PLANE_METRICS_DIR`). The plane runs it itself every `PLANE_METRICS_MAINTAIN_MS` (default 300000). The `plane-metrics` volume is not part of backups.
+
+For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and read `GET /metrics` over loopback or a private network. `PLANE_PROMETHEUS_WINDOW_MS` (default 900000) bounds the lookback and `PLANE_PROMETHEUS_MAX_SERIES` (default 5000) bounds the response. The endpoint is disabled when the token is unset. Naming, label handling and a scrape example are in [observability/prometheus.md](observability/prometheus.md).
 
 `POST /api/v1/maintenance/prune` accepts the same overrides for an on-demand
 run. Publication pruning deletes terminal rows beyond the newest N per cell and
@@ -671,8 +684,11 @@ the first-party registry lands.
    the package to public under the org's package settings — a one-time step.
    (In the rehearsal, packages pushed from a public repo's workflow were
    anonymously readable immediately, but verify rather than assume.)
-4. For `linux/arm64` images, dispatch the workflow manually with
-   `platform=linux/arm64`; the tag default publishes amd64 only.
+4. Every release tag is a multi-platform manifest list for `linux/amd64` and
+   `linux/arm64`; the `v*` tag trigger builds and publishes both without a
+   manual arm64 dispatch. The post-build verification job pulls and starts a
+   release image on a native runner for each platform before release assets are
+   published.
 
 ## Upgrades
 

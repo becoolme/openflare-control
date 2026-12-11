@@ -9,11 +9,14 @@ import {
   type AuditFilters,
   type AuditPage,
 } from '~/utils/audit'
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
   nav: 'Audit',
   crumbs: () => [{ label: 'audit log' }],
 })
+
+const { t } = useI18n()
 
 const PAGE_SIZE = 100
 
@@ -83,16 +86,14 @@ onMounted(() => load())
     <div class="pg-head">
       <div>
         <div class="gl" style="margin-bottom: 6px">Access</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Audit log</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('audit.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          Who did what, when and from where: every management change, denied request and
-          credential failure, newest first. Events are append-only and never contain secret
-          values. Exports include every event that matches the current filters.
+          {{ t('audit.subtitle') }}
         </p>
       </div>
       <div style="display: flex; gap: 8px">
-        <UiButton size="sm" data-export="csv" @click="exportAudit('csv')">Export CSV</UiButton>
-        <UiButton size="sm" data-export="json" @click="exportAudit('json')">Export JSON</UiButton>
+        <UiButton size="sm" data-export="csv" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
+        <UiButton size="sm" data-export="json" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
       </div>
     </div>
 

@@ -212,8 +212,17 @@ actual=$(sha256_of "$TMP/ofctl") || die 'unable to hash the ofctl download'
 # scripts/test/sigstore-verification.test.mjs fails on drift.
 COSIGN_VERSION='v3.1.6'
 COSIGN_LINUX_AMD64_SHA256='318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6'
+COSIGN_LINUX_ARM64_SHA256='bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334'
 SIGSTORE_ISSUER='https://token.actions.githubusercontent.com'
 SIGSTORE_IDENTITY="https://github.com/${REPO_SLUG}/.github/workflows/release-images.yml@refs/tags/${TAG}"
+
+cosign_arch_or_die() {
+  case $(uname -m 2>/dev/null || printf unknown) in
+    x86_64|amd64) printf 'amd64' ;;
+    aarch64|arm64) printf 'arm64' ;;
+    *) die "unsupported cosign host architecture: $(uname -m 2>/dev/null || printf unknown)" ;;
+  esac
+}
 
 verify_ofctl_signature() {
   if [ "${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0}" = '1' ]; then
@@ -226,7 +235,13 @@ verify_ofctl_signature() {
   fetch "$bundle_url" "$bundle_file" || \
     die "unable to download the ofctl sigstore bundle ($bundle_url); refusing to execute unverifiable code. Releases predate signature evidence or mirrors that do not carry the bundle need the explicit OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch (see docs/image-pinning.md)"
 
-  expected_cosign_sha=${OPENFLARE_COSIGN_SHA256:-$COSIGN_LINUX_AMD64_SHA256}
+  expected_cosign_sha=${OPENFLARE_COSIGN_SHA256:-}
+  if [ -z "$expected_cosign_sha" ]; then
+    case $(cosign_arch_or_die) in
+      amd64) expected_cosign_sha=$COSIGN_LINUX_AMD64_SHA256 ;;
+      arm64) expected_cosign_sha=$COSIGN_LINUX_ARM64_SHA256 ;;
+    esac
+  fi
   cosign_bin="$TMP/cosign"
   if [ -n "${OPENFLARE_COSIGN_BIN:-}" ]; then
     [ -f "$OPENFLARE_COSIGN_BIN" ] && [ ! -L "$OPENFLARE_COSIGN_BIN" ] || \
@@ -235,7 +250,7 @@ verify_ofctl_signature() {
       die "unable to copy OPENFLARE_COSIGN_BIN into the bootstrap workspace: $OPENFLARE_COSIGN_BIN"
     cosign_source="pre-staged binary $OPENFLARE_COSIGN_BIN"
   else
-    cosign_url=${OPENFLARE_COSIGN_URL:-https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64}
+    cosign_url=${OPENFLARE_COSIGN_URL:-https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-$(cosign_arch_or_die)}
     fetch "$cosign_url" "$cosign_bin" || \
       die "unable to download the pinned cosign verifier ($cosign_url); the ofctl signature cannot be verified without it, so the bootstrap fails closed. Air-gap operators: pre-stage the exact pinned binary and set OPENFLARE_COSIGN_BIN, or mirror it and set OPENFLARE_COSIGN_URL - see docs/image-pinning.md"
     cosign_source="download $cosign_url"

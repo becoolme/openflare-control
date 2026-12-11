@@ -19,6 +19,7 @@ import {
   buildNetworkName,
   buildNetworkRulesExecArguments,
   buildNetworkVerifyExecArguments,
+  parseNetworkGatewayAddresses,
   verifyEgressRuleset,
 } from '../lib/networkPolicy.mjs'
 
@@ -97,13 +98,6 @@ async function removeNetwork(name) {
   } catch {
     // Already gone or never created.
   }
-}
-
-/** @param {string} gateway @param {number} lastOctet */
-function addressWithLastOctet(gateway, lastOctet) {
-  const parts = gateway.split('.')
-  if (parts.length !== 4) throw new Error(`unexpected IPv4 gateway: ${gateway}`)
-  return [...parts.slice(0, 3), String(lastOctet)].join('.')
 }
 
 const SERVICE_SCRIPT = `
@@ -205,6 +199,7 @@ test('real build network blocks metadata, private ranges and DNS rebinding', { s
     .slice(0, 24)}`
   const networkName = buildNetworkName(buildId)
   const holderName = buildNetworkHolderName(buildId)
+  const publicNetwork = `ofbn-it-public-net-${suffix}`
   const metaNetwork = `ofbn-it-meta-${suffix}`
   const internalNetwork = `ofbn-it-internal-${suffix}`
   const publicService = `ofbn-it-public-${suffix}`
@@ -214,21 +209,33 @@ test('real build network blocks metadata, private ranges and DNS rebinding', { s
   try {
     await docker(['build', '-t', helperImage, join(here, 'network')], { timeoutMs: 300_000 })
 
-    // The production argv leaves subnet selection to Docker. The matrix needs
-    // a globally routable-looking subnet for the allowed control endpoint.
+    // The production argv, unmodified: Docker picks the subnet. The build
+    // network sets enable_icc=false, so peers on it cannot reach each other
+    // (Docker 28 enforces that); the allowed public endpoint therefore lives on
+    // its own network that the holder joins, like the metadata/internal ones.
     const createArgs = buildNetworkCreateArguments({
       networkName,
       buildId,
       runnerId: 'integration',
     })
-    createArgs.splice(createArgs.length - 1, 0, '--subnet', '198.51.100.0/24')
     await docker(createArgs)
     const networkConfig = JSON.parse(await docker(buildNetworkInspectArguments(networkName)))
-    const config = Array.isArray(networkConfig) ? networkConfig[0] : null
-    const gateway = config?.Gateway
-    assert.ok(typeof gateway === 'string' && gateway.includes('.'), 'build network gateway missing')
-    const publicIp = addressWithLastOctet(gateway, 10)
+    // Same parser the runner uses: Docker 28 omits Gateway from IPAM.Config.
+    const gateway = parseNetworkGatewayAddresses(JSON.stringify(networkConfig)).find((address) =>
+      address.includes('.')
+    )
+    assert.ok(gateway, 'build network gateway missing')
+    const publicIp = '198.51.100.10'
 
+    await docker([
+      'network',
+      'create',
+      '--driver',
+      'bridge',
+      '--subnet',
+      '198.51.100.0/24',
+      publicNetwork,
+    ])
     await docker([
       'network',
       'create',
@@ -253,7 +260,7 @@ test('real build network blocks metadata, private ranges and DNS rebinding', { s
       '-d',
       '--name',
       publicService,
-      `--network=${networkName}`,
+      `--network=${publicNetwork}`,
       '--ip',
       publicIp,
       '--entrypoint',
@@ -300,6 +307,7 @@ test('real build network blocks metadata, private ranges and DNS rebinding', { s
         runnerId: 'integration',
       })
     )
+    await docker(['network', 'connect', '--ip', '198.51.100.2', publicNetwork, holderName])
     await docker(['network', 'connect', '--ip', '169.254.169.2', metaNetwork, holderName])
     await docker(['network', 'connect', '--ip', '10.20.30.2', internalNetwork, holderName])
 
@@ -341,6 +349,7 @@ test('real build network blocks metadata, private ranges and DNS rebinding', { s
     await removeContainer(metaService)
     await removeContainer(internalService)
     await removeNetwork(networkName)
+    await removeNetwork(publicNetwork)
     await removeNetwork(metaNetwork)
     await removeNetwork(internalNetwork)
     try {
