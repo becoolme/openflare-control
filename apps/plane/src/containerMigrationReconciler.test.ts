@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Pool } from 'pg'
-import { reconcileContainerMigrationTargetStepsOnce } from './containerMigrationReconciler.js'
+import {
+  CONTAINER_MIGRATION_RECONCILED_STATES,
+  reconcileContainerMigrationsOnce,
+} from './containerMigrationReconciler.js'
 import type {
   ContainerMigrationDriveOutcome,
   ContainerMigrationStepExecutors,
@@ -8,13 +11,16 @@ import type {
 } from './containerMigrationDriver.js'
 
 const migrationStore = {} as ContainerMigrationStore
-const executors: Pick<ContainerMigrationStepExecutors, 'deploying' | 'verifying'> = {}
+const executors: Pick<
+  ContainerMigrationStepExecutors,
+  'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+> = {}
 
 function poolReturning(migrationIds: string[]): Pool {
   return {
     query: async (sql: string, params: unknown[]) => {
-      expect(sql).toContain("state in ('deploying','verifying')")
-      expect(params).toEqual([2])
+      expect(sql).toContain('state = any($1::text[])')
+      expect(params).toEqual([[...CONTAINER_MIGRATION_RECONCILED_STATES], 2])
       return { rows: migrationIds.map((id) => ({ migration_id: id })) }
     },
   } as unknown as Pool
@@ -27,7 +33,7 @@ const pendingOutcome = (state: 'deploying' | 'verifying'): ContainerMigrationDri
   attempt: 1,
 })
 
-describe('container migration target reconciler', () => {
+describe('container migration reconciler', () => {
   it('drives the bounded deploying/verifying scan sequentially', async () => {
     const calls: string[] = []
     const drive: typeof import('./containerMigrationDriver.js').driveContainerMigrationOnce =
@@ -36,7 +42,7 @@ describe('container migration target reconciler', () => {
         calls.push(migrationId)
         return pendingOutcome('deploying')
       }
-    const report = await reconcileContainerMigrationTargetStepsOnce({
+    const report = await reconcileContainerMigrationsOnce({
       pool: poolReturning(['mig_a', 'mig_b']),
       migrationStore,
       executors,
@@ -55,7 +61,7 @@ describe('container migration target reconciler', () => {
         if (migrationId === 'mig_bad') throw new Error('database restarted')
         return pendingOutcome('verifying')
       }
-    const report = await reconcileContainerMigrationTargetStepsOnce({
+    const report = await reconcileContainerMigrationsOnce({
       pool: poolReturning(['mig_bad', 'mig_busy']),
       migrationStore,
       executors,
@@ -65,5 +71,14 @@ describe('container migration target reconciler', () => {
     expect(report.scanned).toBe(2)
     expect(report.errors).toEqual([{ migrationId: 'mig_bad', message: 'database restarted' }])
     expect(report.outcomes).toEqual([pendingOutcome('verifying')])
+  })
+
+  it('scans cutover and rolling-back by default, never earlier states', () => {
+    expect(CONTAINER_MIGRATION_RECONCILED_STATES).toEqual([
+      'deploying',
+      'verifying',
+      'cutover',
+      'rolling-back',
+    ])
   })
 })

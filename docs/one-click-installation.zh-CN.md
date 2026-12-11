@@ -933,7 +933,7 @@ preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
 推荐的一行安装：
 
 ```sh
-curl -fsSL <stable-url>/install | sh
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
 ```
 
 兼容入口仍然可用：

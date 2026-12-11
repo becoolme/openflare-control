@@ -118,7 +118,13 @@ export async function verifyBackupDrill({ api, waitFor, composeArgs, plane, admi
     'entries',
   ])
   assert.equal(inspected.database, 'of_plane')
-  assert.deepEqual(inspected.entries, ['plane.pgdump', 'bundles', 'assets', 'state'])
+  assert.deepEqual(inspected.entries, [
+    'plane.pgdump',
+    'manifest.json',
+    'bundles',
+    'assets',
+    'state',
+  ])
 
   const download = await fetch(`${plane}/api/v1/backups/${job.id}/download`, {
     headers: { authorization: `Bearer ${adminToken}` },

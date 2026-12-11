@@ -1,7 +1,8 @@
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
-import { reconcileContainerMigrationTargetStepsOnce } from './containerMigrationReconciler.js'
+import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
+import { reconcileContainerMigrationsOnce } from './containerMigrationReconciler.js'
 import { parseAgeRecipients } from './volumeBackups.js'
 import { serve } from '@hono/node-server'
 import { Pool } from 'pg'
@@ -865,12 +866,13 @@ if (heartbeatMs > 0) {
   beat.unref()
 }
 
-// Container migration target deployment/verification. Only states with real
-// executors in this slice are scanned; earlier states must be composed by
-// their own implementation slices rather than advanced by a no-op. The job
-// runner's single-flight and leader lock keep one scan at a time here and
-// across replicas; the per-migration advisory and row locks remain the
-// correctness fence inside the scan.
+// Container migration target deployment/verification, placement cutover
+// and pre-cutover rollback. Only states with real executors are scanned;
+// earlier states must be composed by their own implementation slices
+// rather than advanced by a no-op. The job runner's single-flight and
+// leader lock keep one scan at a time here and across replicas; the
+// per-migration advisory and row locks remain the correctness fence
+// inside the scan.
 const containerMigrationReconcileMs = intEnv(
   'PLANE_CONTAINER_MIGRATION_RECONCILE_MS',
   5_000,
@@ -879,17 +881,16 @@ const containerMigrationReconcileMs = intEnv(
 )
 if (containerMigrationReconcileMs > 0) {
   const migrationStore = createPostgresContainerMigrationStore(pool)
-  const migrationExecutors = createContainerMigrationTargetExecutors({
-    pool,
-    store,
-    secrets,
-    signing,
-  })
+  const migrationExecutorDeps = { pool, store, secrets, signing }
+  const migrationExecutors = {
+    ...createContainerMigrationTargetExecutors(migrationExecutorDeps),
+    ...createContainerMigrationCutoverExecutors(migrationExecutorDeps),
+  }
   const scan = (): Promise<void> =>
     runPlaneJob(
       'container-migration-reconcile',
       async () => {
-        const report = await reconcileContainerMigrationTargetStepsOnce({
+        const report = await reconcileContainerMigrationsOnce({
           pool,
           migrationStore,
           executors: migrationExecutors,

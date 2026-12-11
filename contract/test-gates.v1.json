@@ -279,6 +279,12 @@
       "reason": "requires a real isolated Postgres database because target-cell shadow projection, per-cell runtime status keys and driver step resumption are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/containerMigrationCutover.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because cutover placement, public-port allocation/release and rollback publication evidence are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/containers.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

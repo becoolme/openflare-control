@@ -103,7 +103,7 @@ CLI and is not involved.
 ```sh
 # release bootstrap: resolves the tag, verifies ofctl's sha256, installs it
 # to /usr/local/bin/ofctl and runs `ofctl install`
-curl -fsSL <stable-url>/install | sh
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
 
 # install directly from a verified release asset
 sudo ofctl install --non-interactive \
@@ -773,8 +773,10 @@ caveats:
   data recovery tool, not an availability mechanism: the correct posture is
   that upgrades are operator-triggered maintenance events.
 
-Existing installations can add only the new updater key without rotating the
-secrets that encrypt plane state:
+Existing installations can add only the missing keys (the updater key, the
+traffic analytics token, and similar optional secrets) without rotating the
+secrets that encrypt plane state. An in-panel update never generates secrets,
+so traffic analytics stays off on an older `.env` until this is run:
 
 ```sh
 node scripts/all-in-one-setup.mjs --upgrade-env
@@ -908,13 +910,18 @@ whether from several plane replicas or a sweep racing a claim, are harmless.
 The sweeper logs a line only when it changes a row, and it logs failures and
 retries them on the next tick.
 
-Container cross-cell migration deployment and verification have a separate
-idempotent reconciler because their evidence arrives through target-cell
-publications, runtime status pushes, and mediated exec acknowledgements. The
-plane scans active migrations in `deploying` or `verifying` every
+Container cross-cell migration deployment, verification, cutover and
+rollback have a separate idempotent reconciler because their evidence
+arrives through target-cell publications, runtime status pushes, and
+mediated exec acknowledgements. The plane scans active migrations in
+`deploying`, `verifying`, `cutover` or `rolling-back` every
 `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default `5000`, bounded to one
-minute; `0` disables the periodic scan). Earlier saga states and cutover are
-not advanced by this reconciler unless their own executor slice is installed.
+minute; `0` disables the periodic scan). Earlier saga states are not
+advanced by this reconciler: `planned`, `quiescing` and `moving-data`
+wait for their executor slices (the runtime stopped desired state and
+cell-executed staged restore), and `awaiting-cutover` advances only
+through the operator confirm-cutover API call. See the migration runbook
+below.
 
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -935,6 +942,49 @@ Known follow-ups (not fixed here):
   backup job is ever added, it needs a lease id the way git deployments have one.
 - Cell operations and container deployments are outside this guarantee and need
   their own lease and sweep audit.
+
+### Cross-cell container migration runbook
+
+A migration moves one standalone container between cells:
+`planned → quiescing → moving-data → deploying → verifying →
+awaiting-cutover → cutover → done`, with pre-cutover rollback through
+`rolling-back → rolled-back`. Read state and per-step evidence with
+`GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}`;
+every transition is persisted and audited, and each step is idempotent, so
+re-driving after a plane crash resumes instead of duplicating work.
+
+- **Cutover.** Confirming cutover (bound to the endpoint-diff digest)
+  enters the point of no return. One transaction then moves the container
+  and its live volumes to the target cell, releases the source public-TCP
+  ports into a 24h cooldown, allocates target exposures (same host port
+  preferred; any change is recorded under `endpointChanges` in the
+  `cutover` step output), and arms the 24h source retention window
+  (`sourceRetainUntil`). The migration reaches `done` once the target
+  applies the cutover publication. If the step fails with
+  `MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`, free ports in the target pool and
+  the reconciler retries; after the step's attempts are exhausted the
+  migration stays in `cutover` with the error recorded on the migration
+  and its step, and needs operator intervention before it can proceed.
+- **Rollback.** Request rollback any time before cutover. The target
+  shadow (once deployed) is removed first: the migration waits for an
+  applied target publication that no longer carries the container and for
+  no ready target runtime row (`waiting: target-no-running-evidence` in
+  the step output means the target cell has not applied or reported yet).
+  Only then is the source republished and its runtime readiness awaited
+  (`waiting: source-runtime` means the source cell has not reported the
+  frozen deployment ready). Rollback never deletes target volume data;
+  `targetVolumes: retained` in the step output lists that explicitly.
+- **Verification failures** on the target roll the migration back
+  automatically (the `verifying` step records the failure and moves to
+  `rolling-back` in the same transaction).
+- **Not yet installed:** the quiesce and data-move executors, which need
+  the runtime stopped desired state and cell-executed staged restore.
+  Until they land, a migration cannot pass `moving-data`; roll it back
+  from `planned`, `quiescing` or `moving-data` (the source is simply
+  republished and confirmed serving) instead of moving data by hand. The
+  target-volume rule for the future data-move step is absolute: unknown
+  emptiness is treated as non-empty and stops with a conflict, never an
+  overwrite.
 
 ## Failure modes
 

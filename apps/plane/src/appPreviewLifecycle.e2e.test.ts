@@ -19,7 +19,7 @@ import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { processGitWebhook } from './gitDeployments.js'
-import { createPreviewHandler, teardownPreviews } from './gitPreviews.js'
+import { createPreviewHandler, sweepPreviews, teardownPreviews } from './gitPreviews.js'
 import { sealBuildEnvironment } from './gitBuildEnvironment.js'
 
 const url = process.env.DATABASE_URL
@@ -350,6 +350,23 @@ maybe('standalone app pull request preview lifecycle', () => {
     return { result, row: rows[0] as Record<string, any>, previewId: String(rows[0].preview_id) }
   }
 
+  function previewsPath(suffix = ''): string {
+    return `/api/v1/cells/${cell}/teams/${team}/containers/${containerName}/git-deploy/previews${suffix}`
+  }
+
+  async function deleteLivePreviews(): Promise<void> {
+    const listed = await call('GET', `${previewsPath()}?state=live`)
+    expect(listed.status).toBe(200)
+    for (const preview of listed.body.data.previews as Array<{ previewId: string }>) {
+      const deleted = await call('DELETE', previewsPath(`/${preview.previewId}`), {})
+      expect(deleted.status).toBe(200)
+    }
+  }
+
+  async function resetTeamQuotas(): Promise<void> {
+    await pool.query('delete from plane_team_quotas where team_id=$1', [team])
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -571,6 +588,8 @@ maybe('standalone app pull request preview lifecycle', () => {
     expect(spec.env).toEqual([{ name: 'PREVIEW_API', value: 'https://preview-api.test' }])
     expect(spec.replicas).toBe(1)
     expect(spec.instancePreset).toBe('lite')
+    expect(spec.instance).toEqual({ vcpuMicros: 62_500, memoryMib: 256, diskMb: 2_000 })
+    expect(spec.ports).toEqual([{ name: 'http', containerPort: 8080, protocol: 'http' }])
     expect(spec.volumes).toEqual([])
     expect(JSON.stringify(spec)).not.toContain('production-value')
     expect(JSON.stringify(spec)).not.toContain('production-secret-value')
@@ -613,6 +632,10 @@ maybe('standalone app pull request preview lifecycle', () => {
 
     // A newer commit refreshes the same preview container and supersedes the
     // previous queued/build state.
+    await pool.query(
+      `update plane_git_previews set expires_at=now() + interval '1 hour' where preview_id=$1`,
+      [previewId]
+    )
     const updated = await dispatch(prEvent(prNumber, COMMIT_2, 'upsert'))
     expect(updated.outcome).toBe('PREVIEW_ENQUEUED')
     const updatedRow = await previewRow(previewId)
@@ -621,6 +644,11 @@ maybe('standalone app pull request preview lifecycle', () => {
       head_sha: COMMIT_2,
       preview_container_id: previewContainerId,
     })
+    const renewed = await pool.query(
+      `select expires_at > now() + interval '6 days' as renewed from plane_git_previews where preview_id=$1`,
+      [previewId]
+    )
+    expect(renewed.rows[0].renewed).toBe(true)
     const second = await runCheckout(
       `pr-${prNumber}--${containerName}`,
       updated.deploymentId!,
@@ -681,6 +709,163 @@ maybe('standalone app pull request preview lifecycle', () => {
       [containerId]
     )
     expect(productionSecret.rows[0].n).toBe(1)
+  })
+
+  it('enforces app and shared preview quotas, teardown-pending accounting, and retry', async () => {
+    const quota = await call('PATCH', `/api/v1/teams/${team}`, {
+      quotas: { previewsMax: 2, appPreviewsMax: 1 },
+    })
+    expect(quota.status).toBe(200)
+    try {
+      const first = await openPreview(41, COMMIT_1)
+      expect(first.row.preview_container_id).toBeTruthy()
+
+      const secondHead = 'c'.repeat(40)
+      const second = await dispatch(prEvent(42, secondHead, 'upsert'))
+      expect(second.outcome).toBe('PREVIEW_BLOCKED')
+      const secondRow = (
+        await pool.query('select * from plane_git_previews where binding_id=$1 and pr_number=$2', [
+          bindingId,
+          42,
+        ])
+      ).rows[0]
+      expect(secondRow).toMatchObject({ status: 'QUOTA_BLOCKED', preview_container_id: null })
+      expect(secondRow.status_reason).toContain('App preview quota reached (1/1)')
+      const noSecondContainer = await pool.query(
+        'select 1 from plane_containers where team_id=$1 and name=$2',
+        [team, `pr-42--${containerName}`]
+      )
+      expect(noSecondContainer.rows).toHaveLength(0)
+
+      const deleted = await call('DELETE', previewsPath(`/${first.previewId}`), {})
+      expect(deleted.status).toBe(200)
+      expect(deleted.body.data.preview.status).toBe('DELETED')
+      const retry = await call('POST', previewsPath(`/${secondRow.preview_id}/approve`), {
+        headSha: secondHead,
+      })
+      expect(retry.status).toBe(200)
+      expect(retry.body.data.outcome).toBe('PREVIEW_ENQUEUED')
+      expect(retry.body.data.preview).toMatchObject({
+        status: 'ACTIVE',
+        headSha: secondHead,
+      })
+      expect(retry.body.data.preview.previewContainerId).toBeTruthy()
+
+      const raiseApp = await call('PATCH', `/api/v1/teams/${team}`, {
+        quotas: { appPreviewsMax: 2 },
+      })
+      expect(raiseApp.status).toBe(200)
+      const third = await openPreview(43, 'd'.repeat(40))
+      expect(third.row.preview_container_id).toBeTruthy()
+
+      const raiseAppFurther = await call('PATCH', `/api/v1/teams/${team}`, {
+        quotas: { appPreviewsMax: 3 },
+      })
+      expect(raiseAppFurther.status).toBe(200)
+      const fourth = await dispatch(prEvent(44, 'e'.repeat(40), 'upsert'))
+      expect(fourth.outcome).toBe('PREVIEW_BLOCKED')
+      const fourthRow = (
+        await pool.query('select * from plane_git_previews where binding_id=$1 and pr_number=$2', [
+          bindingId,
+          44,
+        ])
+      ).rows[0]
+      expect(fourthRow).toMatchObject({ status: 'QUOTA_BLOCKED', preview_container_id: null })
+      expect(fourthRow.status_reason).toContain('Team preview quota reached (2/2)')
+
+      await pool.query(
+        `update plane_git_previews
+            set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
+          where preview_id=$1`,
+        [third.previewId]
+      )
+      const fifth = await dispatch(prEvent(45, 'f'.repeat(40), 'upsert'))
+      expect(fifth.outcome).toBe('PREVIEW_BLOCKED')
+      const fifthRow = (
+        await pool.query('select * from plane_git_previews where binding_id=$1 and pr_number=$2', [
+          bindingId,
+          45,
+        ])
+      ).rows[0]
+      expect(fifthRow).toMatchObject({ status: 'QUOTA_BLOCKED', preview_container_id: null })
+      expect(fifthRow.status_reason).toContain('Team preview quota reached (2/2)')
+    } finally {
+      await deleteLivePreviews()
+      await resetTeamQuotas()
+    }
+  })
+
+  it('serializes concurrent app preview creation at the team cap', async () => {
+    const quota = await call('PATCH', `/api/v1/teams/${team}`, {
+      quotas: { previewsMax: 1, appPreviewsMax: 1 },
+    })
+    expect(quota.status).toBe(200)
+    try {
+      const [one, two] = await Promise.all([
+        dispatch(prEvent(46, '2'.repeat(40), 'upsert')),
+        dispatch(prEvent(47, '1'.repeat(40), 'upsert')),
+      ])
+      expect([one.outcome, two.outcome].sort()).toEqual(['PREVIEW_BLOCKED', 'PREVIEW_ENQUEUED'])
+      const rows = await pool.query(
+        `select status, preview_container_id from plane_git_previews
+          where binding_id=$1 and pr_number in (46,47)`,
+        [bindingId]
+      )
+      expect(rows.rows).toHaveLength(2)
+      expect(rows.rows.filter((row: any) => row.status === 'ACTIVE')).toHaveLength(1)
+      expect(rows.rows.filter((row: any) => row.status === 'QUOTA_BLOCKED')).toHaveLength(1)
+      expect(rows.rows.filter((row: any) => row.preview_container_id != null)).toHaveLength(1)
+      const containers = await pool.query(
+        `select count(*)::int as n from plane_containers
+          where team_id=$1 and name in ($2,$3) and deleted_at is null`,
+        [team, `pr-46--${containerName}`, `pr-47--${containerName}`]
+      )
+      expect(containers.rows[0].n).toBe(1)
+    } finally {
+      await deleteLivePreviews()
+      await resetTeamQuotas()
+    }
+  })
+
+  it('expires an active app preview through the sweep and tears down its resources', async () => {
+    const opened = await openPreview(51, COMMIT_1)
+    const previewId = opened.previewId
+    const row = opened.row
+    const previewContainerId = String(row.preview_container_id)
+    const hiddenEnvironmentId = String(row.hidden_environment_id)
+
+    await pool.query(
+      `update plane_git_previews set expires_at=now() - interval '1 minute' where preview_id=$1`,
+      [previewId]
+    )
+    const report = await sweepPreviews({
+      pool,
+      signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
+    })
+    expect(report.failed).toBe(0)
+    expect(report.marked).toBeGreaterThanOrEqual(1)
+
+    const expired = await previewRow(previewId)
+    expect(expired.status).toBe('EXPIRED')
+    expect(expired.closed_at).not.toBeNull()
+    const container = await pool.query(
+      'select deleted_at, status from plane_containers where container_id=$1',
+      [previewContainerId]
+    )
+    expect(container.rows[0].deleted_at).not.toBeNull()
+    expect(container.rows[0].status).toBe('DELETED')
+    for (const table of ['plane_hostnames', 'plane_container_secrets']) {
+      const rows = await pool.query(
+        `select count(*)::int as n from ${table} where container_id=$1`,
+        [previewContainerId]
+      )
+      expect(rows.rows[0].n, table).toBe(0)
+    }
+    const env = await pool.query(
+      'select count(*)::int as n from plane_project_environments where environment_id=$1',
+      [hiddenEnvironmentId]
+    )
+    expect(env.rows[0].n).toBe(0)
   })
 
   it('reports app preview pending and success with the preview URL', async () => {
