@@ -256,6 +256,17 @@ Configuration (all optional, with production-safe defaults):
   to system roots with a boot warning (the file often appears only after a
   sidecar renders it); malformed content fails fast.
 
+Each sweep pass claims every verified custom hostname that has never been
+probed or whose last probe is older than the sweep cadence, oldest first;
+there is no fixed per-pass hostname cap. Claiming new probes stops after a
+soft wall-clock budget (80% of the cadence) so a healthy pass normally
+finishes before the next timer tick, while already-started handshakes always
+finish. If the budget expires first, the plane logs the sweep at warn with
+`candidates`, `deferred` and `truncated`; the remaining oldest hostnames are
+claimed first on the next pass. Periodic passes are single-flight in each
+process and leader-elected across plane replicas, so an overrunning pass
+never overlaps itself.
+
 **What the verdict does and does not prove.** The probe is single vantage
 point: `ACTIVE` proves the edge serves a valid, hostname-covering certificate
 **as reachable from the plane** — it does not prove public reachability
