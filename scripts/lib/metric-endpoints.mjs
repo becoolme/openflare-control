@@ -17,5 +17,6 @@ export const metricEndpoints = {
   hostMetrics: 'GET /api/v1/metrics/host',
   alerts: 'GET /api/v1/metrics/alerts',
   containerMetrics: 'GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics',
+  observabilityLogStats: 'GET /api/v1/observability/logs/stats',
   r2Stats: 'GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats',
 }

@@ -643,16 +643,28 @@ test('every image leg uploads the per-leg artifacts the downstream jobs download
   const uploads = doc.jobs.images.steps
     .filter((step) => String(step.uses ?? '').startsWith('actions/upload-artifact@'))
     .map((step) => step.with?.name)
-  // The digests job assembles the release record from `digests-*`; the asset
-  // job collects `sboms-*`. A leg that stops uploading either one breaks the
-  // release after every image was already pushed.
-  assert.ok(uploads.includes('digests-${{ matrix.leg }}'), 'image legs must upload digests-<leg>')
-  assert.ok(uploads.includes('sboms-${{ matrix.leg }}'), 'image legs must upload sboms-<leg>')
+  // Each leg/platform uploads its own digest and SBOM evidence. The manifests
+  // job assembles the manifest list from `digests-<leg>-*`, the digest record
+  // is built from `manifests-*`, and the asset job collects `sboms-*`. A leg
+  // that stops uploading any of them breaks the release after every image was
+  // already pushed, and a name without the architecture would collide.
+  assert.ok(
+    uploads.includes('digests-${{ matrix.leg }}-${{ matrix.arch }}'),
+    'image legs must upload digests-<leg>-<arch>'
+  )
+  assert.ok(
+    uploads.includes('sboms-${{ matrix.leg }}-${{ matrix.arch }}'),
+    'image legs must upload sboms-<leg>-<arch>'
+  )
   const downloads = Object.values(doc.jobs)
     .flatMap((job) => job.steps ?? [])
     .filter((step) => String(step.uses ?? '').startsWith('actions/download-artifact@'))
     .map((step) => step.with?.pattern)
-  assert.ok(downloads.includes('digests-*'), 'digest record assembly must download digests-*')
+  assert.ok(
+    downloads.includes('digests-${{ matrix.leg }}-*'),
+    'manifest assembly must download digests-<leg>-*'
+  )
+  assert.ok(downloads.includes('manifests-*'), 'digest record assembly must download manifests-*')
   assert.ok(downloads.includes('sboms-*'), 'release assets must download sboms-*')
 })
 
@@ -666,8 +678,8 @@ test('release-images.yml publishes the installer asset contract after the images
   // the thirteen-image record, and assets publish strictly after both.
   assert.deepEqual(
     [...assets.needs].sort(),
-    ['digests', 'prepare'],
-    'assets must publish strictly after coordinate resolution and digest assembly (which itself needs every image leg)'
+    ['digests', 'prepare', 'verify-multiplatform'],
+    'assets must publish strictly after coordinate resolution, digest assembly and multi-platform pull verification'
   )
   assert.match(assets.if, /github\.ref_type == 'tag'/, 'assets must be limited to tag builds')
   assert.match(assets.if, /linux\/amd64/, 'arm64 auxiliary builds must not republish assets')

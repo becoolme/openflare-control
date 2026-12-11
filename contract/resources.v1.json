@@ -188,6 +188,7 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
@@ -583,6 +584,22 @@
       "runtimeSchemas": []
     },
     {
+      "id": "observability",
+      "owner": "observability",
+      "api": [
+        "GET /api/v1/observability/fields",
+        "GET /api/v1/observability/invocations",
+        "GET /api/v1/observability/invocations/{id}",
+        "GET /api/v1/observability/logs",
+        "GET /api/v1/observability/logs/stats",
+        "GET /api/v1/observability/tail"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "openapi",
       "owner": "openapi",
       "api": ["GET /api/v1/openapi.json"],
@@ -917,6 +934,7 @@
         "WorkerDesired",
         "PreviewDesired",
         "ObservabilityDesired",
+        "TrafficAnalyticsDesired",
         "VersionDesired",
         "BindingPermissions",
         "RouteDesired",
@@ -1000,10 +1018,13 @@
       "metrics-alert-rules": ["metrics"],
       "system-advisories": ["system-advisories"],
       "member-api-keys": ["member-api-keys"],
-      "traffic-analytics": ["traffic-analytics"]
+      "traffic-analytics": ["traffic-analytics"],
+      "observability-api": ["observability"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
+      "runtime.logs.enrichedRecord": ["cells", "workers"],
+      "runtime.logs.fastDrain": ["cells", "workers"],
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
       "runtime-queue-delay": ["queues"]

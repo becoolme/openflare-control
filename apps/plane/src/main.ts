@@ -40,6 +40,7 @@ import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
+import { openLogStore, TailHub } from './logstore/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
 import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
@@ -437,6 +438,8 @@ if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const metrics = openMetrics(process.env)
+const logstore = openLogStore(process.env)
+const tailHub = new TailHub()
 // Optional Prometheus exporter. Off unless a token is configured; the token
 // must carry real entropy because it is the only gate on a endpoint that can
 // reveal tenant labels.
@@ -533,6 +536,8 @@ const certExpiryWarnDays = intEnv(
 const advisories = new AdvisoryService(pool, advisoryConfigFromEnv())
 const app = createApp({
   metrics,
+  logstore,
+  tailHub,
   ...(prometheusToken
     ? {
         prometheus: {
@@ -711,6 +716,24 @@ const retentionSweeper = startRetentionSweeper({
   reportError: (error) => reportError(error, { exporter: errorExporter }),
 })
 
+// UTC-day log-store retention and size-cap maintenance. Deleting whole day
+// files is cheap and independent of the PostgreSQL deployment-retention sweep.
+const logsMaintainMs = Number(process.env.PLANE_LOGS_MAINTAIN_MS ?? 300_000)
+if (!Number.isSafeInteger(logsMaintainMs) || logsMaintainMs < 1000) {
+  throw new Error('PLANE_LOGS_MAINTAIN_MS must be an integer >= 1000')
+}
+const logsMaintainTimer = setInterval(() => {
+  try {
+    const report = logstore.maintain()
+    if (report.deletedFiles) {
+      console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
+    }
+  } catch (error) {
+    console.error('[openflare-plane] logstore maintenance failed:', error)
+  }
+}, logsMaintainMs)
+logsMaintainTimer.unref()
+
 // Pull request previews: expire past-TTL previews, remove previews of
 // projects that disabled them or were unbound, and retry failed teardowns.
 // Terminal rows stay for history.
@@ -756,10 +779,13 @@ if (tlsProbeSettings.intervalMs > 0) {
       'tls-verification-sweep',
       async () => {
         const report = await runTlsVerificationSweep(sweepDeps)
-        if (report.scanned > 0) {
-          logPlaneEvent('info', 'tls verification sweep', {
+        if (report.scanned > 0 || report.truncated) {
+          logPlaneEvent(report.truncated ? 'warn' : 'info', 'tls verification sweep', {
             details: {
               probed: report.scanned,
+              candidates: report.candidates,
+              deferred: report.candidates - report.scanned,
+              truncated: report.truncated,
               active: report.active,
               pending: report.pending,
               failed: report.failed,
@@ -955,9 +981,11 @@ const shutdown = async (signal: string): Promise<void> => {
   advisories.stop()
   await metricsRunner.stop()
   await notificationLoop?.stop()
+  clearInterval(logsMaintainTimer)
   await errorExporter.stop()
   await pool.end()
   metrics.close()
+  logstore.close()
   process.exit(0)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

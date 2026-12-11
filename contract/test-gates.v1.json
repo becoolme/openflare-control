@@ -111,6 +111,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/observability-drawer.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires a real Postgres database, the built Console SPA, a real plane and Chromium; run with DATABASE_URL after a Console build"
+    },
+    {
       "file": "apps/plane/src/adminRoutes.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

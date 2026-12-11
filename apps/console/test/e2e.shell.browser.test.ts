@@ -159,7 +159,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       for (const [label, path, marksActive] of [
         ['KV', '/kv', true],
         ['Queues', '/queues', true],
-        ['Usage', '/usage', true],
+        ['Metrics', '/observability/metrics', true],
         ['Workers', '/workers', true],
       ] as const) {
         const link = nav.getByRole('link', { name: label, exact: true })
@@ -194,14 +194,14 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
-  // Regression: usage.vue must declare `nav: 'Metrics'` (app/utils/nav.ts key)
-  // or the side nav's "Usage" entry is never marked current on /usage.
-  it('side nav marks Usage as the current section on /usage', async () => {
+  // Regression: the metrics page must declare `nav: 'Metrics'` (app/utils/nav.ts key)
+  // or the side nav's Metrics entry is never marked current after the /usage redirect.
+  it('side nav marks Metrics as the current section on /usage', async () => {
     const page = await openPage('/usage')
     try {
       const link = page
         .getByRole('navigation', { name: 'Sections' })
-        .getByRole('link', { name: 'Usage', exact: true })
+        .getByRole('link', { name: 'Metrics', exact: true })
       await expect.poll(() => link.getAttribute('aria-current'), { timeout: 2_000 }).toBe('page')
     } finally {
       await page.context().close()
@@ -480,10 +480,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     const credential = (created.body.data as never as { credential: string }).credential
     await ok('PUT', `/api/v1/teams/${meterTeam}/members/${login}`, { role: 'viewer' })
     const workerId = `${team}:${memberWorker}`
-    await h.pool.query(
-      'insert into plane_logs(cell_id,worker_id,seq,ts_ms,message) values ($1,$2,1,$3,$4)',
-      [cellA, workerId, Date.now(), 'first-activity-' + suffix]
-    )
+    h.seedLogs(cellA, [{ workerId, seq: 1, tsMs: Date.now(), message: 'first-activity-' + suffix }])
     const ctx = await signedInContext(browser, h.consolePort, {
       login,
       password: credential,
@@ -498,10 +495,9 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await page.getByText('first-activity-' + suffix, { exact: true }).waitFor()
 
       // Refresh activity re-reads logs
-      await h.pool.query(
-        'insert into plane_logs(cell_id,worker_id,seq,ts_ms,message) values ($1,$2,2,$3,$4)',
-        [cellA, workerId, Date.now(), 'second-activity-' + suffix]
-      )
+      h.seedLogs(cellA, [
+        { workerId, seq: 2, tsMs: Date.now(), message: 'second-activity-' + suffix },
+      ])
       expect(await page.getByText('second-activity-' + suffix).count()).toBe(0)
       await page.getByRole('button', { name: 'Refresh activity' }).click()
       await page.getByText('second-activity-' + suffix, { exact: true }).waitFor()

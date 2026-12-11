@@ -102,6 +102,39 @@ maybe('TLS verification lifecycle', () => {
 
   const detail = (name: string) => call('GET', `${base}/teams/${team}/workers/${name}`)
 
+  async function insertBulkHostnames(
+    prefix: string,
+    count: number,
+    opts: { checkedInsideInterval: boolean }
+  ): Promise<string[]> {
+    const workerName = `${prefix}owner`
+    expect((await call('POST', `${base}/workers`, { teamId: team, name: workerName })).status).toBe(
+      201
+    )
+    const worker = await pool.query<{ id: string }>(
+      'select id from plane_workers where team_id=$1 and name=$2',
+      [team, workerName]
+    )
+    const workerId = worker.rows[0]?.id
+    expect(workerId).toEqual(expect.any(String))
+    await pool.query(
+      `insert into plane_hostnames
+         (id, hostname, worker_id, status, kind, verified_at, tls_status, tls_checked_at, team_id)
+       select $1 || '-' || g::text,
+              $1 || '-' || g::text || '.example.net',
+              $2,
+              'VERIFIED',
+              'CUSTOM',
+              now()-interval '1 hour',
+              case when $5::boolean then 'ACTIVE' else null end,
+              case when $5::boolean then now() else null end,
+              $3
+         from generate_series(1, $4::int) g`,
+      [prefix, workerId, team, count, opts.checkedInsideInterval]
+    )
+    return Array.from({ length: count }, (_, index) => `${prefix}-${index + 1}.example.net`)
+  }
+
   async function ageVerdict(
     host: string,
     verifiedAgoSeconds: number | null,
@@ -574,6 +607,55 @@ maybe('TLS verification lifecycle', () => {
       },
       { batchSize: 100 }
     )
+    expect(probeCalls).not.toContain(host)
+  })
+
+  it('reprobes a backlog larger than the legacy fixed batch size', async () => {
+    probeCalls = []
+    const prefix = `bulk${suffix}`
+    const hosts = await insertBulkHostnames(prefix, 201, { checkedInsideInterval: false })
+    for (const host of hosts) probeResults.set(host, okResult())
+
+    const report = await runTlsVerificationSweep(
+      {
+        pool,
+        probe: async (hostname) => {
+          probeCalls.push(hostname)
+          return probeResults.get(hostname) ?? okResult()
+        },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+        intervalMs: 600_000,
+      },
+      { concurrency: 8, budgetMs: 0 }
+    )
+
+    expect(report.candidates).toBeGreaterThanOrEqual(hosts.length)
+    expect(report.scanned).toBeGreaterThanOrEqual(hosts.length)
+    expect(report.truncated).toBe(false)
+    for (const host of hosts) expect(probeCalls).toContain(host)
+  })
+
+  it('leaves hostnames checked inside the sweep interval out of the next pass', async () => {
+    const prefix = `fresh${suffix}`
+    const [host] = await insertBulkHostnames(prefix, 1, { checkedInsideInterval: true })
+    probeResults.set(host!, okResult())
+    probeCalls = []
+
+    await runTlsVerificationSweep(
+      {
+        pool,
+        probe: async (hostname) => {
+          probeCalls.push(hostname)
+          return probeResults.get(hostname) ?? okResult()
+        },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+        intervalMs: 600_000,
+      },
+      { batchSize: 10_000, concurrency: 4, budgetMs: 0 }
+    )
+
     expect(probeCalls).not.toContain(host)
   })
 })

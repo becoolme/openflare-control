@@ -238,7 +238,23 @@ const res = await waitFor(
   'container template answers with nginx',
   300_000,
   3000
-).catch((e) => {
+).catch(async (e) => {
+  // Diagnostics: the ingress only sees a bare 500, so surface the worker's
+  // own console/exception records and the Docker view before failing.
+  try {
+    const logs = await api(
+      'GET',
+      `${root}/logs?workerId=${encodeURIComponent(`${team}:${name}`)}&limit=200&afterId=0`
+    )
+    console.error('worker logs:', JSON.stringify(logs.body, null, 2).slice(0, 20000))
+  } catch (err) {
+    console.error('worker logs unavailable:', err.message)
+  }
+  try {
+    console.error(execFileSync('docker', ['ps', '-a'], { encoding: 'utf8' }))
+  } catch (err) {
+    console.error('docker ps failed:', err.message)
+  }
   throw new Error(`${e.message}; last ingress response: ${JSON.stringify(last)}`)
 })
 assert.deepEqual(res, { status: 200, nginx: true })
