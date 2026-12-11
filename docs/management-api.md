@@ -512,8 +512,13 @@ The data-plane read served to routers is `GET /api/internal/edge/route-index`
 content-digest `version` so pollers skip unchanged tables. Responses carry a
 strong `ETag` for the route-input revision; a router can send it as
 `If-None-Match` and receive `304 Not Modified` without the plane rescanning the
-route tables. See `docs/multi-server.zh-CN.md` for the full design and as-built
-record.
+route tables. The revision keeps one counter per route-input table, so writers
+to different tables never queue on one hot counter row, and it includes a
+database epoch that the plane rotates at every boot. A restore therefore
+cannot move the counters back to a value that was already served with
+different content: the new epoch produces a new `ETag` and routers refetch
+instead of trusting a stale `304`. See `docs/multi-server.zh-CN.md` for the
+full design and as-built record.
 
 ### Teams and quotas
 
