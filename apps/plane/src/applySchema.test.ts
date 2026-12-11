@@ -38,6 +38,52 @@ maybe('applySchema', () => {
           and indexname='plane_git_deployments_lease_expiry'`
     )
     expect(leaseIndex.rowCount).toBe(1)
+    const tlsSweepIndex = await pool.query(
+      `select indexdef
+         from pg_indexes
+        where tablename='plane_hostnames'
+          and indexname='plane_hostnames_tls_sweep'`
+    )
+    expect(tlsSweepIndex.rowCount).toBe(1)
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain('tls_checked_at')
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain('NULLS FIRST')
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain(`kind = 'CUSTOM'::text`)
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain(`status = 'VERIFIED'::text`)
+    expect(tlsSweepIndex.rows[0]?.indexdef).toContain('route_enabled')
+  })
+
+  it('serves TLS sweep selection from the partial hostname index', async () => {
+    // enable_seqscan=off proves the index shape is usable without depending on
+    // the small shared test database making a sequential scan look cheaper.
+    const client = await pool.connect()
+    try {
+      await client.query('set enable_seqscan=off')
+      const stale = await client.query<{ 'QUERY PLAN': string }>(
+        `explain select id, hostname, verified_at, tls_status
+           from plane_hostnames
+          where kind='CUSTOM' and status='VERIFIED' and route_enabled
+            and tls_checked_at is not null and tls_checked_at < $1
+          order by tls_checked_at asc nulls first
+          limit 10`,
+        [new Date()]
+      )
+      expect(stale.rows.map((row) => row['QUERY PLAN']).join('\n')).toContain(
+        'plane_hostnames_tls_sweep'
+      )
+      const neverProbed = await client.query<{ 'QUERY PLAN': string }>(
+        `explain select id, hostname, verified_at, tls_status
+           from plane_hostnames
+          where kind='CUSTOM' and status='VERIFIED' and route_enabled
+            and tls_checked_at is null
+          limit 10`
+      )
+      expect(neverProbed.rows.map((row) => row['QUERY PLAN']).join('\n')).toContain(
+        'plane_hostnames_tls_sweep'
+      )
+    } finally {
+      await client.query('reset enable_seqscan').catch(() => {})
+      client.release()
+    }
   })
 
   it('adds the stage-log size constraint without validating legacy rows', async () => {

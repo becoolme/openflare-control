@@ -53,6 +53,7 @@ import { OfControlError } from 'openflare-control'
 import { enqueueNotification } from './notifications/outbox.js'
 import {
   probeHostnameTls,
+  DEFAULT_TLS_PROBE_INTERVAL_MS,
   TLS_CHECK_FRESH_MS,
   TLS_PROBE_MIN_INTERVAL_MS,
   type TlsProbeConfig,
@@ -114,7 +115,8 @@ export interface TlsProbeDeps {
   probe: TlsProbeFn
   probeConfig: TlsProbeConfig
   pendingWindowMs: number
-  /** Automatic retry cadence, used only to expose the next retry time. */
+  /** Automatic retry cadence. It exposes the next retry time and, for the
+   * sweep, defines the due cutoff and default pass budget. */
   intervalMs?: number
   /** Per-host floor between two handshakes; defaults to
    * TLS_PROBE_MIN_INTERVAL_MS. A stored verdict younger than this is returned
@@ -414,35 +416,108 @@ export interface TlsSweepReport {
   /** Rows another probe held the lock for, or probed inside the minimum
    * interval; their stored verdict is already current. */
   skipped: number
+  /** Due rows selected when the pass started. `candidates - scanned` is the
+   * part of that snapshot the pass never started because its budget expired. */
+  candidates: number
+  /** True when the time budget stopped the pass before every candidate ran. */
+  truncated: boolean
 }
 
+export interface TlsVerificationSweepOptions {
+  /** Explicit compatibility cap for tests and one-off maintenance runs. The
+   * automatic sweep leaves this unset: backlog size, not a fixed row count,
+   * determines how much work one pass claims. */
+  batchSize?: number
+  concurrency?: number
+  /** Wall-clock budget for starting probes in one pass; 0 means unbounded.
+   * The default is 80% of the effective revisit interval so a healthy pass
+   * finishes before the next timer tick. In-flight probes always finish. */
+  budgetMs?: number
+  /** Clock seam for tests; defaults to Date.now. */
+  now?: () => number
+}
+
+/** Fraction of the sweep interval one pass may occupy by default. The headroom
+ * absorbs probe-timeout overrun, leader-lock handoff and scheduler jitter so
+ * a healthy pass does not routinely overrun the next tick. */
+const TLS_SWEEP_BUDGET_INTERVAL_RATIO = 0.8
+
 /**
- * One sweep pass: re-probe the batch of verified custom hostnames whose
- * stored state is stalest. Verified-but-untested rows sort first, so a newly
- * verified hostname gets its first observation within one cadence even when
- * the operator never clicks "check". Batch-capped so a large installation
- * cannot turn one pass into minutes of continuous handshaking; oldest-first
- * ordering rotates the backlog fairly across passes.
+ * One sweep pass: re-probe verified custom hostnames whose stored state is
+ * due under the sweep cadence, oldest first. Verified-but-untested rows sort
+ * first, so a newly verified hostname gets its first observation within one
+ * cadence even when the operator never clicks "check". There is deliberately
+ * no fixed row-count ceiling: at scale a ceiling lower than the backlog makes
+ * the oldest rows rotate outside the console's staleness window. The pass is
+ * instead bounded by wall clock; rows it cannot start remain oldest-first for
+ * the next pass and are reported through `truncated`.
  */
 export async function runTlsVerificationSweep(
   deps: TlsProbeDeps,
-  options: { batchSize?: number; concurrency?: number } = {}
+  options: TlsVerificationSweepOptions = {}
 ): Promise<TlsSweepReport> {
-  const batchSize = options.batchSize ?? 200
+  const batchSize = options.batchSize ?? null
+  if (batchSize !== null && (!Number.isSafeInteger(batchSize) || batchSize <= 0)) {
+    throw new Error('tls sweep batchSize must be a positive integer')
+  }
   const concurrency = Math.max(1, Math.min(options.concurrency ?? 4, 16))
-  const { rows } = await deps.pool.query<HostnameTlsRow>(
+  const minProbeIntervalMs = Math.max(0, deps.minProbeIntervalMs ?? TLS_PROBE_MIN_INTERVAL_MS)
+  const configuredIntervalMs =
+    deps.intervalMs && deps.intervalMs > 0 ? deps.intervalMs : DEFAULT_TLS_PROBE_INTERVAL_MS
+  // A cadence shorter than the per-host issuance floor cannot actually revisit
+  // a host that often: every probe implementation path enforces the floor.
+  const revisitMs = Math.max(configuredIntervalMs, minProbeIntervalMs)
+  const budgetMs =
+    options.budgetMs ?? Math.max(1, Math.floor(revisitMs * TLS_SWEEP_BUDGET_INTERVAL_RATIO))
+  if (!Number.isSafeInteger(budgetMs) || budgetMs < 0) {
+    throw new Error('tls sweep budgetMs must be a non-negative integer')
+  }
+  const now = options.now ?? Date.now
+  const startedMs = now()
+  const deadline = budgetMs > 0 ? startedMs + budgetMs : Number.POSITIVE_INFINITY
+  const dueBefore = new Date(startedMs - revisitMs)
+  // Null (never probed) rows sort before every timestamp. Selecting them in
+  // their own shape and then reading the timestamp-ordered prefix lets the
+  // stale half use the partial sweep index directly; one ORed query can make
+  // the planner bitmap the two ranges and sort the whole backlog again.
+  const { rows: neverProbed } = await deps.pool.query<HostnameTlsRow>(
     `select id, hostname, verified_at, tls_status
        from plane_hostnames
       where kind='CUSTOM' and status='VERIFIED' and route_enabled
-      order by tls_checked_at asc nulls first
+        and tls_checked_at is null
       limit $1`,
     [batchSize]
   )
-  const report = { scanned: 0, active: 0, pending: 0, failed: 0, unknown: 0, skipped: 0 }
-  const queue = [...rows]
-  const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+  const remaining = batchSize === null ? null : batchSize - neverProbed.length
+  const rows = [...neverProbed]
+  if (remaining === null || remaining > 0) {
+    const { rows: stale } = await deps.pool.query<HostnameTlsRow>(
+      `select id, hostname, verified_at, tls_status
+         from plane_hostnames
+        where kind='CUSTOM' and status='VERIFIED' and route_enabled
+          and tls_checked_at is not null and tls_checked_at < $2
+        order by tls_checked_at asc nulls first
+        limit $1`,
+      [remaining, dueBefore]
+    )
+    rows.push(...stale)
+  }
+  const report = {
+    scanned: 0,
+    active: 0,
+    pending: 0,
+    failed: 0,
+    unknown: 0,
+    skipped: 0,
+    candidates: rows.length,
+    truncated: false,
+  }
+  let nextIndex = 0
+  const workers = Array.from({ length: Math.min(concurrency, rows.length) }, async () => {
     for (;;) {
-      const row = queue.shift()
+      if (now() >= deadline) return
+      const row = rows[nextIndex]
+      nextIndex += 1
       if (!row) return
       try {
         const state = await probeAndPersistTlsState(deps, row)
@@ -463,6 +538,7 @@ export async function runTlsVerificationSweep(
     }
   })
   await Promise.all(workers)
+  report.truncated = nextIndex < rows.length
   return report
 }
 
