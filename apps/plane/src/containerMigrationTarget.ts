@@ -67,13 +67,15 @@ interface FrozenVolume {
 export interface MigrationShadowEvidence {
   migration: ContainerMigrationRecord
   containerName: string
+  /** Canonical placement cell at load time (source before cutover, target after). */
+  containerCellId: string
   spec: ContainerSpec
   secretMeta: ContainerMigrationEnvSecretMeta
   volumes: FrozenVolume[]
   targetCapabilities: OfCellCapabilities | null
 }
 
-class EvidenceError extends Error {
+export class EvidenceError extends Error {
   constructor(
     readonly code: string,
     message: string,
@@ -120,9 +122,10 @@ function sameEnvVars(
   return specEnv.every((entry) => snapshotByName.get(entry.name) === entry.value)
 }
 
-async function loadFrozenEvidence(
+export async function loadFrozenEvidence(
   deps: ContainerMigrationTargetExecutorDeps,
-  migration: ContainerMigrationRecord
+  migration: ContainerMigrationRecord,
+  options: { allowTargetPlacement?: boolean } = {}
 ): Promise<MigrationShadowEvidence> {
   const [row] = await queryRows(
     deps.pool,
@@ -145,7 +148,14 @@ async function loadFrozenEvidence(
       'MIGRATION_CONTAINER_INACTIVE',
       'the migrated container is deleted or inactive'
     )
-  if (String(row.cluster_id) !== migration.sourceCellId)
+  // Before cutover the canonical row must still name the source cell. The
+  // cutover executor opts into also accepting the target cell so a crash
+  // after the placement transaction commits resumes instead of conflicting.
+  const placementCellId = String(row.cluster_id)
+  if (
+    placementCellId !== migration.sourceCellId &&
+    !(options.allowTargetPlacement === true && placementCellId === migration.targetCellId)
+  )
     throw new EvidenceError(
       'MIGRATION_PLACEMENT_CHANGED',
       'canonical placement changed before cutover'
@@ -266,6 +276,7 @@ async function loadFrozenEvidence(
   return {
     migration,
     containerName: String(row.name),
+    containerCellId: placementCellId,
     spec,
     secretMeta,
     volumes,
@@ -273,7 +284,7 @@ async function loadFrozenEvidence(
   }
 }
 
-function evidenceFailure(error: unknown): ContainerMigrationStepResult | null {
+export function evidenceFailure(error: unknown): ContainerMigrationStepResult | null {
   if (!(error instanceof EvidenceError)) return null
   if (error.outcome === 'infrastructure') {
     return {
@@ -426,7 +437,7 @@ export function validateMigrationShadowContainer(
   return null
 }
 
-interface PublicationRow {
+export interface PublicationRow {
   revision: number
   payloadDigest: string
   ackStatus: string
@@ -444,7 +455,7 @@ function mapPublication(row: Row): PublicationRow {
   }
 }
 
-async function latestPublication(
+export async function latestPublication(
   pool: Pool,
   cellId: string,
   statuses: readonly string[] | null = null
@@ -460,7 +471,7 @@ async function latestPublication(
   return row ? mapPublication(row) : null
 }
 
-async function publicationByRevision(
+export async function publicationByRevision(
   pool: Pool,
   cellId: string,
   revision: number
@@ -470,6 +481,21 @@ async function publicationByRevision(
     `select revision, payload_digest, ack_status, cause, envelope
        from plane_publications where cell_id=$1 and revision=$2`,
     [cellId, revision]
+  )
+  return row ? mapPublication(row) : null
+}
+
+/** Newest publication minted under one exact cause (one driver attempt). */
+export async function publicationByCause(
+  pool: Pool,
+  cellId: string,
+  cause: string
+): Promise<PublicationRow | null> {
+  const [row] = await queryRows(
+    pool,
+    `select revision, payload_digest, ack_status, cause, envelope
+       from plane_publications where cell_id=$1 and cause=$2 order by revision desc limit 1`,
+    [cellId, cause]
   )
   return row ? mapPublication(row) : null
 }
@@ -666,23 +692,25 @@ async function ensureTargetPublication(
   return publication
 }
 
-interface RuntimeRow {
+export interface RuntimeRow {
   deploymentId: string
   desiredReplicas: number
   readyReplicas: number
   error: string | null
 }
 
-async function targetRuntime(
+/** Latest runner-reported runtime row for one (container, cell) pair. */
+export async function runtimeForCell(
   pool: Pool,
-  migration: ContainerMigrationRecord
+  containerId: string,
+  cellId: string
 ): Promise<RuntimeRow | null> {
   const [row] = await queryRows(
     pool,
     `select deployment_id, desired_replicas, ready_replicas, error
        from plane_container_runtime
       where container_id=$1 and cluster_id=$2`,
-    [migration.containerId, migration.targetCellId]
+    [containerId, cellId]
   )
   return row
     ? {
@@ -692,6 +720,13 @@ async function targetRuntime(
         error: row.error == null ? null : String(row.error),
       }
     : null
+}
+
+async function targetRuntime(
+  pool: Pool,
+  migration: ContainerMigrationRecord
+): Promise<RuntimeRow | null> {
+  return runtimeForCell(pool, migration.containerId, migration.targetCellId)
 }
 
 async function targetHasCrashEvidence(
@@ -1167,8 +1202,9 @@ async function executeVerify(
 }
 
 /** Real executors for the `deploying` and `verifying` saga states. Earlier
- * quiesce/data-move states and cutover remain separate slices; this factory is
- * intentionally small so the reconciler can compose it with those executors. */
+ * quiesce/data-move states remain separate slices; cutover and rollback
+ * live in containerMigrationCutover.ts. This factory is intentionally
+ * small so the reconciler can compose it with those executors. */
 export function createContainerMigrationTargetExecutors(
   deps: ContainerMigrationTargetExecutorDeps
 ): Pick<ContainerMigrationStepExecutors, 'deploying' | 'verifying'> {

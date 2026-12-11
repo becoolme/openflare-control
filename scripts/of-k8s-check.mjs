@@ -800,16 +800,16 @@ const R2_LOCKSTEP_KEYS = [
   ['conditionalWrites', true],
   ['multipartTtlMs', 604800000],
 ]
-/// Workers Cache purge is a TWO-container contract over ONE token:
-/// of-host mounts `/internal/cache/purge` on its loopback control
-/// listener only when OF_CACHE_PURGE_TOKEN is set, and the
-/// cell-controller's [cache_purge] fan-out executor signs requests
-/// with the same value (its tokenEnv names the env). Wiring one side
-/// without the other means the cell either claims cachePurge against
-/// pods that mount no route, or mounts a purge route nothing can sign
-/// — fail the render instead. Absent section => capability simply
-/// stays off, nothing to assert.
-export function cachePurgeFailures(rendered) {
+/// Workers Cache purge and traffic analytics are each a TWO-container
+/// contract over ONE token: of-host mounts its loopback route
+/// (`/internal/cache/purge`, `/internal/traffic/collect`) only when the
+/// env is set, and the cell-controller section ([cache_purge] executor,
+/// [traffic_analytics] collector) authenticates with the same value (its
+/// tokenEnv names the env). Wiring one side without the other means the
+/// cell either claims a capability against pods that mount no route, or
+/// mounts a route nothing can call — fail the render instead. Absent
+/// section => the feature simply stays off, nothing to assert.
+function sharedTokenFailures(rendered, { section: name, env, key, what, envDefault }) {
   const out = []
   let docs
   try {
@@ -830,12 +830,12 @@ export function cachePurgeFailures(rendered) {
     }
   }
   const cell = files['cell-controller.toml']
-  const section = cell?.cache_purge
+  const section = cell?.[name]
   if (!section) return out
-  const envName = section.tokenEnv
-  if (envName !== 'OF_CACHE_PURGE_TOKEN') {
+  const envName = section.tokenEnv ?? envDefault
+  if (envName !== env) {
     out.push(
-      `cache_purge: tokenEnv must be OF_CACHE_PURGE_TOKEN (got ${envName}) — the name is pinned with the of-secrets cache-purge-token key`
+      `${name}: tokenEnv must be ${env} (got ${envName}) — the name is pinned with the of-secrets ${key} key`
     )
   }
   const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
@@ -846,12 +846,32 @@ export function cachePurgeFailures(rendered) {
       const has = (c?.env ?? []).some((e) => e?.name === envName)
       if (!has) {
         out.push(
-          `cache_purge: Deployment of-host container ${cname} has no env ${envName} — the purge channel is half-wired (one side of host/controller cannot authenticate)`
+          `${name}: Deployment of-host container ${cname} has no env ${envName} — the ${what} is half-wired (one side of host/controller cannot authenticate)`
         )
       }
     }
   }
   return out
+}
+
+export function cachePurgeFailures(rendered) {
+  return sharedTokenFailures(rendered, {
+    section: 'cache_purge',
+    env: 'OF_CACHE_PURGE_TOKEN',
+    key: 'cache-purge-token',
+    what: 'purge channel',
+  })
+}
+
+export function trafficAnalyticsFailures(rendered) {
+  return sharedTokenFailures(rendered, {
+    section: 'traffic_analytics',
+    env: 'OF_TRAFFIC_ANALYTICS_TOKEN',
+    key: 'traffic-analytics-token',
+    what: 'traffic collector',
+    // runtime default when tokenEnv is omitted (openflare#384)
+    envDefault: 'OF_TRAFFIC_ANALYTICS_TOKEN',
+  })
 }
 
 export function cacheUpperFailures(rendered) {
@@ -1698,6 +1718,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...configContractFailures(rendered),
     ...kvrocksFailures(rendered),
     ...cachePurgeFailures(rendered),
+    ...trafficAnalyticsFailures(rendered),
     ...cacheUpperFailures(rendered),
     ...aeObjstoreFailures(rendered),
     ...r2BindingFailures(rendered),

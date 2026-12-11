@@ -4276,3 +4276,66 @@ begin
 end $$;
 create index if not exists plane_github_installations_app
   on plane_github_installations (app_id);
+
+create table if not exists plane_route_index_state (
+  id smallint primary key default 1 check (id = 1),
+  version bigint not null check (version >= 0)
+);
+insert into plane_route_index_state (id, version) values (1, 1)
+on conflict (id) do nothing;
+
+create or replace function plane_route_index_touch() returns trigger
+language plpgsql as $$
+begin
+  insert into plane_route_index_state (id, version) values (1, 1)
+  on conflict (id) do update set version = plane_route_index_state.version + 1;
+  return null;
+end
+$$;
+
+drop trigger if exists plane_route_index_endpoints_write on plane_cell_endpoints;
+create trigger plane_route_index_endpoints_write after insert or delete on plane_cell_endpoints
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_endpoints_update on plane_cell_endpoints;
+create trigger plane_route_index_endpoints_update
+  after update of cell_id, endpoints, updated_at on plane_cell_endpoints
+  for each statement execute function plane_route_index_touch();
+
+drop trigger if exists plane_route_index_cells_write on plane_cells;
+create trigger plane_route_index_cells_write after insert or delete on plane_cells
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_cells_update on plane_cells;
+create trigger plane_route_index_cells_update after update of cell_id on plane_cells
+  for each statement execute function plane_route_index_touch();
+
+drop trigger if exists plane_route_index_hostnames_write on plane_hostnames;
+create trigger plane_route_index_hostnames_write after insert or delete on plane_hostnames
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_hostnames_update on plane_hostnames;
+create trigger plane_route_index_hostnames_update
+  after update of hostname, worker_id, container_id, status, route_enabled on plane_hostnames
+  for each statement execute function plane_route_index_touch();
+
+drop trigger if exists plane_route_index_workers_write on plane_workers;
+create trigger plane_route_index_workers_write after insert or delete on plane_workers
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_workers_update on plane_workers;
+create trigger plane_route_index_workers_update after update of id, cluster_id on plane_workers
+  for each statement execute function plane_route_index_touch();
+
+drop trigger if exists plane_route_index_containers_write on plane_containers;
+create trigger plane_route_index_containers_write after insert or delete on plane_containers
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_containers_update on plane_containers;
+create trigger plane_route_index_containers_update
+  after update of container_id, cluster_id, deleted_at on plane_containers
+  for each statement execute function plane_route_index_touch();
+
+drop trigger if exists plane_route_index_git_previews_write on plane_git_previews;
+create trigger plane_route_index_git_previews_write after insert or delete on plane_git_previews
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_git_previews_update on plane_git_previews;
+create trigger plane_route_index_git_previews_update
+  after update of worker_id, preview_container_id, access_mode, access_token_sha256, status
+  on plane_git_previews
+  for each statement execute function plane_route_index_touch();

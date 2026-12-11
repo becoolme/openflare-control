@@ -1,0 +1,539 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Cutover and rollback executors for cross-cell container migration. The
+ * tests drive the real executors against PostgreSQL but simulate only the
+ * cell-side evidence: publication acknowledgements and runner status
+ * pushes. Quiesce/data-move states are still outside the migration
+ * executors, so tests move rows along the guarded state chain directly.
+ */
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import {
+  canonicalControlPlaneSnapshotV2,
+  type BundleStore,
+  type SnapshotSigningContext,
+} from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import {
+  driveContainerMigrationOnce,
+  type ContainerMigrationDriveOutcome,
+} from './containerMigrationDriver.js'
+import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
+import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'container-migration-cutover-e2e-token'
+const DIGEST_HEX = 'b'.repeat(64)
+const DIGEST = `sha256:${DIGEST_HEX}`
+const PUBLIC_TCP_ADDRESS = '192.0.2.10'
+const PUBLIC_TCP_POOL: [number, number] = [40000, 40010]
+const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('container migration cutover/rollback e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  let store: ReturnType<typeof createPlaneStore>
+  let signing: SnapshotSigningContext
+  let migrationStore: ReturnType<typeof createPostgresContainerMigrationStore>
+  let executors: ReturnType<typeof createContainerMigrationTargetExecutors> &
+    ReturnType<typeof createContainerMigrationCutoverExecutors>
+  const cipher = createSecretsCipher('migration-cutover-secrets-key-00001')
+  const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`
+  const team = `migcut-team-${suffix}`
+  const source = `migcut-src-${suffix}`
+  const target = `migcut-tgt-${suffix}`
+
+  async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
+    const res = await app.request(path, {
+      method,
+      headers: { authorization: auth, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+  }
+
+  async function drive(migrationId: string): Promise<ContainerMigrationDriveOutcome> {
+    return driveContainerMigrationOnce(migrationStore, migrationId, executors, {
+      retryBackoffMs: 0,
+    })
+  }
+
+  async function advanceTo(migrationId: string, state: string) {
+    const order = [
+      'planned',
+      'quiescing',
+      'moving-data',
+      'deploying',
+      'verifying',
+      'awaiting-cutover',
+    ]
+    const targetIndex = order.indexOf(state)
+    for (let index = 1; index <= targetIndex; index += 1) {
+      await pool.query('update plane_container_migrations set state=$2 where migration_id=$1', [
+        migrationId,
+        order[index],
+      ])
+    }
+  }
+
+  async function latestPublication(cellId: string) {
+    const { rows } = await pool.query(
+      `select revision, payload_digest, ack_status, cause, envelope
+         from plane_publications where cell_id=$1 order by revision desc limit 1`,
+      [cellId]
+    )
+    expect(rows).toHaveLength(1)
+    return rows[0] as any
+  }
+
+  async function publicationsByCausePrefix(cellId: string, prefix: string) {
+    const { rows } = await pool.query(
+      `select revision, payload_digest, ack_status, cause, envelope
+         from plane_publications where cell_id=$1 and cause like $2 order by revision desc`,
+      [cellId, `${prefix}%`]
+    )
+    return rows as any[]
+  }
+
+  async function ackPublication(cellId: string, publication: any) {
+    const envelopeDigest = sha256(canonicalControlPlaneSnapshotV2(publication.envelope))
+    const ack = await call('POST', `/api/internal/clusters/${cellId}/of/desired/ack`, {
+      revision: Number(publication.revision),
+      payloadDigest: publication.payload_digest,
+      envelopeDigest,
+      fenceRevision: Number(publication.revision),
+      status: 'APPLIED',
+    })
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200)
+  }
+
+  async function pushStatus(cellId: string, containers: unknown[]) {
+    const pushed = await call('POST', `/api/internal/clusters/${cellId}/of/containers/status`, {
+      observedAtMs: Date.now(),
+      revision: Number((await latestPublication(cellId)).revision),
+      containers,
+    })
+    expect(pushed.status, JSON.stringify(pushed.body)).toBe(200)
+    return pushed.body
+  }
+
+  async function pushRuntime(cellId: string, containerId: string, deploymentId: string) {
+    const pushed = await pushStatus(cellId, [
+      {
+        tenantId: team,
+        containerId,
+        deploymentId,
+        desiredReplicas: 1,
+        readyReplicas: 1,
+        instances: [{ id: `${containerId}-0`, deploymentId, state: 'ready', restarts: 0 }],
+      },
+    ])
+    expect(pushed.data.accepted).toBe(1)
+  }
+
+  async function createFixture(name: string, opts: { hostPort?: number } = {}) {
+    const ports: unknown[] = [{ name: 'http', containerPort: 8080 }]
+    if (opts.hostPort !== undefined) {
+      ports.push({ name: 'raw', containerPort: 9000, protocol: 'tcp' })
+    }
+    const created = await call('POST', `/api/v1/cells/${source}/teams/${team}/containers`, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports,
+      instance: 'basic',
+      env: [{ name: 'MODE', value: 'prod' }],
+      secrets: [{ name: 'DB_PASSWORD', value: 'cutover-secret-value-0001', asFile: true }],
+      volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1 }],
+      healthCheck: { kind: 'http', portName: 'http', path: '/healthz' },
+      autoDomain: true,
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const container = created.body.data.container
+    if (opts.hostPort !== undefined) {
+      await pool.query(
+        `insert into plane_container_public_ports
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs)
+         values ($1,$2,$3,'raw',$4,$5::jsonb)`,
+        [source, team, container.containerId, opts.hostPort, JSON.stringify(['127.0.0.1/32'])]
+      )
+    }
+    // The migration preflight requires the source to be running in place.
+    await pushRuntime(
+      source,
+      container.containerId as string,
+      container.activeDeploymentId as string
+    )
+    const migration = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${name}/migrations`,
+      { targetCellId: target, callerKey: `${name}-migration` }
+    )
+    expect(migration.status, JSON.stringify(migration.body)).toBe(201)
+    return {
+      name,
+      containerId: container.containerId as string,
+      deploymentId: container.activeDeploymentId as string,
+      migrationId: migration.body.data.migration.migrationId as string,
+    }
+  }
+
+  async function containerCell(containerId: string) {
+    const { rows } = await pool.query(
+      'select cluster_id from plane_containers where container_id=$1',
+      [containerId]
+    )
+    return rows[0].cluster_id as string
+  }
+
+  async function latestStep(migrationId: string, stepKey: string) {
+    const { rows } = await pool.query(
+      `select output, error, status from plane_container_migration_steps
+        where migration_id=$1 and step_key=$2 order by attempt desc limit 1`,
+      [migrationId, stepKey]
+    )
+    return rows[0] as any
+  }
+
+  async function confirmCutover(fixture: { name: string; migrationId: string }) {
+    await advanceTo(fixture.migrationId, 'awaiting-cutover')
+    const read = await call(
+      'GET',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}`
+    )
+    expect(read.status, JSON.stringify(read.body)).toBe(200)
+    const confirmed = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/confirm-cutover`,
+      {
+        endpointDiffDigest: read.body.data.migration.endpointDiffDigest,
+        acknowledgeEndpointChange: true,
+      }
+    )
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200)
+    expect(confirmed.body.data.migration.state).toBe('cutover')
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    store = createPlaneStore(pool)
+    signing = resolvePlaneSigningKey('migration-cutover-signing-secret-00001')
+    app = createApp({
+      store,
+      pool,
+      adminToken: TOKEN,
+      signing,
+      secrets: cipher,
+      bundleStore: new NoBundles(),
+      metrics: testMetricsStore(),
+      containerUploadStore: new MemoryContainerUploadStore(),
+      defaultWorkerDomain: 'apps.example.test',
+      resolveImageDigest: async (image) =>
+        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`,
+    })
+    const capabilities = {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      containerExec: true,
+      standaloneContainersPublicTcp: {
+        address: PUBLIC_TCP_ADDRESS,
+        portRange: PUBLIC_TCP_POOL,
+      },
+    }
+    for (const cellId of [source, target]) {
+      await pool.query(
+        `insert into plane_cells (cell_id, cluster_id, capabilities)
+         values ($1,$1,$2::jsonb) on conflict (cell_id) do nothing`,
+        [cellId, JSON.stringify(capabilities)]
+      )
+      await pool.query(
+        `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+           on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+        [cellId, sha256(TOKEN)]
+      )
+    }
+    await pool.query(
+      'insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2::jsonb) on conflict do nothing',
+      [target, JSON.stringify(['192.0.2.20:443'])]
+    )
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
+    migrationStore = createPostgresContainerMigrationStore(pool)
+    const deps = { pool, store, secrets: cipher, signing }
+    executors = {
+      ...createContainerMigrationTargetExecutors(deps),
+      ...createContainerMigrationCutoverExecutors(deps),
+    }
+  }, 60_000)
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('cuts over placement, volumes and public TCP idempotently, then reaches done', async () => {
+    const fixture = await createFixture(`cut${suffix}`, { hostPort: 40003 })
+    await confirmCutover(fixture)
+
+    const first = await drive(fixture.migrationId)
+    expect(first).toMatchObject({ kind: 'pending', stepKey: 'cutover' })
+    // The placement transaction committed before any cell evidence arrived.
+    expect(await containerCell(fixture.containerId)).toBe(target)
+    const volumes = await pool.query(
+      'select cluster_id from plane_container_volumes where container_id=$1 and deleted_at is null',
+      [fixture.containerId]
+    )
+    expect(volumes.rows.map((row) => row.cluster_id)).toEqual([target])
+    const ports = await pool.query(
+      `select cluster_id, host_port, released_at, reusable_after
+         from plane_container_public_ports where container_id=$1 order by id`,
+      [fixture.containerId]
+    )
+    expect(ports.rows).toHaveLength(2)
+    expect(ports.rows[0]).toMatchObject({ cluster_id: source, host_port: 40003 })
+    expect(ports.rows[0].released_at).not.toBeNull()
+    expect(new Date(ports.rows[0].reusable_after).getTime()).toBeGreaterThan(Date.now())
+    expect(ports.rows[1]).toMatchObject({
+      cluster_id: target,
+      host_port: 40003,
+      released_at: null,
+    })
+
+    // Crash/resume: re-driving the same attempt reuses the minted revision.
+    expect(await drive(fixture.migrationId)).toMatchObject({ kind: 'pending', stepKey: 'cutover' })
+    const cutoverPublications = await publicationsByCausePrefix(
+      target,
+      `CONTAINER_MIGRATION_CUTOVER:${fixture.migrationId}:`
+    )
+    expect(cutoverPublications).toHaveLength(1)
+
+    await ackPublication(target, cutoverPublications[0])
+    const done = await drive(fixture.migrationId)
+    expect(done).toMatchObject({ kind: 'advanced', from: 'cutover', to: 'done' })
+
+    const migration = await pool.query(
+      `select state, source_cleanup_state, source_retain_until
+         from plane_container_migrations where migration_id=$1`,
+      [fixture.migrationId]
+    )
+    expect(migration.rows[0].state).toBe('done')
+    expect(migration.rows[0].source_cleanup_state).toBe('retained')
+    expect(new Date(migration.rows[0].source_retain_until).getTime()).toBeGreaterThan(Date.now())
+
+    const step = await latestStep(fixture.migrationId, 'cutover')
+    expect(step.status).toBe('DONE')
+    expect(step.output.endpointChanges).toEqual([])
+    expect(step.output.publicPorts).toEqual([
+      { portName: 'raw', sourceHostPort: 40003, hostPort: 40003, endpointChanged: false },
+    ])
+    expect(step.output.sourcePublication).toBe('minted')
+
+    // The applied cutover publication carries the container live on target:
+    // routes and public TCP render from the new placement.
+    const applied = cutoverPublications[0]
+    const tenant = applied.envelope.payload.tenants.find((row: any) => row.tenantId === team)
+    const entry = tenant.standaloneContainers.find(
+      (row: any) => row.containerId === fixture.containerId
+    )
+    expect(entry.publicTcp).toEqual([
+      { portName: 'raw', hostPort: 40003, allowCidrs: ['127.0.0.1/32'] },
+    ])
+
+    // Terminal drives are no-ops and never duplicate the target exposure.
+    expect(await drive(fixture.migrationId)).toMatchObject({ kind: 'terminal', state: 'done' })
+    const active = await pool.query(
+      `select count(*)::int as n from plane_container_public_ports
+        where container_id=$1 and cluster_id=$2 and released_at is null`,
+      [fixture.containerId, target]
+    )
+    expect(active.rows[0].n).toBe(1)
+  })
+
+  it('refuses cutover placement while the target public TCP pool is exhausted', async () => {
+    const fixture = await createFixture(`full${suffix}`, { hostPort: 40004 })
+    for (let hostPort = PUBLIC_TCP_POOL[0]; hostPort <= PUBLIC_TCP_POOL[1]; hostPort += 1) {
+      // on conflict: an earlier test may already hold this pool port active.
+      await pool.query(
+        `insert into plane_container_public_ports
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs)
+         values ($1,$2,$3,$4,$5,$6::jsonb) on conflict do nothing`,
+        [
+          target,
+          team,
+          fixture.containerId,
+          `blk${hostPort}`,
+          hostPort,
+          JSON.stringify(['127.0.0.1/32']),
+        ]
+      )
+    }
+    await confirmCutover(fixture)
+
+    const failed = await drive(fixture.migrationId)
+    expect(failed).toMatchObject({ kind: 'failed', stepKey: 'cutover', retryable: true })
+    // Nothing moved: placement and the source exposure are untouched.
+    expect(await containerCell(fixture.containerId)).toBe(source)
+    const sourcePort = await pool.query(
+      `select released_at from plane_container_public_ports
+        where container_id=$1 and cluster_id=$2 and port_name='raw'`,
+      [fixture.containerId, source]
+    )
+    expect(sourcePort.rows[0].released_at).toBeNull()
+    const migration = await pool.query(
+      'select state from plane_container_migrations where migration_id=$1',
+      [fixture.migrationId]
+    )
+    expect(migration.rows[0].state).toBe('cutover')
+
+    await pool.query(
+      "delete from plane_container_public_ports where container_id=$1 and port_name like 'blk%'",
+      [fixture.containerId]
+    )
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'cutover',
+    })
+    const publications = await publicationsByCausePrefix(
+      target,
+      `CONTAINER_MIGRATION_CUTOVER:${fixture.migrationId}:`
+    )
+    await ackPublication(target, publications[0])
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'cutover',
+      to: 'done',
+    })
+  })
+
+  it('rolls back from verifying: target shadow stops before the source serves again', async () => {
+    const fixture = await createFixture(`rbv${suffix}`)
+    await advanceTo(fixture.migrationId, 'deploying')
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'deploying',
+    })
+    await ackPublication(target, await latestPublication(target))
+    await pushRuntime(target, fixture.containerId, fixture.deploymentId)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'deploying',
+      to: 'verifying',
+    })
+
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      { reason: 'verification concerns' }
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(rollback.body.data.migration.state).toBe('rolling-back')
+    expect(rollback.body.data.migration.rollbackOriginState).toBe('verifying')
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    const stopPublications = await publicationsByCausePrefix(
+      target,
+      `CONTAINER_MIGRATION_ROLLBACK_STOP_TARGET:${fixture.migrationId}:`
+    )
+    expect(stopPublications).toHaveLength(1)
+    await ackPublication(target, stopPublications[0])
+
+    // The target still reports the shadow ready: rollback must wait.
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+      'target-no-running-evidence'
+    )
+
+    // The cell applies the removal and stops reporting the container.
+    await pushStatus(target, [])
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    const startPublications = await publicationsByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    expect(startPublications).toHaveLength(1)
+    await ackPublication(source, startPublications[0])
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+    expect(await containerCell(fixture.containerId)).toBe(source)
+    const step = await latestStep(fixture.migrationId, 'rolling-back')
+    expect(step.output).toMatchObject({
+      rollbackOriginState: 'verifying',
+      targetShadow: 'removed',
+      targetVolumes: 'retained',
+      sourceRuntime: { deploymentId: fixture.deploymentId, readyReplicas: 1 },
+    })
+    const targetRuntime = await pool.query(
+      'select count(*)::int as n from plane_container_runtime where container_id=$1 and cluster_id=$2',
+      [fixture.containerId, target]
+    )
+    expect(targetRuntime.rows[0].n).toBe(0)
+  })
+
+  it('rolls back from planned without ever touching the target', async () => {
+    const fixture = await createFixture(`rbp${suffix}`)
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      {}
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    expect(
+      await publicationsByCausePrefix(
+        target,
+        `CONTAINER_MIGRATION_ROLLBACK_STOP_TARGET:${fixture.migrationId}:`
+      )
+    ).toHaveLength(0)
+    const startPublications = await publicationsByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    expect(startPublications).toHaveLength(1)
+    await ackPublication(source, startPublications[0])
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+    expect(await containerCell(fixture.containerId)).toBe(source)
+    const step = await latestStep(fixture.migrationId, 'rolling-back')
+    expect(step.output.targetShadow).toBe('never-deployed')
+  })
+})

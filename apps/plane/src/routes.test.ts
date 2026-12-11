@@ -128,6 +128,20 @@ maybe('reference plane routes', () => {
     return { workerId, versionId: version.versionId }
   }
 
+  async function withQueryLog<T>(fn: () => Promise<T>): Promise<{ result: T; queries: string[] }> {
+    const queries: string[] = []
+    const original = pool.query
+    pool.query = ((...args: unknown[]) => {
+      if (typeof args[0] === 'string') queries.push(args[0])
+      return Reflect.apply(original, pool, args)
+    }) as Pool['query']
+    try {
+      return { result: await fn(), queries }
+    } finally {
+      pool.query = original
+    }
+  }
+
   it('healthz is open; every cell endpoint requires the bearer token', async () => {
     expect((await app.request('/healthz')).status).toBe(200)
     for (const path of ['of/desired', 'of/render-inputs', 'of/d1-ops', 'of/cell-ops']) {
@@ -184,6 +198,33 @@ maybe('reference plane routes', () => {
         publicKey: signing.publicKey,
       })
     ).toBe(true)
+
+    const etag = desired.headers.get('etag')
+    expect(etag).toBe(`"of-desired-${cluster}-${envelope.revision}"`)
+    const unchanged = await withQueryLog(() =>
+      Promise.resolve(
+        app.request(`/api/internal/clusters/${cluster}/of/desired`, {
+          headers: { ...auth, 'if-none-match': etag as string },
+        })
+      )
+    )
+    expect(unchanged.result.status).toBe(304)
+    expect(unchanged.result.headers.get('etag')).toBe(etag)
+    expect(
+      unchanged.queries.some((sql) =>
+        sql.startsWith('select revision from plane_publications where cell_id=$1')
+      )
+    ).toBe(true)
+    expect(
+      unchanged.queries.some((sql) =>
+        sql.startsWith('select * from plane_publications where cell_id=$1')
+      )
+    ).toBe(false)
+
+    const stale = await app.request(`/api/internal/clusters/${cluster}/of/desired`, {
+      headers: { ...auth, 'if-none-match': `"of-desired-${cluster}-0"` },
+    })
+    expect(stale.status).toBe(200)
 
     const inputs = await app.request(`/api/internal/clusters/${cluster}/of/render-inputs`, {
       headers: auth,

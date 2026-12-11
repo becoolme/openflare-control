@@ -447,6 +447,11 @@ services:
       # /internal/cache/purge on its loopback control listener only
       # when set). Dev-grade fixed value, override for anything real.
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+      # Traffic analytics gate — same value in the cell-controller service
+      # below; the host mounts /internal/traffic/collect on its loopback
+      # control listener only when non-empty. Optional: empty keeps
+      # analytics off, so env files that predate the key still upgrade.
+      OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
       # Optional shared cache upper tier (A4). Empty = local-only. To share
       # entries across host pods: set this to redis://redis:6379/0 AND
       # uncomment [cacheUpper] in the mounted of-host.toml.
@@ -501,6 +506,8 @@ services:
       # Must equal the of-host service value — the fan-out executor
       # signs purge requests with it and the host accepts nothing else.
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+      # Must equal the of-host service value — [traffic_analytics] collector.
+      OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
     volumes:
       - cell-run:/run/of
       - cell-config:/etc/of:ro

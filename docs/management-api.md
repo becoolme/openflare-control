@@ -142,6 +142,14 @@ the plane. The cell counts completed responses in memory and pushes minute
 snapshots to `POST /api/internal/clusters/{cell}/of/traffic` with its cell
 token. That endpoint is the runtime channel, not an operator API.
 
+The collector runs in the cell-controller (`[traffic_analytics]` in
+`cell-controller.toml`) and drains the of-host loopback
+`/internal/traffic/collect` endpoint. Both containers read the same
+`OF_TRAFFIC_ANALYTICS_TOKEN` (Kubernetes: of-secrets key
+`traffic-analytics-token`); when it is unset, of-host mounts no route and the
+collector stays off. Installs that predate the key get it from
+`node scripts/all-in-one-setup.mjs --upgrade-env` or a re-run of the installer.
+
 | Method | Path                                        | Purpose                                             |
 | ------ | ------------------------------------------- | --------------------------------------------------- |
 | GET    | `/api/v1/teams/{teamId}/analytics`          | time series plus top paths/countries/status/methods |
@@ -501,8 +509,11 @@ keys hold no team memberships, so a key broad enough to pass its
 
 The data-plane read served to routers is `GET /api/internal/edge/route-index`
 (edge-token scope, not the admin bearer): hostname → cell → endpoints, with a
-content-digest `version` so pollers skip unchanged tables. See
-`docs/multi-server.zh-CN.md` for the full design and as-built record.
+content-digest `version` so pollers skip unchanged tables. Responses carry a
+strong `ETag` for the route-input revision; a router can send it as
+`If-None-Match` and receive `304 Not Modified` without the plane rescanning the
+route tables. See `docs/multi-server.zh-CN.md` for the full design and as-built
+record.
 
 ### Teams and quotas
 

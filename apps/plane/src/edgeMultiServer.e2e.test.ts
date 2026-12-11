@@ -50,7 +50,25 @@ maybe('multi-server management e2e', () => {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    return { status: res.status, body: await res.json().catch(() => null) }
+    return {
+      status: res.status,
+      body: await res.json().catch(() => null),
+      headers: res.headers,
+    }
+  }
+
+  async function withQueryLog<T>(fn: () => Promise<T>): Promise<{ result: T; queries: string[] }> {
+    const queries: string[] = []
+    const original = pool.query
+    ;(pool as any).query = (text: unknown, ...args: unknown[]) => {
+      if (typeof text === 'string') queries.push(text)
+      return (original as any).call(pool, text, ...args)
+    }
+    try {
+      return { result: await fn(), queries }
+    } finally {
+      ;(pool as any).query = original
+    }
   }
 
   beforeAll(async () => {
@@ -220,9 +238,23 @@ maybe('multi-server management e2e', () => {
 
     const first = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
     expect(first.status).toBe(200)
+    const firstEtag = first.headers.get('etag')
+    expect(firstEtag).toMatch(/^"route-index-[0-9]+"$/)
     const cells = first.body.data.cells
     expect(cells.find((r: any) => r.cellId === cell)?.endpoints).toEqual(['10.8.0.12:8080'])
     expect(cells.find((r: any) => r.cellId === cellB)?.endpoints).toEqual(['10.8.0.99:8080'])
+
+    const unchanged = await withQueryLog(() =>
+      call('GET', '/api/internal/edge/route-index', undefined, {
+        ...edgeAuth,
+        'if-none-match': firstEtag as string,
+      })
+    )
+    expect(unchanged.result.status).toBe(304)
+    expect(unchanged.result.headers.get('etag')).toBe(firstEtag)
+    expect(unchanged.queries.some((sql) => sql.includes('plane_route_index_state'))).toBe(true)
+    expect(unchanged.queries.some((sql) => sql.includes('from plane_hostnames'))).toBe(false)
+    expect(unchanged.queries.some((sql) => sql.includes('from plane_cell_endpoints'))).toBe(false)
 
     // the worker created in the draining test has no hostname row (no
     // defaultWorkerDomain in this app), so bind one explicitly.
@@ -241,16 +273,32 @@ maybe('multi-server management e2e', () => {
     const pending = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
     expect(pending.body.data.routes.some((r: any) => r.hostname === host)).toBe(false)
     expect(pending.body.data.version).toBe(first.body.data.version)
+    expect(pending.headers.get('etag')).not.toBe(firstEtag)
     await pool.query("update plane_hostnames set status='VERIFIED' where hostname=$1", [host])
 
-    const second = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    const second = await call('GET', '/api/internal/edge/route-index', undefined, {
+      ...edgeAuth,
+      'if-none-match': firstEtag as string,
+    })
+    expect(second.status).toBe(200)
+    expect(second.headers.get('etag')).not.toBe(firstEtag)
     const route = second.body.data.routes.find((r: any) => r.hostname === host)
     expect(route).toBeDefined()
     expect(route.cellId).toBe(cell)
     expect(second.body.data.version).not.toBe(first.body.data.version)
 
-    // stable content => stable version
-    const third = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    // stable content => stable version, served without rerunning the joins
+    const cached = await withQueryLog(() =>
+      call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    )
+    const third = cached.result
     expect(third.body.data.version).toBe(second.body.data.version)
+    expect(cached.queries.some((sql) => sql.includes('from plane_hostnames'))).toBe(false)
+    expect(cached.queries.some((sql) => sql.includes('from plane_cell_endpoints'))).toBe(false)
+    const revalidated = await call('GET', '/api/internal/edge/route-index', undefined, {
+      ...edgeAuth,
+      'if-none-match': second.headers.get('etag') as string,
+    })
+    expect(revalidated.status).toBe(304)
   })
 })

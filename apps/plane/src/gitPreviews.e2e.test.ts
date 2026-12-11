@@ -500,6 +500,46 @@ maybe('pull request previews', () => {
     expect(retry.body.data.preview.status).toBe('ACTIVE')
   })
 
+  it('counts resource-owning app previews toward the shared team preview quota', async () => {
+    const fixture = await createFixture()
+    await enablePreviews(fixture)
+    const quota = await api('PATCH', `/api/v1/teams/${fixture.team}`, {
+      quotas: { previewsMax: 1 },
+    })
+    expect(quota.status).toBe(200)
+
+    await pool.query(
+      `insert into plane_git_previews
+         (preview_id, binding_id, base_container_id, base_container_name, team_id, cell_id,
+          provider, pr_number, is_fork, head_sha, target_type, preview_container_id,
+          preview_container_name, hostname, access_mode, status, expires_at)
+       values ($1,null,$2,$3,$4,$5,'github',88,false,$6,'app',$7,$8,$9,'PUBLIC','ACTIVE',
+               now() + interval '1 day')`,
+      [
+        `pv${randomBytes(12).toString('hex')}`,
+        `ctr_base_${randomBytes(5).toString('hex')}`,
+        'shared-app',
+        fixture.team,
+        fixture.cell,
+        'a'.repeat(40),
+        `ctr_preview_${randomBytes(5).toString('hex')}`,
+        'pr-88--shared-app',
+        `pr-88--shared-app.${PREVIEW_DOMAIN}`,
+      ]
+    )
+
+    const sha = commitSha()
+    const res = await webhook(prPayload(fixture, { action: 'opened', number: 5, sha }))
+    expect(res.body.data.outcome).toBe('PREVIEW_BLOCKED')
+    const blocked = (await previewsOf(fixture)).find((p) => p.prNumber === 5)
+    expect(blocked).toMatchObject({ status: 'QUOTA_BLOCKED' })
+    expect(blocked.statusReason).toContain('Team preview quota reached (1/1)')
+    const noWorker = await pool.query('select 1 from plane_workers where id=$1', [
+      `${fixture.team}:pr-5--${fixture.worker}`,
+    ])
+    expect(noWorker.rows).toHaveLength(0)
+  })
+
   it('enforces the team worker quota on preview Worker creation', async () => {
     const fixture = await createFixture()
     await enablePreviews(fixture)
