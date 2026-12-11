@@ -11,7 +11,12 @@ import {
   previewAccess,
   PREVIEW_TOKEN_PARAM,
 } from '../lib/proxy.mjs'
-import { parseRouteIndex, resolveUpstream, parseEndpoint } from '../lib/routeIndex.mjs'
+import {
+  RouteIndexPoller,
+  parseRouteIndex,
+  resolveUpstream,
+  parseEndpoint,
+} from '../lib/routeIndex.mjs'
 
 /** Raw GET with an explicit Host header — undici/fetch overrides Host from
  *  the URL, which is exactly the header this proxy exists to honor. */
@@ -142,6 +147,50 @@ test('parseRouteIndex validates strictly and skips unchanged versions', () => {
   assert.throws(() =>
     parseRouteIndex({ data: { version: 'x', cells: [], routes: [{ hostname: 1, cellId: 'a' }] } })
   )
+})
+
+test('route-index poller revalidates with the current ETag and accepts 304', async () => {
+  const requests = []
+  const server = http.createServer((req, res) => {
+    requests.push({ 'if-none-match': req.headers['if-none-match'] })
+    if (req.headers['if-none-match'] === '"route-index-7"') {
+      res.writeHead(304, { etag: '"route-index-7"' })
+      res.end()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json', etag: '"route-index-7"' })
+    res.end(
+      JSON.stringify({
+        data: {
+          version: 'abc',
+          generatedAt: '2026-01-01T00:00:00Z',
+          cells: [{ cellId: 'local', endpoints: ['127.0.0.1:8080'] }],
+          routes: [],
+        },
+      })
+    )
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'abc')
+    assert.equal(requests[0]['if-none-match'], undefined)
+
+    poller.consecutiveFailures = 2
+    await poller.tick()
+    assert.equal(requests[1]['if-none-match'], '"route-index-7"')
+    assert.equal(poller.current().version, 'abc')
+    assert.equal(poller.consecutiveFailures, 0)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
 })
 
 test('parseEndpoint handles v4, dns and bracketed v6', () => {

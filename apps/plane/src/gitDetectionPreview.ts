@@ -15,9 +15,10 @@ import {
   planAppBuild,
   type AppBuildPlanResult,
 } from 'openflare-app-build'
-import { readSecretReference } from './gitPushChangedFiles.js'
+import { readSecretReference } from './secretReference.js'
 import { openGitHubSource, type GitHubSourceInput } from './gitProviders/githubContents.js'
 import type { CompareHttpOptions } from './gitProviders/compare.js'
+import type { SecretsCipher } from './secretsCipher.js'
 
 export interface GitDetectionPreviewInput {
   installationId: string
@@ -28,6 +29,8 @@ export interface GitDetectionPreviewInput {
 }
 
 export interface GitDetectionPreviewDeps extends CompareHttpOptions {
+  /** Decrypts console-managed App credentials. */
+  secrets?: SecretsCipher
   /** Test hook for `file:` and `env-file:` secret references. */
   readSecretReference?: (reference: string) => string
   /** GitHub.com API origin override for tests. */
@@ -75,9 +78,10 @@ export async function previewGitAppBuild(
   claim: GitInstallationClaim = 'bound'
 ): Promise<GitDetectionPreviewResult> {
   const installation = await pool.query(
-    `select app_id, status, private_key_secret_ref
-       from plane_github_installations
-      where installation_id=$1`,
+    `select i.app_id, i.status, i.private_key_secret_ref, a.private_key_enc
+       from plane_github_installations i
+       left join plane_github_apps a on a.app_id=i.app_id
+      where i.installation_id=$1`,
     [input.installationId]
   )
   const row = installation.rows[0] as SqlRow | undefined
@@ -119,7 +123,12 @@ export async function previewGitAppBuild(
 
   let privateKey: string
   try {
-    privateKey = (deps.readSecretReference ?? readSecretReference)(text(row.private_key_secret_ref))
+    const sealed =
+      row.private_key_enc != null && deps.secrets
+        ? deps.secrets.decrypt(String(row.private_key_enc))
+        : null
+    privateKey =
+      sealed ?? (deps.readSecretReference ?? readSecretReference)(text(row.private_key_secret_ref))
   } catch {
     throw new OfControlError(
       503,

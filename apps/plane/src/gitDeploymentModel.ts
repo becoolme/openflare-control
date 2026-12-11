@@ -115,11 +115,13 @@ export interface GitTargetDto {
 export interface GitInstallationDto {
   installationId: string
   appId: string
+  appSlug?: string | null
+  appOwnerLogin?: string | null
   accountLogin: string
   accountType: string
   status: string
-  privateKeySecretRef: string
-  webhookSecretRef: string
+  privateKeySecretRef: string | null
+  webhookSecretRef: string | null
   createdAt: string | null
   updatedAt: string | null
   bindings?: number
@@ -263,11 +265,15 @@ export function mapGitInstallation(row: SqlRow): GitInstallationDto {
   return {
     installationId: text(row.installation_id),
     appId: text(row.app_id),
+    ...(row.app_slug === undefined ? {} : { appSlug: nullableText(row.app_slug) }),
+    ...(row.app_owner_login === undefined
+      ? {}
+      : { appOwnerLogin: nullableText(row.app_owner_login) }),
     accountLogin: text(row.account_login),
     accountType: text(row.account_type),
     status: text(row.status),
-    privateKeySecretRef: text(row.private_key_secret_ref),
-    webhookSecretRef: text(row.webhook_secret_ref),
+    privateKeySecretRef: nullableText(row.private_key_secret_ref),
+    webhookSecretRef: nullableText(row.webhook_secret_ref),
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
     ...(row.bindings === undefined ? {} : { bindings: numberValue(row.bindings) }),

@@ -423,3 +423,26 @@ test('external signal is optional and upload endpoints reject non-object data en
     /missing data/
   )
 })
+
+test('plane client exchanges a job repository for a short-lived installation token', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    timeoutMs: 1000,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, {
+        data: { token: 'ghs_job_scoped_token', expiresAt: '2030-01-01T00:00:00Z' },
+      })
+    },
+  })
+  assert.deepEqual(await client.createInstallationToken('123456', 'site'), {
+    token: 'ghs_job_scoped_token',
+    expiresAt: '2030-01-01T00:00:00Z',
+  })
+  assert.equal(calls[0].url, 'http://plane.test/api/internal/git-deploy/installations/123456/token')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { repositoryName: 'site' })
+})

@@ -209,6 +209,38 @@ export class PlaneClient {
     return data.job ?? null
   }
 
+  /**
+   * Mint a short-lived installation token scoped to one repository. Used when
+   * the runner has no mounted App key; the console-managed key stays in plane.
+   *
+   * @param {string} installationId numeric GitHub installation id
+   * @param {string} repositoryName repository name without the owner
+   * @returns {Promise<{ token: string, expiresAt: string | null }>}
+   */
+  async createInstallationToken(installationId, repositoryName) {
+    const payload = await this.request(
+      'POST',
+      '/api/internal/git-deploy/installations/' + encodeURIComponent(installationId) + '/token',
+      { repositoryName },
+      'github-token'
+    )
+    const data = this.dataObject(payload, 'github-token')
+    if (
+      typeof data.token !== 'string' ||
+      data.token.length < 10 ||
+      data.token.length > 512 ||
+      !/^[!-~]+$/.test(data.token)
+    ) {
+      throw new PlaneApiError(0, 'plane returned an invalid installation token', {
+        step: 'github-token',
+      })
+    }
+    return {
+      token: data.token,
+      expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : null,
+    }
+  }
+
   /** @param {string} jobId @param {string} stage @param {Record<string,unknown>} data @param {AbortSignal} signal */
   async putStageLog(jobId, stage, data, signal) {
     if (this.stageLogsSupported === false) return

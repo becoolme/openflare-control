@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
+  composeProfilesForEnv,
   composeProfilesForOverlays,
   OVERLAY_ENV_FLAGS,
   convergenceState,
@@ -998,9 +999,7 @@ export async function performUpdate(job, store, config) {
 
     overlays = composeOverlaysForEnv(envText)
     const overlayProfiles = composeProfilesForOverlays(overlays)
-    const bootstrapProfiles = [
-      ...new Set([...profileList(readEnvValue(envText, 'COMPOSE_PROFILES')), ...overlayProfiles]),
-    ]
+    const bootstrapProfiles = composeProfilesForEnv(envText)
     composeEnv = controlledComposeEnvironment({ profiles: bootstrapProfiles, envFile, configRoot })
     if (overlays.length) await log(`preflight: compose overlays ${overlays.join(', ')}`)
     compose = (args, options = {}) =>
@@ -2059,9 +2058,7 @@ export async function performRollback(job, store, config) {
 
     const overlays = composeOverlaysForEnv(envText)
     const overlayProfiles = composeProfilesForOverlays(overlays)
-    const bootstrapProfiles = [
-      ...new Set([...profileList(readEnvValue(envText, 'COMPOSE_PROFILES')), ...overlayProfiles]),
-    ]
+    const bootstrapProfiles = composeProfilesForEnv(envText)
     composeEnv = controlledComposeEnvironment({
       profiles: bootstrapProfiles,
       envFile,

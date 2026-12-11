@@ -25,11 +25,13 @@
  * so the normal Console typecheck actually checks the assertions.
  */
 import type {
+  AppPreviewSettings as PlaneAppPreviewSettings,
   ContainerBuildEnvironment as PlaneContainerBuildEnvironment,
   D1Database as PlaneD1Database,
   GitConnection as PlaneGitConnection,
   KvNamespace as PlaneKvNamespace,
   PreviewSettings as PlanePreviewSettings,
+  Preview as PlanePreview,
   Queue as PlaneQueue,
   R2Bucket as PlaneR2Bucket,
   Team as PlaneTeam,
@@ -37,10 +39,12 @@ import type {
   WorkerBinding as PlaneWorkerBinding,
 } from '~/types/generated/plane-openapi.v1'
 import type {
+  AppPreviewSettingsInfo,
   BindingInfo,
   ContainerBuildEnvironmentInfo,
   D1DatabaseInfo,
   GitConnectionInfo,
+  GitPreviewInfo,
   GitPreviewSettingsInfo,
   KvNamespaceInfo,
   QueueInfo,
@@ -60,6 +64,11 @@ type Assignable<From, To> = [From] extends [To] ? true : false
 type ResourceBackedWorkerBinding = Extract<PlaneWorkerBinding, { resourceId: string }>
 
 export type ConsoleOpenApiContract = {
+  AppPreviewSettings: {
+    consoleType: 'AppPreviewSettingsInfo'
+    direction: 'schema-consumed'
+    compatible: Assignable<PlaneAppPreviewSettings, AppPreviewSettingsInfo>
+  }
   ContainerBuildEnvironment: {
     consoleType: 'ContainerBuildEnvironmentInfo'
     direction: 'schema-consumed'
@@ -79,6 +88,11 @@ export type ConsoleOpenApiContract = {
     consoleType: 'KvNamespaceInfo'
     direction: 'schema-consumed'
     compatible: Assignable<PlaneKvNamespace, KvNamespaceInfo>
+  }
+  Preview: {
+    consoleType: 'GitPreviewInfo'
+    direction: 'console-subset'
+    compatible: Assignable<GitPreviewInfo, PlanePreview>
   }
   PreviewSettings: {
     consoleType: 'GitPreviewSettingsInfo'
@@ -118,6 +132,11 @@ export type ConsoleOpenApiContract = {
  * assignment makes this object fail to satisfy the type.
  */
 export const consoleOpenApiContract = {
+  AppPreviewSettings: {
+    consoleType: 'AppPreviewSettingsInfo',
+    direction: 'schema-consumed',
+    compatible: true,
+  },
   ContainerBuildEnvironment: {
     consoleType: 'ContainerBuildEnvironmentInfo',
     direction: 'schema-consumed',
@@ -136,6 +155,11 @@ export const consoleOpenApiContract = {
   KvNamespace: {
     consoleType: 'KvNamespaceInfo',
     direction: 'schema-consumed',
+    compatible: true,
+  },
+  Preview: {
+    consoleType: 'GitPreviewInfo',
+    direction: 'console-subset',
     compatible: true,
   },
   PreviewSettings: {

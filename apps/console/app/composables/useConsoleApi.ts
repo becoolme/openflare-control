@@ -73,15 +73,32 @@ export type GitInstallationAccountType = 'User' | 'Organization'
 export interface GitInstallationInfo {
   installationId: string
   appId: string
+  appSlug?: string | null
+  appOwnerLogin?: string | null
   accountLogin: string
   accountType: GitInstallationAccountType
   status: GitInstallationStatus
-  /** External secret references only; the plane never stores or returns secret values. */
-  privateKeySecretRef: string
-  webhookSecretRef: string
+  /** Legacy external secret reference; null for console-managed Apps. */
+  privateKeySecretRef: string | null
+  webhookSecretRef: string | null
   createdAt: string | null
   updatedAt: string | null
   bindings?: number
+}
+
+export interface GitHubAppInfo {
+  appId: string
+  slug: string | null
+  ownerLogin: string | null
+  ownerType: 'User' | 'Organization' | null
+  credentialSource: 'MANIFEST' | 'CONNECTED' | 'LEGACY'
+  status: 'ACTIVE' | 'REMOVED'
+  hasPrivateKey: boolean
+  hasWebhookSecret: boolean
+  hasClientSecret: boolean
+  clientId: string | null
+  createdAt: string | null
+  updatedAt: string | null
 }
 
 /** Repository host a binding/job uses. Absent on older planes means GitHub. */
@@ -962,13 +979,63 @@ export function apiGitInstallations() {
   return consoleApi<{ installations: GitInstallationInfo[] }>('/api/v1/git-deploy/installations')
 }
 
+export function apiGitHubApps() {
+  return consoleApi<{ apps: GitHubAppInfo[] }>('/api/v1/git-deploy/github-app')
+}
+
+export interface GitHubAppManifestStart {
+  ownerType: 'User' | 'Organization'
+  organization?: string | null
+}
+
+export interface GitHubAppManifestTarget {
+  actionUrl: string
+  fields: { manifest: string; state: string }
+}
+
+export function apiStartGitHubAppManifest(input: GitHubAppManifestStart) {
+  return consoleApi<GitHubAppManifestTarget>('/api/v1/git-deploy/github-app/manifest', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export interface GitHubAppConnectInput {
+  appId: string
+  privateKeyPem: string
+  webhookSecret: string
+  clientId?: string
+  clientSecret?: string
+}
+
+export function apiConnectGitHubApp(input: GitHubAppConnectInput) {
+  return consoleApi<{ app: GitHubAppInfo }>('/api/v1/git-deploy/github-app/connect', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function apiRotateGitHubAppKey(appId: string, privateKeyPem: string) {
+  return consoleApi<{ app: GitHubAppInfo }>(`/api/v1/git-deploy/github-app/${enc(appId)}/key`, {
+    method: 'PUT',
+    body: { privateKeyPem },
+  })
+}
+
+export function apiStartGitHubAppInstall(appId: string) {
+  return consoleApi<{ url: string }>('/api/v1/git-deploy/github-app/installations/start', {
+    method: 'POST',
+    body: { appId },
+  })
+}
+
 export interface GitInstallationInput {
   appId: string
   accountLogin: string
   accountType: GitInstallationAccountType
   status?: GitInstallationStatus
-  privateKeySecretRef: string
-  webhookSecretRef: string
+  privateKeySecretRef?: string | null
+  webhookSecretRef?: string | null
 }
 
 /** Register or replace an installation. The numeric id is path-only because
@@ -1141,6 +1208,7 @@ export type GitPreviewStatus =
   | 'QUOTA_BLOCKED'
   | 'BLOCKED'
   | 'ACTIVE'
+  | 'IDLE_STOPPED'
   | 'TEARDOWN_PENDING'
   | 'CLOSED'
   | 'EXPIRED'
@@ -1155,14 +1223,41 @@ export interface GitPreviewSettingsInfo {
   environment: GitBuildVariable[]
   previewDomain: string | null
 }
+/** Preview settings of a git-bound standalone app. The Console edits the
+ *  opt-in, TTL and variables; the remaining cost controls stay server-side
+ *  because writes are partial. */
+export interface AppPreviewSettingsInfo {
+  enabled: boolean
+  ttlSeconds: number
+  idleStopAfterSeconds: number | null
+  approvalLabel: string | null
+  accessMode: 'TOKEN' | 'PUBLIC'
+  instancePreset: 'lite' | 'basic'
+  portName: string | null
+  volumeMode: 'NONE' | 'EPHEMERAL'
+  ephemeralVolumeSizeGb: number
+  environment: GitBuildVariable[]
+  previewDomain: string | null
+}
 export interface GitPreviewInfo {
   previewId: string
+  bindingId: string | null
+  targetType: GitTargetType
+  baseWorkerId: string | null
+  baseContainerId: string | null
+  baseContainerName: string | null
+  previewContainerId: string | null
+  previewContainerName: string | null
+  portName: string | null
+  teamId: string
+  cellId: string
+  provider: string
   prNumber: number
   isFork: boolean
   headBranch: string | null
   headSha: string
   approvedSha: string | null
-  workerName: string
+  workerName: string | null
   hostname: string
   url: string
   accessMode: 'TOKEN' | 'PUBLIC'
@@ -1171,6 +1266,7 @@ export interface GitPreviewInfo {
   lastDeploymentId: string | null
   expiresAt: string | null
   createdAt: string | null
+  updatedAt: string | null
   closedAt: string | null
 }
 export interface GitImportInput {
@@ -1391,6 +1487,17 @@ export interface TeamInfo {
   name: string
   plan?: string | null
   workers?: number
+  quotas?: {
+    requestsMonth?: number | null
+    cpuMsMonth?: number | null
+    workersMax?: number | null
+    previewsMax?: number | null
+    appPreviewsMax?: number | null
+    uploadStorageBytes?: number | null
+    buildConcurrency?: number | null
+    buildsMonth?: number | null
+    buildMinutesMonth?: number | null
+  }
 }
 
 /** Active team selection, mirroring useCellSelection: first team is the

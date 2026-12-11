@@ -5183,6 +5183,161 @@
     },
     {
       "schemaVersion": 1,
+      "id": "github-app-setup",
+      "version": 1,
+      "owner": "git-deploy",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/git-deploy/github-app/manifest",
+          "method": "POST",
+          "path": "/api/v1/git-deploy/github-app/manifest",
+          "io": "body",
+          "fields": [
+            "organization",
+            "ownerType"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema manifestStartBody in apps/plane/src/admin/githubApps.ts. apps/plane/src/githubApps.e2e.test.ts posts the manifest, asserts the generated hook URL, callbacks and permissions, and rejects an organization owner without a login."
+        },
+        {
+          "operation": "GET /api/v1/git-deploy/github-app/manifest/callback",
+          "method": "GET",
+          "path": "/api/v1/git-deploy/github-app/manifest/callback",
+          "io": "query",
+          "fields": [
+            "code",
+            "state"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod query schema manifestCallbackQuery in apps/plane/src/admin/githubApps.ts. apps/plane/src/githubApps.e2e.test.ts proves the single-use state is consumed once, that forged and expired values are rejected before GitHub is called, and that the conversion is exchanged server-side."
+        },
+        {
+          "operation": "POST /api/v1/git-deploy/github-app/connect",
+          "method": "POST",
+          "path": "/api/v1/git-deploy/github-app/connect",
+          "io": "body",
+          "fields": [
+            "appId",
+            "clientId",
+            "clientSecret",
+            "privateKeyPem",
+            "webhookSecret"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema connectBody in apps/plane/src/admin/githubApps.ts. apps/plane/src/githubApps.e2e.test.ts connects an existing App, verifies it with GET /app and asserts the sealed credentials never appear in the list response."
+        },
+        {
+          "operation": "PUT /api/v1/git-deploy/github-app/{appId}/key",
+          "method": "PUT",
+          "path": "/api/v1/git-deploy/github-app/{appId}/key",
+          "io": "body",
+          "fields": [
+            "privateKeyPem"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema rotateKeyBody in apps/plane/src/admin/githubApps.ts. apps/plane/src/githubApps.e2e.test.ts rotates the key after a GET /app identity match."
+        },
+        {
+          "operation": "POST /api/v1/git-deploy/github-app/installations/start",
+          "method": "POST",
+          "path": "/api/v1/git-deploy/github-app/installations/start",
+          "io": "body",
+          "fields": [
+            "appId"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema installStartBody in apps/plane/src/admin/githubApps.ts. apps/plane/src/githubApps.e2e.test.ts asserts the GitHub installation URL and its single-use state."
+        },
+        {
+          "operation": "GET /api/v1/git-deploy/github-app/install/callback",
+          "method": "GET",
+          "path": "/api/v1/git-deploy/github-app/install/callback",
+          "io": "query",
+          "fields": [
+            "installation_id",
+            "setup_action",
+            "state"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod query schema installCallbackQuery in apps/plane/src/admin/githubApps.ts. apps/plane/src/githubApps.e2e.test.ts verifies the App JWT lookup, registers the installation without typed secret refs and rejects a replayed state."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/git-deploy/github-app",
+          "method": "GET",
+          "path": "/api/v1/git-deploy/github-app",
+          "fields": [
+            "apps[].appId",
+            "apps[].clientId",
+            "apps[].createdAt",
+            "apps[].credentialSource",
+            "apps[].hasClientSecret",
+            "apps[].hasPrivateKey",
+            "apps[].hasWebhookSecret",
+            "apps[].ownerLogin",
+            "apps[].ownerType",
+            "apps[].slug",
+            "apps[].status",
+            "apps[].updatedAt"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/githubApps.ts maps plane_github_apps through mapGitHubApp, which exposes only identity and presence flags, never sealed values. apps/plane/src/githubApps.e2e.test.ts reads the list and asserts the private key, webhook secret and client secret are absent."
+        },
+        {
+          "operation": "POST /api/v1/git-deploy/github-app/manifest",
+          "method": "POST",
+          "path": "/api/v1/git-deploy/github-app/manifest",
+          "fields": [
+            "actionUrl",
+            "fields.manifest",
+            "fields.state"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/githubApps.ts returns the GitHub App creation URL and the two form fields. apps/plane/src/githubApps.e2e.test.ts asserts both the action URL and the manifest contents."
+        },
+        {
+          "operation": "POST /api/v1/git-deploy/github-app/installations/start",
+          "method": "POST",
+          "path": "/api/v1/git-deploy/github-app/installations/start",
+          "fields": [
+            "url"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/githubApps.ts returns the GitHub installations/new URL with the nonce. apps/plane/src/githubApps.e2e.test.ts parses the returned URL and asserts the slug path and state parameter."
+        }
+      ],
+      "file": "github-app-setup.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "integrated-metrics",
       "version": 1,
       "owner": "metrics",
@@ -336261,6 +336416,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "aeed3b3e17aa09b1a1c280c98fa8d9c3a049fe0f5c092ca5517e666459ca92df",
-  "planDigest": "63455dd0dcf24da85cbc9511fbc3db232d62f509de1241e61514610f8e549e9b"
+  "definitionsDigest": "f558f21aca2ec8177c0575240dac53e3a68803f5d121b7cd3cd3bc4bfe1382cf",
+  "planDigest": "bb7a59866f7e6c8806ec44799cf773c28fe79a62a4f9b93cb49f467ad11f6882"
 }

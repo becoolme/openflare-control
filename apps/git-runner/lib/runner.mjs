@@ -126,7 +126,7 @@ export class GitRunnerService {
    * @param {{
    *   config: import('./config.mjs').GitRunnerConfig,
    *   planeClient: import('./planeClient.mjs').PlaneClient,
-   *   githubClient: import('./githubApp.mjs').GitHubAppClient,
+   *   githubClient: import('./githubApp.mjs').GitHubAppClient | null,
    *   providers?: import('./providers/index.mjs').GitProviderRegistry,
    *   cloner: { cloneExactCommit(input: object): Promise<void> },
    *   buildExecutor: { execute(input: object): Promise<object> },
@@ -148,6 +148,9 @@ export class GitRunnerService {
     this.planeClient = options.planeClient
     this.githubClient = options.githubClient
     // Without an explicit registry the runner is GitHub-only, as before.
+    if (!options.providers && !options.githubClient) {
+      throw new Error('githubClient or providers is required')
+    }
     this.providers =
       options.providers ?? new GitProviderRegistry([new GitHubProvider(options.githubClient)])
     this.cloner = options.cloner

@@ -7,7 +7,14 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
-import { createPreviewHandler, PREVIEW_LIVE_SQL, teardownPreviews } from './gitPreviews.js'
+import {
+  createRouteIndexCache,
+  loadRouteIndexSnapshot,
+  readRouteIndexVersion,
+  routeIndexEtag,
+} from './edgeRouteIndex.js'
+import { createPreviewHandler, teardownPreviews } from './gitPreviews.js'
+import { ifNoneMatchMatches } from './httpCache.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
@@ -97,6 +104,10 @@ export interface AppDeps {
   assetStore?: import('./assetStore.js').AssetStore
   /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
   githubWebhookSecret?: string
+  /** Public GitHub webhook URL registered in a created App's manifest. */
+  githubWebhookUrl?: string
+  /** GitHub API overrides for the App manifest/connect/install flow. */
+  githubAppApi?: import('./gitProviders/githubAppApi.js').GitHubAppApiDeps
   /** Compare-API fallback settings for changed-file routing (tests inject fetch). */
   gitCompare?: import('./gitPushChangedFiles.js').PushCompareDeps
   /** Scoped backup-runner credential for /api/internal/backup. */
@@ -268,61 +279,23 @@ export function createApp(deps: AppDeps): Hono {
   // upstream endpoint. Rows are exactly the hostnames the owning cell's
   // signed snapshot routes (VERIFIED and route-enabled — a PENDING custom
   // claim or a disabled managed route must not steer edge traffic), joined
-  // to the live placement of a cell that still exists. The version is a
-  // content digest so a poller can skip re-applying an unchanged index.
-  // Cells without registered endpoints stay visible — the router needs to
-  // tell "worker exists but its cell is not wired into the edge" apart from
-  // "no such worker".
+  // to the live placement of a cell that still exists. The wire version is a
+  // content digest so a poller can skip re-applying an unchanged index; the
+  // ETag is the database-maintained route-input revision, so an unchanged
+  // conditional poll is answered before the hostname join runs. Cells without
+  // registered endpoints stay visible — the router needs to tell "worker
+  // exists but its cell is not wired into the edge" apart from "no such worker".
+  const routeIndexCache = createRouteIndexCache()
   app.get('/api/internal/edge/route-index', async (c) => {
-    const [cellsResult, routesResult] = await Promise.all([
-      deps.pool.query(
-        'select cell_id, endpoints, updated_at from plane_cell_endpoints order by cell_id'
-      ),
-      deps.pool.query(
-        `select h.hostname, h.worker_id, h.container_id,
-                coalesce(w.cluster_id, ct.cluster_id) as cell_id,
-                pv.access_token_sha256 as preview_token_sha256
-           from plane_hostnames h
-           left join plane_workers w on w.id=h.worker_id
-           left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
-           join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
-           left join plane_git_previews pv
-             on pv.access_mode='TOKEN'
-            and (pv.worker_id=h.worker_id or pv.preview_container_id=h.container_id)
-            and pv.status in ${PREVIEW_LIVE_SQL}
-          where (w.id is not null or ct.container_id is not null)
-            and h.status='VERIFIED' and h.route_enabled
-          order by h.hostname`
-      ),
-    ])
-    const cells = cellsResult.rows.map((r) => ({
-      cellId: r.cell_id as string,
-      endpoints: (r.endpoints ?? []) as string[],
-      updatedAt: new Date(String(r.updated_at)).toISOString(),
-    }))
-    const routes = routesResult.rows.map((r) => ({
-      hostname: r.hostname as string,
-      cellId: r.cell_id as string,
-      ...(r.worker_id
-        ? { workerId: r.worker_id as string }
-        : { containerId: r.container_id as string }),
-      // Protected previews: the edge serves the route only to a request that
-      // presents the preview token (hash compared at the edge).
-      ...(r.preview_token_sha256
-        ? { access: { mode: 'token', tokenSha256: r.preview_token_sha256 as string } }
-        : {}),
-    }))
-    const version = createHash('sha256')
-      .update(JSON.stringify({ cells, routes }))
-      .digest('hex')
-      .slice(0, 32)
-    return c.json({
-      data: {
-        version,
-        generatedAt: new Date().toISOString(),
-        cells,
-        routes,
-      },
+    const probedVersion = await readRouteIndexVersion(deps.pool)
+    const probedEtag = routeIndexEtag(probedVersion)
+    if (ifNoneMatchMatches(c.req.header('if-none-match'), probedEtag)) {
+      return c.body(null, 304, { ETag: probedEtag })
+    }
+    const snapshot = await loadRouteIndexSnapshot(deps.pool, routeIndexCache, probedVersion)
+    return c.body(snapshot.body, 200, {
+      'Content-Type': 'application/json',
+      ETag: routeIndexEtag(snapshot.stateVersion),
     })
   })
 
@@ -353,8 +326,9 @@ export function createApp(deps: AppDeps): Hono {
   registerGitHubWebhook(app, {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
+    secrets: deps.secrets,
     previews,
-    ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
+    ...(deps.gitCompare ? { compare: { ...deps.gitCompare, secrets: deps.secrets } } : {}),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
   // all-in-one Traefik template exposes these exact POST paths on the same

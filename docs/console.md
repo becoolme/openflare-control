@@ -376,13 +376,17 @@ see [statistic semantics and rollout](runtime-live-statistics.md).
 Adding an endpoint should be paired with replacing the corresponding static
 panel; `/kit/api` marks these as `PARTIAL` rather than hiding them.
 
-### Import a Worker from GitHub
+### Create and install a GitHub App
 
-In **Settings → GitHub installations → Add installation**, select **Find installations**, choose the account, and register it. Existing teams using the same App share its configured key references.
+In **Settings → GitHub App**, create an App through GitHub's manifest flow or connect an existing App, then use **Install** to install it on an account. The plane seals the App credentials and never returns them; see [Create and install a GitHub App](github-app.md) for permissions, the callback `state` rules and key rotation.
+
+The installer-provided App credentials remain a one-time import fallback. Existing deployments keep working after upgrade without manual steps.
+
+In **Settings → GitHub installations**, **Find installations** lists the stored App's installations as a recovery path, and **Add installation** remains available for legacy installer-managed credentials. Existing teams using the same App share its configured key references.
 
 In **Workers → Create worker**, set **Source** to **GitHub repository**. Choose the installation, repository and branch. Set the root directory and any install or build commands, then select **Create and queue build**. Worker Settings shows the first build and later pushes. To connect an existing Worker, open **Settings → GitHub deployments → Browse repositories**. Manual repository and branch fields remain available for installations with an older runner.
 
-The all-in-one `gitdeploy` profile runs the catalog on the private plane–runner network. For a separate runner, set `GIT_RUNNER_CATALOG_PORT` on the runner and `PLANE_GIT_CATALOG_URL` on the plane to the corresponding internal `/catalog` URL. Both services need the same scoped runner token. The runner requests GitHub metadata access to list installation repositories, then contents-read access restricted to the selected repository to list branches. [Installation repositories](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation) · [Repository branches](https://docs.github.com/en/rest/branches/branches#list-branches)
+The all-in-one `gitdeploy` profile runs the catalog on the private plane–runner network for legacy installations. Console-managed Apps are cataloged directly by the plane with a short-lived installation token, so a fresh install does not need `PLANE_GIT_CATALOG_URL` or a mounted key in the runner. For a separate runner with legacy credentials, set `GIT_RUNNER_CATALOG_PORT` on the runner and `PLANE_GIT_CATALOG_URL` on the plane to the corresponding internal `/catalog` URL. Both services need the same scoped runner token. The runner requests GitHub metadata access to list installation repositories, then contents-read access restricted to the selected repository to list branches. [Installation repositories](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation) · [Repository branches](https://docs.github.com/en/rest/branches/branches#list-branches)
 
 ### Git build variables and secrets
 
