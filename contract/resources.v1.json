@@ -989,6 +989,7 @@
       "container-upload-build-enqueue": ["containers", "teams"],
       "container-build-cancellation": ["containers"],
       "container-create-from-upload": ["containers"],
+      "container-create-from-github": ["containers"],
       "container-build-strategy": ["containers"],
       "container-build-environment": ["containers"],
       "container-build-logs": ["containers"],

@@ -23649,12 +23649,873 @@
                 "nullable": true,
                 "defaulted": false
               }
+            ],
+            [
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "project",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "environment",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "command[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "command[]",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "args[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "args[]",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "env[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                }
+              },
+              {
+                "path": "env[].value",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "ports[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "ports[].containerPort",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 65535,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "ports[].protocol",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "http",
+                    "tcp"
+                  ]
+                },
+                "values": [
+                  "http",
+                  "tcp"
+                ]
+              },
+              {
+                "path": "instance",
+                "type": "union",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "replicas",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 8,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.kind",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "http",
+                    "tcp"
+                  ]
+                },
+                "values": [
+                  "http",
+                  "tcp"
+                ]
+              },
+              {
+                "path": "healthCheck.portName",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "healthCheck.path",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 1024,
+                  "stringFormat": "regex",
+                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                }
+              },
+              {
+                "path": "healthCheck.intervalSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 300,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.timeoutSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 60,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.retries",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 10,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.startPeriodSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true,
+                  "maximum": 600,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "volumes[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "volumes[].mountPath",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "volumes[].sizeGb",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 100,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "volumes[].readOnly",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "restartPolicy",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "always",
+                    "onFailure"
+                  ]
+                },
+                "values": [
+                  "always",
+                  "onFailure"
+                ]
+              },
+              {
+                "path": "readonlyRootfs",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "secrets[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                }
+              },
+              {
+                "path": "secrets[].value",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "secrets[].asFile",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "domains[].hostname",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 253
+                }
+              },
+              {
+                "path": "domains[].portName",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "autoDomain",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.installationId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[0-9]{1,39}$"
+                }
+              },
+              {
+                "path": "source.github.repository",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 3,
+                  "maxLength": 140
+                }
+              },
+              {
+                "path": "source.github.branch",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "source.github.rootDirectory",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": true,
+                "defaultValue": ".",
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "source.github.watchPaths[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "source.github.watchPaths[]",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": true,
+                "constraints": {
+                  "check:custom": true
+                },
+                "defaultValue": []
+              },
+              {
+                "path": "source.github.strategy",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": true,
+                "defaultValue": "auto",
+                "constraints": {
+                  "values": [
+                    "auto",
+                    "dockerfile",
+                    "generated"
+                  ]
+                },
+                "values": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              {
+                "path": "source.github.dockerfilePath",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "source.github.buildTarget",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                }
+              },
+              {
+                "path": "source.github.buildArgs.*",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": true,
+                "constraints": {
+                  "check:custom": true
+                },
+                "defaultValue": {}
+              },
+              {
+                "path": "source.github.overrides.framework",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.overrides.install",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.overrides.build",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.overrides.start",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.overrides.outputDir",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.overrides.port",
+                "type": "number",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.overrides.runtimeVersion",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "source.github.commitSha",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+                }
+              }
             ]
           ]
         }
       ],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "binding.bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.buildArgs.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.buildCommand",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.buildTarget",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.connectionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.installationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.installCommand",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.build",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.framework",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.install",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.outputDir",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.port",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.runtimeVersion",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.start",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.provider",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "github"
+            ]
+          },
+          "values": [
+            "github"
+          ]
+        },
+        {
+          "path": "binding.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.repositoryName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.repositoryOwner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "DISABLED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "DISABLED"
+          ]
+        },
+        {
+          "path": "binding.strategy",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "auto",
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        {
+          "path": "binding.target.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.target.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.target.type",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "app"
+            ]
+          },
+          "values": [
+            "app"
+          ]
+        },
+        {
+          "path": "binding.targetType",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "app"
+            ]
+          },
+          "values": [
+            "app"
+          ]
+        },
+        {
+          "path": "binding.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.watchPaths[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.workerId",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.workerName",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "build.buildArgs.*",
           "type": "string",
@@ -24754,6 +25615,318 @@
         {
           "path": "generatedSecrets[].value",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.attemptCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "job.bindingId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.branch",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.buildArgs.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.buildCommand",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.buildTarget",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.commitSha",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.connectionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.containerDeploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.deliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.imageBuildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.installationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "job.installCommand",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.provider",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "github"
+            ]
+          },
+          "values": [
+            "github"
+          ]
+        },
+        {
+          "path": "job.ref",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.repositoryName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.repositoryOwner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.rootDirectory",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "QUEUED",
+              "CLONING",
+              "BUILDING",
+              "PACKING",
+              "UPLOADING",
+              "DEPLOYING",
+              "VERIFYING",
+              "HANDED_OFF",
+              "SUCCEEDED",
+              "FAILED",
+              "SUPERSEDED",
+              "CANCELED",
+              "SKIPPED"
+            ]
+          },
+          "values": [
+            "QUEUED",
+            "CLONING",
+            "BUILDING",
+            "PACKING",
+            "UPLOADING",
+            "DEPLOYING",
+            "VERIFYING",
+            "HANDED_OFF",
+            "SUCCEEDED",
+            "FAILED",
+            "SUPERSEDED",
+            "CANCELED",
+            "SKIPPED"
+          ]
+        },
+        {
+          "path": "job.strategy",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "auto",
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        {
+          "path": "job.target.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.target.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.target.type",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "app"
+            ]
+          },
+          "values": [
+            "app"
+          ]
+        },
+        {
+          "path": "job.targetType",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "app"
+            ]
+          },
+          "values": [
+            "app"
+          ]
+        },
+        {
+          "path": "job.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.workerId",
+          "type": "null",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "job.workerName",
+          "type": "null",
           "optional": false,
           "nullable": false,
           "defaulted": false

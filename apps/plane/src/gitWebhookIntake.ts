@@ -94,6 +94,8 @@ import {
   insertDeploymentEvent,
   lockGitDeploymentForArtifactAccess,
   lockGitDeploymentQueue,
+  markAppContainerBuildingForSourceJob,
+  markAppContainerErrorIfIdle,
   upsertGitInstallation,
   type GitDeploymentArtifactAccessOptions,
   type GitDeploymentExecutionOptions,
@@ -541,6 +543,7 @@ async function recordSkippedDeployment(
     message: 'skipped: no relevant changes',
     metadata: { routing: routingMetadata(binding, route, service) },
   })
+  if (targetType === 'app') await markAppContainerErrorIfIdle(client, targetId)
   return { outcome: 'SKIPPED', bindingId, deploymentId, supersededIds: [] }
 }
 
@@ -702,6 +705,9 @@ export async function enqueueGitTargetDeployment(
   )
   const queued = existingQueued.rows[0] as SqlRow | undefined
   if (queued) {
+    if (intent.targetType === 'app') {
+      await markAppContainerBuildingForSourceJob(client, intent.targetId)
+    }
     return {
       outcome: 'DEDUPLICATED',
       bindingId: text(binding.binding_id),
@@ -811,6 +817,10 @@ export async function enqueueGitTargetDeployment(
         metadata: { supersededByDeploymentId: deploymentId, supersedeRequested: true },
       })
     }
+  }
+
+  if (intent.targetType === 'app') {
+    await markAppContainerBuildingForSourceJob(client, intent.targetId)
   }
 
   return {
