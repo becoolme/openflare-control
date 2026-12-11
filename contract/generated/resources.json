@@ -955,6 +955,11 @@
           "typed": true
         },
         {
+          "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1065,6 +1070,16 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1171,6 +1186,16 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1332,6 +1357,11 @@
         },
         {
           "repo": "control",
+          "id": "app-preview-lifecycle",
+          "source": "contract/definitions/app-preview-lifecycle.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "app-preview-settings",
           "source": "contract/definitions/app-preview-settings.v1.json"
         },
@@ -1481,6 +1511,14 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_detection_preview.query.rootDirectory.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.invalid-choice",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.wrong-type",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].above-max-length",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].max-length",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].null",
@@ -2385,6 +2423,10 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.upload.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.upload.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.upload.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.above-max-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.below-min-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.max-length",
@@ -7079,6 +7121,11 @@
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "app-preview-lifecycle",
+          "source": "contract/definitions/app-preview-lifecycle.v1.json"
+        },
         {
           "repo": "control",
           "id": "app-preview-settings",

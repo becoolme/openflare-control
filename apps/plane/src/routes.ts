@@ -287,7 +287,8 @@ export function createApp(deps: AppDeps): Hono {
            left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
            join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
            left join plane_git_previews pv
-             on pv.worker_id=h.worker_id and pv.access_mode='TOKEN'
+             on pv.access_mode='TOKEN'
+            and (pv.worker_id=h.worker_id or pv.preview_container_id=h.container_id)
             and pv.status in ${PREVIEW_LIVE_SQL}
           where (w.id is not null or ct.container_id is not null)
             and h.status='VERIFIED' and h.route_enabled

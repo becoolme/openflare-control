@@ -512,4 +512,110 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
       data: { settings: mapAppSettings(deps, saved), tornDown: teardownIds.length },
     })
   })
+
+  app.get(`${appBase}/previews`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const query = parse(previewListQuery, c.req.query())
+    const limit = Math.min(Math.max(Number(query.limit ?? '50'), 1), 200)
+    const list = await rows(
+      deps,
+      `select * from plane_git_previews
+        where binding_id=$1 ${query.state === 'live' ? `and status in ${PREVIEW_LIVE_SQL}` : ''}
+        order by (status in ${PREVIEW_LIVE_SQL}) desc, updated_at desc, preview_id desc
+        limit $2`,
+      [bindingId, limit]
+    )
+    return c.json({ data: { previews: list.map(mapPreview) } })
+  })
+
+  app.get(`${appBase}/previews/:previewId`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    const [row] = await rows(
+      deps,
+      'select * from plane_git_previews where preview_id=$1 and binding_id=$2',
+      [previewId, bindingId]
+    )
+    if (!row) throw new OfControlError(404, 'Preview not found', 'OF_PREVIEW_NOT_FOUND')
+    return c.json({ data: { preview: mapPreview(row) } })
+  })
+
+  app.post(`${appBase}/previews/:previewId/link`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    const [row] = await rows(
+      deps,
+      'select * from plane_git_previews where preview_id=$1 and binding_id=$2',
+      [previewId, bindingId]
+    )
+    if (!row) throw new OfControlError(404, 'Preview not found', 'OF_PREVIEW_NOT_FOUND')
+    const preview = mapPreview(row)
+    let accessUrl: string | null = null
+    if (preview.status === 'ACTIVE') {
+      if (preview.accessMode === 'PUBLIC') accessUrl = preview.url
+      else if (row.access_token != null) {
+        const token = deps.secrets.decrypt(String(row.access_token))
+        accessUrl = `${preview.url}?${PREVIEW_TOKEN_PARAM}=${encodeURIComponent(token)}`
+      }
+    }
+    c.header('Cache-Control', 'no-store')
+    return c.json({ data: { preview, accessUrl } })
+  })
+
+  app.post(`${appBase}/previews/:previewId/approve`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    const body = parse(approvePreviewInput, await readJson(c, 1024))
+    const client = await deps.pool.connect()
+    let step: Awaited<ReturnType<typeof approvePreview>>
+    try {
+      await client.query('begin')
+      step = await approvePreview(client, previewDepsOf(deps), {
+        bindingId,
+        previewId,
+        headSha: body.headSha,
+        actor: actorOf(c),
+      })
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+    const [row] = await rows(deps, 'select * from plane_git_previews where preview_id=$1', [
+      previewId,
+    ])
+    return c.json({
+      data: {
+        outcome: step.outcome,
+        deploymentId: step.deploymentId,
+        preview: row ? mapPreview(row) : null,
+      },
+    })
+  })
+
+  app.delete(`${appBase}/previews/:previewId`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    const [existing] = await rows(
+      deps,
+      'select status from plane_git_previews where preview_id=$1 and binding_id=$2',
+      [previewId, bindingId]
+    )
+    if (!existing) throw new OfControlError(404, 'Preview not found', 'OF_PREVIEW_NOT_FOUND')
+    await deps.pool.query(
+      `update plane_git_previews
+          set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
+        where preview_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'`,
+      [previewId]
+    )
+    await teardownPreviews(deps, [previewId])
+    const [row] = await rows(deps, 'select * from plane_git_previews where preview_id=$1', [
+      previewId,
+    ])
+    return c.json({ data: { preview: row ? mapPreview(row) : null } })
+  })
 }

@@ -262,6 +262,452 @@
     },
     {
       "schemaVersion": 1,
+      "id": "app-preview-lifecycle",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+          "io": "query",
+          "fields": [
+            "limit",
+            "state"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The app preview list route parses previewListQuery in apps/plane/src/admin/gitPreviews.ts, shared with Worker previews; apps/plane/src/appPreviewLifecycle.e2e.test.ts reads the list through the real HTTP route."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+          "io": "body",
+          "fields": [
+            "headSha"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The app approve route parses approvePreviewInput in apps/plane/src/admin/gitPreviews.ts and pins the reviewed head SHA through approvePreview/upsertAppPreview in apps/plane/src/gitPreviews.ts."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+          "fields": [
+            "previews[].accessMode",
+            "previews[].approvedSha",
+            "previews[].baseContainerId",
+            "previews[].baseContainerName",
+            "previews[].baseWorkerId",
+            "previews[].bindingId",
+            "previews[].cellId",
+            "previews[].closedAt",
+            "previews[].createdAt",
+            "previews[].expiresAt",
+            "previews[].headBranch",
+            "previews[].headSha",
+            "previews[].hostname",
+            "previews[].isFork",
+            "previews[].lastDeploymentId",
+            "previews[].portName",
+            "previews[].prNumber",
+            "previews[].previewContainerId",
+            "previews[].previewContainerName",
+            "previews[].previewId",
+            "previews[].provider",
+            "previews[].status",
+            "previews[].statusReason",
+            "previews[].targetType",
+            "previews[].teamId",
+            "previews[].updatedAt",
+            "previews[].url",
+            "previews[].workerName"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts. apps/plane/src/appPreviewLifecycle.e2e.test.ts opens a pull request through the app webhook handler and reads the preview list through the real HTTP route, asserting the app target shape, hostname and preview-only variables."
+        },
+        {
+          "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+          "method": "DELETE",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The app teardown route marks the preview DELETED and calls teardownPreviews, which removes the preview container, its hostname, secrets, volumes and hidden environment. apps/plane/src/appPreviewLifecycle.e2e.test.ts closes the request and asserts those resources are gone while production is untouched."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts. apps/plane/src/appPreviewLifecycle.e2e.test.ts exercises the app-scoped read route after creation, push and teardown."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName",
+            "deploymentId",
+            "outcome"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The app approve route reuses approvePreview with upsertAppPreview in apps/plane/src/gitPreviews.ts. Fork gating and exact-head pinning are shared with the Worker preview lifecycle and pinned by apps/plane/src/gitPreviews.test.ts plus the app lifecycle e2e."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName",
+            "accessUrl"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The app link handler in apps/plane/src/admin/gitPreviews.ts returns the preview URL for PUBLIC previews and a token-carrying URL for TOKEN previews. apps/plane/src/appPreviewLifecycle.e2e.test.ts asserts the PUBLIC link equals the preview URL."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews",
+          "fields": [
+            "previews[].accessMode",
+            "previews[].approvedSha",
+            "previews[].baseContainerId",
+            "previews[].baseContainerName",
+            "previews[].baseWorkerId",
+            "previews[].bindingId",
+            "previews[].cellId",
+            "previews[].closedAt",
+            "previews[].createdAt",
+            "previews[].expiresAt",
+            "previews[].headBranch",
+            "previews[].headSha",
+            "previews[].hostname",
+            "previews[].isFork",
+            "previews[].lastDeploymentId",
+            "previews[].portName",
+            "previews[].prNumber",
+            "previews[].previewContainerId",
+            "previews[].previewContainerName",
+            "previews[].previewId",
+            "previews[].provider",
+            "previews[].status",
+            "previews[].statusReason",
+            "previews[].targetType",
+            "previews[].teamId",
+            "previews[].updatedAt",
+            "previews[].url",
+            "previews[].workerName"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+        },
+        {
+          "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+          "method": "DELETE",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName",
+            "deploymentId",
+            "outcome"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName",
+            "accessUrl"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+        }
+      ],
+      "file": "app-preview-lifecycle.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "app-preview-settings",
       "version": 1,
       "owner": "containers",
@@ -9229,7 +9675,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 3926,
+    "generatedCases": 3938,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -48076,6 +48522,354 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "not-a-number",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,3}$"
+        }
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,3}$"
+        }
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,3}$"
+        }
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.limit.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,3}$"
+        }
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "state",
+      "derivedField": {
+        "path": "state",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "live",
+            "all"
+          ]
+        },
+        "values": [
+          "live",
+          "all"
+        ]
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "state",
+      "derivedField": {
+        "path": "state",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "live",
+            "all"
+          ]
+        },
+        "values": [
+          "live",
+          "all"
+        ]
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "state",
+      "derivedField": {
+        "path": "state",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "live",
+            "all"
+          ]
+        },
+        "values": [
+          "live",
+          "all"
+        ]
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews.query.state.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews",
+      "operationPart": "query",
+      "path": "state",
+      "derivedField": {
+        "path": "state",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "live",
+            "all"
+          ]
+        },
+        "values": [
+          "live",
+          "all"
+        ]
+      },
+      "base": {
+        "limit": "10",
+        "state": "live"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -132582,6 +133376,164 @@
       "owner": "derived-zod-surface",
       "status": "supported",
       "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+      "operationPart": "body",
+      "path": "headSha",
+      "derivedField": {
+        "path": "headSha",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      },
+      "base": {
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+      "operationPart": "body",
+      "path": "headSha",
+      "derivedField": {
+        "path": "headSha",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      },
+      "base": {
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+      "operationPart": "body",
+      "path": "headSha",
+      "derivedField": {
+        "path": "headSha",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      },
+      "base": {
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_previews_previewId_approve.body.headSha.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
+      "operationPart": "body",
+      "path": "headSha",
+      "derivedField": {
+        "path": "headSha",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      },
+      "base": {
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
     },
     {
       "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.acknowledgeEndpointChange.null",
@@ -329696,6 +330648,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "f513bb4b7585467c962b4b4e558bcb008ed19064a27d6b62537741c96e2f99ed",
-  "planDigest": "0d8b66a0fef071b986677d6754167d68cc9fdb91da813c340bde41204614c559"
+  "definitionsDigest": "81866010376b8c52dffaa7cf4358e654f21abee9ea619672d7f1de53f3c5b56f",
+  "planDigest": "8ea0e4934f15a5363812b8f546285c3cd6c238a311fa8e09c0a7b0f755e9bfc0"
 }
