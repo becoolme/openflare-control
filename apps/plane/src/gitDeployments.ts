@@ -140,6 +140,7 @@ export {
   failGitDeployment,
   GIT_DEPLOYMENT_CANCEL_OUTCOMES,
   cancelGitDeployment,
+  redeployAppGitDeployment,
   redeployGitDeployment,
 } from './gitDeploymentRunner.js'
 export type {

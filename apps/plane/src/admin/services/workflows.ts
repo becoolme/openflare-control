@@ -315,27 +315,42 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
 
   app.delete(`${base}/:workflowName`, async (c) => {
     const cell = c.req.param('cellId')
-    const id = workerId(c.req.param('teamId'), c.req.param('name'))
+    const team = c.req.param('teamId')
+    const id = workerId(team, c.req.param('name'))
     const wfName = parse(workflowNameSchema, c.req.param('workflowName'))
     const { revision } = await mutateCellAndPublish(
       deps,
       {
         cellId: cell,
         cause: 'CONFIG',
-        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        target: { workerId: id, requestTeamId: team },
+        allocateRevisionFirst: true,
         beforeCellLock: lockWorkerEnvBeforeCell(id),
       },
-      async (client) => {
+      async (client, _tx, publicationRevision) => {
+        if (publicationRevision === null) {
+          throw new Error('workflow deletion requires a publication revision')
+        }
         const expected = c.req.header('if-match')
         const deleted = await client.query(
           `delete from plane_workflows where worker_id=$1 and name=$2 and cluster_id=$3
-          and ($4::text is null or '"' || config_etag::text || '"' = $4)`,
+          and ($4::text is null or '"' || config_etag::text || '"' = $4)
+          returning unique_key`,
           [id, wfName, cell, expected ?? null]
         )
         if (deleted.rowCount === 0) {
           if (expected !== undefined)
             throw new OfControlError(412, 'Workflow changed. Reload before deleting.')
           throw new OfControlError(404, 'Workflow not found')
+        }
+        const uniqueKey = deleted.rows[0]!.unique_key as string | null
+        if (uniqueKey !== null) {
+          await client.query(
+            `insert into plane_do_tombstones
+               (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
+             values ($1,$2,$3,$4,$5,$6,$7)`,
+            [randomUUID(), cell, team, id, uniqueKey, publicationRevision, 'plane-admin']
+          )
         }
         // Workflow ops carry worker_id + resource_key — a re-created workflow
         // must not inherit ops minted against the deleted one.

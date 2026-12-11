@@ -132,10 +132,13 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   }
 
   /**
-   * Per-worker usage aggregates from the ingested meter batches
-   * (plane_meter_batches). Entries are delta windows already — summing them
-   * over the requested window yields totals without double counting, and the
-   * (cell,pod,boot,seq) dedupe at ingestion keeps replays idempotent.
+   * Per-worker usage aggregates from the per-minute rollups folded in at
+   * meter ingest (plane_meter_usage_rollups, counted from
+   * plane_meter_batches). Entries are delta windows already — summing the
+   * rollup buckets over the requested window yields totals without double
+   * counting, and the (cell,pod,boot,seq) dedupe at ingestion keeps replays
+   * idempotent. Window bounds apply to the minute bucket holding the lower
+   * bound, so an edge may include up to 59s before the exact bound.
    */
   app.get('/api/v1/cells/:cellId/usage', async (c) => {
     const windowMs = windowFrom(c.req.query('windowMs'))
@@ -144,28 +147,34 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       deps,
       `
       with batches as materialized (
-        select window_start,window_end,payload->'entries' as entries from plane_meter_batches
-        where cell_id=$1 and window_start between now()-$2::bigint*interval '1 millisecond' and now()
+        select coalesce(sum(batches),0)::int as batches,
+          min(first_window_start) as "oldestWindow",max(last_window_end) as "newestWindow"
+        from plane_meter_batch_rollups
+        where cell_id=$1
+          and bucket_start>=date_trunc('minute',(now()-$2::bigint*interval '1 millisecond') at time zone 'UTC') at time zone 'UTC'
+          and bucket_start<=date_trunc('minute',now() at time zone 'UTC') at time zone 'UTC'
       ), entries as materialized (
-        select e->>'workerId' as worker_id,e from batches
-        cross join lateral jsonb_array_elements(batches.entries) e
-        where jsonb_typeof(e->'workerId')='string' and e->>'workerId'<>''
-          and ($3::text is null or starts_with(e->>'workerId',$3 || ':'))
+        select worker_id,requests,errors,request_bytes,response_bytes,cron_invocations,subrequests,entries as entry_count
+        from plane_meter_usage_rollups
+        where cell_id=$1
+          and bucket_start>=date_trunc('minute',(now()-$2::bigint*interval '1 millisecond') at time zone 'UTC') at time zone 'UTC'
+          and bucket_start<=date_trunc('minute',now() at time zone 'UTC') at time zone 'UTC'
+          and ($3::text is null or team_id=$3)
       ), totals as (
-        select worker_id,sum(coalesce((e->>'requests')::numeric,0)) as requests,
-          sum(coalesce((e->>'errors')::numeric,0)) as errors,
-          sum(coalesce((e->>'requestBytes')::numeric,0)) as request_bytes,
-          sum(coalesce((e->>'responseBytes')::numeric,0)) as response_bytes,
-          sum(coalesce((e->>'cronInvocations')::numeric,0)) as crons
+        select worker_id,sum(requests) as requests,
+          sum(errors) as errors,
+          sum(request_bytes) as request_bytes,
+          sum(response_bytes) as response_bytes,
+          sum(cron_invocations) as crons
         from entries group by worker_id
       ), calls as (
         select worker_id,k,sum(v::numeric) as total from entries
-        cross join lateral jsonb_each_text(e->'subrequests') s(k,v) group by worker_id,k
+        cross join lateral jsonb_each_text(subrequests) s(k,v) group by worker_id,k
       ), kinds as (
         select worker_id,jsonb_object_agg(k,total) as subrequests from calls group by worker_id
       )
-      select count(*)::int as batches,(select count(*)::int from entries) as entries,
-        min(window_start) as "oldestWindow",max(window_end) as "newestWindow",
+      select batches.batches,coalesce((select sum(entry_count)::int from entries),0) as entries,
+        batches."oldestWindow",batches."newestWindow",
         coalesce((select jsonb_agg(jsonb_build_object('workerId',worker_id,'requests',requests,
           'errors',errors,'requestBytes',request_bytes,'responseBytes',response_bytes,
           'cronInvocations',crons,'subrequests',coalesce(kinds.subrequests,'{}')) order by requests desc,worker_id)
@@ -192,19 +201,21 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const samples = await rows(
       deps,
       `with entries as materialized (
-        select floor(extract(epoch from b.window_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,e
-        from plane_meter_batches b cross join lateral jsonb_array_elements(b.payload->'entries') e
-        where b.cell_id=$1 and b.window_start between now() - $2::bigint * interval '1 millisecond' and now()
-          and e->>'workerId'=$3
+        select floor(extract(epoch from r.bucket_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,
+          r.requests,r.errors,r.response_bytes,r.cron_invocations,r.subrequests
+        from plane_meter_usage_rollups r
+        where r.cell_id=$1 and r.worker_id=$3
+          and r.bucket_start>=date_trunc('minute',(now() - $2::bigint * interval '1 millisecond') at time zone 'UTC') at time zone 'UTC'
+          and r.bucket_start<=date_trunc('minute',now() at time zone 'UTC') at time zone 'UTC'
       ), totals as (
         select start_ms,
-          sum((e->>'requests')::numeric) as requests, sum((e->>'errors')::numeric) as errors,
-          sum((e->>'responseBytes')::numeric) as response_bytes,
-          sum((e->>'cronInvocations')::numeric) as crons
+          sum(requests) as requests, sum(errors) as errors,
+          sum(response_bytes) as response_bytes,
+          sum(cron_invocations) as crons
         from entries group by 1
       ), calls as (
         select start_ms,k,sum(v::numeric) as total from entries
-        cross join lateral jsonb_each_text(e->'subrequests') s(k,v) group by 1,2
+        cross join lateral jsonb_each_text(subrequests) s(k,v) group by 1,2
       ), kinds as (
         select start_ms,jsonb_object_agg(k,total) as subrequests from calls group by 1
       )

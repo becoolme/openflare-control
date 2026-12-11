@@ -331,6 +331,53 @@ describe('dropped browser inputs', () => {
     expect(paths(packed.archive)).toEqual(['src/index.js'])
   })
 
+  it('prefers the item file over a file entry that cannot be read', async () => {
+    // WebKit returns a FileSystemFileEntry for a synthesized drop, but its
+    // file() callback rejects with NotFoundError. The item's own File is valid.
+    const packed = await packDroppedBuildContext([
+      {
+        kind: 'file',
+        getAsFile: () => ({
+          name: 'Dockerfile',
+          webkitRelativePath: '',
+          data: encoder.encode('FROM scratch\n'),
+        }),
+        webkitGetAsEntry: () => ({
+          isFile: true,
+          isDirectory: false,
+          name: 'Dockerfile',
+          file: (_success: (value: unknown) => void, error?: (error: unknown) => void) =>
+            error?.(new Error('NotFoundError: Path does not exist')),
+        }),
+      } as never,
+    ])
+    expect(paths(packed.archive)).toEqual(['Dockerfile'])
+  })
+
+  it('falls back to the file name when webkitRelativePath is empty', async () => {
+    // Chromium's DataTransferItem has no entry for a synthesized drop and a
+    // plain File reports `webkitRelativePath` as ''. The name is the path.
+    const packed = await packDroppedBuildContext([
+      {
+        kind: 'file',
+        getAsFile: () => ({
+          name: 'Dockerfile',
+          webkitRelativePath: '',
+          data: encoder.encode('FROM scratch\n'),
+        }),
+      } as never,
+      {
+        kind: 'file',
+        getAsFile: () => ({
+          name: 'index.js',
+          webkitRelativePath: '',
+          data: encoder.encode('source'),
+        }),
+      } as never,
+    ])
+    expect(paths(packed.archive)).toEqual(['Dockerfile', 'index.js'])
+  })
+
   function unreadableFileEntry(name: string, size = 1) {
     return {
       isFile: true,

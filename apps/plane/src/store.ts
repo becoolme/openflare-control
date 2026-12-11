@@ -295,7 +295,33 @@ export class PlaneStore {
     },
     client?: PoolClient
   ): Promise<void> {
-    await (client ?? this.pool).query(
+    // Serialize bundle registration with retention's row+bytes delete. The
+    // registry timestamp is the GC's freshness signal, so a registration that
+    // starts before a delete must make the delete recheck and skip, and one
+    // that starts after must not observe a live row whose bytes are being
+    // removed. Version admission takes the same key before its existence probe
+    // (workerVersionLocks.ts); a transaction client takes the xact form so the
+    // lock lives until commit.
+    if (client) {
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['plane-bundles'])
+    } else {
+      const lock = await this.pool.connect()
+      try {
+        await lock.query('select pg_advisory_lock(hashtextextended($1,0))', ['plane-bundles'])
+        await lock.query(
+          `insert into plane_bundle_objects (digest, bytes) values ($1,$2)
+           on conflict (digest) do update set last_referenced_at = now()`,
+          [input.digest, input.bytes]
+        )
+      } finally {
+        await lock
+          .query('select pg_advisory_unlock(hashtextextended($1,0))', ['plane-bundles'])
+          .catch(() => undefined)
+        lock.release()
+      }
+      return
+    }
+    await client.query(
       `insert into plane_bundle_objects (digest, bytes) values ($1,$2)
        on conflict (digest) do update set last_referenced_at = now()`,
       [input.digest, input.bytes]

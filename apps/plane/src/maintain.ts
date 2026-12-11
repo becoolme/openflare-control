@@ -68,6 +68,9 @@ try {
       `expiredD1=${report.expiredD1OpsDeleted} expiredCell=${report.expiredCellOpsDeleted} ` +
       `browserRunTokens=${report.browserRunTokensScrubbed} ` +
       `publications=${report.publicationsDeleted} audit=${report.auditEventsDeleted}` +
+      ` versions=${report.versionsDeleted} bundles=${report.bundleObjectsDeleted}` +
+      ` gitDeployments=${report.gitDeploymentsDeleted}` +
+      ` gitWebhooks=${report.gitWebhookDeliveriesDeleted}` +
       ` trafficMinute=${report.trafficMinuteDeleted} trafficDay=${report.trafficDayDeleted}` +
       (report.publicationsTruncated ? ' (publication budget reached, run again)' : '') +
       (report.truncated

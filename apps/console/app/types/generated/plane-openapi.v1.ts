@@ -103,6 +103,73 @@ export type AppGitBinding = {
   updatedAt: string | null
 }
 
+export type AppGitSourceJob = {
+  deploymentId: string
+  bindingId: string | null
+  provider: 'github'
+  deliveryId: string
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'app'
+  target: {
+    type: 'app'
+    id: string
+    name: string
+  }
+  workerId: null
+  workerName: null
+  containerId: string | null
+  containerName: string | null
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  ref: string
+  commitSha: string
+  beforeCommitSha: string | null
+  actorLogin: string | null
+  commitMessage: string | null
+  commitAuthorLogin: string | null
+  rootDirectory: string
+  installCommand: null
+  buildCommand: null
+  strategy: 'auto' | 'dockerfile' | 'generated' | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: Record<string, unknown>
+  imageBuildId: string | null
+  containerDeploymentId: string | null
+  status:
+    | 'QUEUED'
+    | 'CLONING'
+    | 'BUILDING'
+    | 'PACKING'
+    | 'UPLOADING'
+    | 'DEPLOYING'
+    | 'VERIFYING'
+    | 'HANDED_OFF'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'SUPERSEDED'
+    | 'CANCELED'
+    | 'SKIPPED'
+  errorCode: string | null
+  errorMessage: string | null
+  metadata: Record<string, unknown>
+  attemptCount: number
+  supersededByDeploymentId: string | null
+  supersedeRequestedAt: string | null
+  createdAt: string | null
+  claimedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
+}
+
 export type AppPreviewSettings = {
   enabled: boolean
   ttlSeconds: number
@@ -579,6 +646,83 @@ export type ContainerExecSummary = {
   createdAt: string | null
   startedAt: string | null
   finishedAt: string | null
+}
+
+export type ContainerGitHubCreateInput = {
+  name: string
+  project?: string
+  environment?: string
+  command?: Array<string> | null
+  args?: Array<string> | null
+  env?: Array<{
+    name: string
+    value: string
+  }>
+  ports: Array<{
+    name: string
+    containerPort: number
+    protocol?: 'http' | 'tcp'
+  }>
+  instance:
+    | string
+    | {
+        vcpuMicros: number
+        memoryMib: number
+        diskMb: number
+      }
+  replicas?: number
+  healthCheck?: {
+    kind: 'http' | 'tcp'
+    portName: string
+    path?: string
+    intervalSecs?: number
+    timeoutSecs?: number
+    retries?: number
+    startPeriodSecs?: number
+  } | null
+  volumes?: Array<{
+    name: string
+    mountPath: string
+    sizeGb: number
+    readOnly?: boolean
+  }>
+  restartPolicy?: 'always' | 'onFailure'
+  readonlyRootfs?: boolean
+  secrets?: Array<{
+    name: string
+    value: string
+    asFile?: boolean
+  }>
+  domains?: Array<{
+    hostname: string
+    portName: string
+  }>
+  autoDomain?: boolean
+  source: {
+    github: {
+      installationId: string
+      repository: string
+      branch: string
+      rootDirectory?: string
+      watchPaths?: Array<string>
+      strategy?: 'auto' | 'dockerfile' | 'generated'
+      dockerfilePath?: string
+      buildTarget?: string
+      buildArgs?: {
+        [key: string]: string
+      }
+      overrides?: {
+        framework?: string | null
+        install?: string | null
+        build?: string | null
+        start?: string | null
+        outputDir?: string | null
+        port?: number | null
+        runtimeVersion?: string | null
+      }
+      commitSha?: string
+    }
+  }
 }
 
 export type ContainerInput = {

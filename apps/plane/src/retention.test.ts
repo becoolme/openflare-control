@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import {
   deleteBatched,
+  emptyRetentionReport,
   pruneAuditEvents,
   pruneAuditEventsBatched,
   pruneD1QueryInsights,
@@ -30,6 +31,10 @@ const makeReport = (overrides: Partial<RetentionReport> = {}): RetentionReport =
   containerUploadObjectsDeleted: 0,
   publicationsDeleted: 0,
   publicationsTruncated: false,
+  versionsDeleted: 0,
+  bundleObjectsDeleted: 0,
+  gitDeploymentsDeleted: 0,
+  gitWebhookDeliveriesDeleted: 0,
   d1QueryBucketsDeleted: 0,
   d1QueryShapesDeleted: 0,
   truncated: false,
@@ -40,6 +45,14 @@ const makeReport = (overrides: Partial<RetentionReport> = {}): RetentionReport =
   ...overrides,
 })
 
+describe('emptyRetentionReport', () => {
+  it('is an all-zero report with the same shape as a real pass', () => {
+    const empty = emptyRetentionReport()
+    expect(empty).toEqual(makeReport())
+    expect(Object.keys(empty).sort()).toEqual(Object.keys(makeReport()).sort())
+  })
+})
+
 describe('retention config', () => {
   it('uses deployment defaults', () => {
     expect(retentionFromEnv({})).toEqual({
@@ -48,6 +61,12 @@ describe('retention config', () => {
       metricsRetentionDays: 14,
       assetRetentionDays: 7,
       keepPerCell: 20,
+      versionKeep: 20,
+      bundleRetentionDays: 7,
+      gitDeploymentKeep: 50,
+      gitDeploymentRetentionDays: 30,
+      gitWebhookRetentionDays: 30,
+      gitWebhookIgnoredRetentionDays: 7,
       sweepMs: 3_600_000,
       budgetMs: 30_000,
       auditRetentionDays: 365,
@@ -89,6 +108,12 @@ describe('retention config', () => {
         PLANE_OPS_RETENTION_DAYS: '90',
         PLANE_METRICS_RETENTION_DAYS: '30',
         PLANE_PUBLICATION_KEEP: '5',
+        PLANE_VERSION_KEEP: '3',
+        PLANE_BUNDLE_RETENTION_DAYS: '2',
+        PLANE_GIT_DEPLOYMENT_KEEP: '4',
+        PLANE_GIT_DEPLOYMENT_RETENTION_DAYS: '5',
+        PLANE_GIT_WEBHOOK_RETENTION_DAYS: '6',
+        PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS: '1',
         PLANE_RETENTION_SWEEP_MS: '0',
         PLANE_RETENTION_BUDGET_MS: '0',
         PLANE_AUDIT_RETENTION_DAYS: '90',
@@ -101,6 +126,12 @@ describe('retention config', () => {
       metricsRetentionDays: 30,
       assetRetentionDays: 7,
       keepPerCell: 5,
+      versionKeep: 3,
+      bundleRetentionDays: 2,
+      gitDeploymentKeep: 4,
+      gitDeploymentRetentionDays: 5,
+      gitWebhookRetentionDays: 6,
+      gitWebhookIgnoredRetentionDays: 1,
       sweepMs: 0,
       budgetMs: 0,
       auditRetentionDays: 90,
@@ -110,6 +141,12 @@ describe('retention config', () => {
     expect(() => retentionFromEnv({ PLANE_LOG_RETENTION_DAYS: '366' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_OPS_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_ASSET_RETENTION_DAYS: '3651' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_VERSION_KEEP: '10001' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_BUNDLE_RETENTION_DAYS: '3651' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_GIT_DEPLOYMENT_KEEP: '10001' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_GIT_DEPLOYMENT_RETENTION_DAYS: '3651' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_GIT_WEBHOOK_RETENTION_DAYS: '3651' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_PUBLICATION_KEEP: '10001' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_AUDIT_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_TRAFFIC_MINUTE_HOURS: '721' })).toThrow()

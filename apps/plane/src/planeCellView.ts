@@ -111,6 +111,53 @@ export async function buildPlaneCellView(
         ...(writer.insights ? { queryInsights: true } : {}),
       }
     })
+  // Hostnames, workflows and durable-object classes are fetched set-based —
+  // one query each, keyed by the active worker ids — instead of three queries
+  // per worker. This rebuild runs under the cell row lock on every publish
+  // and renewal, so its round-trip count must stay constant as the number of
+  // workers in the cell grows; ordering by worker keeps each worker's rows in
+  // the same order the per-worker queries returned.
+  const workerIds = rows.map((r) => String(r.id))
+  const hostnamesByWorker = new Map<string, string[]>()
+  const workflowsByWorker = new Map<string, Row[]>()
+  const doClassesByWorker = new Map<string, Row[]>()
+  if (workerIds.length > 0) {
+    for (const row of await queryRows(
+      `select worker_id, hostname from plane_hostnames
+        where worker_id = any($1::text[]) and status='VERIFIED' and route_enabled
+        order by worker_id, hostname`,
+      [workerIds]
+    )) {
+      const wid = String(row.worker_id)
+      const hostnames = hostnamesByWorker.get(wid) ?? []
+      hostnames.push(String(row.hostname))
+      hostnamesByWorker.set(wid, hostnames)
+    }
+    for (const row of await queryRows(
+      `select worker_id, name, binding, class_name, unique_key, limits_steps, service_worker_id,
+              success_retention_ms, error_retention_ms, concurrency_limit
+         from plane_workflows
+        where worker_id = any($1::text[]) and binding is not null and unique_key is not null
+        order by worker_id, name`,
+      [workerIds]
+    )) {
+      const wid = String(row.worker_id)
+      const workflows = workflowsByWorker.get(wid) ?? []
+      workflows.push(row)
+      workflowsByWorker.set(wid, workflows)
+    }
+    for (const row of await queryRows(
+      `select worker_id, class_name, unique_key, enable_sql, transfer_from_worker_id
+         from plane_do_classes
+        where worker_id = any($1::text[]) order by worker_id, class_name`,
+      [workerIds]
+    )) {
+      const wid = String(row.worker_id)
+      const doClasses = doClassesByWorker.get(wid) ?? []
+      doClasses.push(row)
+      doClassesByWorker.set(wid, doClasses)
+    }
+  }
   const out: OfCellWorkerView[] = []
   for (const r of rows) {
     const version = r.version_row as OfStoreVersion
@@ -125,24 +172,9 @@ export async function buildPlaneCellView(
         `Worker ${r.id} requires cell capability jsonBindings`,
         'OF_CELL_CAPABILITY_MISSING'
       )
-    const hostnames = await queryRows(
-      `select hostname from plane_hostnames where worker_id=$1 and status='VERIFIED' and route_enabled`,
-      [r.id as string]
-    )
-    const workflows = await queryRows(
-      `select name, binding, class_name, unique_key, limits_steps, service_worker_id,
-              success_retention_ms, error_retention_ms, concurrency_limit
-         from plane_workflows
-        where worker_id=$1 and binding is not null and unique_key is not null
-        order by name`,
-      [r.id as string]
-    )
-    const doClasses = await queryRows(
-      `select class_name, unique_key, enable_sql, transfer_from_worker_id
-         from plane_do_classes
-        where worker_id=$1 order by class_name`,
-      [r.id as string]
-    )
+    const hostnames = hostnamesByWorker.get(String(r.id)) ?? []
+    const workflows = workflowsByWorker.get(String(r.id)) ?? []
+    const doClasses = doClassesByWorker.get(String(r.id)) ?? []
     const declared = new Set(
       (version.bindings ?? []).map((b) => b.name).filter((n): n is string => typeof n === 'string')
     )
@@ -184,7 +216,7 @@ export async function buildPlaneCellView(
         r.kv_binding_routes as Record<string, string>,
         r.r2_binding_routes as Record<string, string>
       ),
-      hostnames: hostnames.map((h) => h.hostname as string),
+      hostnames,
       crons: version.crons,
       queueConsumers: version.queueConsumers ?? [],
       workflows: workflows.map((w) => ({

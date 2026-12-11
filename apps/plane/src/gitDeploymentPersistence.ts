@@ -188,6 +188,54 @@ export async function lockWorkerDeploymentQueue(
   await lockGitDeploymentQueue(client, { type: 'worker', id: workerId })
 }
 
+/**
+ * First-build state for app source jobs: a container created from GitHub has
+ * no active deployment while its first checkout/build runs. When the last
+ * pending source job or image build reaches a terminal outcome without
+ * activating anything, the container becomes ERROR (never rendered to the
+ * cell); the binding stays ACTIVE so a later push can retry it. While any
+ * newer job or build is still pending — or an active deployment exists —
+ * the status is left alone.
+ */
+export async function markAppContainerErrorIfIdle(
+  client: PoolClient,
+  containerId: string
+): Promise<void> {
+  await client.query(
+    `update plane_containers c
+        set status='ERROR', updated_at=now()
+      where c.container_id=$1 and c.status='BUILDING' and c.active_deployment_id is null
+        and not exists (
+          select 1 from plane_git_deployments pending
+           where pending.target_type='app' and pending.container_id=c.container_id
+             and pending.status in ('QUEUED','CLONING','BUILDING','PACKING','UPLOADING')
+        )
+        and not exists (
+          select 1 from plane_image_builds pending_build
+           where pending_build.container_id=c.container_id
+             and pending_build.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+        )`,
+    [containerId]
+  )
+}
+
+/**
+ * The retry counterpart of {@link markAppContainerErrorIfIdle}: enqueueing a
+ * new source job for a never-activated container moves it back from ERROR to
+ * BUILDING while the retry is pending.
+ */
+export async function markAppContainerBuildingForSourceJob(
+  client: PoolClient,
+  containerId: string
+): Promise<void> {
+  await client.query(
+    `update plane_containers
+        set status='BUILDING', updated_at=now()
+      where container_id=$1 and status='ERROR' and active_deployment_id is null`,
+    [containerId]
+  )
+}
+
 export const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
   'CLONING',
   'BUILDING',
@@ -196,6 +244,45 @@ export const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
   'DEPLOYING',
   'VERIFYING',
 ] as const
+
+/**
+ * Give already-running app checkouts explicit supersede intent. Only QUEUED
+ * rows become terminally SUPERSEDED at enqueue time; an executing checkout is
+ * inert until handoff, so it keeps its state and observes the request on the
+ * next heartbeat or at the handoff fence. The replacement row must already
+ * exist because the immediate foreign key points at it.
+ */
+export async function requestAppSupersede(
+  client: PoolClient,
+  containerId: string,
+  replacementDeploymentId: string,
+  message: string
+): Promise<string[]> {
+  const signaled = await client.query(
+    `update plane_git_deployments
+        set supersede_requested_at=coalesce(supersede_requested_at,now()),
+            superseded_by_deployment_id=$2,
+            updated_at=now()
+      where target_type='app' and container_id=$1
+        and deployment_id<>$2
+        and status in ('CLONING','BUILDING','PACKING','UPLOADING')
+        and supersede_requested_at is null
+      returning deployment_id, status`,
+    [containerId, replacementDeploymentId]
+  )
+  const ids: string[] = []
+  for (const row of signaled.rows as SqlRow[]) {
+    const deploymentId = text(row.deployment_id)
+    ids.push(deploymentId)
+    await insertDeploymentEvent(client, deploymentId, {
+      state: text(row.status) as GitDeploymentStatus,
+      step: 'queue',
+      message,
+      metadata: { supersededByDeploymentId: replacementDeploymentId, supersedeRequested: true },
+    })
+  }
+  return ids
+}
 
 export interface GitDeploymentLeaseExpiryResult {
   requeuedDeploymentIds: string[]
@@ -361,6 +448,7 @@ export async function expireGitDeploymentLeasesWithClient(
           attemptCount,
         },
       })
+      if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
       result.canceledDeploymentIds.push(deploymentId)
       continue
     }
@@ -384,6 +472,7 @@ export async function expireGitDeploymentLeasesWithClient(
           attemptCount,
         },
       })
+      if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
       result.failedDeploymentIds.push(deploymentId)
       continue
     }
@@ -437,6 +526,7 @@ export async function expireGitDeploymentLeasesWithClient(
         reason,
       },
     })
+    if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
     result.failedDeploymentIds.push(deploymentId)
   }
   return result
