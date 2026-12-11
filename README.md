@@ -275,6 +275,10 @@ cell API is in [docs/api.md](docs/api.md).
 - Deployment manifests contain no private addresses or credentials
   (`pnpm run check:sanitized` enforces it).
 
+The guarantees, explicit non-guarantees, trust boundaries and the test that
+supports each claim are in
+[docs/security/assurance-case.md](docs/security/assurance-case.md).
+
 Rotating the signing key, retention, backups and failure modes:
 [docs/operations.md](docs/operations.md).
 
