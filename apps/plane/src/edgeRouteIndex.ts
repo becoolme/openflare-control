@@ -1,0 +1,137 @@
+import { createHash } from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
+import { PREVIEW_LIVE_SQL } from './gitPreviews.js'
+
+type Queryable = Pool | PoolClient
+
+interface RouteIndexSnapshot {
+  stateVersion: string
+  body: string
+}
+
+interface RouteIndexCache {
+  current: RouteIndexSnapshot | null
+  inflight: { requestedVersion: string; promise: Promise<RouteIndexSnapshot> } | null
+}
+
+export function createRouteIndexCache(): RouteIndexCache {
+  return { current: null, inflight: null }
+}
+
+export function routeIndexEtag(stateVersion: string): string {
+  return `"route-index-${stateVersion}"`
+}
+
+export async function readRouteIndexVersion(db: Queryable): Promise<string> {
+  const { rows } = await db.query<{ version: string | number }>(
+    'select version from plane_route_index_state where id=1'
+  )
+  const version = rows[0]?.version
+  if (version === undefined) throw new Error('plane_route_index_state row is missing')
+  return String(version)
+}
+
+export async function loadRouteIndexSnapshot(
+  pool: Pool,
+  cache: RouteIndexCache,
+  stateVersion: string
+): Promise<RouteIndexSnapshot> {
+  if (cache.current?.stateVersion === stateVersion) return cache.current
+  if (cache.inflight?.requestedVersion === stateVersion) return cache.inflight.promise
+  const entry = { requestedVersion: stateVersion, promise: buildRouteIndexSnapshot(pool, cache) }
+  cache.inflight = entry
+  try {
+    return await entry.promise
+  } finally {
+    if (cache.inflight === entry) cache.inflight = null
+  }
+}
+
+async function buildRouteIndexSnapshot(
+  pool: Pool,
+  cache: RouteIndexCache
+): Promise<RouteIndexSnapshot> {
+  const client = await pool.connect()
+  let inTransaction = false
+  try {
+    await client.query('start transaction isolation level repeatable read read only')
+    inTransaction = true
+    const stateVersion = await readRouteIndexVersion(client)
+    if (cache.current?.stateVersion === stateVersion) {
+      const current = cache.current
+      await client.query('commit')
+      inTransaction = false
+      return current
+    }
+
+    const cellsResult = await client.query<{
+      cell_id: string
+      endpoints: unknown
+      updated_at: string | Date
+    }>('select cell_id, endpoints, updated_at from plane_cell_endpoints order by cell_id')
+    const routesResult = await client.query<{
+      hostname: string
+      worker_id: string | null
+      container_id: string | null
+      cell_id: string
+      preview_token_sha256: string | null
+    }>(
+      `select h.hostname, h.worker_id, h.container_id,
+              coalesce(w.cluster_id, ct.cluster_id) as cell_id,
+              pv.access_token_sha256 as preview_token_sha256
+         from plane_hostnames h
+         left join plane_workers w on w.id=h.worker_id
+         left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
+         join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
+         left join plane_git_previews pv
+           on pv.access_mode='TOKEN'
+          and (pv.worker_id=h.worker_id or pv.preview_container_id=h.container_id)
+          and pv.status in ${PREVIEW_LIVE_SQL}
+        where (w.id is not null or ct.container_id is not null)
+          and h.status='VERIFIED' and h.route_enabled
+        order by h.hostname`
+    )
+    const cellRows = cellsResult.rows
+    const routeRows = routesResult.rows
+    await client.query('commit')
+    inTransaction = false
+
+    const cells = cellRows.map((r) => ({
+      cellId: r.cell_id,
+      endpoints: (r.endpoints ?? []) as string[],
+      updatedAt: new Date(String(r.updated_at)).toISOString(),
+    }))
+    const routes = routeRows.map((r) => ({
+      hostname: r.hostname,
+      cellId: r.cell_id,
+      ...(r.worker_id ? { workerId: r.worker_id } : { containerId: r.container_id as string }),
+      ...(r.preview_token_sha256
+        ? { access: { mode: 'token', tokenSha256: r.preview_token_sha256 } }
+        : {}),
+    }))
+    const contentVersion = createHash('sha256')
+      .update(JSON.stringify({ cells, routes }))
+      .digest('hex')
+      .slice(0, 32)
+    const snapshot = {
+      stateVersion,
+      body: JSON.stringify({
+        data: {
+          version: contentVersion,
+          generatedAt: new Date().toISOString(),
+          cells,
+          routes,
+        },
+      }),
+    }
+    if (!cache.current || BigInt(cache.current.stateVersion) <= BigInt(stateVersion)) {
+      cache.current = snapshot
+    }
+    return snapshot
+  } catch (error) {
+    if (inTransaction) await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}

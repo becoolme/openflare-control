@@ -78,13 +78,22 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
         'disk_total_bytes',
         'disk_free_bytes',
         'plane_error_export_overflow_total',
+        'plane_table_rows',
+        'plane_table_bytes',
+        'plane_job_duration_seconds_sum',
+        'plane_job_duration_seconds_count',
+        'plane_job_duration_seconds_bucket',
+        'plane_job_skipped_total',
       ],
       ...(q.node ? { match: { node: q.node } } : {}),
       from,
       to,
       ...(q.step ? { step: q.step } : {}),
       // Per cell too: two cells reporting the same node name must not sum.
-      groupBy: ['cell', 'node', 'mount'],
+      // table/job/le/outcome are absent on the machine metrics and present on
+      // growth and job series, so one query can return both without
+      // collapsing labels (histogram buckets by le, skips by outcome).
+      groupBy: ['cell', 'node', 'mount', 'table', 'job', 'le', 'outcome'],
     })
     const pick = (metric: string) => stored.filter((s) => s.metric === metric)
     const find = (list: Series[], like: Series) => list.find((s) => byKey(s) === byKey(like))
@@ -101,6 +110,12 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       ...pick('disk_total_bytes').map((s) =>
         ratioSeries('disk_used_ratio', s, find(diskFree, s), (t, f) => 1 - f / t)
       ),
+      ...pick('plane_table_rows'),
+      ...pick('plane_table_bytes'),
+      ...pick('plane_job_duration_seconds_sum'),
+      ...pick('plane_job_duration_seconds_count'),
+      ...pick('plane_job_duration_seconds_bucket'),
+      ...pick('plane_job_skipped_total'),
     ]
     const nodes = [...new Set(stored.map((s) => s.labels.node).filter((n): n is string => !!n))]
     return c.json({ data: { nodes: nodes.sort(), series } })

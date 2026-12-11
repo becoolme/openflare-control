@@ -38,6 +38,26 @@ queue is full the new report is dropped and the host-metric series
 `plane_error_export_overflow_total` increases, so export pressure is visible
 without blocking or unbounding the request path.
 
+### Growth and background-job metrics
+
+The plane samples its own append-only tables and every scheduled job into the
+`host` metrics bucket with `cell="plane"` and `node="plane"`:
+
+- `plane_table_rows` and `plane_table_bytes` carry a bounded `table` label
+  (logs, ops, traffic minutes, meter batches, publications, webhook
+  deliveries, and the other growth-prone tables). Row counts are the stats
+  collector's estimate; relation bytes are exact. Sampling runs every five
+  minutes and is disabled with `PLANE_TABLE_GROWTH_MS=0`.
+- `plane_job_duration_seconds_sum`, `_count` and cumulative `_bucket` series
+  carry a `job` label. `plane_job_skipped_total` with `outcome="skipped_overlap"`
+  increments when a timer tick fires while the same job is still running (the
+  tick is skipped), which is the signal that a pass no longer fits its
+  interval.
+
+`GET /api/v1/metrics/host` returns these series alongside CPU, memory, load and
+disk usage, so a table that only grows or a job whose duration climbs toward
+its cadence is visible before it turns into an incident.
+
 ### Post-install doctor (Docker all-in-one)
 
 The release CLI has a read-only health report for a one-click install:

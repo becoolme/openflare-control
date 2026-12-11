@@ -1208,6 +1208,7 @@ export type GitPreviewStatus =
   | 'QUOTA_BLOCKED'
   | 'BLOCKED'
   | 'ACTIVE'
+  | 'IDLE_STOPPED'
   | 'TEARDOWN_PENDING'
   | 'CLOSED'
   | 'EXPIRED'
@@ -1222,14 +1223,41 @@ export interface GitPreviewSettingsInfo {
   environment: GitBuildVariable[]
   previewDomain: string | null
 }
+/** Preview settings of a git-bound standalone app. The Console edits the
+ *  opt-in, TTL and variables; the remaining cost controls stay server-side
+ *  because writes are partial. */
+export interface AppPreviewSettingsInfo {
+  enabled: boolean
+  ttlSeconds: number
+  idleStopAfterSeconds: number | null
+  approvalLabel: string | null
+  accessMode: 'TOKEN' | 'PUBLIC'
+  instancePreset: 'lite' | 'basic'
+  portName: string | null
+  volumeMode: 'NONE' | 'EPHEMERAL'
+  ephemeralVolumeSizeGb: number
+  environment: GitBuildVariable[]
+  previewDomain: string | null
+}
 export interface GitPreviewInfo {
   previewId: string
+  bindingId: string | null
+  targetType: GitTargetType
+  baseWorkerId: string | null
+  baseContainerId: string | null
+  baseContainerName: string | null
+  previewContainerId: string | null
+  previewContainerName: string | null
+  portName: string | null
+  teamId: string
+  cellId: string
+  provider: string
   prNumber: number
   isFork: boolean
   headBranch: string | null
   headSha: string
   approvedSha: string | null
-  workerName: string
+  workerName: string | null
   hostname: string
   url: string
   accessMode: 'TOKEN' | 'PUBLIC'
@@ -1238,6 +1266,7 @@ export interface GitPreviewInfo {
   lastDeploymentId: string | null
   expiresAt: string | null
   createdAt: string | null
+  updatedAt: string | null
   closedAt: string | null
 }
 export interface GitImportInput {
@@ -1458,6 +1487,17 @@ export interface TeamInfo {
   name: string
   plan?: string | null
   workers?: number
+  quotas?: {
+    requestsMonth?: number | null
+    cpuMsMonth?: number | null
+    workersMax?: number | null
+    previewsMax?: number | null
+    appPreviewsMax?: number | null
+    uploadStorageBytes?: number | null
+    buildConcurrency?: number | null
+    buildsMonth?: number | null
+    buildMinutesMonth?: number | null
+  }
 }
 
 /** Active team selection, mirroring useCellSelection: first team is the

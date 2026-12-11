@@ -18,6 +18,7 @@ export class RouteIndexPoller {
     this.fetchTimeoutMs = fetchTimeoutMs
     this.logger = logger
     this.table = emptyTable()
+    this.etag = null
     this.timer = null
     this.stopped = false
     this.consecutiveFailures = 0
@@ -50,8 +51,7 @@ export class RouteIndexPoller {
     if (this.stopped) return
     try {
       const table = await this.fetchOnce()
-      if (table === null) return // unchanged version
-      this.table = table
+      if (table !== null) this.table = table
       if (this.consecutiveFailures > 0) {
         this.logger.log(
           `[cell-router] route-index recovered after ${this.consecutiveFailures} failed poll(s)`
@@ -78,13 +78,19 @@ export class RouteIndexPoller {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.fetchTimeoutMs)
     try {
+      const headers = { authorization: `Bearer ${this.token}`, accept: 'application/json' }
+      if (this.etag) headers['if-none-match'] = this.etag
       const res = await fetch(`${this.planeUrl}/api/internal/edge/route-index`, {
-        headers: { authorization: `Bearer ${this.token}`, accept: 'application/json' },
+        headers,
         signal: controller.signal,
       })
+      if (res.status === 304) return null
       if (!res.ok) throw new Error(`plane answered HTTP ${res.status}`)
+      const etag = res.headers.get('etag')
       const body = await res.json()
-      return parseRouteIndex(body, this.table.version)
+      const table = parseRouteIndex(body, this.table.version)
+      this.etag = etag
+      return table
     } finally {
       clearTimeout(timeout)
     }

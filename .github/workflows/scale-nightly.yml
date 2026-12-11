@@ -1,0 +1,56 @@
+name: Plane scale nightly
+
+# Seeded-volume scale and soak checks for the plane's Postgres paths.
+#
+# These checks are deliberately outside per-PR CI: they seed millions of rows,
+# run EXPLAIN against the resulting statistics and execute one pass of each
+# background job. The profile lives in apps/plane/src/scale/profile.ts.
+on:
+  schedule:
+    # Nightly, after the release lane has usually finished.
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plane-scale-nightly
+  cancel-in-progress: false
+
+jobs:
+  scale:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: of
+          POSTGRES_PASSWORD: of
+          POSTGRES_DB: openflare_plane_scale
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U of" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_scale
+      PLANE_SCALE_TEST: '1'
+      PLANE_SCALE_PROFILE: nightly
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
+      - name: Seeded scale and soak checks
+        run: pnpm --filter openflare-plane test:scale 2>&1 | tee plane-scale.log
+      - name: Preserve the scale report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: plane-scale-report
+          path: plane-scale.log
+          if-no-files-found: warn
