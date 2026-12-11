@@ -636,6 +636,38 @@ test('the packaging CLI refuses a non-stable tag with a nonzero exit', () => {
 
 // ---------------------------------------------------------------- workflow contract
 
+test('every image leg uploads the per-leg artifacts the downstream jobs download', () => {
+  const doc = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  const uploads = doc.jobs.images.steps
+    .filter((step) => String(step.uses ?? '').startsWith('actions/upload-artifact@'))
+    .map((step) => step.with?.name)
+  // Each leg/platform uploads its own digest and SBOM evidence. The manifests
+  // job assembles the manifest list from `digests-<leg>-*`, the digest record
+  // is built from `manifests-*`, and the asset job collects `sboms-*`. A leg
+  // that stops uploading any of them breaks the release after every image was
+  // already pushed, and a name without the architecture would collide.
+  assert.ok(
+    uploads.includes('digests-${{ matrix.leg }}-${{ matrix.arch }}'),
+    'image legs must upload digests-<leg>-<arch>'
+  )
+  assert.ok(
+    uploads.includes('sboms-${{ matrix.leg }}-${{ matrix.arch }}'),
+    'image legs must upload sboms-<leg>-<arch>'
+  )
+  const downloads = Object.values(doc.jobs)
+    .flatMap((job) => job.steps ?? [])
+    .filter((step) => String(step.uses ?? '').startsWith('actions/download-artifact@'))
+    .map((step) => step.with?.pattern)
+  assert.ok(
+    downloads.includes('digests-${{ matrix.leg }}-*'),
+    'manifest assembly must download digests-<leg>-*'
+  )
+  assert.ok(downloads.includes('manifests-*'), 'digest record assembly must download manifests-*')
+  assert.ok(downloads.includes('sboms-*'), 'release assets must download sboms-*')
+})
+
 test('release-images.yml publishes the installer asset contract after the images', () => {
   const source = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
   const doc = parseYaml(source)
@@ -697,8 +729,8 @@ test('release-images.yml publishes the installer asset contract after the images
   )
   assert.match(
     rcPublish.run,
-    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json --clobber/,
-    'rc digest evidence must upload the record, its sigstore bundle and the upgrade fixture'
+    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json sboms\/\*\.spdx\.json sboms\/\*\.spdx\.json\.sigstore\.json sboms\/sboms\.manifest\.txt sboms\/sboms\.manifest\.txt\.sigstore\.json --clobber/,
+    'rc digest evidence must upload the record, its sigstore bundle, the upgrade fixture and the SBOMs'
   )
   assert.doesNotMatch(
     rcPublish.run,
@@ -737,14 +769,25 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(assetSteps, /install\.sh\.sigstore\.json/, 'installer bundle asset missing')
   assert.match(
     stablePublish.run,
-    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json --clobber/,
-    'stable upload must include both sigstore bundles alongside their evidence assets'
+    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json sboms\/\*\.spdx\.json sboms\/\*\.spdx\.json\.sigstore\.json sboms\/sboms\.manifest\.txt sboms\/sboms\.manifest\.txt\.sigstore\.json --clobber/,
+    'stable upload must include both sigstore bundles alongside their evidence assets and SBOMs'
   )
   assert.match(rcPublish.run, /image-digests\.txt\.sigstore\.json/)
   assert.match(
     assetSteps,
-    /required='install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json'/,
-    'post-upload asset assertion must require the sigstore bundle'
+    /required='install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json sboms\.manifest\.txt sboms\.manifest\.txt\.sigstore\.json'/,
+    'post-upload asset assertion must require the sigstore bundle and SBOM manifest'
+  )
+  assert.match(assetSteps, /sboms\/\*\.spdx\.json/, 'SBOM signing loop missing')
+  assert.match(
+    assetSteps,
+    /sboms\.manifest\.txt\.sigstore\.json/,
+    'SBOM manifest signature missing'
+  )
+  assert.match(
+    assetSteps,
+    /dist\/release-assets\/sboms\/sboms\.manifest\.txt/,
+    'SBOM asset assertion loop missing'
   )
 
   // image verification behavior is preserved: the build still refuses
@@ -817,6 +860,42 @@ test('release-images.yml publishes the installer asset contract after the images
     'write',
     'image signing requires the OIDC token permission on the images job'
   )
+  // BuildKit provenance/SBOM attestations plus standalone SPDX files.
+  assert.match(imageSteps, /--provenance=mode=max/, 'image provenance attestation missing')
+  assert.match(imageSteps, /--sbom=true/, 'image SBOM attestation missing')
+  assert.match(imageSteps, /syft "\$reference"/, 'SPDX SBOM generation missing')
+  assert.match(
+    JSON.stringify(doc.jobs.images),
+    /sboms-\$\{\{ matrix\.leg \}\}/,
+    'per-leg SBOM artifact upload missing'
+  )
+  const buildImages = readFileSync(join(root, 'scripts', 'of-build-images.sh'), 'utf8')
+  assert.match(
+    buildImages,
+    /--provenance=mode=max --sbom=true/,
+    'cell bake invocation must attach provenance and SBOM attestations'
+  )
+  assert.equal(
+    assets.permissions?.['attestations'],
+    'write',
+    'build provenance requires the attestations permission on the release-assets job'
+  )
+  assert.match(
+    JSON.stringify(assets.steps),
+    /actions\/attest-build-provenance@[0-9a-f]{40}/,
+    'release evidence must carry a GitHub build-provenance attestation'
+  )
+
+  // Scorecard is part of the repository supply-chain evidence, with pinned
+  // actions and the permissions the publish path needs.
+  const scorecard = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'scorecard.yml'), 'utf8')
+  )
+  assert.ok(scorecard.jobs?.analysis, 'scorecard analysis job missing')
+  assert.equal(scorecard.jobs.analysis.permissions?.['security-events'], 'write')
+  const scorecardSteps = scorecard.jobs.analysis.steps.map((step) => step.uses ?? '').join('\n')
+  assert.match(scorecardSteps, /ossf\/scorecard-action@[0-9a-f]{40}/)
+  assert.match(scorecardSteps, /github\/codeql-action\/upload-sarif@[0-9a-f]{40}/)
   // the digest record carries the signed commit binding anti-clobber line
   assert.match(digestSteps, /# commit: \$\{GITHUB_SHA\}/, 'signed commit binding line missing')
   assert.equal(

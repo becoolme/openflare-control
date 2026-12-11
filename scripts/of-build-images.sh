@@ -243,14 +243,22 @@ BAKEEOF
 # a JSON-declared default group, and omitting targets errors with
 # "failed to find target default".
 BAKE_TARGETS="openflare-cell-controller openflare-provider openflare-sql openflare-host openflare-container-agent"
+# Attach BuildKit provenance and an SBOM attestation to every pushed image.
+# The release workflow also writes standalone SPDX files from these images;
+# this keeps the registry artifact self-describing for admission controllers
+# and registry scanners that never see the GitHub release assets.
 if [ "$PUSH" -eq 1 ] && [ "$PUSH_BY_DIGEST" -eq 1 ]; then
-  # The media type output descriptor already carries push=true and
+  # The image output descriptor already carries push=true and
   # push-by-digest=true; adding --push would request a second, tagged export.
   # shellcheck disable=SC2086
-  docker buildx bake -f "${META_DIR}/bake.json" --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
+  docker buildx bake -f "${META_DIR}/bake.json" \
+    --provenance=mode=max --sbom=true \
+    --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
 elif [ "$PUSH" -eq 1 ]; then
   # shellcheck disable=SC2086
-  docker buildx bake -f "${META_DIR}/bake.json" --push --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
+  docker buildx bake -f "${META_DIR}/bake.json" --push \
+    --provenance=mode=max --sbom=true \
+    --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
 else
   # shellcheck disable=SC2086
   docker buildx bake -f "${META_DIR}/bake.json" --load $BAKE_TARGETS
