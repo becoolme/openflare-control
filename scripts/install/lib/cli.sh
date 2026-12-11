@@ -1464,6 +1464,7 @@ ofctl_json_string_field_fallback() {
     s/^[[:space:]]*{[[:space:]]*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
     s/^[[:space:]]*{[[:space:]]*"data"[[:space:]]*:[[:space:]]*{[[:space:]]*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
     s/^[[:space:]]*{[[:space:]]*"data"[[:space:]]*:[[:space:]]*{[[:space:]]*"backup"[[:space:]]*:[[:space:]]*{[[:space:]]*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
+    s/^[[:space:]]*{[[:space:]]*"error"[[:space:]]*:[[:space:]]*{[[:space:]]*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
   ' | head -n 1)
   if [[ -n $value ]]; then
     printf '%s' "$value"
@@ -1500,9 +1501,14 @@ ofctl_updater_require_container_or_die() {
 }
 
 ofctl_updater_api_failure_or_die() {
-  local context=$1 response=$2 code=$3 message
+  local context=$1 response=$2 code=$3 message error_code
   message=$(ofctl_json_string_field "$response" message) || message=''
   [[ -n $message ]] || message=$response
+  error_code=$(ofctl_json_string_field "$response" code) || error_code=''
+  if [[ $error_code == JOB_ALREADY_RUNNING ]]; then
+    die_unavailable 'E_JOB_ALREADY_RUNNING' \
+      "$context: another upgrade is already running (JOB_ALREADY_RUNNING)${message:+: $message}; wait for the active job to finish, then retry"
+  fi
   die_unavailable 'E_UPDATER_API' "$context: ${message:-exit $code}"
 }
 
