@@ -123,7 +123,11 @@ describe('worker files page', () => {
       '/api/v1/cells/local/teams/team-1/workers/nginx-worker/versions/v-active/source'
     )
     expect(wrapper.text()).toContain('openflare.config.json')
-    expect(wrapper.text()).toContain('generated')
+    // the generated config is listed after the source modules, one line each
+    const items = wrapper.findAll('button.wf-item')
+    expect(items.length).toBeGreaterThan(1)
+    expect(items.at(-1)!.text()).toContain('openflare.config.json')
+    expect(items.at(-1)!.attributes('title')).toContain('generated')
 
     const configButton = buttonContaining(wrapper, 'openflare.config.json')
     expect(configButton).toBeDefined()
