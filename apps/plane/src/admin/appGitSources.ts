@@ -29,6 +29,7 @@ import {
 } from './appGitBinding.js'
 import { containerName } from '../containerSpec.js'
 import { mapGitRepositoryBinding, normalizeRootDirectory } from '../gitDeploymentModel.js'
+import { redeployAppGitDeployment } from '../gitDeployments.js'
 import { readBuildEnvironment, secretBuildVariableNames } from '../gitBuildEnvironment.js'
 import { appGitScope } from './gitPreviews.js'
 import {
@@ -213,6 +214,26 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
+  })
+
+  /**
+   * Rebuild the newest commit already recorded for the binding. The digest
+   * rollback path stays separate and never rebuilds. Image builds must be
+   * enabled because this queues a source job whose only outcome is a build.
+   */
+  app.post(`${appGitScope}/redeploy`, async (c) => {
+    const params = appScope(c)
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    if (deps.imageBuilds?.enabled !== true) {
+      throw new OfControlError(
+        409,
+        'Image builds are disabled on this control plane',
+        'OF_IMAGE_BUILDS_DISABLED'
+      )
+    }
+    const container = await loadAppContainer(deps, params)
+    const result = await redeployAppGitDeployment(deps.pool, s(container.container_id))
+    return c.json({ data: result }, 201)
   })
 
   app.delete(base, async (c) => {

@@ -1134,6 +1134,45 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('standalone app manual redeploy: containers authorization boundary', () => {
+    const path = (team: string, container = 'buildapp') =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/redeploy`
+
+    it('rejects other-team members, worker tokens and non-container keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-app-redeploy',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+        ['git-deploy-read-key', await key(['git-deploy:read'])],
+        ['teams-write-key', await key(['teams:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('POST', path('authz-a'), auth, {})
+        expect(res.status, `${who} POST`).toBe(403)
+      }
+    })
+
+    it('requires containers:write for same-team members and API keys', async () => {
+      const viewer = await call('POST', path('authz-a'), viewerA, {})
+      expect(viewer.status).toBe(403)
+
+      const reader = await key(['containers:read'])
+      const readerWrite = await call('POST', path('authz-a'), reader, {})
+      expect(readerWrite.status).toBe(403)
+
+      const writer = await key(['containers:write'])
+      const writerWrite = await call('POST', path('authz-a'), writer, {})
+      // The scope admits the request; the missing container is a handler 404.
+      expect(writerWrite.status).toBe(404)
+      expect(writerWrite.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+    })
+  })
+
   describe('git detection preview: operator-only read surface', () => {
     const path = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/git-deploy/detection-preview?` +

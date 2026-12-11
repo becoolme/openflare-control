@@ -128,6 +128,10 @@ export type AppGitSourceJob = {
   branch: string
   ref: string
   commitSha: string
+  beforeCommitSha: string | null
+  actorLogin: string | null
+  commitMessage: string | null
+  commitAuthorLogin: string | null
   rootDirectory: string
   installCommand: null
   buildCommand: null
@@ -137,6 +141,7 @@ export type AppGitSourceJob = {
   buildArgs: {
     [key: string]: string
   }
+  overrides: Record<string, unknown>
   imageBuildId: string | null
   containerDeploymentId: string | null
   status:
@@ -153,8 +158,16 @@ export type AppGitSourceJob = {
     | 'SUPERSEDED'
     | 'CANCELED'
     | 'SKIPPED'
+  errorCode: string | null
+  errorMessage: string | null
+  metadata: Record<string, unknown>
   attemptCount: number
+  supersededByDeploymentId: string | null
+  supersedeRequestedAt: string | null
   createdAt: string | null
+  claimedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
 }
 
 export type AppPreviewSettings = {
