@@ -926,9 +926,8 @@
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment"
       ],
       "bindings": [],
-      "runtime": [],
-      "inventory": [],
       "runtime": ["Json"],
+      "inventory": [],
       "runtimeSchemas": [
         "WorkerDesired",
         "PreviewDesired",
