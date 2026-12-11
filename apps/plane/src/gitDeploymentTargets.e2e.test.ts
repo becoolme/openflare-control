@@ -32,7 +32,7 @@ maybe('git repository binding target generalization', () => {
     await admin.end()
   })
 
-  it('migrates worker bindings, enforces exactly one target, and only enqueues worker targets', async () => {
+  it('migrates worker bindings, enforces exactly one target, and enqueues app source jobs', async () => {
     const database = databaseName()
     await admin.query(`create database ${database}`)
     const pool = new Pool({ connectionString: connectionFor(database) })
@@ -178,6 +178,21 @@ maybe('git repository binding target generalization', () => {
         })
       ).rejects.toMatchObject({ code: '23505' })
 
+      // App-only build settings cannot be attached to a Worker binding.
+      await expect(
+        pool.query(
+          `update plane_git_repositories set dockerfile_path='Dockerfile' where binding_id=$1`,
+          [workerBindingId]
+        )
+      ).rejects.toMatchObject({ code: '23514' })
+
+      await pool.query(
+        `update plane_git_repositories
+            set strategy_preference='dockerfile', dockerfile_path='Dockerfile',
+                build_args='{"NODE_ENV":"production"}'::jsonb, build_overrides='{}'::jsonb
+          where binding_id=$1`,
+        [gitBindingId('4')]
+      )
       const appRow = await pool.query('select * from plane_git_repositories where binding_id=$1', [
         gitBindingId('4'),
       ])
@@ -227,13 +242,32 @@ maybe('git repository binding target generalization', () => {
         ref: 'refs/heads/main',
         branch: 'main',
         commitSha: 'b'.repeat(40),
+        commitMessage: 'feat: deploy app',
+        commitAuthorLogin: 'octocat',
       })
-      expect(appPush.outcome).toBe('IGNORED_REPOSITORY')
+      expect(appPush.outcome).toBe('ENQUEUED')
       const appJobs = await pool.query(
-        'select count(*)::int as count from plane_git_deployments where binding_id=$1',
+        `select target_type, worker_id, worker_name, container_id, container_name,
+                status, commit_message, commit_author_login, strategy_preference,
+                dockerfile_path, build_args, build_overrides
+           from plane_git_deployments where binding_id=$1`,
         [gitBindingId('4')]
       )
-      expect(appJobs.rows[0].count).toBe(0)
+      expect(appJobs.rows).toHaveLength(1)
+      expect(appJobs.rows[0]).toMatchObject({
+        target_type: 'app',
+        worker_id: null,
+        worker_name: null,
+        container_id: 'ctr_target',
+        container_name: 'web',
+        status: 'QUEUED',
+        commit_message: 'feat: deploy app',
+        commit_author_login: 'octocat',
+        strategy_preference: 'dockerfile',
+        dockerfile_path: 'Dockerfile',
+        build_args: { NODE_ENV: 'production' },
+        build_overrides: {},
+      })
     } finally {
       await pool.end().catch(() => {})
       for (let attempt = 0; attempt < 10; attempt++) {

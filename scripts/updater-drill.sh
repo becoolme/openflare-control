@@ -7,7 +7,7 @@
 #   scenario 1: happy-path upgrade v1.0.0 -> v1.1.0 (HTTP auth/confirmation,
 #               release-train admission, external env pinning, required-config
 #               manifest preflight, reconcile hook, staged rollout, backup,
-#               self-refresh helper, content verification)
+#               generated-secret backfill, self-refresh helper, content verification)
 #   scenario 2: runtime crash upgrade v1.1.0 -> v1.2.0 (of-host image exits
 #               immediately) expecting FAILED job + automatic rollback to
 #               v1.1.0 with services, env pin and generated config reconciled
@@ -459,13 +459,24 @@ EOF
 
 render_requirements() {
   local missing="$1"
+  local generated="${2:-}"
   local extra_env=''
   local extra_files=''
+  local generated_env=''
+  local generated_block=''
   if [ "$missing" = "missing" ]; then
     extra_env=',
     { "key": "DRILL_MISSING_ENV" }'
     extra_files=',
     { "path": "generated/missing-config.yml", "profiles": ["update"] }'
+  fi
+  if [ "$generated" = "generated" ]; then
+    generated_env=',
+    { "key": "DRILL_GENERATED_SECRET", "secret": true }'
+    generated_block=',
+  "generatedSecrets": [
+    { "key": "DRILL_GENERATED_SECRET", "length": 64 }
+  ]'
   fi
   mkdir -p apps/updater
   cat > apps/updater/release-requirements.json <<EOF
@@ -487,8 +498,8 @@ render_requirements() {
     { "key": "PLANE_SECRETS_KEY", "secret": true },
     { "key": "CONSOLE_AUTH_PASSWORD", "secret": true },
     { "key": "OPENFLARE_UPDATER_TOKEN", "secret": true, "profiles": ["update"] },
-    { "key": "DRILL_UPDATE_CONFIG" }${extra_env}
-  ],
+    { "key": "DRILL_UPDATE_CONFIG" }${generated_env}${extra_env}
+  ]${generated_block},
   "requiredFiles": [
     { "path": "generated/drill-config.yml", "profiles": ["update"] }${extra_files}
   ],
@@ -508,19 +519,19 @@ git commit -qm "drill release v1.0.0"
 git tag v1.0.0
 render_compose v1.1.0
 render_reconcile_script
-render_requirements present
+render_requirements present generated
 git add -A
 git commit -qm "drill release v1.1.0"
 git tag v1.1.0
 render_compose v1.2.0
 render_reconcile_script
-render_requirements present
+render_requirements present generated
 git add -A
 git commit -qm "drill release v1.2.0 (broken of-host)"
 git tag v1.2.0
 render_compose v1.3.0
 render_reconcile_script
-render_requirements missing
+render_requirements missing generated
 git add -A
 git commit -qm "drill release v1.3.0 (unsatisfied required config)"
 git tag v1.3.0
@@ -951,6 +962,15 @@ echo "content ok: plane=$(version_of plane) of-host=$(version_of of-host) consol
 cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not pinned to v1.1.0"
 cexec grep -q '^UNRELATED_OPERATOR_KEY=preserve-me$' "$DRILL_ENV_FILE" || fail "unrelated env key was not preserved"
 cexec grep -q '^DRILL_UPDATE_CONFIG=preserve-this-nonsecret-value$' "$DRILL_ENV_FILE" || fail "nonsecret upgrade config was not preserved"
+DRILL_GENERATED_SECRET_VALUE=$(cexec sed -n 's/^DRILL_GENERATED_SECRET=//p' "$DRILL_ENV_FILE" | tail -1 | tr -d '\r')
+[ "${#DRILL_GENERATED_SECRET_VALUE}" = "64" ] || fail "generated shared secret is absent or not 64 hex characters"
+case "$DRILL_GENERATED_SECRET_VALUE" in
+  *[!0-9a-f]*) fail "generated shared secret is not lowercase hex" ;;
+esac
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const log=(j.log||[]).join('\n');if(!log.includes('DRILL_GENERATED_SECRET (64 hex chars)'))process.exit(1)" \
+  || fail "update log does not record the generated shared-secret key"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(JSON.stringify(j).includes(process.argv[1]))process.exit(1)" "$DRILL_GENERATED_SECRET_VALUE" \
+  || fail "generated shared-secret value leaked into durable job state"
 assert_file_mode_600 "$DRILL_ENV_FILE"
 [ ! -e "$DRILL_ROOT/.env" ] || fail "updater created or used a checkout-local .env"
 [ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "target reconcile hook did not run for v1.1.0"
@@ -1012,6 +1032,8 @@ sleep 8
 [ "$(version_of of-host)" = "v1.1.0" ] || fail "rollback did not restore of-host v1.1.0 (got $(version_of of-host))"
 [ "$(version_of plane)" = "v1.1.0" ] || fail "rollback did not restore plane v1.1.0"
 cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not rolled back to v1.1.0"
+[ "$(cexec sed -n 's/^DRILL_GENERATED_SECRET=//p' "$DRILL_ENV_FILE" | tail -1 | tr -d '\r')" = "$DRILL_GENERATED_SECRET_VALUE" ] \
+  || fail "upgrade/rollback rotated the generated shared secret"
 [ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "rollback reconcile hook did not restore v1.1.0 generated state"
 [ "$(docker inspect -f '{{.State.ExitCode}}' updater-drill-cell-init-1 2>/dev/null)" = "0" ] \
   || fail "rollback cell-init did not complete successfully"

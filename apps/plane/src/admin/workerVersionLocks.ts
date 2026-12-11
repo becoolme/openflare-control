@@ -1,0 +1,115 @@
+import type { PoolClient } from 'pg'
+import { lockWorkerEnvBeforeCell } from '../publish.js'
+import { doClassLockKey, doWorkerLockKey } from './context.js'
+
+type BindingLockShape = {
+  readonly type?: string
+  readonly resourceId?: string
+  readonly storeId?: string
+  readonly secretName?: string
+}
+
+type VersionAdmissionLockShape = {
+  readonly bindings: readonly BindingLockShape[]
+  readonly queueConsumers?:
+    readonly { readonly queueId: string; readonly deadLetterQueueId?: string | null }[] | null
+  readonly durableObjectClasses?: readonly { readonly className: string }[]
+}
+
+/** The exact advisory keys shared with the resource lifecycle routes. The
+ * keys are sorted once for every transaction so multi-resource admissions
+ * acquire them in one canonical order. */
+export function versionAdmissionLockKeys(
+  workerId: string,
+  body: VersionAdmissionLockShape
+): string[] {
+  const keys = new Set<string>()
+  // Bundle retention deletes registry rows and bytes under this key. Admission
+  // must hold it across the bundle existence probe and version insert so a
+  // sweep cannot remove an object between the two.
+  keys.add('plane-bundles')
+  const teamIdPrefix = workerId.slice(0, workerId.indexOf(':'))
+  for (const binding of body.bindings) {
+    if (typeof binding.resourceId === 'string') {
+      if (binding.type === 'K2') keys.add(`k2-stream:${binding.resourceId}`)
+      if (binding.type === 'HYPERDRIVE') keys.add(`hyperdrive:${binding.resourceId}`)
+      if (binding.type === 'R2') keys.add(`r2:${binding.resourceId}`)
+      if (binding.type === 'KV') keys.add(`kv:${binding.resourceId}`)
+      if (binding.type === 'D1') keys.add(`d1:${binding.resourceId}`)
+      if (binding.type === 'QUEUE') keys.add(`queue:${binding.resourceId}`)
+      if (binding.type === 'VECTORIZE') keys.add(`vectorize:${binding.resourceId}`)
+      if (binding.type === 'PG') keys.add(`pg:${binding.resourceId}`)
+      if (binding.type === 'DO') {
+        const sep = binding.resourceId.lastIndexOf(':')
+        keys.add(doClassLockKey(binding.resourceId))
+        if (sep > 0) keys.add(doWorkerLockKey(binding.resourceId.slice(0, sep)))
+      }
+    }
+    if (
+      binding.type === 'SECRETS_STORE' &&
+      typeof binding.storeId === 'string' &&
+      typeof binding.secretName === 'string'
+    ) {
+      keys.add(`secrets-store:${teamIdPrefix}:${binding.storeId}:${binding.secretName}`)
+    }
+    if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdPrefix}`)
+  }
+  for (const consumer of body.queueConsumers ?? []) {
+    keys.add(`queue:${consumer.queueId}`)
+    if (typeof consumer.deadLetterQueueId === 'string') {
+      keys.add(`queue:${consumer.deadLetterQueueId}`)
+    }
+  }
+  for (const declaration of body.durableObjectClasses ?? []) {
+    keys.add(doClassLockKey(`${workerId}:${declaration.className}`))
+    keys.add(doWorkerLockKey(workerId))
+  }
+  return [...keys].sort()
+}
+
+/** Activation does not need storage-catalog locks for inactive-version
+ * references (resource deletion is already referenced-version aware). DO
+ * classes and assets are different: inactive versions deliberately do not
+ * pin them forever, so activation rechecks them under their lifecycle locks. */
+export function versionActivationLockKeys(
+  teamIdValue: string,
+  version: { readonly bindings?: readonly BindingLockShape[] }
+): string[] {
+  const keys = new Set<string>()
+  for (const binding of version.bindings ?? []) {
+    if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdValue}`)
+    if (binding.type !== 'DO' || typeof binding.resourceId !== 'string') continue
+    const sep = binding.resourceId.lastIndexOf(':')
+    keys.add(doClassLockKey(binding.resourceId))
+    if (sep > 0) keys.add(doWorkerLockKey(binding.resourceId.slice(0, sep)))
+  }
+  return [...keys].sort()
+}
+
+/** Acquire the same locks inside the cell transaction. Most resources use
+ * hashtextextended to interoperate with `withAdvisoryLocks`; plane-assets is
+ * the older hashtext lock shared with the asset upload/claim path. */
+export async function acquireAdvisoryXactLocks(
+  client: PoolClient,
+  keys: readonly string[]
+): Promise<void> {
+  for (const key of [...new Set(keys)].sort()) {
+    if (key.startsWith('plane-assets:')) {
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [key])
+    } else {
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [key])
+    }
+  }
+}
+
+export function lockWorkerEnvAndKeysBeforeCell(
+  workerId: string,
+  keys: readonly string[]
+): (client: PoolClient) => Promise<void> {
+  return async (client) => {
+    // The git artifact path takes the env lock before admission/resource
+    // locks and then the cell lock. Keep the same global order here.
+    await lockWorkerEnvBeforeCell(workerId)(client)
+    await acquireAdvisoryXactLocks(client, keys)
+  }
+}

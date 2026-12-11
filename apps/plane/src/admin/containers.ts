@@ -92,10 +92,21 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
       deps,
       standalone.map((r) => String(r.container_id))
     )
+    const sourceRows = standalone.length
+      ? await rows(
+          deps,
+          `select container_id, repo_owner, repo_name, branch, status
+             from plane_git_repositories
+            where target_type='app' and container_id = any($1::text[])`,
+          [standalone.map((r) => String(r.container_id))]
+        )
+      : []
+    const gitSources = new Map(sourceRows.map((source) => [String(source.container_id), source]))
     const containers = [
       ...workerBacked,
       ...standalone.map((r) => {
         const spec = r.spec as { image?: string; imageRef?: string } | null
+        const source = gitSources.get(String(r.container_id))
         return {
           kind: 'standalone' as const,
           containerId: String(r.container_id),
@@ -108,6 +119,14 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
           environmentName: String(r.environment_name),
           runtime: runtime.get(String(r.container_id)) ?? null,
           updatedAt: iso(r.updated_at),
+          /** Continuous source intent; null when the app runs a manual image. */
+          git: source
+            ? {
+                repository: `${String(source.repo_owner)}/${String(source.repo_name)}`,
+                branch: String(source.branch),
+                status: String(source.status),
+              }
+            : null,
         }
       }),
     ]

@@ -129,10 +129,10 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Known-bad detector self-check
         # Proves the survival comparator fails closed on a dropped row, a
         # changed secret, a lost object or a reset audit log before the real

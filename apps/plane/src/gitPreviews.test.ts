@@ -44,6 +44,33 @@ describe('preview naming', () => {
     expect(previewRef('gitlab', 4)).toBe('refs/merge-requests/4/head')
   })
 
+  it('maps an app preview to its container target shape', () => {
+    const dto = mapPreview({
+      preview_id: 'pv1',
+      target_type: 'app',
+      base_container_id: 'ctr_base',
+      base_container_name: 'web',
+      preview_container_id: 'ctr_preview',
+      preview_container_name: 'pr-1--web',
+      port_name: 'http',
+      hostname: 'pr-1--web.preview.test',
+      pr_number: 1,
+      status: 'ACTIVE',
+      access_mode: 'PUBLIC',
+    })
+    expect(dto).toMatchObject({
+      targetType: 'app',
+      baseWorkerId: null,
+      workerName: null,
+      baseContainerId: 'ctr_base',
+      baseContainerName: 'web',
+      previewContainerId: 'ctr_preview',
+      previewContainerName: 'pr-1--web',
+      portName: 'http',
+      url: 'https://pr-1--web.preview.test/',
+    })
+  })
+
   it('never exposes the access token in the DTO', () => {
     const dto = mapPreview({
       preview_id: 'pv1',

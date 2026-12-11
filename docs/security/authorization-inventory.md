@@ -18,7 +18,7 @@ it must fail if any boundary below is widened.
 | Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`   | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                                                                                                                               |
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                                                         |
+| Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                              |
 
 ## Console sessions
 
@@ -433,17 +433,19 @@ Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
 
-## Standalone app preview settings
+## Standalone app previews
 
 `GET` and `PUT
 /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings`
-sit under the `containers` API-key resource: reads need `containers:read` or
-`containers:write`, and the mutation needs `containers:write`. Members follow
-the existing container rule: any team grant reads, and a `deployer` writes only
-when the team sets `allowMemberContainerDeploy`. The app target must be the
-container's own `target_type='app'` git binding; another team's container, a
-worker-only binding and an unbound container all answer `404
-OF_GIT_BINDING_NOT_FOUND`.
+and the sibling `previews`, `previews/:previewId`,
+`previews/:previewId/link`, `previews/:previewId/approve` and `DELETE
+previews/:previewId` routes sit under the `containers` API-key resource: reads
+need `containers:read` or `containers:write`, and a mutation needs
+`containers:write`. Members follow the existing container rule: any team grant
+reads, and a `deployer` writes only when the team sets
+`allowMemberContainerDeploy`. The app target must be the container's own
+`target_type='app'` git binding; another team's container, a worker-only
+binding and an unbound container all answer `404 OF_GIT_BINDING_NOT_FOUND`.
 
 The response never contains preview secret values. The `environment` array is
 the sealed preview-only variable set; secret entries are reduced to
@@ -456,12 +458,128 @@ Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
 keys and a `containers:read` key on `PUT` get 403; a read key reaches the
 handler on `GET`) and `appPreviews.e2e.test.ts`.
 
+## App GitHub source discovery
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations`,
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/catalog`
+and
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/detection-preview`
+sit under the `containers` API-key resource, but they keep the binding
+write's authorization even though they are GETs: the reads are derived
+through the installation token while preparing an app source write, like
+the upload detection preview. API keys need `containers:write`; members
+need the `deployer` role on a team that sets `allowMemberContainerDeploy`.
+Viewers, other-team members, worker tokens and read-only keys get 403
+before the handler runs.
+
+Installations are installation-wide credentials, so the team URL is not by
+itself authorization. The list returns only ACTIVE installations the team
+may use under the first-team claim rule: an installation no other team
+binds, or one this team already binds. The catalog route applies the same
+rule to one installation and refuses another team's claimed installation
+with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
+an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
+inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`. The detection preview
+applies the same rule before any GitHub call, so a first app import can
+preview an installation the picker offered before the create claims it; it
+otherwise runs the operator detection preview's no-clone logic (see Git
+detection preview below) and returns the same result shape.
+
+Repositories (no `repositoryId`) and branches (with `repositoryId`) are
+read through the trusted runner catalog, which mints a short-lived
+installation token scoped to the metadata or single-repository contents
+read; both lists and the installation list paginate by `page` (100 per
+page, `nextPage` or null). Responses never contain secret references,
+secret values or webhook material: installation entries carry only
+`installationId`, `appId`, `accountLogin`, `accountType` and `status`.
+
+Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
+tokens and read/non-container keys get 403; a deployer without the team
+flag gets 403 and with it lists only usable installations; a
+`containers:write` key is admitted and claim-filtered; the detection preview
+admits a deployer on an unclaimed installation and refuses another team's
+claim), `gitCatalog.test.ts` (claim filter, pagination, secret stripping, and
+no runner call for a foreign installation) and `gitDetectionPreview.test.ts`
+(the preview's claim rule, with no GitHub call for a foreign installation).
+
+## Standalone app GitHub source settings
+
+`GET`, `PUT` and `DELETE
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding`
+sit under the `containers` API-key resource: reads need `containers:read` or
+`containers:write`; connect/replace and disconnect need `containers:write`.
+Members follow the existing container rule: any team grant reads, and a
+`deployer` writes only when the team sets `allowMemberContainerDeploy`. Worker
+tokens and non-container keys are refused.
+
+The `PUT` body is a strict app-source draft: `installationId`, `repository`,
+`branch`, `rootDirectory`, `watchPaths`, `strategy`, `dockerfilePath`,
+`buildTarget`, `buildArgs` and `overrides`. There is deliberately no
+environment or secret field; sealed build variables stay on the container
+`build-environment` route and are reused by the image build. A build argument
+whose name collides with a sealed build-secret name is
+`400 OF_BUILD_ARG_SECRET_COLLISION`. Overrides are validated with the
+`openflare-app-build` rules (`400 OF_BUILD_OVERRIDES_INVALID`). App binding
+creation is refused with `409 OF_IMAGE_BUILDS_DISABLED` while image builds are
+off; reading and disconnecting stay available.
+
+An installation is installation-wide, so the team URL is not by itself
+authorization. The first team to bind an installation claims it; another team
+is refused with `403 OF_GIT_INSTALLATION_NOT_OWNED`. A repository whose owner
+does not match the installation account is
+`403 OF_GIT_REPOSITORY_NOT_OWNED`. An unknown container is
+`404 OF_CONTAINER_NOT_FOUND`, an unknown installation
+`404 OF_GITHUB_INSTALLATION_NOT_FOUND`, an inactive installation
+`409 OF_GITHUB_INSTALLATION_INACTIVE`, and a repository/branch/root already
+bound elsewhere is `409 OF_GIT_BINDING_CONFLICT`.
+
+`DELETE` sets `status='DISABLED'` and keeps the binding row, app name, domains,
+variables, volumes and sealed build environment. It is idempotent and stays
+available while image builds are off. Successful calls are audited as
+`container.git.bind` and `container.git.disable` with the container, repository,
+branch and root directory; secret values never enter audit details.
+
+Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
+keys and a read key on `PUT`/`DELETE` get 403; a read key reaches the handler
+on `GET`) and `appGitSources.e2e.test.ts` (connect/read/replace/disconnect
+round-trip, ownership and repository refusals, secret collision, flag-off
+behavior, audit events and unchanged app configuration).
+
+## Standalone app manual redeploy
+
+`POST
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/redeploy`
+sits under the `containers` API-key resource and is a mutation, so it needs
+`containers:write`. Members use the same container rule as every other app
+deployment: any team grant reads, and a `deployer` writes only when the team
+sets `allowMemberContainerDeploy`. Worker tokens, other-team members and
+non-container keys are refused.
+
+The route queues one build of the newest commit already recorded for the app's
+current repository, branch and provider binding. It does not fetch a moving
+branch head and does not accept a commit parameter. Queue mutation takes the
+per-app ordering lock used by webhook intake, supersedes every queued app job
+(including one for the same commit) and records supersede intent for an
+executing checkout. An unknown container is `404 OF_CONTAINER_NOT_FOUND`; an
+unbound app is `404 OF_GIT_BINDING_NOT_FOUND`; a disabled binding is
+`409 OF_GIT_BINDING_DISABLED`; no known commit is
+`409 OF_GIT_REDEPLOY_COMMIT_UNKNOWN`; a disabled image-build feature is
+`409 OF_IMAGE_BUILDS_DISABLED`. Rollback to a previous digest is a separate
+deployment operation and never enters this build path.
+
+Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
+keys and a read key get 403; a `containers:write` key reaches the handler) and
+`appGitSources.e2e.test.ts` (newest-commit selection, copied binding settings,
+queued supersede, executing-checkout intent, flag-off and unknown-binding
+outcomes).
+
 ## Git detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits
 under the `git-deploy` API-key resource: the read needs `git-deploy:read` (or
 `git-deploy:write`). Members and worker tokens are not on the allow-list, so
-the route is operator-only.
+the route is operator-only. The app GitHub import uses the member-scoped
+preview under App GitHub source discovery above instead.
 
 The route previews framework detection for an existing GitHub App installation
 without cloning the repository. It reads only the selected branch tree, the
@@ -553,8 +671,11 @@ not management API operations and do not accept any management principal. A
 master token, scoped API key, member credential, worker token and the git-runner
 token are all refused with `401 OF_BUILD_RUNNER_UNAUTHORIZED`; only the dedicated
 `PLANE_BUILD_RUNNER_TOKEN` bearer is accepted. The scoped credential must differ
-from the admin and git-runner tokens at startup. Every endpoint is additionally
-closed with `409 OF_IMAGE_BUILDS_DISABLED` while `PLANE_IMAGE_BUILDS` is off.
+from the admin and git-runner tokens at startup. While `PLANE_IMAGE_BUILDS` is
+off, claim is closed with `409 OF_IMAGE_BUILDS_DISABLED`; the attempt-fenced
+heartbeat, state, context, log, completion and terminal-report endpoints remain
+available so an already claimed build can finish or report an explicit
+cancellation.
 
 Claim uses `FOR UPDATE SKIP LOCKED` and returns the only copy of the memory-only
 push credential. Mutations and the compressed-context download carry the owning
@@ -562,18 +683,53 @@ push credential. Mutations and the compressed-context download carry the owning
 `x-openflare-build-attempt` — equivalently query parameters — for the GET). A
 stale runner, wrong attempt, expired lease or terminal build receives typed
 `409 OF_BUILD_ATTEMPT_FENCED` and cannot heartbeat, transition state, stream the
-context, write logs or report failure. An expired first lease is requeued once;
-an expired second lease fails the pending deployment with `BUILD_LEASE_EXPIRED`
-without changing `active_deployment_id`.
+context, write logs, complete or report failure. An expired first lease is
+requeued once; an expired second lease fails the pending deployment with
+`BUILD_LEASE_EXPIRED` without changing `active_deployment_id`.
 
 Stage captures are bounded to 2 MiB per `(build, attempt, stage)`, redacted with
 the attempt's memory-only push/build-secret values plus the plane credential
-patterns, and are immutable once written. Terminal runner failure is audited as
-`container.build.fail` with the internal system actor `image-build-runner`; high-volume claim,
-heartbeat, state, context and log plumbing is not audited per request, but
-credential failures are rate-limited audit events. The behavior and negative
-credential matrix are pinned by `imageBuilds.e2e.test.ts` and
-`imageBuilds.test.ts`.
+patterns, and are immutable once written. The claim payload also carries the
+build's requested strategy preference (`auto`, `dockerfile` or `generated`),
+the validated app-build overrides stored at enqueue, and any resolution an
+earlier attempt already reported. The state endpoint accepts the runner's
+resolved strategy (`dockerfile` or `generated`), a bounded detection result
+(16 KiB stored JSON) and the rendered effective Dockerfile (256 KiB cap);
+both are redacted with the attempt's memory-only credential material before
+storage, and malformed or oversized values are refused with typed
+`400 OF_BUILD_DETECTION_INVALID` / `413 OF_BUILD_*_TOO_LARGE` errors without
+mutating the build. Completion accepts only the exact team repository and
+`build-<buildId>` tag, verifies the tag manifest through the injected verifier
+and team read credential, and either fails the build or atomically activates
+the digest deployment and publishes the cell revision. Successful completion
+is audited as `container.build.complete`; terminal runner failure is audited
+as `container.build.fail`. Both use the internal system actor
+`image-build-runner`. High-volume claim, heartbeat, state, context and log
+plumbing is not audited per request, but credential failures are rate-limited
+audit events. The behavior and negative credential matrix are pinned by
+`imageBuilds.e2e.test.ts` and `imageBuilds.test.ts`.
+
+## Container build cancellation
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`
+is a container write operation: API keys need `containers:write`; members must
+be `deployer` members of the team in the URL with
+`allow_member_container_deploy` enabled; worker tokens are not admitted. The
+container and deployment ids are resolved only inside the team, cell and
+container name from the URL, so a foreign deployment answers the same 404 as a
+missing one. `containers.build.cancel` is the step-up action.
+
+A queued build is terminally `CANCELED` in the same transaction as the audit
+row. A claimed build records `cancel_requested_at` and returns `202`; the
+runner terminal report is still required, and lease expiry is the backstop if
+the runner disappears. Once activation has committed the route returns
+`409 OF_BUILD_TERMINAL` and rollback is the recovery path. The route remains
+available when the plane-wide build flag is off because explicit cancellation
+of an in-flight build is part of disabling the feature safely. Cancellation is
+audited as `container.build.cancel`; the sweeper uses the same action with the
+internal system actor `image-builds-disabled` when it cancels queued builds
+after the flag is disabled. Negative authorization cases are pinned by
+`authz.e2e.test.ts`.
 
 ## Upload-backed container deployments
 
@@ -595,6 +751,56 @@ capability before any build row is written. A successful enqueue is audited as
 supersede metadata. Negative authorization cases are pinned by
 `authz.e2e.test.ts`; enqueue behavior is pinned by
 `containerUploads.e2e.test.ts`.
+
+The source may also carry `strategy` (`auto` by default, `dockerfile` or
+`generated`) and app-build `overrides` (framework, install/build/start
+commands, output directory, port, runtime version). Overrides are validated
+with the `openflare-app-build` package validator before anything is queued;
+invalid values return `400 OF_BUILD_OVERRIDES_INVALID` with the package
+validator's message. The normalized overrides and any requested framework are
+stored on the build row and echoed in the enqueue response and in each
+deployment's linked `build` summary; override command values are never
+written to the audit event (only the field names are).
+
+## Effective Dockerfile download
+
+`GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile`
+serves the exact Dockerfile bytes the runner reported for one build-backed
+deployment (`text/plain` attachment, `no-store`). It follows the container
+read boundary like the deployment list and build logs: API keys need
+`containers:read` or `containers:write`, members need any grant on the team
+in the URL (viewers included), and worker tokens are not admitted. An unknown
+deployment is `404 OF_DEPLOYMENT_NOT_FOUND`; a deployment whose build has not
+reported an effective Dockerfile yet is
+`404 OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND`. Pinned by
+`imageBuilds.e2e.test.ts` and `authz.e2e.test.ts`.
+
+## Container sealed build environment
+
+`GET`, `PUT` and `DELETE
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment[/:variableName]`
+sit under the `containers` API-key resource like every other container route:
+reads need `containers:read` or `containers:write`, and the `PUT`/`DELETE`
+mutations need `containers:write`. Members use the same container allow-list:
+any grant of the URL team reads, and only a `deployer` with
+`allow_member_container_deploy` enabled writes. Members of another team,
+worker tokens and non-container keys are refused.
+`containers.build_environment.set` and `containers.build_environment.delete`
+are the step-up actions for the mutations.
+
+The stored value is the per-app build environment sealed with
+`SecretsCipher` on the container row, reusing the Worker git build
+environment shape: reads return secret names only (`{name, secret: true}`)
+and non-secret values, an omitted secret value on write keeps the stored
+one, and writes are revision-checked with `If-Match`. Secret values never
+appear in API responses, on a `plane_image_builds` job row, in stage logs or
+in audit events; the build-runner claim is the only place a value is
+decrypted, into its memory-only `buildEnvironment` block, and stage-log
+redaction keys off those claimed values. A build argument whose name
+collides with a sealed secret name is refused with
+`400 OF_BUILD_ARG_SECRET_COLLISION` before any build is superseded or
+inserted. Pinned by `authz.e2e.test.ts` and
+`containerBuildEnvironment.e2e.test.ts`.
 
 ## Container build logs
 
@@ -708,7 +914,11 @@ preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
 when the frozen spec has tcp ports, a public TCP pool when the container
 exposes ports, a registered edge endpoint when verified hostnames exist, a
 free team/cell/name allocation, and no source-cell service-binding
-consumers). The caller key is the idempotency key: replaying it against the
+consumers). It also runs the rollback planner: the frozen image must be
+re-pullable or rebuildable for the target and the source container must still
+be present for an in-place restore, otherwise plan creation answers
+`409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The
+caller key is the idempotency key: replaying it against the
 same target resumes the existing plan (`200` with `resumed: true`); reusing
 it for a different target is `409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`,
 and a second active migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.

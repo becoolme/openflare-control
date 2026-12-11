@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
+import { useI18n } from '~/composables/useI18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Crumb } from '../../utils/nav'
+import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 defineProps<{ crumbs: Crumb[] }>()
+const { t } = useI18n()
 const { cells, cellId, refresh } = useCellSelection()
 const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
 const auth = useConsoleAuth()
@@ -54,25 +57,25 @@ watch(paletteOpen, async (openNow) => {
   }
 })
 
-const PAGES = [
-  { kind: 'page', label: 'Workers', to: '/workers' },
-  { kind: 'page', label: 'D1 databases', to: '/d1' },
-  { kind: 'page', label: 'KV namespaces', to: '/kv' },
-  { kind: 'page', label: 'R2 buckets', to: '/r2' },
-  { kind: 'page', label: 'Queues', to: '/queues' },
-  { kind: 'page', label: 'Durable Objects', to: '/durable-objects' },
-  { kind: 'page', label: 'Workflows', to: '/workflows' },
-  { kind: 'page', label: 'Hyperdrive', to: '/hyperdrive' },
-  { kind: 'page', label: 'Storage overview', to: '/storage' },
-]
+const PAGES = computed(() => [
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.workers'), to: '/workers' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.d1'), to: '/d1' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.kv'), to: '/kv' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.r2'), to: '/r2' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.queues'), to: '/queues' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.durableObjects'), to: '/durable-objects' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.workflows'), to: '/workflows' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.hyperdrive'), to: '/hyperdrive' },
+  { kind: t('topbar.kind.page'), label: t('topbar.pages.storage'), to: '/storage' },
+])
 const paletteItems = computed(() => {
   const q = paletteQuery.value.trim().toLowerCase()
   const workerEntries = paletteWorkers.value.map((w) => ({
-    kind: 'worker',
+    kind: t('topbar.kind.worker'),
     label: `${w.teamId} / ${w.name}`,
     to: workerPath(w),
   }))
-  const all = [...PAGES, ...workerEntries]
+  const all = [...PAGES.value, ...workerEntries]
   if (!q) return all.slice(0, 12)
   return all.filter((i) => i.label.toLowerCase().includes(q)).slice(0, 12)
 })
@@ -91,7 +94,7 @@ function goFirst() {
     <button
       type="button"
       class="ibtn nav-toggle"
-      aria-label="Toggle navigation"
+      :aria-label="t('topbar.toggleNavigation')"
       :aria-expanded="navOpen"
       @click="navOpen = !navOpen"
     >
@@ -110,19 +113,19 @@ function goFirst() {
     </button>
     <slot name="logo"><ShellLogo /></slot>
     <span class="sep" aria-hidden="true">/</span>
-    <label class="crumb" title="Team">
-      <UiSelect v-model="teamId" aria-label="Team" variant="bare">
-        <option v-if="teams.length === 0" :value="null">no team</option>
+    <label class="crumb" :title="t('topbar.team')">
+      <UiSelect v-model="teamId" :aria-label="t('topbar.team')" variant="bare">
+        <option v-if="teams.length === 0" :value="null">{{ t('common.noTeam') }}</option>
         <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
           t.name ?? t.teamId
         }}</option>
       </UiSelect>
     </label>
     <span class="sep" aria-hidden="true">/</span>
-    <label class="crumb" title="Cell">
+    <label class="crumb" :title="t('topbar.cell')">
       <span class="st ok" style="font-size: 13.5px"><i></i></span>
-      <UiSelect v-model="cellId" aria-label="Cell" variant="bare">
-        <option v-if="cells.length === 0" :value="null">no cell</option>
+      <UiSelect v-model="cellId" :aria-label="t('topbar.cell')" variant="bare">
+        <option v-if="cells.length === 0" :value="null">{{ t('common.noCell') }}</option>
         <option v-for="cell in cells" :key="cell.cellId" :value="cell.cellId">
           {{ cell.cellId }}
         </option>
@@ -152,7 +155,7 @@ function goFirst() {
         <circle cx="11" cy="11" r="7" />
         <path d="m20 20-3.5-3.5" />
       </svg>
-      <span style="flex: 1">Search or run a command…</span><kbd>⌘K</kbd>
+      <span style="flex: 1">{{ t('topbar.search') }}</span><kbd>⌘K</kbd>
     </button>
     <a
       href="https://github.com/becoolme/openflare-control/tree/main/docs"
@@ -160,16 +163,19 @@ function goFirst() {
       rel="noopener"
       class="btn btn-sm"
       style="color: var(--t3)"
-      >Docs</a
+      >{{ t('topbar.openDocs') }}</a
     >
+    <LanguageSwitcher />
     <ThemeToggle />
     <span v-if="auth.principal.value" class="acct" data-test="account">
-      <span class="mono acct-login" :title="`Signed in as ${auth.principal.value.login}`">{{
-        auth.principal.value.login
-      }}</span>
-      <UiButton size="sm" data-test="sign-out" :loading="signingOut" @click="signOut"
-        >Sign out</UiButton
+      <span
+        class="mono acct-login"
+        :title="t('topbar.signedInAs', { login: auth.principal.value.login })"
+        >{{ auth.principal.value.login }}</span
       >
+      <UiButton size="sm" data-test="sign-out" :loading="signingOut" @click="signOut">{{
+        t('topbar.signOut')
+      }}</UiButton>
     </span>
     <Teleport to="body">
       <div
@@ -181,15 +187,15 @@ function goFirst() {
         <div
           class="dlg"
           role="dialog"
-          aria-label="Command palette"
+          :aria-label="t('topbar.commandPalette')"
           style="width: 520px; overflow: hidden"
         >
           <input
             ref="paletteInput"
             v-model="paletteQuery"
             type="text"
-            placeholder="Jump to a page or worker…"
-            aria-label="Search"
+            :placeholder="t('topbar.jumpPlaceholder')"
+            :aria-label="t('common.search')"
             style="
               width: 100%;
               padding: 14px 16px;
@@ -228,7 +234,7 @@ function goFirst() {
               v-if="paletteItems.length === 0"
               class="muted"
               style="padding: 14px 10px; font-size: 13px"
-              >No matches.</div
+              >{{ t('topbar.noMatches') }}</div
             >
           </div>
         </div>

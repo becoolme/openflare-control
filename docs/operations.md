@@ -256,6 +256,17 @@ Configuration (all optional, with production-safe defaults):
   to system roots with a boot warning (the file often appears only after a
   sidecar renders it); malformed content fails fast.
 
+Each sweep pass claims every verified custom hostname that has never been
+probed or whose last probe is older than the sweep cadence, oldest first;
+there is no fixed per-pass hostname cap. Claiming new probes stops after a
+soft wall-clock budget (80% of the cadence) so a healthy pass normally
+finishes before the next timer tick, while already-started handshakes always
+finish. If the budget expires first, the plane logs the sweep at warn with
+`candidates`, `deferred` and `truncated`; the remaining oldest hostnames are
+claimed first on the next pass. Periodic passes are single-flight in each
+process and leader-elected across plane replicas, so an overrunning pass
+never overlaps itself.
+
 **What the verdict does and does not prove.** The probe is single vantage
 point: `ACTIVE` proves the edge serves a valid, hostname-covering certificate
 **as reachable from the plane** — it does not prove public reachability
@@ -348,25 +359,59 @@ the password alone and should enroll a new factor right away
 (Settings → Two-factor authentication). Members who lose their factor are
 reset by the admin with `DELETE /api/v1/members/:login/mfa` instead.
 
+## Database connection pool
+
+Every plane request shares one Postgres connection pool. Its size and wait
+bounds are set in the plane's env, so a slow request or lock holder cannot
+leave every other request queued forever:
+
+| Env                                 | Default   | Effect                                                                                                                                                                                                                 |
+| ----------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLANE_DB_POOL_MAX`                 | `10`      | maximum pooled connections (`1`–`1000`); keep the sum over all plane replicas below the server's `max_connections`                                                                                                     |
+| `PLANE_DB_CONNECTION_TIMEOUT_MS`    | `10000`   | how long a request waits for a free pooled connection (or for a new connection to open); `0` waits forever                                                                                                             |
+| `PLANE_DB_IDLE_TIMEOUT_MS`          | `10000`   | close pooled connections idle this long; `0` keeps them open                                                                                                                                                           |
+| `PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS` | `30000`   | how long a request waits for a resource lock another request holds (project, environment, secrets, container and binding changes); `0` waits forever                                                                   |
+| `PLANE_DB_STATEMENT_TIMEOUT_MS`     | `0` (off) | server-side `statement_timeout` for every pooled connection                                                                                                                                                            |
+| `PLANE_DB_LOCK_TIMEOUT_MS`          | `0` (off) | server-side `lock_timeout` for every pooled connection; it also bounds row, table and transaction-scoped lock waits, including background jobs and the boot-time schema migration, so size it above their longest wait |
+
+Timeouts are in milliseconds, up to `86400000` (24 hours). When a bound is
+reached the request fails with HTTP 503 and `Retry-After: 1` instead of
+hanging: `OF_RESOURCE_BUSY` when another request holds the resource lock, and
+`OF_DATABASE_BUSY` when no pooled connection freed up in time or a statement
+hit `PLANE_DB_STATEMENT_TIMEOUT_MS` / `PLANE_DB_LOCK_TIMEOUT_MS`. Clients can
+retry both. Persistent 503s mean the pool is too small for the load or a
+request is holding a lock for too long.
+
 ## Retention
 
 The plane keeps several kinds of operator data, each with a deployment-level
 window (set these in the plane's Deployment/env):
 
-| Env                            | Default         | Data                                                                                                                                                                     |
-| ------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PLANE_LOG_RETENTION_DAYS`     | `7`             | ingested worker logs (fallback request/error source)                                                                                                                     |
-| `PLANE_OPS_RETENTION_DAYS`     | `30`            | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                  |
-| `PLANE_METRICS_RETENTION_DAYS` | `14`            | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}` |
-| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                          |
-| `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                                                     |
-| `PLANE_AUDIT_RETENTION_DAYS`   | `365`           | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                          |
-| `PLANE_TRAFFIC_MINUTE_HOURS`   | `48`            | per-hostname traffic minute buckets; max `720`, `0` keeps them forever                                                                                                   |
-| `PLANE_TRAFFIC_DAY_DAYS`       | `400`           | per-hostname traffic daily rollups; max `3650`, `0` keeps them forever                                                                                                   |
-| `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                                                               |
+| Env                                        | Default        | Data                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLANE_LOG_RETENTION_DAYS`                 | `7`            | ingested worker logs (fallback request/error source)                                                                                                                                                                                                                                              |
+| `PLANE_OPS_RETENTION_DAYS`                 | `30`           | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                                                                                                                                           |
+| `PLANE_METRICS_RETENTION_DAYS`             | `14`           | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}`                                                                                                                          |
+| `PLANE_ASSET_RETENTION_DAYS`               | `7`            | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                                                                                                                                                   |
+| `PLANE_PUBLICATION_KEEP`                   | `20`           | resolved publications (every status except `PENDING`) per cell; a cell's latest publication and its latest `APPLIED` one are always kept                                                                                                                                                          |
+| `PLANE_VERSION_KEEP`                       | `20`           | newest non-active version rows per worker; the active version and versions targeted by a non-terminal publication are always kept                                                                                                                                                                 |
+| `PLANE_BUNDLE_RETENTION_DAYS`              | `7`            | grace window for bundle registry rows and bytes no surviving version or retained publication references; `0` disables bundle GC                                                                                                                                                                   |
+| `PLANE_GIT_DEPLOYMENT_KEEP`                | `50`           | newest terminal Git deployment jobs per worker (events and stage logs cascade with the row)                                                                                                                                                                                                       |
+| `PLANE_GIT_DEPLOYMENT_RETENTION_DAYS`      | `30`           | age bound for terminal Git deployment jobs beyond the keep count; in-flight jobs are never deleted; `0` disables the age bound                                                                                                                                                                    |
+| `PLANE_GIT_WEBHOOK_RETENTION_DAYS`         | `30`           | Git webhook delivery receipts (the redelivery idempotency key)                                                                                                                                                                                                                                    |
+| `PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS` | `7`            | shorter window for ignored and deduplicated delivery receipts                                                                                                                                                                                                                                     |
+| `PLANE_AUDIT_RETENTION_DAYS`               | `365`          | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                                                                                                                                                   |
+| `PLANE_TRAFFIC_MINUTE_HOURS`               | `48`           | per-hostname traffic minute buckets; max `720`, `0` keeps them forever                                                                                                                                                                                                                            |
+| `PLANE_TRAFFIC_DAY_DAYS`                   | `400`          | per-hostname traffic daily rollups; max `3650`, `0` keeps them forever                                                                                                                                                                                                                            |
+| `PLANE_RETENTION_SWEEP_MS`                 | `3600000` (1h) | background sweep interval; `0` disables it. One pass also runs shortly after boot (30s warmup), so a frequently restarted plane still prunes and rolls up traffic days                                                                                                                            |
+| `PLANE_RETENTION_BUDGET_MS`                | `30000`        | per-table wall-clock budget for one sweep pass (`0` = unbounded, otherwise 1000–600000). Batched deletes continue until no rows qualify or the budget expires; a table that stops on its budget is reported as `truncated` with `truncatedTables` naming the backlog, and the next pass continues |
 
-The plane runs the sweep in-process (unref'd timer). The same policy is
-available from cron, with per-run overrides:
+The plane runs the sweep in-process (unref'd timers): one pass 30s after
+boot, then one per `PLANE_RETENTION_SWEEP_MS`. A pass that stops on a table
+budget logs a `retention sweep` warning naming the backlog tables and
+increments `plane_retention_truncated_total` (by table) in the cell metrics
+bucket, so a table that cannot keep up with ingest is alertable. The same
+policy is available from cron, with per-run overrides:
 
 ```sh
 DATABASE_URL=... pnpm --filter openflare-plane exec tsx src/maintain.ts \
@@ -374,6 +419,8 @@ DATABASE_URL=... pnpm --filter openflare-plane exec tsx src/maintain.ts \
 ```
 
 The command also runs one metrics maintenance round (`PLANE_METRICS_DIR`). The plane runs it itself every `PLANE_METRICS_MAINTAIN_MS` (default 300000). The `plane-metrics` volume is not part of backups.
+
+For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and read `GET /metrics` over loopback or a private network. `PLANE_PROMETHEUS_WINDOW_MS` (default 900000) bounds the lookback and `PLANE_PROMETHEUS_MAX_SERIES` (default 5000) bounds the response. The endpoint is disabled when the token is unset. Naming, label handling and a scrape example are in [observability/prometheus.md](observability/prometheus.md).
 
 `POST /api/v1/maintenance/prune` accepts the same overrides for an on-demand
 run. Publication pruning deletes terminal rows beyond the newest N per cell and
@@ -386,9 +433,11 @@ removed before deletion) so the action is observable.
 
 ### Container build uploads
 
-Image-build upload intake, upload-backed deployment enqueue and the internal
-runner queue are disabled unless `PLANE_IMAGE_BUILDS=1`. While disabled, those
-requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`.
+Image-build upload intake, upload-backed deployment enqueue and runner claims
+are disabled unless `PLANE_IMAGE_BUILDS=1`. While disabled, those requests fail
+closed with `409 OF_IMAGE_BUILDS_DISABLED`; already claimed builds retain
+attempt-fenced access to heartbeat, state, context, logs, completion and
+terminal reports so they can finish or be canceled explicitly.
 `GET /api/v1/image-builds/settings` reports the same flag and the configured
 upload limits so the console and the CLI can show the disabled state before
 packing a context.
@@ -412,9 +461,11 @@ path is the attempt-fenced internal runner context endpoint described below.
 
 ### Image-build runner queue
 
-The pull-model runner endpoints live under `/api/internal/image-builds` and are
-also closed unless `PLANE_IMAGE_BUILDS=1`. They require a dedicated bearer
-credential; neither the admin token nor the git-runner token is accepted.
+The pull-model runner endpoints live under `/api/internal/image-builds` and
+require a dedicated bearer credential; neither the admin token nor the
+git-runner token is accepted. `POST /jobs/claim` is closed unless
+`PLANE_IMAGE_BUILDS=1`; the other attempt-fenced endpoints stay available for
+builds already leased when the flag is turned off.
 
 - `PLANE_BUILD_RUNNER_TOKEN` or `PLANE_BUILD_RUNNER_TOKEN_FILE`: scoped runner
   credential. When set it must be at least 32 characters and distinct from both
@@ -438,6 +489,19 @@ never leased a build it cannot push, and push credentials are not read from the
 admin token, host Docker configuration or the job row. Stage log captures are
 bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 
+`POST /api/internal/image-builds/jobs/:buildId/complete` reports the pushed tag
+reference and its `sha256:<64 hex>` digest. The plane accepts only the
+`<teamId>/<containerName>` repository and the exact `build-<buildId>` tag, then
+resolves that tag with a team-scoped registry read credential through the
+injected manifest verifier; until that issuer is wired the default read
+credential provider also fails closed. A missing manifest, an authentication
+failure or a digest mismatch terminally fails the build without changing the
+active deployment or publishing a revision. Successful completion writes the
+digest-pinned spec, frozen environment metadata, deployment/container
+activation, audit event and one cell publication in a single transaction. A
+repeat of the same successful completion returns the recorded result without
+publishing again.
+
 Team build quotas live on `plane_team_quotas`. A `null` value uses the platform
 default and `0` disables builds for that team:
 
@@ -454,6 +518,22 @@ Monthly usage is derived from terminal build rows on every request, so it
 survives a plane restart and a lost replica. An over-quota enqueue returns
 `429 OF_BUILD_QUOTA_EXCEEDED` and names the limiting dimension.
 
+Cancellation and supersede are plane-side fences as well as runner signals.
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`
+returns `202`: a queued build becomes terminal `CANCELED` atomically, while a
+claimed build gets `cancel_requested_at` and the runner reports `CANCELED`
+after its next heartbeat. Enqueueing a newer build terminally supersedes older
+queued rows and makes an older claimed attempt's heartbeat return
+`supersedeRequested: true`; the runner reports `SUPERSEDED`. Completion
+re-checks both intents inside the activation transaction, so a canceled or
+superseded build cannot change `active_deployment_id` even if its runner
+reports success late. Cancellation after activation returns
+`409 OF_BUILD_TERMINAL`; rollback is the recovery path. If a signaled runner
+disappears, lease expiry terminates the attempt as `CANCELED` or `SUPERSEDED`.
+When the plane starts with `PLANE_IMAGE_BUILDS` off, and on later job sweeps,
+queued builds are terminally canceled and audited with system actor
+`image-builds-disabled`.
+
 Per-build sandbox limits are validated at startup. Each value may be lowered
 from the documented default but never raised:
 
@@ -466,6 +546,85 @@ from the documented default but never raised:
 | `PLANE_BUILD_TIMEOUT_MS`         | `1200000`    |
 | `PLANE_BUILD_OUTPUT_LIMIT_BYTES` | `2097152`    |
 | `PLANE_BUILD_MAX_IMAGE_BYTES`    | `5368709120` |
+
+### Image build runner service
+
+`apps/build-runner` is the separate pull-model executor described in
+[image-build-pipeline.md](image-build-pipeline.md#31-runner-placement). The
+service claims queued builds, supervises the lease, aborts on cancel or
+supersede, stores redacted stage captures and reports terminal outcomes. Each
+build runs in a hardened rootless BuildKit container: numeric non-root user,
+read-only root filesystem, dropped capabilities (only the `SETUID`/`SETGID`
+pair the rootless uid-map helpers require is kept), bounded tmpfs scratch, no
+Docker socket inside the build and no host mounts — except, in per-owner
+cache mode, the build owner's own BuildKit state directory bound read-write
+under the cache root. Cache-off builds start a fresh container per build;
+cache-enabled builds reuse one worker per cache owner (see
+[build-cache.md](build-cache.md)) and stop it after the idle timeout without
+deleting its state.
+The runner service itself runs as the unprivileged `node` user and is the only
+client of the daemon; it needs host container engine access through the
+socket's group. On shutdown (`SIGTERM`/`SIGINT`) it stops claiming, lets the
+in-flight attempt finish within `BUILD_RUNNER_SHUTDOWN_GRACE_MS`, and then
+releases the lease so the plane requeues the build instead of failing it; a
+second signal forces the abort. It is not yet part of a compose profile until
+the first-party registry lands.
+
+- `BUILD_RUNNER_TOKEN` or `BUILD_RUNNER_TOKEN_FILE`: the dedicated plane
+  credential used for `/api/internal/image-builds`. There is no admin or
+  git-runner fallback.
+- `BUILD_RUNNER_PLANE_URL` (default `PLANE_URL`, then `http://plane:8787`):
+  plane base URL.
+- `BUILD_RUNNER_ID` (default derived from the host and process id): runner
+  identity written to every claim mutation.
+- `BUILD_RUNNER_WORKSPACE_ROOT` (default a private temporary directory):
+  per-attempt workspace root. It must be a dedicated directory, never
+  `/opt/openflare`, `/var/lib/openflare` or the Docker socket path.
+- `BUILD_RUNNER_DNS_SERVERS` (default a public IPv4/IPv6 resolver set):
+  comma-separated resolvers used as the build network's only DNS upstreams.
+  Loopback, private, CGNAT, ULA and metadata addresses are refused at startup.
+- `BUILD_RUNNER_DENY_CIDRS`: extra comma-separated CIDRs for plane, cell,
+  registry or host networks that the build network must also deny.
+- `BUILD_RUNNER_NETWORK_IMAGE`: explicit image for the idle network-policy
+  holder. It defaults to the running runner image, which carries the pinned
+  nftables userspace.
+- `BUILD_RUNNER_HEARTBEAT_INTERVAL_MS` (default `10000`): runner ceiling for
+  the heartbeat cadence. The plane's claim value wins when it is shorter.
+- `BUILD_RUNNER_POLL_INTERVAL_MS` (default `2000`), and
+  `BUILD_RUNNER_PLANE_TIMEOUT_MS` (default `10000`): claim backoff and plane
+  request timeout.
+- `BUILD_RUNNER_SHUTDOWN_GRACE_MS` (default `30000`): how long an in-flight
+  attempt may finish after a shutdown signal before the runner aborts it and
+  releases its lease for requeue. Set the deployment's stop grace above this
+  value so the release can complete.
+- `BUILD_CACHE_MODE` (default `off`): `per-project` enables one reusable
+  rootless BuildKit worker per cache owner. A build only uses it when its
+  claim also records a `per-project` policy and a complete owner tuple.
+- `BUILD_CACHE_ROOT` (default `openflare-build-cache` under the system
+  temporary directory; `/cache` in the runner image): dedicated cache root
+  holding `state/`, `meta/` and `work/` directories at mode `0700`. It must
+  not overlap the workspace root. Mount a persistent volume there to keep
+  cache state across runner restarts.
+- `BUILD_CACHE_WORKER_IDLE_MS` (default `600000`): stop an idle per-owner
+  worker after this long without deleting its state.
+- `BUILD_CACHE_MAX_PERCENT` (default `20`) and `BUILD_CACHE_MAX_BYTES`
+  (default `0`): hard cap for the cache root, as a share of its filesystem or
+  an absolute override. `BUILD_CACHE_MIN_BYTES` (default `2 GiB`) is the floor
+  when the percentage is small.
+- `BUILD_CACHE_TTL_HOURS` (default `168`) and `BUILD_CACHE_TARGET_PERCENT`
+  (default `90`): expire idle state after this age and evict down to this share
+  of the cap. `BUILD_CACHE_PER_OWNER_MAX_BYTES` (default `0`) adds an optional
+  per-owner ceiling.
+- `BUILD_CACHE_EVICTION_INTERVAL_MS` (default `900000`): single-flight periodic
+  eviction interval. A pass also runs after every build. Eviction deletes only
+  whole owner state directories, never host images, volumes, networks or
+  unrelated entries, and never an attached cache; when the protected set fills
+  the cap, new cache writes are refused instead.
+- `BUILD_CACHE_LEASE_TTL_MS` (default `120000`): protection-lease lifetime
+  for an attached cache. The lease is renewed on every plane heartbeat; a
+  crashed runner's expired lease is cleared by the startup sweep. Eviction also
+  protects every owner in the latest claim's bounded queued-owner snapshot, and
+  falls back to leases and running workers only when no snapshot is available.
 
 ## Cutting a release
 
@@ -525,8 +684,11 @@ from the documented default but never raised:
    the package to public under the org's package settings — a one-time step.
    (In the rehearsal, packages pushed from a public repo's workflow were
    anonymously readable immediately, but verify rather than assume.)
-4. For `linux/arm64` images, dispatch the workflow manually with
-   `platform=linux/arm64`; the tag default publishes amd64 only.
+4. Every release tag is a multi-platform manifest list for `linux/amd64` and
+   `linux/arm64`; the `v*` tag trigger builds and publishes both without a
+   manual arm64 dispatch. The post-build verification job pulls and starts a
+   release image on a native runner for each platform before release assets are
+   published.
 
 ## Upgrades
 
@@ -767,6 +929,9 @@ Known follow-ups (not fixed here):
 
 - Publication retention prunes only `APPLIED` and `REJECTED` rows. `EXPIRED`
   and `SUPERSEDED` rows accumulate until retention learns about them.
+- Raw meter batches (`plane_meter_batches`) and per-team CPU deltas
+  (`plane_team_cpu_usage`) still grow indefinitely. Retention needs per-day
+  rollups first, because past-month team usage reads the raw rows directly.
 - Backup completion is fenced by job status, not by a per-claim lease token.
   This is correct because backup job ids are never requeued. If reclaiming a
   backup job is ever added, it needs a lease id the way git deployments have one.

@@ -29,6 +29,8 @@ import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 // @ts-expect-error -- same
 import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 // @ts-expect-error -- same
+import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
+// @ts-expect-error -- same
 import { base32Decode, hotp, totpStep } from '../../plane/src/mfa/totp.js'
 
 const url = process.env.DATABASE_URL
@@ -92,6 +94,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
       secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
       signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
       metrics: testMetricsStore(),
+      // Bind-time repository checks hit GitHub; answer them in-process.
+      gitBinding: createGitHubBindingTestDeps().deps,
       // Mirror the one-click deployment: worker creation auto-attaches
       // `<name>.<domain>` as the MANAGED hostname the console renders.
       defaultWorkerDomain: 'workers.example.com',

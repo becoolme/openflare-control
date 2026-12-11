@@ -87,17 +87,22 @@ function planeMock(options = {}) {
 function githubMock(options = {}) {
   /** @type {Record<string, unknown>[]} */
   const calls = []
+  /** @type {string | null} */
+  let lastToken = null
   return {
     calls,
     /** @param {string} installationId */
     async createInstallationToken(installationId) {
       calls.push({ type: 'token', installationId })
-      return { token: options.token?.() ?? testInstallationToken, expiresAt: null }
+      lastToken = options.token?.() ?? testInstallationToken
+      return { token: lastToken, expiresAt: null }
     },
     /** @param {Record<string, unknown>} input */
     async createCommitStatus(input) {
       calls.push({ type: 'status', input })
-      if (options.statusThrows) throw new Error('status unavailable')
+      // Echo the minted token so redaction and credential cleanup are both
+      // observable from the failure path.
+      if (options.statusThrows) throw new Error(`status unavailable for ${lastToken}`)
     },
   }
 }
@@ -130,7 +135,7 @@ function serviceFixture(overrides = {}) {
     overrides.workspace ?? workspaceMock()
   )
   const logger = memoryLogger()
-  const redactor = new Redactor([testToken])
+  const redactor = /** @type {Redactor} */ (overrides.redactor ?? new Redactor([testToken]))
   /** @type {Record<string, unknown>[]} */
   const cloneCalls = []
   /** @type {Record<string, unknown>[]} */
@@ -476,6 +481,8 @@ test('commit status delivery claims one outbox row and writes the exact payload'
     fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
   )
   assert.equal(finish?.result?.delivered, true)
+  // The delivery's credential is dropped again when the delivery ends.
+  assert.deepEqual([...fixture.redactor.secrets], [testToken])
 })
 
 test('commit status delivery failures are reported for retry, redacted, and never throw', async () => {
@@ -502,11 +509,52 @@ test('commit status delivery failures are reported for retry, redacted, and neve
   assert.equal(finish?.result?.delivered, false)
   assert.equal(JSON.stringify(finish?.result).includes(testInstallationToken), false)
   assert.equal(
+    fixture.logger.entries.every((entry) => !entry.message.includes(testInstallationToken)),
+    true,
+    'the minted token is redacted before it reaches the log'
+  )
+  assert.equal(
     fixture.logger.entries.some(
       (entry) => entry.level === 'warn' && entry.message.includes('commit status delivery failed')
     ),
     true
   )
+  // The failure path drops the delivery credential too.
+  assert.deepEqual([...fixture.redactor.secrets], [testToken])
+})
+
+test('repeated commit status deliveries do not accumulate credentials in the redactor', async () => {
+  let minted = 0
+  const github = githubMock({
+    token() {
+      minted += 1
+      return `clone-credential-${minted}-0123456789abcdef`
+    },
+  })
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'github',
+    installationId: '123456',
+    repoOwner: 'octo-org',
+    repoName: 'worker-repo',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'pending',
+    description: 'deployment queued',
+    targetUrl: null,
+  }
+  const fixture = serviceFixture({ plane: planeMock({ commitStatus: delivery }), github })
+  for (let index = 0; index < 3; index += 1) {
+    const result = await fixture.service.runCommitStatusOnce()
+    assert.deepEqual(result, { claimed: true, delivered: true, statusId: delivery.statusId })
+    assert.equal(
+      fixture.redactor.secrets.size,
+      1,
+      'only the runner static secret remains registered'
+    )
+    assert.deepEqual([...fixture.redactor.secrets], [testToken])
+  }
+  assert.equal(minted, 3)
 })
 
 test('commit status delivery with an invalid repository shape fails permanently before minting a token', async () => {
@@ -535,7 +583,14 @@ test('commit status delivery with an invalid repository shape fails permanently 
 })
 
 test('commit status delivery uses the connection token handed out for a forge', async () => {
-  const forge = fakeForgeProvider()
+  const redactor = new Redactor([testToken])
+  /** @type {string | null} */
+  let redactedDuringDelivery = null
+  const forge = fakeForgeProvider({
+    onStatus(token) {
+      redactedDuringDelivery = redactor.redact(`token ${token}`)
+    },
+  })
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
     provider: 'fakeforge',
@@ -556,6 +611,7 @@ test('commit status delivery uses the connection token handed out for a forge', 
   const fixture = serviceFixture({
     plane: planeMock({ commitStatus: delivery }),
     providers: new GitProviderRegistry([forge]),
+    redactor,
   })
   const result = await fixture.service.runCommitStatusOnce()
   assert.deepEqual(result, { claimed: true, delivered: true, statusId: delivery.statusId })
@@ -564,10 +620,12 @@ test('commit status delivery uses the connection token handed out for a forge', 
     ['credential', 'status:failure']
   )
   assert.equal(
-    fixture.redactor.redact(`token ${forge.token}`).includes(forge.token),
+    String(redactedDuringDelivery).includes(forge.token),
     false,
-    'the forge token is registered with the redactor'
+    'the forge token is registered with the redactor while the delivery runs'
   )
+  // The connection token is per-delivery state: it is dropped once delivered.
+  assert.deepEqual([...fixture.redactor.secrets], [testToken])
 })
 
 test('commit status polling is skipped when commit status delivery is disabled', async () => {
@@ -607,8 +665,12 @@ test('service stop aborts an in-flight build and still reports terminal failure 
   assert.equal(fixture.workspace.state.cleaned, 1)
 })
 
-/** Minimal non-GitHub provider used to prove the runner dispatches by job.provider. */
-function fakeForgeProvider() {
+/**
+ * Minimal non-GitHub provider used to prove the runner dispatches by job.provider.
+ *
+ * @param {{ onStatus?: (token: string) => void }} [options]
+ */
+function fakeForgeProvider(options = {}) {
   /** @type {Record<string, unknown>[]} */
   const calls = []
   const token = 'fakeforge-token-0123456789abcdef'
@@ -643,6 +705,7 @@ function fakeForgeProvider() {
     /** @param {Record<string, unknown>} _job @param {unknown} _credential @param {Record<string, unknown>} status */
     async reportCommitStatus(_job, _credential, status) {
       calls.push({ type: 'status', state: status.state, context: status.context })
+      options.onStatus?.(token)
     },
   }
 }

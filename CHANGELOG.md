@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-12-10 — 0.15.0: Durable Object restore fixes, app image builds and git push-to-deploy, and plane hardening
+
+0.15.0 moves the Runtime pin from OpenFlare `dbd8df0` to `9661abb`. The most important change is in Durable Object storage durability; operators running SQLite-backed Durable Objects should upgrade.
+
+### Durable Objects (Runtime)
+
+- **A healthy local DO directory is no longer rolled back to an older snapshot.** The restore path previously treated some intact, newer local SQLite directories as corrupt and replaced them with the last uploaded snapshot, losing writes made since. Restore now classifies the local directory (live, intact, newer, corrupt) and replaces it only when the remote snapshot has a strictly newer epoch; ambiguous cases fail closed with 503 instead of discarding data, and any replaced directory is kept as a `.replaced-bak` copy (OpenFlare #403, #468).
+- **DO snapshots are scheduled for newly seen classes,** S3 snapshot uploads stream via multipart, superseded snapshot objects are garbage-collected after commit, and a failed upload drops its stage (#457, #479, #486).
+- DO leases are released when the active generation crashes, the switch drain is bounded by the hold budget, tombstones are guarded against re-created Workers, and `uniqueKey` reuse after rename or delete is prevented (#481, #458, #429, #430).
+
+### Containers, app builds and git deploy
+
+- **Image builds from source.** A new build-runner image runs rootless BuildKit with per-owner worker slots, bounded cache with eviction, build-network egress policy, sealed build variables and secrets, team build quotas, cancel/supersede, build logs, and failure notifications. Verified image digests are activated on success.
+- **Push-to-deploy for standalone apps** from a bound GitHub repository and branch, with repository/branch verification on bind and exact-commit build contexts.
+- **Console:** create an app by drag-and-drop upload, build strategy detection with Dockerfile download, and build state on deployments.
+- **Domain Connect** one-click setup for custom hostnames.
+
+### Runtime (other)
+
+- Per-host traffic analytics counters collected by the cell controller and pushed to the control plane.
+- Host isolation hardening across containers, providers, workerd and SQL (tenant containers drop all Linux capabilities and get back a minimal baseline: CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETGID, SETUID); tenant uid allocation without collisions; R2 client cache partitioned per owner.
+- Idle queue lease writes stopped and lanes isolated in the cell controller; filesystem KV listings indexed.
+
+### Plane and operations
+
+- Bounded database pool and advisory-lock waits, throttled API key last-used writes, and a time-bounded retention sweep that also runs at boot.
+- Cell router reuses upstreams and fails over between endpoints.
+- The updater's pre-upgrade `pg_dump` timeout is configurable, and generated secrets declared in the release manifest are provisioned on install and upgrade. The installer sigstore-verifies its bootstrap.
+- Images and CI move to Node 24 LTS.
+
+### Upgrade notes
+
+- Take a backup (`ofctl backup`) before upgrading. This release adds plane schema migrations.
+- **Do not roll back the Runtime to 0.14.x after upgrading.** The older of-host can misclassify a newer local Durable Object directory and restore an older snapshot over it. If a rollback is unavoidable, stop DO Worker deploys first and keep the host data directory backed up.
+- Avoid redeploying Durable Object Workers on 0.14.x hosts between now and the upgrade.
+
 ## 2026-12-09 — 0.14.1: release gate fix, app preview settings, upload-backed image builds, and cross-cell migration API
 
 0.14.1 replaces 0.14.0, whose tag release stopped at the release resource matrix before any image or GitHub release was published. Upgrade from 0.13.0 straight to 0.14.1; everything in the 0.14.0 notes below applies. The Runtime pin stays at OpenFlare `dbd8df0`.

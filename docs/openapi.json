@@ -220,7 +220,9 @@
                         "browser-run:read",
                         "browser-run:write",
                         "notifications:read",
-                        "notifications:write"
+                        "notifications:write",
+                        "observability:read",
+                        "observability:write"
                       ]
                     }
                   },
@@ -466,7 +468,9 @@
                         "browser-run:read",
                         "browser-run:write",
                         "notifications:read",
-                        "notifications:write"
+                        "notifications:write",
+                        "observability:read",
+                        "observability:write"
                       ]
                     }
                   },
@@ -946,7 +950,9 @@
                         "browser-run:read",
                         "browser-run:write",
                         "notifications:read",
-                        "notifications:write"
+                        "notifications:write",
+                        "observability:read",
+                        "observability:write"
                       ]
                     }
                   },
@@ -11564,7 +11570,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers",
-        "summary": "Create a standalone container (from an image or a template)",
+        "summary": "Create a standalone container (from an image, an upload, a GitHub repository or a template)",
+        "description": "Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. A GitHub source (`source.github`, the same settings as connecting an existing app) creates the container in `BUILDING` state with a reserved first `BUILDING` deployment, stores an ACTIVE app binding and enqueues the first source job for the exact branch-head commit (supplied as `commitSha`, or resolved from the branch at create time); `build` is absent until the checkout hands off to the image build queue, and the cell receives nothing until that first build succeeds. A failed first build leaves the container `ERROR` and deletable, and a later deployment (or, for GitHub, the next push) can retry the build.",
         "tags": [
           "cells",
           "teams",
@@ -11669,6 +11676,12 @@
                       "template"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "$ref": "#/components/schemas/ContainerSourceInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ContainerGitHubCreateInput"
                   }
                 ]
               }
@@ -11691,6 +11704,22 @@
                         },
                         "deployment": {
                           "$ref": "#/components/schemas/ContainerDeployment"
+                        },
+                        "build": {
+                          "$ref": "#/components/schemas/ContainerBuild"
+                        },
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        },
+                        "job": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/AppGitSourceJob"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
                         "revision": {
                           "anyOf": [
@@ -12088,10 +12117,326 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_build_environment",
+        "summary": "Get the sealed container build environment",
+        "description": "Lists the per-app build variables. Secret entries return only their name and `secret: true` — secret values are write-only and never returned. The response revision is the `If-Match` value for the next write.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerBuildEnvironment"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_build_environment",
+        "summary": "Set the sealed container build environment",
+        "description": "Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited. This write does not compare names with future per-build public arguments; the `OF_BUILD_ARG_SECRET_COLLISION` check runs when a build is enqueued.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "variables": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                        },
+                        "secret": {
+                          "type": "boolean"
+                        },
+                        "value": {
+                          "type": "string",
+                          "maxLength": 8192
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "secret"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "variables"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerBuildEnvironment"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_build_environment_by_variableName",
+        "summary": "Delete one sealed container build variable",
+        "description": "Removes one build variable and requires the current revision in `If-Match` (412 when stale, 404 when the variable does not exist). The response carries the new revision and the remaining variables, with secret values omitted.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variableName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "string"
+                        },
+                        "variables": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "secret": {
+                                "type": "boolean"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "secret"
+                            ]
+                          }
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "variables",
+                        "name",
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_deployments",
         "summary": "List container deployments",
+        "description": "Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.",
         "tags": [
           "cells",
           "teams",
@@ -12137,7 +12482,7 @@
                         "deployments": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/ContainerDeployment"
+                            "$ref": "#/components/schemas/ContainerDeploymentWithBuild"
                           }
                         }
                       },
@@ -12178,7 +12523,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deployments",
         "summary": "Deploy a container from an image or enqueue an upload-backed build",
-        "description": "Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. An upload source creates a BUILDING deployment and a QUEUED dockerfile build without changing the active deployment, then returns 202.",
+        "description": "Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. Public `source.buildArgs` values can appear in image metadata and must never contain secrets. A key that names a sealed build secret is rejected during this enqueue with `400 OF_BUILD_ARG_SECRET_COLLISION` before any deployment or build row is created. The build-environment write cannot perform that check because build arguments arrive with each deployment; if a matching secret is added while a build is queued, the queued build fails at claim with the same error code. `source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides (framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the resolved strategy, detection and rendered Dockerfile; all are exposed on the build and on each deployment (`build`).",
         "tags": [
           "cells",
           "teams",
@@ -12455,6 +12800,63 @@
                             "additionalProperties": {
                               "type": "string"
                             }
+                          },
+                          "strategy": {
+                            "default": "auto",
+                            "type": "string",
+                            "enum": [
+                              "auto",
+                              "dockerfile",
+                              "generated"
+                            ]
+                          },
+                          "overrides": {
+                            "type": "object",
+                            "properties": {
+                              "framework": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "install": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "build": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "start": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "outputDir": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "port": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "runtimeVersion": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -12488,7 +12890,7 @@
                           "$ref": "#/components/schemas/Container"
                         },
                         "deployment": {
-                          "$ref": "#/components/schemas/ContainerDeployment"
+                          "$ref": "#/components/schemas/ContainerDeploymentWithBuild"
                         },
                         "build": {
                           "$ref": "#/components/schemas/ContainerBuild"
@@ -12534,7 +12936,7 @@
                           "$ref": "#/components/schemas/Container"
                         },
                         "deployment": {
-                          "$ref": "#/components/schemas/ContainerDeployment"
+                          "$ref": "#/components/schemas/ContainerDeploymentWithBuild"
                         },
                         "build": {
                           "$ref": "#/components/schemas/ContainerBuild"
@@ -12585,6 +12987,160 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/cancel": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deployments_by_deploymentId_cancel",
+        "summary": "Cancel a build-backed container deployment",
+        "description": "Returns 202 after recording cancellation. A queued build becomes CANCELED atomically; a running build keeps its state with `cancelRequested: true` until the owning runner reports the CANCELED terminal state. Once activation committed the route returns 409 OF_BUILD_TERMINAL and rollback is the recovery path. The route remains available while the plane image-build flag is off so an operator can explicitly cancel a running build.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deploymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerBuildCancellation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_deployments_by_deploymentId_dockerfile",
+        "summary": "List dockerfile",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deploymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs": {
@@ -12980,6 +13536,119 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_domains_by_hostname_domain_connect",
+        "summary": "Discover one-click Domain Connect setup for a pending container hostname",
+        "description": "Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hostname",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "applyUrl": {
+                          "type": "string"
+                        },
+                        "providerName": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "not_configured",
+                            "no_domain_connect",
+                            "no_synchronous_flow",
+                            "template_not_supported",
+                            "apex_not_supported",
+                            "no_cname_target",
+                            "verification_expired",
+                            "unavailable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "supported"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check": {
@@ -13478,6 +14147,377 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_binding",
+        "summary": "Disconnect a standalone app from its GitHub repository",
+        "description": "Sets the binding to DISABLED. The binding row, app name, domains, variables, volumes and sealed build environment are kept; repeating the call is idempotent.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_binding",
+        "summary": "Get the GitHub source settings of a standalone app",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_binding",
+        "summary": "Connect a standalone app to a GitHub repository",
+        "description": "Creates or replaces the app target binding. Repository, branch, root directory, build strategy, Dockerfile path, Dockerfile stage, public build arguments, app-build overrides and watch paths are stored. Build secrets stay on the container build environment. An installation already owned by another team, or a repository outside the installation account, is refused. GitHub is asked whether the installation can read the repository and whether the branch exists before the binding is stored. Returns 201 on create and 200 on replace.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "installationId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  },
+                  "repository": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 140
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "rootDirectory": {
+                    "default": ".",
+                    "type": "string"
+                  },
+                  "watchPaths": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "strategy": {
+                    "default": "auto",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "dockerfile",
+                      "generated"
+                    ]
+                  },
+                  "dockerfilePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "buildTarget": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "buildArgs": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "overrides": {
+                    "type": "object",
+                    "properties": {
+                      "framework": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "install": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "build": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "start": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "outputDir": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "port": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "runtimeVersion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "installationId",
+                  "repository",
+                  "branch"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_preview_settings",
@@ -13760,6 +14800,742 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_previews",
+        "summary": "List standalone app pull request previews",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "live",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,3}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "previews": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Preview"
+                          }
+                        }
+                      },
+                      "required": [
+                        "previews"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_previews_by_previewId",
+        "summary": "Tear down a standalone app pull request preview",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Preview"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "preview"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_previews_by_previewId",
+        "summary": "Get a standalone app pull request preview",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "$ref": "#/components/schemas/Preview"
+                        }
+                      },
+                      "required": [
+                        "preview"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_previews_by_previewId_approve",
+        "summary": "Approve a fork standalone app preview at a head commit",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "headSha": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40}$"
+                  }
+                },
+                "required": [
+                  "headSha"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "outcome": {
+                          "type": "string"
+                        },
+                        "deploymentId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "preview": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Preview"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "deploymentId",
+                        "preview"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_previews_by_previewId_link",
+        "summary": "Get a shareable standalone app preview link",
+        "description": "For `TOKEN` previews the link carries the preview access token.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "$ref": "#/components/schemas/Preview"
+                        },
+                        "accessUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "preview",
+                        "accessUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_redeploy",
+        "summary": "Redeploy the newest known commit of a standalone app",
+        "description": "Queues one source checkout and image build of the newest commit already recorded for the app binding, using the current binding settings. Every queued job for the app is superseded and an executing checkout is asked to stop at its handoff fence. A branch head is not fetched again, so a moved branch cannot change what is rebuilt. No known commit is `409 OF_GIT_REDEPLOY_COMMIT_UNKNOWN`; a disabled binding is `409 OF_GIT_BINDING_DISABLED`; a disabled image-build feature is `409 OF_IMAGE_BUILDS_DISABLED`. Returns the queued job and the ids it superseded.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "job": {
+                          "$ref": "#/components/schemas/AppGitSourceJob"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "job",
+                        "supersededDeploymentIds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_hostnames_by_hostname_domain_connect",
+        "summary": "Discover one-click Domain Connect setup for a pending container hostname",
+        "description": "Alias of the container domains Domain Connect route, mirroring the worker hostnames route naming. Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hostname",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "applyUrl": {
+                          "type": "string"
+                        },
+                        "providerName": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "not_configured",
+                            "no_domain_connect",
+                            "no_synchronous_flow",
+                            "template_not_supported",
+                            "apex_not_supported",
+                            "no_cname_target",
+                            "verification_expired",
+                            "unavailable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "supported"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_logs",
@@ -13888,7 +15664,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_migrations",
         "summary": "Plan a cross-cell migration of a standalone container",
-        "description": "Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the `standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified hostnames exist, and have no same-name container or source service-binding consumer. The same `callerKey` with the same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no workload; step executors drive the persisted state machine separately.",
+        "description": "Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the `standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified hostnames exist, and have no same-name container or source service-binding consumer. The rollback planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source container is still present for an in-place restore; otherwise planning answers 409 `OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The same `callerKey` with the same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no workload; step executors drive the persisted state machine separately.",
         "tags": [
           "cells",
           "teams",
@@ -15967,6 +17743,353 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_git_deploy_installations",
+        "summary": "List GitHub App installations usable by the team for an app source",
+        "description": "Returns ACTIVE installations the team may bind under the first-team claim rule: an installation no other team binds, or one this team already binds. The response carries only the public installation account fields, never secret references or secret values. Paged by `page` (100 per page); `nextPage` is the following page or null.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "installations": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/GitSourceInstallation"
+                          }
+                        },
+                        "nextPage": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "installations",
+                        "nextPage"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_git_deploy_installations_by_installationId_catalog",
+        "summary": "List repositories or branches of a team-usable GitHub App installation",
+        "description": "Without `repositoryId`, returns the repositories the installation can reach; with it, that repository's branches. Both lists are read through the installation token by the trusted runner catalog and paged by `page` (100 per page). An installation another team has claimed is `403 OF_GIT_INSTALLATION_NOT_OWNED`.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "installationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          {
+            "name": "repositoryId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "repositories": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/GitSourceRepository"
+                          }
+                        },
+                        "branches": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/GitSourceBranch"
+                          }
+                        },
+                        "nextPage": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "nextPage"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_git_deploy_installations_by_installationId_detection_preview",
+        "summary": "Preview app build detection for a team-usable GitHub App installation",
+        "description": "The app GitHub import preview: reads the selected branch tree and the detector allowlist through the installation, with no clone, checkout or build job, and returns the same result as the operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source discovery authorization and its first-team claim rule: an installation no other team binds, or one this team already binds, is accepted; one another team has claimed is `403 OF_GIT_INSTALLATION_NOT_OWNED`.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "installationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repositoryOwner",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 39
+            }
+          },
+          {
+            "name": "repositoryName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "rootDirectory",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": ".",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GitDetectionPreview"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps": {
@@ -20668,6 +22791,117 @@
         ],
         "x-openflare-scope": [
           "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_hostnames_by_hostname_domain_connect",
+        "summary": "Discover one-click Domain Connect setup for a pending hostname",
+        "description": "Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hostname",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "applyUrl": {
+                          "type": "string"
+                        },
+                        "providerName": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "not_configured",
+                            "no_domain_connect",
+                            "no_synchronous_flow",
+                            "template_not_supported",
+                            "apex_not_supported",
+                            "no_cname_target",
+                            "verification_expired",
+                            "unavailable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "supported"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
@@ -25820,7 +28054,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25856,7 +28090,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25892,7 +28126,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25928,7 +28162,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25964,7 +28198,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26000,7 +28234,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26036,7 +28270,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26072,7 +28306,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26108,7 +28342,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26149,7 +28383,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26466,7 +28700,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 18,
+                    "maxItems": 19,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -26834,6 +29068,1152 @@
         ],
         "x-openflare-scope": [
           "notifications:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/observability/fields": {
+      "get": {
+        "operationId": "get_observability_fields",
+        "summary": "List structured log field keys",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "workers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 168
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "fields": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "hours": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "fields",
+                        "hours"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/observability/invocations": {
+      "get": {
+        "operationId": "get_observability_invocations",
+        "summary": "List invocation summaries",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "workers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "apps",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "clientIp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {}
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {}
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "invocations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {}
+                          }
+                        },
+                        "hasMore": {
+                          "type": "boolean"
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "invocations",
+                        "hasMore",
+                        "nextCursor"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/observability/invocations/{id}": {
+      "get": {
+        "operationId": "get_observability_invocations_by_id",
+        "summary": "Get all stored logs for one invocation",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "invocationId": {
+                          "type": "string"
+                        },
+                        "logs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {}
+                          }
+                        }
+                      },
+                      "required": [
+                        "invocationId",
+                        "logs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/observability/logs": {
+      "get": {
+        "operationId": "get_observability_logs",
+        "summary": "Query observability logs",
+        "description": "Cross-cell log search over the plane-local UTC-day store. `where` clauses use `<key> <op> [value]`; values are compared as JSON values but never echo credentials because meta URLs have redacted query values.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "workers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "apps",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "clientIp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {}
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {}
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "logs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {}
+                          }
+                        },
+                        "hasMore": {
+                          "type": "boolean"
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "logs",
+                        "hasMore",
+                        "nextCursor"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/observability/logs/stats": {
+      "get": {
+        "operationId": "get_observability_logs_stats",
+        "summary": "Aggregate observability log counts",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "workers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "apps",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "clientIp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {}
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {}
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "groupBy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "level",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 60000,
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 86400000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "intervalMs": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "groupBy": {
+                          "type": "string"
+                        },
+                        "buckets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {}
+                          }
+                        }
+                      },
+                      "required": [
+                        "intervalMs",
+                        "groupBy",
+                        "buckets"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/observability/tail": {
+      "get": {
+        "operationId": "get_observability_tail",
+        "summary": "Live-tail observability logs over server-sent events",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "workers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-5]xx|\\d{3})$"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {}
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
@@ -27886,7 +31266,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -27922,7 +31302,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -27958,7 +31338,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -27994,7 +31374,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28030,7 +31410,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28066,7 +31446,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28102,7 +31482,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28138,7 +31518,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28174,7 +31554,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28215,7 +31595,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28556,7 +31936,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 18,
+                    "maxItems": 19,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -30419,6 +33799,611 @@
         ],
         "description": "Operator API key metadata. The token hash is never returned."
       },
+      "AppGitBinding": {
+        "type": "object",
+        "properties": {
+          "bindingId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "const": "github"
+          },
+          "installationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "const": "app"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "app"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name"
+            ]
+          },
+          "workerId": {
+            "type": "null"
+          },
+          "workerName": {
+            "type": "null"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "repositoryOwner": {
+            "type": "string"
+          },
+          "repositoryName": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "rootDirectory": {
+            "type": "string"
+          },
+          "watchPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dockerfilePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildTarget": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildArgs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {
+              "framework": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "install": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "build": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outputDir": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "port": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "runtimeVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "installCommand": {
+            "type": "null"
+          },
+          "buildCommand": {
+            "type": "null"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latestDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latestCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bindingId",
+          "provider",
+          "installationId",
+          "connectionId",
+          "teamId",
+          "cellId",
+          "targetType",
+          "target",
+          "workerId",
+          "workerName",
+          "containerId",
+          "containerName",
+          "repositoryOwner",
+          "repositoryName",
+          "repository",
+          "branch",
+          "rootDirectory",
+          "watchPaths",
+          "strategy",
+          "dockerfilePath",
+          "buildTarget",
+          "buildArgs",
+          "overrides",
+          "installCommand",
+          "buildCommand",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here."
+      },
+      "AppGitDeployment": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commitSha": {
+            "type": "string"
+          },
+          "commitMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceJobId": {
+            "type": "string"
+          },
+          "rootDirectory": {
+            "type": "string"
+          },
+          "dockerfilePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "repository",
+          "branch",
+          "commitSha",
+          "commitMessage",
+          "authorLogin",
+          "actorLogin",
+          "sourceJobId",
+          "rootDirectory",
+          "dockerfilePath"
+        ],
+        "description": "Immutable GitHub source provenance for one git-built standalone app deployment."
+      },
+      "AppGitSourceJob": {
+        "type": "object",
+        "properties": {
+          "deploymentId": {
+            "type": "string"
+          },
+          "bindingId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string",
+            "const": "github"
+          },
+          "deliveryId": {
+            "type": "string"
+          },
+          "installationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "const": "app"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "app"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name"
+            ]
+          },
+          "workerId": {
+            "type": "null"
+          },
+          "workerName": {
+            "type": "null"
+          },
+          "containerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repositoryOwner": {
+            "type": "string"
+          },
+          "repositoryName": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "commitSha": {
+            "type": "string"
+          },
+          "beforeCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitAuthorLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rootDirectory": {
+            "type": "string"
+          },
+          "installCommand": {
+            "type": "null"
+          },
+          "buildCommand": {
+            "type": "null"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dockerfilePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildTarget": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildArgs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {}
+          },
+          "imageBuildId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containerDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "CLONING",
+              "BUILDING",
+              "PACKING",
+              "UPLOADING",
+              "DEPLOYING",
+              "VERIFYING",
+              "HANDED_OFF",
+              "SUCCEEDED",
+              "FAILED",
+              "SUPERSEDED",
+              "CANCELED",
+              "SKIPPED"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {}
+          },
+          "attemptCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "supersededByDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "supersedeRequestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claimedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "deploymentId",
+          "bindingId",
+          "provider",
+          "deliveryId",
+          "installationId",
+          "connectionId",
+          "teamId",
+          "cellId",
+          "targetType",
+          "target",
+          "workerId",
+          "workerName",
+          "containerId",
+          "containerName",
+          "repositoryOwner",
+          "repositoryName",
+          "repository",
+          "branch",
+          "ref",
+          "commitSha",
+          "beforeCommitSha",
+          "actorLogin",
+          "commitMessage",
+          "commitAuthorLogin",
+          "rootDirectory",
+          "installCommand",
+          "buildCommand",
+          "strategy",
+          "dockerfilePath",
+          "buildTarget",
+          "buildArgs",
+          "overrides",
+          "imageBuildId",
+          "containerDeploymentId",
+          "status",
+          "errorCode",
+          "errorMessage",
+          "metadata",
+          "attemptCount",
+          "supersededByDeploymentId",
+          "supersedeRequestedAt",
+          "createdAt",
+          "claimedAt",
+          "finishedAt",
+          "updatedAt"
+        ],
+        "description": "One app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed. Redeploy copies the current binding settings onto an immutable job snapshot."
+      },
       "AppPreviewSettings": {
         "type": "object",
         "properties": {
@@ -31112,10 +35097,272 @@
             ]
           },
           "strategy": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "auto",
+              "dockerfile",
+              "generated"
+            ]
           },
           "strategyVersion": {
             "type": "string"
+          },
+          "strategyPreference": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "framework": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "nuxt",
+                  "next",
+                  "sveltekit",
+                  "astro",
+                  "vite-spa",
+                  "cra",
+                  "angular",
+                  "node",
+                  "python",
+                  "go",
+                  "static"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "templateId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "framework": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "nuxt",
+                          "next",
+                          "sveltekit",
+                          "astro",
+                          "vite-spa",
+                          "cra",
+                          "angular",
+                          "node",
+                          "python",
+                          "go",
+                          "static"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "confidence": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "low"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "packageManager": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "npm",
+                          "pnpm",
+                          "yarn"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "packageManagerVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "runtimeVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "install": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "build": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outputDir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "port": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "templateId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outputMode": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "standalone",
+                          "server",
+                          "node",
+                          "static"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "lockfile": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "manifestFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hasPublicDir": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "framework",
+                  "confidence",
+                  "evidence",
+                  "packageManager",
+                  "packageManagerVersion",
+                  "runtimeVersion",
+                  "install",
+                  "build",
+                  "start",
+                  "outputDir",
+                  "port",
+                  "templateId",
+                  "outputMode",
+                  "lockfile",
+                  "manifestFiles",
+                  "hasPublicDir"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {
+              "framework": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "install": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "build": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outputDir": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "port": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "runtimeVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "dockerfilePath": {
             "type": "string"
@@ -31171,6 +35418,12 @@
           "status",
           "strategy",
           "strategyVersion",
+          "strategyPreference",
+          "framework",
+          "templateId",
+          "detection",
+          "evidence",
+          "overrides",
           "dockerfilePath",
           "target",
           "buildArgs",
@@ -31181,6 +35434,105 @@
           "expiresAt"
         ],
         "description": "A queued or running image build. The response shape is currently returned when the build is enqueued."
+      },
+      "ContainerBuildCancellation": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "CANCELED",
+              "CANCEL_REQUESTED"
+            ]
+          },
+          "deployment": {
+            "$ref": "#/components/schemas/ContainerDeployment"
+          },
+          "build": {
+            "type": "object",
+            "properties": {
+              "buildId": {
+                "type": "string",
+                "pattern": "^bld_[0-9a-f]{24}$"
+              },
+              "deploymentId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "QUEUED",
+                  "PREPARING",
+                  "BUILDING",
+                  "PUSHING",
+                  "SUCCEEDED",
+                  "FAILED",
+                  "CANCELED",
+                  "SUPERSEDED"
+                ]
+              },
+              "attempt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cancelRequested": {
+                "type": "boolean"
+              },
+              "supersedeRequested": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "buildId",
+              "deploymentId",
+              "status",
+              "attempt",
+              "cancelRequested",
+              "supersedeRequested"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "deployment",
+          "build"
+        ],
+        "description": "Result of a user cancellation request for a build-backed container deployment."
+      },
+      "ContainerBuildEnvironment": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "secret"
+              ]
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "variables"
+        ],
+        "description": "Per-app sealed build environment. Secret entries carry only their name and `secret: true`; their values are never returned."
       },
       "ContainerBuildStageLog": {
         "type": "object",
@@ -31269,6 +35621,361 @@
           "createdAt"
         ],
         "description": "Summary of one retained, already-redacted image-build stage capture."
+      },
+      "ContainerBuildSummary": {
+        "type": "object",
+        "properties": {
+          "buildId": {
+            "type": "string",
+            "pattern": "^bld_[0-9a-f]{24}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "PREPARING",
+              "BUILDING",
+              "PUSHING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELED",
+              "SUPERSEDED"
+            ]
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "strategyVersion": {
+            "type": "string"
+          },
+          "strategyPreference": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "dockerfile",
+              "generated"
+            ]
+          },
+          "framework": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "nuxt",
+                  "next",
+                  "sveltekit",
+                  "astro",
+                  "vite-spa",
+                  "cra",
+                  "angular",
+                  "node",
+                  "python",
+                  "go",
+                  "static"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "templateId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "framework": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "nuxt",
+                          "next",
+                          "sveltekit",
+                          "astro",
+                          "vite-spa",
+                          "cra",
+                          "angular",
+                          "node",
+                          "python",
+                          "go",
+                          "static"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "confidence": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "low"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "packageManager": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "npm",
+                          "pnpm",
+                          "yarn"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "packageManagerVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "runtimeVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "install": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "build": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outputDir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "port": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "templateId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outputMode": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "standalone",
+                          "server",
+                          "node",
+                          "static"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "lockfile": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "manifestFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hasPublicDir": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "framework",
+                  "confidence",
+                  "evidence",
+                  "packageManager",
+                  "packageManagerVersion",
+                  "runtimeVersion",
+                  "install",
+                  "build",
+                  "start",
+                  "outputDir",
+                  "port",
+                  "templateId",
+                  "outputMode",
+                  "lockfile",
+                  "manifestFiles",
+                  "hasPublicDir"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {
+              "framework": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "install": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "build": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outputDir": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "port": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "runtimeVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "dockerfilePath": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildArgs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "upload",
+              "github"
+            ]
+          },
+          "sourceRef": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "sourceCommit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "buildId",
+          "status",
+          "strategy",
+          "strategyVersion",
+          "strategyPreference",
+          "framework",
+          "templateId",
+          "detection",
+          "evidence",
+          "overrides",
+          "dockerfilePath",
+          "target",
+          "buildArgs",
+          "sourceKind",
+          "sourceRef",
+          "sourceCommit",
+          "sourceBytes"
+        ],
+        "description": "An image build with its requested strategy, validated overrides and runner-reported detection. The effective Dockerfile is served by the deployment dockerfile download route, never inline."
       },
       "ContainerDeployment": {
         "type": "object",
@@ -31533,6 +36240,292 @@
           "spec",
           "tlsAudit",
           "preDeployBackups"
+        ]
+      },
+      "ContainerDeploymentWithBuild": {
+        "type": "object",
+        "properties": {
+          "deploymentId": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "BUILDING",
+              "ACTIVE",
+              "FAILED",
+              "CANCELED",
+              "SUPERSEDED"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "image",
+              "upload",
+              "github"
+            ]
+          },
+          "sourceRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "freezeState": {
+            "type": "string",
+            "enum": [
+              "legacy",
+              "frozen"
+            ]
+          },
+          "imageDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "envKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tlsAudit": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "failed",
+                      "unknown"
+                    ]
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "checkedAt": {
+                    "type": "string"
+                  },
+                  "hostnames": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "errorKind": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "certExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "actionRequired": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "status",
+                        "error",
+                        "errorKind",
+                        "certExpiresAt",
+                        "actionRequired"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "status",
+                  "error",
+                  "checkedAt",
+                  "hostnames"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preDeployBackups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "backupId": {
+                  "type": "string"
+                },
+                "volumeId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "backupId",
+                "volumeId",
+                "status",
+                "bytes",
+                "sha256"
+              ]
+            }
+          },
+          "build": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContainerBuildSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppGitDeployment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "deploymentId",
+          "cause",
+          "createdBy",
+          "createdAt",
+          "active",
+          "status",
+          "source",
+          "sourceRef",
+          "buildId",
+          "error",
+          "freezeState",
+          "imageDigest",
+          "envKeys",
+          "sourceCommit",
+          "spec",
+          "tlsAudit",
+          "preDeployBackups",
+          "build"
         ]
       },
       "ContainerExec": {
@@ -31864,6 +36857,418 @@
           "finishedAt"
         ],
         "description": "A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output."
+      },
+      "ContainerGitHubCreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "project": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "environment": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "args": {
+            "anyOf": [
+              {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "env": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "ports": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                },
+                "containerPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "http",
+                    "tcp"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "containerPort"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "vcpuMicros": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "memoryMib": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "diskMb": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "vcpuMicros",
+                  "memoryMib",
+                  "diskMb"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "replicas": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "healthCheck": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "http",
+                      "tcp"
+                    ]
+                  },
+                  "portName": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "pattern": "^\\/[\\x21-\\x7e]*$"
+                  },
+                  "intervalSecs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300
+                  },
+                  "timeoutSecs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60
+                  },
+                  "retries": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  },
+                  "startPeriodSecs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 600
+                  }
+                },
+                "required": [
+                  "kind",
+                  "portName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volumes": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                },
+                "mountPath": {
+                  "type": "string"
+                },
+                "sizeGb": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "readOnly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "mountPath",
+                "sizeGb"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "restartPolicy": {
+            "type": "string",
+            "enum": [
+              "always",
+              "onFailure"
+            ]
+          },
+          "readonlyRootfs": {
+            "type": "boolean"
+          },
+          "secrets": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "asFile": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "domains": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "hostname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253
+                },
+                "portName": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              "required": [
+                "hostname",
+                "portName"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "autoDomain": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "github": {
+                "type": "object",
+                "properties": {
+                  "installationId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  },
+                  "repository": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 140
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "rootDirectory": {
+                    "default": ".",
+                    "type": "string"
+                  },
+                  "watchPaths": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "strategy": {
+                    "default": "auto",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "dockerfile",
+                      "generated"
+                    ]
+                  },
+                  "dockerfilePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "buildTarget": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "buildArgs": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "overrides": {
+                    "type": "object",
+                    "properties": {
+                      "framework": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "install": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "build": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "start": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "outputDir": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "port": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "runtimeVersion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "commitSha": {
+                    "type": "string",
+                    "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+                  }
+                },
+                "required": [
+                  "installationId",
+                  "repository",
+                  "branch"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "github"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "ports",
+          "instance",
+          "source"
+        ],
+        "additionalProperties": false
       },
       "ContainerInput": {
         "type": "object",
@@ -32895,6 +38300,385 @@
         ],
         "description": "On-demand reveal of a platform-generated template database password. This response carries secret material and is never cached."
       },
+      "ContainerSourceInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "project": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "environment": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "args": {
+            "anyOf": [
+              {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "env": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "ports": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                },
+                "containerPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "http",
+                    "tcp"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "containerPort"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "vcpuMicros": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "memoryMib": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "diskMb": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "vcpuMicros",
+                  "memoryMib",
+                  "diskMb"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "replicas": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "healthCheck": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "http",
+                      "tcp"
+                    ]
+                  },
+                  "portName": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "pattern": "^\\/[\\x21-\\x7e]*$"
+                  },
+                  "intervalSecs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300
+                  },
+                  "timeoutSecs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60
+                  },
+                  "retries": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  },
+                  "startPeriodSecs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 600
+                  }
+                },
+                "required": [
+                  "kind",
+                  "portName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volumes": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                },
+                "mountPath": {
+                  "type": "string"
+                },
+                "sizeGb": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "readOnly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "mountPath",
+                "sizeGb"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "restartPolicy": {
+            "type": "string",
+            "enum": [
+              "always",
+              "onFailure"
+            ]
+          },
+          "readonlyRootfs": {
+            "type": "boolean"
+          },
+          "secrets": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "asFile": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "domains": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "hostname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253
+                },
+                "portName": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              "required": [
+                "hostname",
+                "portName"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "autoDomain": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "upload": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "dockerfile": {
+                "default": "Dockerfile",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
+              "buildArgs": {
+                "default": {},
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "strategy": {
+                "default": "auto",
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              "overrides": {
+                "type": "object",
+                "properties": {
+                  "framework": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "install": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "build": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outputDir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "port": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "runtimeVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "upload"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "ports",
+          "instance",
+          "source"
+        ],
+        "additionalProperties": false
+      },
       "ContainerUpload": {
         "type": "object",
         "properties": {
@@ -33845,6 +39629,69 @@
         ],
         "description": "Clone-free build detection for one GitHub branch and root directory. The plan is advisory; build-time detection is authoritative."
       },
+      "GitSourceBranch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sha"
+        ]
+      },
+      "GitSourceInstallation": {
+        "type": "object",
+        "properties": {
+          "installationId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "accountLogin": {
+            "type": "string"
+          },
+          "accountType": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "installationId",
+          "appId",
+          "accountLogin",
+          "accountType",
+          "status"
+        ]
+      },
+      "GitSourceRepository": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          },
+          "defaultBranch": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "defaultBranch"
+        ]
+      },
       "Hyperdrive": {
         "type": "object",
         "properties": {
@@ -34397,8 +40244,48 @@
               "null"
             ]
           },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "worker",
+              "app"
+            ]
+          },
           "baseWorkerId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baseContainerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "baseContainerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previewContainerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previewContainerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "portName": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "teamId": {
             "type": "string"
@@ -34433,7 +40320,10 @@
             ]
           },
           "workerName": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "hostname": {
             "type": "string"
@@ -34491,7 +40381,13 @@
         "required": [
           "previewId",
           "bindingId",
+          "targetType",
           "baseWorkerId",
+          "baseContainerId",
+          "baseContainerName",
+          "previewContainerId",
+          "previewContainerName",
+          "portName",
           "teamId",
           "cellId",
           "provider",
@@ -34512,7 +40408,7 @@
           "updatedAt",
           "closedAt"
         ],
-        "description": "A pull request preview: a short-lived Worker deployed from a pull request head."
+        "description": "A pull request preview: a short-lived Worker or standalone app container deployed from a pull request head."
       },
       "PreviewSettings": {
         "type": "object",

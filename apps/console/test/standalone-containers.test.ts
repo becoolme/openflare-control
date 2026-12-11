@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   IMAGE_BUILD_SETTINGS_PATH,
   appUploadCommand,
+  canonicalStandaloneHostname,
   cidrError,
   composeDiffValue,
   composeImportApiPath,
@@ -362,6 +363,31 @@ describe('plane detail normalization', () => {
     expect(c.readonlyRootfs).toBe(false)
     expect(c.readyReplicas).toBe(1)
     expect(c.volumes).toHaveLength(1)
+  })
+
+  it('prefers a routed custom app domain over the platform-managed one', () => {
+    expect(
+      canonicalStandaloneHostname({
+        hostnames: ['api.apps.example.com', 'www.customer.test'],
+        domains: [
+          { hostname: 'api.apps.example.com', portName: '', status: 'VERIFIED', kind: 'MANAGED' },
+          { hostname: 'www.customer.test', portName: '', status: 'VERIFIED', kind: 'CUSTOM' },
+        ],
+      })
+    ).toBe('www.customer.test')
+    expect(
+      canonicalStandaloneHostname({
+        hostnames: ['api.apps.example.com', 'pending.customer.test'],
+        domains: [
+          { hostname: 'api.apps.example.com', portName: '', status: 'VERIFIED', kind: 'MANAGED' },
+          { hostname: 'pending.customer.test', portName: '', status: 'PENDING', kind: 'CUSTOM' },
+        ],
+      })
+    ).toBe('api.apps.example.com')
+    expect(canonicalStandaloneHostname({ hostnames: ['only.example.com'] })).toBe(
+      'only.example.com'
+    )
+    expect(canonicalStandaloneHostname(null)).toBeNull()
   })
 
   it('keeps hostname strings and the domain objects apart', () => {

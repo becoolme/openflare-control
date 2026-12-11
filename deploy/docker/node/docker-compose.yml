@@ -22,7 +22,7 @@ x-of-cell: &of-cell
 services:
   of-host:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.14.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.15.0}
     entrypoint: ['/usr/local/bin/of-host', '--config', '/etc/of/of-host.toml']
     environment:
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
@@ -54,7 +54,7 @@ services:
 
   cell-controller:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.14.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.15.0}
     # Shares of-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared run volume.
     network_mode: 'service:of-host'
@@ -82,7 +82,7 @@ services:
 
   of-provider:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.14.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.15.0}
     entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
     network_mode: 'service:of-host'
     environment:
@@ -108,7 +108,7 @@ services:
 
   of-sql:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.14.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.15.0}
     entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
     volumes:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/of:ro

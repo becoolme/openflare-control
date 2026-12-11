@@ -96,7 +96,7 @@ function writeError(res, status, message) {
 }
 
 /**
- * @param {(host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, tokenSha256?: string }} resolve
+ * @param {(host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }} resolve
  * @param {string | string[] | undefined} hostHeader
  * @param {Parameters<typeof writeError>[0]} res
  */
@@ -209,12 +209,30 @@ export function previewAccess(req, tokenSha256) {
   return null
 }
 
+// Pooled upstream connections. No maxSockets cap: a request queued inside
+// the agent waiting for a socket gets no idle timeout, so a per-endpoint cap
+// would let one tenant's long-lived streams silently stall every other tenant
+// sharing that endpoint. Idle pooled sockets are closed after
+// FREE_SOCKET_TIMEOUT_MS so they rarely outlive the upstream's own keep-alive
+// window (Node also honors an upstream `Keep-Alive: timeout=` hint).
+const FREE_SOCKET_TIMEOUT_MS = 4000
+const upstreamAgent = new http.Agent({
+  keepAlive: true,
+  maxFreeSockets: 256,
+  timeout: FREE_SOCKET_TIMEOUT_MS,
+})
+
+/** Errors a pooled socket reports when the upstream closed it while idle. */
+const STALE_SOCKET_CODES = new Set(['ECONNRESET', 'EPIPE'])
+
+const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
+
 /**
  * Create the HTTP request handler. `resolve(host)` implements
  * routeIndex.resolveUpstream for the incumbent table.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, tokenSha256?: string }, idleTimeoutMs: number }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, idleTimeoutMs: number }} opts
  */
 export function createHttpHandler({ resolve, idleTimeoutMs }) {
   /**
@@ -237,38 +255,72 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
         return
       }
     }
-    const { host, port } = /** @type {{ host: string, port: number }} */ (resolution.endpoint)
-
-    const upstream = http.request(
-      {
-        host,
-        port,
-        method: req.method,
-        path: req.url,
-        headers: forwardHeaders(req.headers, req.socket.remoteAddress),
-        timeout: idleTimeoutMs,
-        agent: false,
-      },
-      (upRes) => {
-        res.writeHead(upRes.statusCode ?? 502, forwardHeaders(upRes.headers, null))
-        upRes.pipe(res)
-        upRes.on('error', () => res.destroy())
-      }
-    )
-    upstream.on('timeout', () => {
-      upstream.destroy(new Error('upstream idle timeout'))
-    })
-    upstream.on('error', (/** @type {unknown} */ error) => {
-      const timeout = error instanceof Error && error.message === 'upstream idle timeout'
-      writeError(
-        res,
-        timeout ? 504 : 502,
-        `cell-router: upstream ${host}:${port} ${timeout ? 'idle timeout' : 'unreachable'}\n`
+    const endpoints = resolution.endpoints ?? [resolution.endpoint]
+    const hasRequestBody =
+      req.headers['content-length'] !== undefined || req.headers['transfer-encoding'] !== undefined
+    const retryable = IDEMPOTENT_METHODS.has(req.method ?? '') && !hasRequestBody
+    /** @type {import('node:http').ClientRequest | null} */
+    let current = null
+    res.on('error', () => current?.destroy())
+    req.on('error', () => current?.destroy())
+    /**
+     * @param {number} index endpoint to try
+     * @param {boolean} staleRetried whether this endpoint was already retried
+     *   after a stale pooled socket
+     */
+    const attempt = (index, staleRetried = false) => {
+      const { host, port } = endpoints[index]
+      const upstream = http.request(
+        {
+          host,
+          port,
+          method: req.method,
+          path: req.url,
+          headers: forwardHeaders(req.headers, req.socket.remoteAddress),
+          timeout: idleTimeoutMs,
+          // The stale-socket retry must not draw another idle socket from
+          // the same pool, which may have been closed the same way.
+          agent: staleRetried ? false : upstreamAgent,
+        },
+        (upRes) => {
+          res.writeHead(upRes.statusCode ?? 502, forwardHeaders(upRes.headers, null))
+          upRes.pipe(res)
+          upRes.on('error', () => res.destroy())
+        }
       )
-    })
-    res.on('error', () => upstream.destroy())
-    req.on('error', () => upstream.destroy())
-    req.pipe(upstream)
+      current = upstream
+      upstream.on('timeout', () => upstream.destroy(new Error('upstream idle timeout')))
+      upstream.on('error', (error) => {
+        const timeout = error instanceof Error && error.message === 'upstream idle timeout'
+        // A pooled socket the upstream closed while idle fails the next
+        // request with a reset before any response. Retry once on a fresh
+        // connection to the same endpoint; only bodyless idempotent requests
+        // are safe to replay.
+        if (
+          !timeout &&
+          retryable &&
+          !staleRetried &&
+          upstream.reusedSocket &&
+          !res.headersSent &&
+          STALE_SOCKET_CODES.has(/** @type {NodeJS.ErrnoException} */ (error).code ?? '')
+        ) {
+          attempt(index, true)
+          return
+        }
+        if (!timeout && retryable && index + 1 < endpoints.length && !res.headersSent) {
+          attempt(index + 1)
+          return
+        }
+        writeError(
+          res,
+          timeout ? 504 : 502,
+          `cell-router: upstream ${host}:${port} ${timeout ? 'idle timeout' : 'unreachable'}\n`
+        )
+      })
+      if (retryable) upstream.end()
+      else req.pipe(upstream)
+    }
+    attempt(0)
   }
 }
 
@@ -280,9 +332,9 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
  * idle WS is a legitimate state for hibernated workers.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, tokenSha256?: string } }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string } }} opts
  */
-export function createUpgradeHandler({ resolve }) {
+export function createUpgradeHandler({ resolve, connectTimeoutMs = 5000 }) {
   /**
    * @param {object} req node IncomingMessage
    * @param {object} socket node net.Socket
@@ -308,38 +360,47 @@ export function createUpgradeHandler({ resolve }) {
       )
       return
     }
-    const { host: upHost, port } = /** @type {{ host: string, port: number }} */ (
-      resolution.endpoint
-    )
-    const upstream = net.connect({ host: upHost, port })
-    upstream.once('connect', () => {
-      const headers = forwardHeaders(req.headers, req.socket.remoteAddress)
-      let headText = `${req.method} ${req.url} HTTP/1.1\r\n`
-      for (const [name, value] of Object.entries(headers)) {
-        for (const v of Array.isArray(value) ? value : [value]) {
-          headText += `${name}: ${v}\r\n`
+    const endpoints = resolution.endpoints ?? [resolution.endpoint]
+    const connect = (index) => {
+      const { host: upHost, port } = endpoints[index]
+      const upstream = net.connect({ host: upHost, port })
+      let connected = false
+      upstream.setTimeout(connectTimeoutMs)
+      upstream.once('timeout', () => upstream.destroy(new Error('upstream connect timeout')))
+      upstream.once('connect', () => {
+        connected = true
+        upstream.setTimeout(0)
+        const headers = forwardHeaders(req.headers, req.socket.remoteAddress)
+        let headText = `${req.method} ${req.url} HTTP/1.1\r\n`
+        for (const [name, value] of Object.entries(headers)) {
+          for (const v of Array.isArray(value) ? value : [value]) headText += `${name}: ${v}\r\n`
         }
-      }
-      // upgrade/connection are hop-by-hop but REQUIRED for the upstream
-      // handshake — re-add them verbatim from the client request.
-      headText += `connection: upgrade\r\nupgrade: ${req.headers.upgrade ?? 'websocket'}\r\n`
-      headText += '\r\n'
-      upstream.write(headText)
-      if (head && head.length > 0) upstream.write(head)
-      socket.pipe(upstream)
-      upstream.pipe(socket)
-    })
-    upstream.once('error', () => {
-      socket.destroy()
-    })
-    socket.once('error', () => {
-      upstream.destroy()
-    })
-    socket.once('close', () => {
-      upstream.destroy()
-    })
-    upstream.once('close', () => {
-      socket.destroy()
-    })
+        headText += `connection: upgrade\r\nupgrade: ${req.headers.upgrade ?? 'websocket'}\r\n\r\n`
+        upstream.write(headText)
+        if (head && head.length > 0) upstream.write(head)
+        socket.pipe(upstream)
+        upstream.pipe(socket)
+      })
+      upstream.once('error', (error) => {
+        if (!connected && index + 1 < endpoints.length) {
+          connect(index + 1)
+          return
+        }
+        if (!connected && !socket.destroyed) {
+          const timeout = error instanceof Error && error.message === 'upstream connect timeout'
+          socket.end(
+            `HTTP/1.1 ${timeout ? '504 Gateway Timeout' : '502 Bad Gateway'}\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: upstream websocket ${timeout ? 'connect timeout' : 'unreachable'}\n`
+          )
+          return
+        }
+        socket.destroy()
+      })
+      socket.once('error', () => upstream.destroy())
+      socket.once('close', () => upstream.destroy())
+      upstream.once('close', () => {
+        if (connected) socket.destroy()
+      })
+    }
+    connect(0)
   }
 }

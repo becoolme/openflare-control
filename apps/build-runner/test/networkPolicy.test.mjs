@@ -1,0 +1,267 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { RunnerError } from 'openflare-runner-core'
+import {
+  BASE_DENY_CIDRS,
+  buildEgressRuleset,
+  buildNetworkCreateArguments,
+  buildNetworkHolderName,
+  buildNetworkHolderRunArguments,
+  buildNetworkInspectArguments,
+  buildNetworkName,
+  buildNetworkRemoveArguments,
+  buildNetworkRulesExecArguments,
+  buildNetworkVerifyExecArguments,
+  DEFAULT_DNS_SERVERS,
+  isCloudMetadataAddress,
+  isGloballyRoutableAddress,
+  normalizeCidrs,
+  parseCidr,
+  parseDenyCidrs,
+  parseDnsServers,
+  parseNetworkGatewayAddresses,
+  validateNetworkImage,
+  verifyEgressRuleset,
+} from '../lib/networkPolicy.mjs'
+import { BUILD_ID } from './helpers.mjs'
+
+/** @param {unknown} error @param {string} code */
+function isRunnerError(error, code) {
+  return error instanceof RunnerError && error.code === code
+}
+
+test('the default policy covers every documented non-public range', () => {
+  const ruleset = buildEgressRuleset()
+  for (const cidr of [...BASE_DENY_CIDRS.v4, ...BASE_DENY_CIDRS.v6]) {
+    assert.ok(ruleset.includes(cidr), `ruleset missing ${cidr}`)
+  }
+  for (const address of ['169.254.169.254', '169.254.170.2', '100.100.100.200', 'fd00:ec2::254']) {
+    assert.ok(ruleset.includes(address), `ruleset missing explicit metadata ${address}`)
+  }
+  for (const resolver of DEFAULT_DNS_SERVERS) {
+    assert.ok(ruleset.includes(`ip daddr ${resolver}`) || ruleset.includes(`ip6 daddr ${resolver}`))
+  }
+  assert.match(ruleset, /policy drop/)
+  assert.ok(ruleset.indexOf('policy drop') < ruleset.indexOf('    accept'))
+})
+
+test('operator deny ranges and the bridge gateway join the deny sets', () => {
+  const ruleset = buildEgressRuleset({
+    denyCidrs: ['203.0.113.0/24', '2001:db8:42::/48'],
+    gatewayAddresses: ['198.51.100.1', '2001:db8:43::1'],
+  })
+  const v4Section = ruleset.slice(ruleset.indexOf('set deny_v4'), ruleset.indexOf('set deny_v6'))
+  const v6Section = ruleset.slice(ruleset.indexOf('set deny_v6'), ruleset.indexOf('chain output'))
+  assert.ok(v4Section.includes('203.0.113.0/24'))
+  assert.ok(v4Section.includes('198.51.100.1/32'))
+  assert.ok(v6Section.includes('2001:db8:42::/48'))
+  assert.ok(v6Section.includes('2001:db8:43::1/128'))
+})
+
+test('overlapping ranges are normalized because nftables interval sets reject them', () => {
+  assert.deepEqual(normalizeCidrs(['10.0.0.0/8', '10.1.0.0/16', '192.168.0.0/16', '10.0.0.0/8']), [
+    '10.0.0.0/8',
+    '192.168.0.0/16',
+  ])
+  const ruleset = buildEgressRuleset({
+    denyCidrs: ['10.1.0.0/16', '169.254.169.254/32', 'fd00:ec2::254/128'],
+    gatewayAddresses: ['172.30.0.1'],
+  })
+  // The wider base ranges win; duplicated narrower entries must not appear.
+  assert.equal(ruleset.match(/10\.1\.0\.0\/16/g), null)
+  assert.equal(ruleset.match(/169\.254\.169\.254\/32/g), null)
+})
+
+test('resolver configuration is public-only and fail-closed', () => {
+  assert.deepEqual(parseDnsServers('1.1.1.1, 8.8.8.8,1.1.1.1'), ['1.1.1.1', '8.8.8.8'])
+  for (const address of [
+    '127.0.0.1',
+    '10.0.0.1',
+    '169.254.169.254',
+    '100.100.100.200',
+    'fd00::1',
+  ]) {
+    assert.throws(
+      () => parseDnsServers(address),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED'),
+      address
+    )
+  }
+  assert.throws(
+    () => parseDnsServers(''),
+    (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+  )
+  assert.throws(
+    () => parseDnsServers('not-an-ip'),
+    (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+  )
+  assert.equal(isGloballyRoutableAddress('1.1.1.1'), true)
+  assert.equal(isGloballyRoutableAddress('2606:4700:4700::1111'), true)
+  assert.equal(isGloballyRoutableAddress('192.168.1.1'), false)
+  assert.equal(isGloballyRoutableAddress('fd00:ec2::254'), false)
+  assert.equal(isGloballyRoutableAddress('::ffff:169.254.169.254'), false)
+  assert.equal(isGloballyRoutableAddress('64:ff9b::a9fe:a9fe'), false)
+  assert.equal(isCloudMetadataAddress('fd00:ec2::254'), true)
+  assert.equal(isCloudMetadataAddress('169.254.170.2'), true)
+})
+
+test('operator deny ranges must be valid CIDRs', () => {
+  assert.deepEqual(parseDenyCidrs('10.42.0.0/16,fd00:1234::/64'), [
+    '10.42.0.0/16',
+    'fd00:1234::/64',
+  ])
+  for (const value of ['10.0.0.0', '10.0.0.0/33', 'not-a-cidr', 'fd00::/129']) {
+    assert.throws(
+      () => parseDenyCidrs(value),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED'),
+      value
+    )
+  }
+})
+
+test('the bridge inspect parser reads IPv4 and IPv6 gateways', () => {
+  assert.deepEqual(
+    parseNetworkGatewayAddresses(
+      JSON.stringify([
+        { Subnet: '172.30.0.0/24', Gateway: '172.30.0.1' },
+        { Subnet: 'fd00:30::/64', Gateway: 'fd00:30::1' },
+      ])
+    ),
+    ['172.30.0.1', 'fd00:30::1']
+  )
+  // Docker 28 omits an auto-assigned Gateway; the bridge owns subnet + 1.
+  assert.deepEqual(
+    parseNetworkGatewayAddresses(
+      JSON.stringify([
+        { Subnet: '198.51.100.0/24' },
+        { Subnet: '172.18.5.0/23' },
+        { Subnet: 'fd00:30::/64' },
+        { Subnet: 'garbage' },
+        { Subnet: '10.0.0.1/32' },
+      ])
+    ),
+    ['198.51.100.1', '172.18.4.1', 'fd00:30:0:0:0:0:0:1']
+  )
+  assert.throws(
+    () => parseNetworkGatewayAddresses('not json'),
+    (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+  )
+})
+
+test('network names derive only from the hex build id', () => {
+  assert.match(buildNetworkName(BUILD_ID), /^ofbn-[0-9a-f]{24}$/)
+  assert.match(buildNetworkHolderName(BUILD_ID), /^ofnh-[0-9a-f]{24}$/)
+  assert.throws(
+    () => buildNetworkName('bld_not-hex'),
+    (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+  )
+})
+
+test('the holder image must be a concrete image reference', () => {
+  assert.equal(validateNetworkImage('openflare-build-runner:test'), 'openflare-build-runner:test')
+  assert.equal(validateNetworkImage(`sha256:${'a'.repeat(64)}`), `sha256:${'a'.repeat(64)}`)
+  for (const image of ['', '-bad', 'bad image', 'a/b\nc']) {
+    assert.throws(
+      () => validateNetworkImage(image),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED'),
+      image
+    )
+  }
+})
+
+test('holder and network argv carry no shell, host mount or build credential', () => {
+  const networkName = buildNetworkName(BUILD_ID)
+  const holderName = buildNetworkHolderName(BUILD_ID)
+  const network = buildNetworkCreateArguments({
+    networkName,
+    buildId: BUILD_ID,
+    runnerId: 'runner-a',
+  })
+  assert.deepEqual(network, [
+    'network',
+    'create',
+    '--driver',
+    'bridge',
+    '--label',
+    'openflare.component=image-build-network',
+    '--label',
+    `openflare.build=${BUILD_ID}`,
+    '--label',
+    'openflare.runner=runner-a',
+    '--opt',
+    'com.docker.network.bridge.enable_icc=false',
+    networkName,
+  ])
+  const holder = buildNetworkHolderRunArguments({
+    holderName,
+    image: 'openflare-build-runner:test',
+    networkName,
+    buildId: BUILD_ID,
+    runnerId: 'runner-a',
+  })
+  const serialized = holder.join('\n')
+  for (const forbidden of [
+    '--privileged',
+    '--mount',
+    '--volume',
+    'docker.sock',
+    '--network=host',
+  ]) {
+    assert.equal(serialized.includes(forbidden), false, `holder argv contains ${forbidden}`)
+  }
+  assert.ok(holder.includes('--cap-drop=ALL'))
+  assert.ok(holder.includes('--cap-add=NET_ADMIN'))
+  assert.ok(holder.includes('--user=0:0'))
+  assert.ok(holder.includes('--read-only'))
+  assert.deepEqual(buildNetworkInspectArguments(networkName), [
+    'network',
+    'inspect',
+    '--format',
+    '{{json .IPAM.Config}}',
+    networkName,
+  ])
+  assert.deepEqual(buildNetworkRulesExecArguments(holderName), [
+    'exec',
+    '-i',
+    holderName,
+    'nft',
+    '-f',
+    '-',
+  ])
+  assert.deepEqual(buildNetworkVerifyExecArguments(holderName), [
+    'exec',
+    holderName,
+    'nft',
+    'list',
+    'table',
+    'inet',
+    'openflare_build',
+  ])
+  assert.deepEqual(buildNetworkRemoveArguments(networkName), ['network', 'rm', networkName])
+})
+
+test('the ruleset readback check rejects an empty or wrong table', () => {
+  assert.equal(
+    verifyEgressRuleset('table inet openflare_build { policy drop; @deny_v4 @deny_v6 }'),
+    true
+  )
+  assert.equal(verifyEgressRuleset(''), false)
+  assert.equal(verifyEgressRuleset('table inet other { }'), false)
+  assert.equal(verifyEgressRuleset('table inet openflare_build { policy accept; }'), false)
+})
+
+test('CIDR parsing handles IPv4, IPv6 and embedded IPv4', () => {
+  assert.deepEqual(parseCidr('10.0.0.0/8'), {
+    version: 4,
+    start: 0x0a000000n,
+    end: 0x0affffffn,
+    prefix: 8,
+    text: '10.0.0.0/8',
+  })
+  assert.equal(parseCidr('fd00:ec2::254/128').version, 6)
+  assert.equal(parseCidr('::ffff:169.254.169.254/128').version, 6)
+  assert.throws(
+    () => parseCidr('10.0.0.0/33'),
+    (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+  )
+})

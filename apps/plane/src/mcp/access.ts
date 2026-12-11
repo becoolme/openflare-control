@@ -514,6 +514,9 @@ function memberCanUse(operation: CatalogOperation, grants: readonly MemberGrant[
   if (read && path === '/api/v1/teams/:teamId/usage') return anyGrant
   if (path.startsWith('/api/v1/teams/:teamId/projects')) return read ? anyGrant : deployer
   if (path.startsWith('/api/v1/teams/:teamId/notifications')) return read ? anyGrant : deployer
+  // App GitHub source discovery is a write-authorized GET (see members.ts).
+  if (path.startsWith('/api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations'))
+    return containerDeployer
   if (
     path.startsWith('/api/v1/cells/:cellId/teams/:teamId/containers') ||
     path.startsWith('/api/v1/teams/:teamId/registry-credentials')

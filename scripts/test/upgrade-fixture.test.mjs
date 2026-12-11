@@ -8,6 +8,7 @@ import {
   parseRequirements,
   readReleaseFixture,
   requirementsEnvKeys,
+  generatedSecretKeys,
   upgradeEnvKeys,
   validateReleaseFixture,
 } from '../upgrade/fixture.mjs'
@@ -46,6 +47,7 @@ const REQUIREMENTS = JSON.stringify(
       { key: 'POSTGRES_PASSWORD', secret: true },
       { key: 'OPENFLARE_UPDATER_TOKEN', secret: true, profiles: ['update'] },
     ],
+    generatedSecrets: [{ key: 'OF_GENERATED_TOKEN', length: 64 }],
     requiredFiles: [],
     reconcile: { script: 'scripts/all-in-one-reconcile.mjs', required: true },
   },
@@ -75,6 +77,8 @@ test('compose env extraction sees nested interpolation and requirements keys', (
   const all = upgradeEnvKeys(manifest, COMPOSE)
   for (const key of ['INNER', 'NESTED', 'OPENFLARE_IMAGE_TAG', 'OPENFLARE_WORKER_BASE_DOMAIN'])
     assert.ok(all.includes(key), `missing ${key}`)
+  assert.deepEqual(generatedSecretKeys(manifest), ['OF_GENERATED_TOKEN'])
+  assert.ok(all.includes('OF_GENERATED_TOKEN'), 'generated secret key is part of the env contract')
 })
 
 test('env template covers the release contract and materializes without leftovers', () => {
@@ -85,6 +89,7 @@ test('env template covers the release contract and materializes without leftover
   }
   assert.match(template, /^OPENFLARE_IMAGE_TAG=__VERSION__$/m)
   assert.match(template, /^POSTGRES_PASSWORD=__SECRET__$/m)
+  assert.match(template, /^OF_GENERATED_TOKEN=__SECRET__$/m)
   assert.match(template, /^OPENFLARE_WORKER_BASE_DOMAIN=__WORKER_BASE_DOMAIN__$/m)
   assert.doesNotMatch(template, /__MISSING__/)
 
@@ -109,6 +114,7 @@ test('env template covers the release contract and materializes without leftover
   assert.match(rendered, /^OPENFLARE_IMAGE_TAG=v0\.11\.1$/m)
   assert.match(rendered, /^OPENFLARE_WORKER_BASE_DOMAIN=workers\.upgrade\.test$/m)
   assert.match(rendered, /^POSTGRES_PASSWORD=postgres_password-secret-\d+$/m)
+  assert.match(rendered, /^OF_GENERATED_TOKEN=of_generated_token-secret-\d+$/m)
   assert.doesNotMatch(rendered, /__[A-Z0-9_]+__/)
 })
 

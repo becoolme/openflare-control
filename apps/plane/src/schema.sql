@@ -441,6 +441,10 @@ create table if not exists plane_versions (
   created_at timestamptz not null default now(),
   unique (worker_id, bundle_sha256, bindings_fingerprint)
 );
+create index if not exists plane_versions_worker_created
+  on plane_versions (worker_id, created_at desc, version_id desc);
+create index if not exists plane_versions_bundle_sha
+  on plane_versions (bundle_sha256);
 
 -- Wire storage targets captured when a version binds a newly managed KV namespace.
 alter table plane_versions add column if not exists kv_binding_routes jsonb not null default '{}';
@@ -469,11 +473,43 @@ create table if not exists plane_publications (
   unique (cell_id, revision)
 );
 alter table plane_publications add column if not exists scoped_worker_env boolean not null default false;
+-- True once the asset bindings in `envelope` have a row in
+-- plane_publication_assets. Rows written before that side table existed start
+-- false, are extracted once by the post-commit backfill, then never expanded again.
+alter table plane_publications add column if not exists assets_indexed boolean not null default false;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
+-- The job sweeper resolves PENDING rows past their signature deadline; this
+-- partial index keeps that sweep proportional to stale rows, not table size.
+create index if not exists plane_publications_expires_pending on plane_publications (expires_at) where ack_status='PENDING';
 
 create index if not exists plane_publications_worker_rev on plane_publications (cell_id, worker_id, revision desc);
+create index if not exists plane_publications_version
+  on plane_publications (version_id) where version_id is not null;
+
+-- Asset manifests named by a retained publication, extracted at publish time.
+-- Asset retention asks only this narrow table instead of expanding every
+-- stored envelope on every pass. Rows belong to the publication and disappear
+-- with it.
+create table if not exists plane_publication_assets (
+  publication_id uuid not null references plane_publications(id) on delete cascade,
+  team_id text not null,
+  digest text not null,
+  primary key (publication_id, team_id, digest)
+);
+create index if not exists plane_publication_assets_manifest
+  on plane_publication_assets (team_id, digest);
+
+-- Publications written before the side table existed carry their asset
+-- references only inside `envelope`. They are extracted after this schema
+-- transaction commits, in small batches (publicationAssetBackfill.ts), so an
+-- upgrade never expands every stored envelope while holding the
+-- plane_publications locks taken above. Until a row is indexed, asset
+-- retention falls back to its envelope. This partial index lets the batches
+-- and that fallback find unindexed rows without scanning the whole table.
+create index if not exists plane_publications_assets_unindexed
+  on plane_publications (id) where not assets_indexed;
 
 create table if not exists plane_vars (
   worker_id text not null references plane_workers(id) on delete cascade,
@@ -526,6 +562,12 @@ alter table plane_hostnames add column if not exists cert_expires_at timestamptz
 -- handshake classification may set or clear them.
 alter table plane_hostnames add column if not exists tls_action_required boolean not null default false;
 alter table plane_hostnames add column if not exists tls_next_retry_at timestamptz;
+-- The TLS verification sweep orders eligible custom hostnames by their last
+-- probe on every pass. Keep that ordering inside a partial index so a large
+-- hostname fleet does not sort unrelated or ineligible rows each interval.
+create index if not exists plane_hostnames_tls_sweep
+  on plane_hostnames (tls_checked_at asc nulls first)
+  where kind='CUSTOM' and status='VERIFIED' and route_enabled;
 
 -- Certificates imported from an operator's existing Traefik acme.json store.
 -- The private key is sealed with PLANE_SECRETS_KEY exactly like worker
@@ -788,6 +830,8 @@ create table if not exists plane_git_webhook_deliveries (
 -- Receipt snapshot includes jobs reused from an earlier delivery. Legacy
 -- receipts have NULL here and callers fall back to their single deployment_id.
 alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
+create index if not exists plane_git_webhook_deliveries_received
+  on plane_git_webhook_deliveries (received_at, outcome);
 
 -- SKIPPED is the changed-file routing outcome: a complete changed-file set
 -- proved this service had no relevant change, so it is recorded in history
@@ -972,6 +1016,8 @@ create table if not exists plane_bundle_objects (
   created_at timestamptz not null default now(),
   last_referenced_at timestamptz not null default now()
 );
+create index if not exists plane_bundle_objects_last_referenced
+  on plane_bundle_objects (last_referenced_at);
 
 create table if not exists plane_vectorize_indexes (
   index_id text primary key,
@@ -1437,6 +1483,180 @@ create index if not exists plane_meter_batches_cell_window on plane_meter_batche
 create index if not exists plane_meter_batches_usage_time on plane_meter_batches(window_start);
 create index if not exists plane_meter_batches_cell_created on plane_meter_batches (cell_id, created_at desc);
 
+-- Minute rollups maintained at ingest from plane_meter_batches. Quota
+-- checks and the team/cell usage endpoints used to expand every batch's
+-- payload jsonb in the requested window, for every team on every read; the
+-- cost grew with cells, pods, teams and days elapsed in the month. Now an
+-- after-insert statement trigger folds each accepted batch into narrow
+-- per-(minute, cell, worker) counters exactly once (rows skipped by the
+-- batches dedupe unique index never reach the trigger's transition table,
+-- so a retried push cannot double-count), and the readers sum rollup rows
+-- keyed by team or by cell instead. Window bounds are applied to the
+-- minute bucket a batch window starts in, so a bound falling inside a
+-- minute may include that whole minute (at most 59s of drift at an edge);
+-- bounds at or after the current minute are unaffected. The raw batches
+-- stay unpruned here (retention is handled separately) and the counters
+-- do not depend on them once rolled up.
+create table if not exists plane_meter_usage_rollups (
+  bucket_start timestamptz not null,
+  cell_id text not null,
+  worker_id text not null,
+  team_id text,
+  requests numeric not null default 0,
+  errors numeric not null default 0,
+  request_bytes numeric not null default 0,
+  response_bytes numeric not null default 0,
+  cron_invocations numeric not null default 0,
+  subrequests jsonb not null default '{}'::jsonb,
+  entries bigint not null default 0,
+  first_window_start timestamptz not null,
+  last_window_start timestamptz not null,
+  primary key (bucket_start, cell_id, worker_id)
+);
+create index if not exists plane_meter_usage_rollups_team_window
+  on plane_meter_usage_rollups (team_id, bucket_start, worker_id) where team_id is not null;
+create index if not exists plane_meter_usage_rollups_cell_worker_window
+  on plane_meter_usage_rollups (cell_id, worker_id, bucket_start);
+
+-- Per-cell batch counts and window extents, so the cell usage endpoint does
+-- not have to scan plane_meter_batches rows for its batches/entries header
+-- (entries are counted on the worker rollups above).
+create table if not exists plane_meter_batch_rollups (
+  bucket_start timestamptz not null,
+  cell_id text not null,
+  batches bigint not null default 0,
+  first_window_start timestamptz not null,
+  last_window_end timestamptz not null,
+  primary key (bucket_start, cell_id)
+);
+
+-- Rows already in plane_meter_batches when the rollups were introduced are
+-- backfilled exactly once; the marker row is the guard, so re-applying this
+-- schema on every boot never folds them in again.
+create table if not exists plane_meter_rollup_backfill (
+  applied_at timestamptz not null default now()
+);
+
+-- Fold the given batches (all of them when p_batch_ids is null, which only
+-- the one-time backfill passes) into both rollup tables. The upserts are
+-- ordered by key so concurrent ingests lock rollup rows in the same order.
+create or replace function plane_meter_rollup_apply(p_batch_ids bigint[])
+returns void language plpgsql as $$
+begin
+  insert into plane_meter_batch_rollups (bucket_start, cell_id, batches, first_window_start, last_window_end)
+  select date_trunc('minute', b.window_start at time zone 'UTC') at time zone 'UTC',
+         b.cell_id, count(*), min(b.window_start), max(b.window_end)
+    from plane_meter_batches b
+   where p_batch_ids is null or b.id = any (p_batch_ids)
+   group by 1, 2
+   order by 1, 2
+  on conflict (bucket_start, cell_id) do update set
+    batches = plane_meter_batch_rollups.batches + excluded.batches,
+    first_window_start = least(plane_meter_batch_rollups.first_window_start, excluded.first_window_start),
+    last_window_end = greatest(plane_meter_batch_rollups.last_window_end, excluded.last_window_end);
+
+  insert into plane_meter_usage_rollups
+    (bucket_start, cell_id, worker_id, team_id, requests, errors, request_bytes,
+     response_bytes, cron_invocations, subrequests, entries, first_window_start, last_window_start)
+  with entries as (
+    select date_trunc('minute', b.window_start at time zone 'UTC') at time zone 'UTC' as bucket_start,
+           b.cell_id,
+           e->>'workerId' as worker_id,
+           case when strpos(e->>'workerId', ':') > 1
+             then split_part(e->>'workerId', ':', 1) end as team_id,
+           b.window_start,
+           e
+      from plane_meter_batches b
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(b.payload->'entries') = 'array'
+          then b.payload->'entries' else '[]'::jsonb end) e
+     where (p_batch_ids is null or b.id = any (p_batch_ids))
+       and jsonb_typeof(e->'workerId') = 'string' and e->>'workerId' <> ''
+  ), totals as (
+    select bucket_start, cell_id, worker_id, min(team_id) as team_id,
+           sum(coalesce((e->>'requests')::numeric, 0)) as requests,
+           sum(coalesce((e->>'errors')::numeric, 0)) as errors,
+           sum(coalesce((e->>'requestBytes')::numeric, 0)) as request_bytes,
+           sum(coalesce((e->>'responseBytes')::numeric, 0)) as response_bytes,
+           sum(coalesce((e->>'cronInvocations')::numeric, 0)) as crons,
+           count(*) as entries,
+           min(window_start) as first_window_start,
+           max(window_start) as last_window_start
+      from entries group by 1, 2, 3
+  ), kinds as (
+    select en.bucket_start, en.cell_id, en.worker_id, s.k, sum(s.v::numeric) as total
+      from entries en
+      cross join lateral jsonb_each_text(
+        case when jsonb_typeof(en.e->'subrequests') = 'object'
+          then en.e->'subrequests' else '{}'::jsonb end) s(k, v)
+     group by 1, 2, 3, 4
+  ), kind_maps as (
+    select bucket_start, cell_id, worker_id, jsonb_object_agg(k, total) as subrequests
+      from kinds group by 1, 2, 3
+  )
+  select t.bucket_start, t.cell_id, t.worker_id, t.team_id, t.requests, t.errors,
+         t.request_bytes, t.response_bytes, t.crons,
+         coalesce(km.subrequests, '{}'::jsonb), t.entries,
+         t.first_window_start, t.last_window_start
+    from totals t left join kind_maps km using (bucket_start, cell_id, worker_id)
+   order by 1, 2, 3
+  on conflict (bucket_start, cell_id, worker_id) do update set
+    team_id = excluded.team_id,
+    requests = plane_meter_usage_rollups.requests + excluded.requests,
+    errors = plane_meter_usage_rollups.errors + excluded.errors,
+    request_bytes = plane_meter_usage_rollups.request_bytes + excluded.request_bytes,
+    response_bytes = plane_meter_usage_rollups.response_bytes + excluded.response_bytes,
+    cron_invocations = plane_meter_usage_rollups.cron_invocations + excluded.cron_invocations,
+    subrequests = coalesce((
+      select jsonb_object_agg(k, to_jsonb(
+        coalesce((plane_meter_usage_rollups.subrequests->>k)::numeric, 0)
+        + coalesce((excluded.subrequests->>k)::numeric, 0)))
+        from jsonb_object_keys(plane_meter_usage_rollups.subrequests || excluded.subrequests) as keys(k)),
+      '{}'::jsonb),
+    entries = plane_meter_usage_rollups.entries + excluded.entries,
+    first_window_start = least(plane_meter_usage_rollups.first_window_start, excluded.first_window_start),
+    last_window_start = greatest(plane_meter_usage_rollups.last_window_start, excluded.last_window_start);
+end
+$$;
+
+create or replace function plane_meter_batches_rollup_trigger() returns trigger
+language plpgsql as $$
+declare
+  batch_ids bigint[];
+begin
+  select array_agg(id) into batch_ids from new_batches;
+  if batch_ids is not null then
+    perform plane_meter_rollup_apply(batch_ids);
+  end if;
+  return null;
+end
+$$;
+-- Created only when missing: this schema is re-applied on every boot, and a
+-- drop + create would take a lock on plane_meter_batches each time, stalling
+-- meter ingest while the plane starts. The trigger function above is replaced
+-- in place, so body changes still apply without touching the trigger.
+do $$
+begin
+  if not exists (
+    select 1 from pg_trigger
+     where tgname = 'plane_meter_batches_rollup'
+       and tgrelid = 'plane_meter_batches'::regclass
+  ) then
+    create trigger plane_meter_batches_rollup
+      after insert on plane_meter_batches
+      referencing new table as new_batches
+      for each statement execute function plane_meter_batches_rollup_trigger();
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from plane_meter_rollup_backfill) then
+    perform plane_meter_rollup_apply(null);
+    insert into plane_meter_rollup_backfill default values;
+  end if;
+end $$;
+
 -- Worker placement history: which cell owned a worker id, and when. Meter
 -- ingest accepts a usage entry only when the reporting cell owned the worker
 -- during the batch window, so a cell cannot claim another cell's worker and
@@ -1823,6 +2043,11 @@ create index if not exists plane_container_deployments_container
 -- audit has not completed (or there was no verified custom hostname to audit).
 alter table plane_container_deployments add column if not exists tls_audit jsonb;
 alter table plane_containers add column if not exists rollback_retention integer not null default 10;
+-- Per-app sealed build environment (image build pipeline §6): the same
+-- SecretsCipher-sealed shape as the Worker git build environment, stored on
+-- the container that owns the builds and decrypted only into a runner claim.
+alter table plane_containers add column if not exists build_environment text;
+alter table plane_containers add column if not exists build_env_revision text;
 alter table plane_container_deployments add column if not exists image_digest text;
 alter table plane_container_deployments add column if not exists freeze_state text not null default 'legacy';
 alter table plane_container_deployments add column if not exists env_snapshot_id text;
@@ -1903,6 +2128,336 @@ begin
   ) then
     alter table plane_git_repositories
       add constraint plane_git_repositories_container_unique unique (container_id);
+  end if;
+end
+$$;
+
+-- App-target build settings (docs/app-git-sources.md §4.3). Worker rows keep
+-- these columns NULL; the strict API sentence rejects Worker-only fields on an
+-- app binding. The sealed build environment is not duplicated here: app build
+-- secrets live on the container row (containerBuildEnvironment.ts) and the
+-- enqueue path reuses them.
+alter table plane_git_repositories add column if not exists strategy_preference text;
+alter table plane_git_repositories add column if not exists dockerfile_path text;
+alter table plane_git_repositories add column if not exists build_target text;
+alter table plane_git_repositories add column if not exists build_args jsonb;
+alter table plane_git_repositories add column if not exists build_overrides jsonb;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_strategy_preference_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_strategy_preference_check
+      check (strategy_preference is null or strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_dockerfile_path_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_dockerfile_path_check
+      check (
+        dockerfile_path is null
+        or (
+          length(dockerfile_path) between 1 and 256
+          and dockerfile_path !~ '^/'
+          and dockerfile_path !~ '(^|/)\.\.(/|$)'
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_target_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_target_check
+      check (build_target is null or build_target ~ '^[A-Za-z0-9_.-]{1,128}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_args_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_args_check
+      check (
+        build_args is null
+        or (jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_overrides_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_overrides_check
+      check (
+        build_overrides is null
+        or (jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384)
+      );
+  end if;
+  -- Worker bindings cannot carry app-only build settings. Existing worker and
+  -- app rows backfill to NULL and remain valid.
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_target_fields_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_target_fields_check
+      check (
+        target_type = 'app'
+        or (
+          strategy_preference is null
+          and dockerfile_path is null
+          and build_target is null
+          and build_args is null
+          and build_overrides is null
+        )
+      );
+  end if;
+end
+$$;
+
+-- App-target source jobs (docs/app-git-sources.md §4/§8). Existing rows are
+-- Worker artifact deployments; app rows carry exactly one container target and
+-- an immutable snapshot of the Dockerfile build settings copied from the
+-- binding at enqueue time. Job history keeps nullable repository/provider
+-- metadata even when the live target or binding is later removed.
+alter table plane_git_deployments add column if not exists target_type text;
+alter table plane_git_deployments add column if not exists container_id text;
+alter table plane_git_deployments add column if not exists container_name text;
+update plane_git_deployments set target_type='worker' where target_type is null;
+alter table plane_git_deployments alter column target_type set default 'worker';
+alter table plane_git_deployments alter column target_type set not null;
+alter table plane_git_deployments alter column worker_id drop not null;
+alter table plane_git_deployments alter column worker_name drop not null;
+alter table plane_git_deployments add column if not exists supersede_requested_at timestamptz;
+alter table plane_git_deployments add column if not exists commit_message text;
+alter table plane_git_deployments add column if not exists commit_author_login text;
+alter table plane_git_deployments add column if not exists strategy_preference text;
+alter table plane_git_deployments add column if not exists dockerfile_path text;
+alter table plane_git_deployments add column if not exists build_target text;
+alter table plane_git_deployments add column if not exists build_args jsonb;
+alter table plane_git_deployments add column if not exists build_overrides jsonb;
+alter table plane_git_deployments add column if not exists image_build_id text;
+alter table plane_git_deployments add column if not exists container_deployment_id text;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_target_type_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_target_type_check
+      check (target_type in ('worker','app'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_target_shape_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_target_shape_check
+      check (
+        (
+          target_type = 'worker'
+          and worker_id is not null
+          and worker_name is not null
+          and container_id is null
+          and container_name is null
+        ) or (
+          target_type = 'app'
+          and worker_id is null
+          and worker_name is null
+          and container_id is not null
+          and container_name is not null
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_container_fk'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_container_fk
+      foreign key (container_id) references plane_containers(container_id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_commit_message_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_commit_message_check
+      check (commit_message is null or octet_length(commit_message) <= 100000);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_commit_author_login_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_commit_author_login_check
+      check (commit_author_login is null or length(commit_author_login) between 1 and 100);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_strategy_preference_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_strategy_preference_check
+      check (strategy_preference is null or strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_dockerfile_path_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_dockerfile_path_check
+      check (
+        dockerfile_path is null
+        or (
+          length(dockerfile_path) between 1 and 256
+          and dockerfile_path !~ '^/'
+          and dockerfile_path !~ '(^|/)\.\.(/|$)'
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_build_target_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_build_target_check
+      check (build_target is null or build_target ~ '^[A-Za-z0-9_.-]{1,128}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_build_args_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_build_args_check
+      check (
+        build_args is null
+        or (jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_build_overrides_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_build_overrides_check
+      check (
+        build_overrides is null
+        or (jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_image_build_id_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_image_build_id_check
+      check (image_build_id is null or image_build_id ~ '^bld_[0-9a-f]{24}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_container_deployment_id_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_container_deployment_id_check
+      check (container_deployment_id is null or container_deployment_id ~ '^dep_[0-9a-f]{20}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_target_fields_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_target_fields_check
+      check (
+        target_type = 'app'
+        or (
+          strategy_preference is null
+          and dockerfile_path is null
+          and build_target is null
+          and build_args is null
+          and build_overrides is null
+          and image_build_id is null
+          and container_deployment_id is null
+        )
+      );
+  end if;
+end
+$$;
+create index if not exists plane_git_deployments_container_created
+  on plane_git_deployments (container_id, created_at desc) where container_id is not null;
+create unique index if not exists plane_git_deployments_delivery_container
+  on plane_git_deployments (delivery_id, container_id) where container_id is not null;
+create unique index if not exists plane_git_deployments_container_commit_queued
+  on plane_git_deployments (container_id, commit_sha)
+  where status = 'QUEUED' and container_id is not null;
+
+-- Terminal timestamps also recognize the app checkout handoff. The original
+-- deployment-table check was unnamed in early databases, so drop its stable
+-- generated name only while installing the named replacement.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_finished_terminal_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments drop constraint if exists plane_git_deployments_check1;
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_finished_terminal_check
+      check (
+        finished_at is null
+        or status in ('HANDED_OFF','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED')
+      );
+  end if;
+end
+$$;
+
+-- HANDED_OFF is the terminal checkout handoff for app targets; PACKING is its
+-- context-producing progress state. Worker artifact deployments keep the
+-- original BUILDING/UPLOADING/DEPLOYING/VERIFYING path.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_status_check'
+       and pg_get_constraintdef(oid) like '%HANDED_OFF%'
+  ) then
+    alter table plane_git_deployments drop constraint if exists plane_git_deployments_status_check;
+    alter table plane_git_deployments add constraint plane_git_deployments_status_check
+      check (status in ('QUEUED','CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING','HANDED_OFF','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployment_events_state_check'
+       and pg_get_constraintdef(oid) like '%HANDED_OFF%'
+  ) then
+    alter table plane_git_deployment_events drop constraint if exists plane_git_deployment_events_state_check;
+    alter table plane_git_deployment_events add constraint plane_git_deployment_events_state_check
+      check (state in ('QUEUED','CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING','HANDED_OFF','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED'));
   end if;
 end
 $$;
@@ -2002,14 +2557,28 @@ $$;
 -- container image rather than a Worker artifact. Secrets and registry push
 -- credentials are never stored here; they are assembled only in a claim
 -- response by the internal runner endpoint.
+-- Insertion order is a sequence, not `created_at`: `now()` is the transaction
+-- start time, so two enqueues serialized by the per-container lock can otherwise
+-- appear in the opposite order when the second transaction began while waiting.
+create sequence if not exists plane_image_builds_enqueue_seq;
 create table if not exists plane_image_builds (
   build_id text primary key check (build_id ~ '^bld_[0-9a-f]{24}$'),
+  enqueue_seq bigint not null default nextval('plane_image_builds_enqueue_seq'),
   team_id text not null references plane_teams(team_id) on delete cascade,
   cell_id text not null,
   container_id text not null references plane_containers(container_id) on delete cascade,
   deployment_id text not null references plane_container_deployments(deployment_id) on delete cascade,
   strategy text not null check (strategy ~ '^[a-z][a-z0-9-]{0,63}$'),
   strategy_version text not null check (length(strategy_version) between 1 and 128),
+  -- Requested strategy preference (`auto` until the runner resolves it) and
+  -- the validated app-build overrides the claim payload carries. The resolved
+  -- strategy/framework/template/detection are reported back by the runner
+  -- through the state endpoint and stored below (image build pipeline §10).
+  strategy_preference text not null default 'dockerfile',
+  framework text,
+  template_id text,
+  detection jsonb,
+  build_overrides jsonb not null default '{}'::jsonb,
   dockerfile_path text not null check (
     length(dockerfile_path) between 1 and 256
     and dockerfile_path !~ '^/'
@@ -2019,6 +2588,7 @@ create table if not exists plane_image_builds (
   build_args jsonb not null default '{}'::jsonb check (
     jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536
   ),
+  cache_policy jsonb not null default '{"mode":"off"}'::jsonb,
   effective_dockerfile text check (
     effective_dockerfile is null or octet_length(effective_dockerfile) <= 262144
   ),
@@ -2046,15 +2616,123 @@ create table if not exists plane_image_builds (
     or status in ('SUCCEEDED','FAILED','CANCELED','SUPERSEDED')
   )
 );
+-- Existing databases receive the same monotonic enqueue order. Rows that
+-- predate the column are backfilled once in their former created_at order; the
+-- sequence is then placed beyond the greatest assigned value. The guarded form
+-- keeps repeated boot schema application inexpensive and idempotent.
+alter table plane_image_builds add column if not exists enqueue_seq bigint;
+do $$
+declare
+  max_enqueue_seq bigint;
+  sequence_last bigint;
+  sequence_called boolean;
+begin
+  with ordered as (
+    select build_id, row_number() over (order by created_at, build_id) as rn
+      from plane_image_builds
+     where enqueue_seq is null
+  ), bounds as (
+    select coalesce(max(enqueue_seq), 0) as max_seq from plane_image_builds
+  )
+  update plane_image_builds b
+     set enqueue_seq=ordered.rn + bounds.max_seq
+    from ordered, bounds
+   where b.build_id=ordered.build_id
+     and b.enqueue_seq is null;
+  alter table plane_image_builds alter column enqueue_seq set default nextval('plane_image_builds_enqueue_seq');
+  select coalesce(max(enqueue_seq), 0) into max_enqueue_seq from plane_image_builds;
+  select last_value, is_called into sequence_last, sequence_called
+    from plane_image_builds_enqueue_seq;
+  if max_enqueue_seq > 0 and ((not sequence_called) or sequence_last < max_enqueue_seq) then
+    perform setval('plane_image_builds_enqueue_seq', max_enqueue_seq, true);
+  end if;
+  if exists (
+    select 1 from pg_attribute
+     where attrelid='plane_image_builds'::regclass
+       and attname='enqueue_seq'
+       and not attnotnull
+  ) then
+    alter table plane_image_builds alter column enqueue_seq set not null;
+  end if;
+end
+$$;
+create unique index if not exists plane_image_builds_enqueue_order
+  on plane_image_builds(enqueue_seq);
+
 -- Existing databases widen the source-kind check the same way fresh ones are
 -- created above, and every source kind records its provenance shape: a
 -- github build's `source_ref` is the packed context SHA-256 and its
 -- `source_commit` is the exact commit the context was packed from.
 alter table plane_image_builds add column if not exists source_commit text;
+alter table plane_image_builds add column if not exists strategy_preference text not null default 'dockerfile';
+alter table plane_image_builds add column if not exists framework text;
+alter table plane_image_builds add column if not exists template_id text;
+alter table plane_image_builds add column if not exists detection jsonb;
+alter table plane_image_builds add column if not exists build_overrides jsonb not null default '{}'::jsonb;
+-- Cache policy recorded on the job at enqueue (build-cache design §12/§15
+-- step 2). Kept `off` until the per-owner worker exists; the claim sends the
+-- recorded mode and treats an incomplete owner as `off`.
+alter table plane_image_builds add column if not exists cache_policy jsonb
+  not null default '{"mode":"off"}'::jsonb;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_cache_policy_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_cache_policy_check
+      check (
+        jsonb_typeof(cache_policy)='object'
+        and cache_policy->>'mode' in ('off','per-project')
+        and octet_length(cache_policy::text) <= 256
+      );
+  end if;
+end
+$$;
 -- Each step is guarded so a boot that already applied it does not re-take an
 -- ACCESS EXCLUSIVE lock and re-validate every row.
 do $$
 begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_strategy_preference_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_strategy_preference_check
+      check (strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_framework_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_framework_check
+      check (
+        framework is null
+        or framework in ('nuxt','next','sveltekit','astro','vite-spa','cra','angular','node','python','go','static')
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_template_id_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_template_id_check
+      check (
+        template_id is null
+        or template_id ~ '^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$'
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_detection_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_detection_check
+      check (
+        detection is null
+        or (jsonb_typeof(detection)='object' and octet_length(detection::text) <= 16384)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_build_overrides_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_build_overrides_check
+      check (
+        jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384
+      );
+  end if;
   if not exists (
     select 1 from pg_constraint
      where conname = 'plane_image_builds_source_kind_check'
@@ -2084,7 +2762,7 @@ $$;
 create unique index if not exists plane_image_builds_deployment
   on plane_image_builds(deployment_id);
 create index if not exists plane_image_builds_queue
-  on plane_image_builds(created_at, build_id) where status='QUEUED';
+  on plane_image_builds(enqueue_seq) where status='QUEUED';
 create index if not exists plane_image_builds_container_created
   on plane_image_builds(container_id, created_at desc);
 create index if not exists plane_image_builds_lease_expiry
@@ -2124,7 +2802,9 @@ create table if not exists plane_build_stage_logs (
 -- Tighten the first-release 4 MiB combined-output prototype to the design
 -- invariant: 2 MiB total per (build, attempt, stage). The original inline
 -- constraint was auto-named, so drop that exact auto name on existing planes
--- before converging on the explicit constraint name.
+-- before converging on the explicit constraint name. Add the new constraint
+-- as NOT VALID: it still checks every new row, but a legacy row above the cap
+-- cannot block schema apply on boot.
 alter table plane_build_stage_logs drop constraint if exists plane_build_stage_logs_check;
 do $$
 begin
@@ -2132,7 +2812,7 @@ begin
     select 1 from pg_constraint where conname = 'plane_build_stage_logs_output_bytes'
   ) then
     alter table plane_build_stage_logs add constraint plane_build_stage_logs_output_bytes
-      check (octet_length(stdout) + octet_length(stderr) <= 2097152);
+      check (octet_length(stdout) + octet_length(stderr) <= 2097152) not valid;
   end if;
 end
 $$;
@@ -3480,3 +4160,16 @@ create index if not exists plane_container_execs_container
   on plane_container_execs (container_id, created_at desc);
 create index if not exists plane_container_execs_active_cell
   on plane_container_execs (cluster_id) where status in ('PENDING','RUNNING');
+
+-- Cell snapshot rebuilds (planeCellView) run under the plane_cells row lock
+-- on every publish and renewal. The active-worker projection filters
+-- plane_workers by cluster_id, which no existing key led with, and the
+-- per-cell hostname lookup filters plane_hostnames by worker_id, which only
+-- led the (hostname, worker_id) unique key. These indexes keep both lookups
+-- off sequential scans; the hostname index is deliberately not partial so it
+-- also serves the ON DELETE CASCADE from plane_workers and the other
+-- worker_id lookups, not only the VERIFIED/route_enabled projection.
+create index if not exists plane_workers_cluster
+  on plane_workers (cluster_id) where runtime='OF' and status='ACTIVE';
+create index if not exists plane_hostnames_worker
+  on plane_hostnames (worker_id);

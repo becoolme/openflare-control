@@ -93,7 +93,10 @@ import {
   inTransaction,
   insertDeploymentEvent,
   lockGitDeploymentForArtifactAccess,
-  lockWorkerDeploymentQueue,
+  lockGitDeploymentQueue,
+  markAppContainerBuildingForSourceJob,
+  markAppContainerErrorIfIdle,
+  requestAppSupersede,
   upsertGitInstallation,
   type GitDeploymentArtifactAccessOptions,
   type GitDeploymentExecutionOptions,
@@ -306,9 +309,8 @@ export async function processGitWebhook(
           and lower(b.repo_name)=lower($3)
           and b.provider=$4
           and b.status='ACTIVE'
-          and b.target_type='worker'
           and coalesce(i.status, gc.status)='ACTIVE'
-        order by b.worker_id asc`,
+        order by coalesce(b.container_id, b.worker_id) asc`,
       [input.installationId, repositoryOwner, repositoryName, input.provider, input.connectionId]
     )
     if (bindings.rows.length === 0) {
@@ -464,14 +466,17 @@ async function recordSkippedDeployment(
   service: ChangedFilesServiceRoute
 ): Promise<PushJob> {
   const bindingId = text(binding.binding_id)
-  const workerId = text(binding.worker_id)
+  const targetType = gitTargetTypeValue(binding.target_type)
+  const targetId = targetType === 'app' ? text(binding.container_id) : text(binding.worker_id)
+  const targetName = targetType === 'app' ? text(binding.container_name) : text(binding.worker_name)
+  const targetIdColumn = targetType === 'app' ? 'container_id' : 'worker_id'
   const existing = await client.query(
     `select deployment_id
        from plane_git_deployments
-      where worker_id=$1 and commit_sha=$2
+      where target_type=$1 and ${targetIdColumn}=$2 and commit_sha=$3
       order by created_at asc, deployment_id asc
       limit 1`,
-    [workerId, text(input.commitSha)]
+    [targetType, targetId, text(input.commitSha)]
   )
   const existingId = (existing.rows[0] as SqlRow | undefined)?.deployment_id
   if (existingId !== undefined) {
@@ -491,11 +496,12 @@ async function recordSkippedDeployment(
   await client.query(
     `insert into plane_git_deployments
          (deployment_id, binding_id, delivery_id, installation_id,
-          team_id, cell_id, worker_id, worker_name,
+          team_id, cell_id, target_type, worker_id, worker_name, container_id, container_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
-          root_directory, install_command, build_command,
+          commit_message, commit_author_login, root_directory, install_command, build_command,
+          strategy_preference, dockerfile_path, build_target, build_args, build_overrides,
           status, metadata, build_environment, provider, connection_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'SKIPPED',$19::jsonb,$20,$21,$22)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,'SKIPPED',$29::jsonb,$30,$31,$32)
        returning deployment_id`,
     [
       deploymentId,
@@ -504,8 +510,11 @@ async function recordSkippedDeployment(
       binding.installation_id,
       binding.team_id,
       binding.cell_id,
-      workerId,
-      text(binding.worker_name),
+      targetType,
+      targetType === 'worker' ? targetId : null,
+      targetType === 'worker' ? targetName : null,
+      targetType === 'app' ? targetId : null,
+      targetType === 'app' ? targetName : null,
       binding.repo_owner,
       binding.repo_name,
       text(binding.branch),
@@ -513,9 +522,16 @@ async function recordSkippedDeployment(
       text(input.commitSha),
       input.beforeCommitSha ?? null,
       input.actorLogin ?? null,
+      input.commitMessage ?? null,
+      input.commitAuthorLogin ?? null,
       binding.root_directory,
       binding.install_command,
       binding.build_command,
+      binding.strategy_preference ?? null,
+      binding.dockerfile_path ?? null,
+      binding.build_target ?? null,
+      binding.build_args ?? null,
+      binding.build_overrides ?? null,
       JSON.stringify(skippedMetadata),
       null,
       providerValue(binding.provider),
@@ -528,6 +544,7 @@ async function recordSkippedDeployment(
     message: 'skipped: no relevant changes',
     metadata: { routing: routingMetadata(binding, route, service) },
   })
+  if (targetType === 'app') await markAppContainerErrorIfIdle(client, targetId)
   return { outcome: 'SKIPPED', bindingId, deploymentId, supersededIds: [] }
 }
 
@@ -557,11 +574,13 @@ async function enqueueBoundPush(
   metadata: JsonObject,
   route?: ChangedFilesRoute
 ): Promise<PushJob | 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH'> {
-  // Serialize queue mutation per worker before touching job rows. The
+  // Serialize queue mutation per target before touching job rows. The
   // advisory predicate lock also protects lease recovery, which must reason
   // about the absence of queued replacements. The binding row lock remains
   // as the narrower installation/binding ordering primitive.
-  await lockWorkerDeploymentQueue(client, text(candidate.worker_id))
+  const targetType = gitTargetTypeValue(candidate.target_type)
+  const targetId = targetType === 'app' ? text(candidate.container_id) : text(candidate.worker_id)
+  await lockGitDeploymentQueue(client, { type: targetType, id: targetId })
   // Re-read and revalidate under the row lock: the unlocked snapshot above
   // may be stale if the operator disabled the binding, moved it to another
   // repository/branch, or suspended the installation concurrently.
@@ -572,7 +591,6 @@ async function enqueueBoundPush(
          left join plane_git_connections gc on gc.connection_id=b.connection_id
         where b.binding_id=$1
           and b.status='ACTIVE'
-          and b.target_type='worker'
           and coalesce(i.status, gc.status)='ACTIVE'
         for update of b`,
     [candidate.binding_id]
@@ -580,6 +598,7 @@ async function enqueueBoundPush(
   const lockedBinding = locked.rows[0] as SqlRow | undefined
   if (
     !lockedBinding ||
+    gitTargetTypeValue(lockedBinding.target_type) !== targetType ||
     providerValue(lockedBinding.provider) !== (input.provider ?? 'github') ||
     nullableText(lockedBinding.installation_id) !== (input.installationId ?? null) ||
     nullableText(lockedBinding.connection_id) !== (input.connectionId ?? null) ||
@@ -593,85 +612,103 @@ async function enqueueBoundPush(
   if (text(lockedBinding.branch) !== input.branch) {
     return 'IGNORED_BRANCH'
   }
-  if (route) {
-    const service = routeOneService(lockedBinding, input)
-    if (!service) return 'IGNORED_REPOSITORY'
-    if (!service.deploy) {
-      return recordSkippedDeployment(client, lockedBinding, input, metadata, route, service)
-    }
-    return enqueueWorkerDeployment(client, {
-      binding: lockedBinding,
-      workerId: text(lockedBinding.worker_id),
-      workerName: text(lockedBinding.worker_name),
-      branch: text(lockedBinding.branch),
-      deliveryId: input.deliveryId,
-      ref: text(input.ref),
-      commitSha: text(input.commitSha),
-      beforeCommitSha: input.beforeCommitSha ?? null,
-      actorLogin: input.actorLogin ?? null,
-      metadata: { ...metadata, routing: routingMetadata(lockedBinding, route, service) },
-      buildEnvironment: nullableText(lockedBinding.build_environment),
-      queueLocked: true,
-    })
-  }
-  return enqueueWorkerDeployment(client, {
+  const targetName =
+    targetType === 'app' ? text(lockedBinding.container_name) : text(lockedBinding.worker_name)
+  const baseIntent = {
     binding: lockedBinding,
-    workerId: text(lockedBinding.worker_id),
-    workerName: text(lockedBinding.worker_name),
+    targetType,
+    targetId,
+    targetName,
     branch: text(lockedBinding.branch),
     deliveryId: input.deliveryId,
     ref: text(input.ref),
     commitSha: text(input.commitSha),
     beforeCommitSha: input.beforeCommitSha ?? null,
     actorLogin: input.actorLogin ?? null,
-    metadata,
+    commitMessage: input.commitMessage ?? null,
+    commitAuthorLogin: input.commitAuthorLogin ?? null,
     buildEnvironment: nullableText(lockedBinding.build_environment),
     queueLocked: true,
+  }
+  if (route) {
+    const service = routeOneService(lockedBinding, input)
+    if (!service) return 'IGNORED_REPOSITORY'
+    if (!service.deploy) {
+      return recordSkippedDeployment(client, lockedBinding, input, metadata, route, service)
+    }
+    return enqueueGitTargetDeployment(client, {
+      ...baseIntent,
+      metadata: { ...metadata, routing: routingMetadata(lockedBinding, route, service) },
+    })
+  }
+  return enqueueGitTargetDeployment(client, {
+    ...baseIntent,
+    metadata,
   })
 }
 
-/** One queued deployment for an exact worker and commit. */
-export interface WorkerDeploymentIntent {
-  /** Repository binding row supplying source scope and build commands. */
+/** One queued source/deployment job for an exact target and commit. */
+export interface TargetDeploymentIntent {
+  /** Repository binding row supplying source scope and immutable build settings. */
   binding: SqlRow
-  workerId: string
-  workerName: string
+  targetType: GitTargetType
+  targetId: string
+  targetName: string
   branch: string
   deliveryId: string
   ref: string
   commitSha: string
   beforeCommitSha?: string | null
   actorLogin?: string | null
+  commitMessage?: string | null
+  commitAuthorLogin?: string | null
   metadata: JsonObject
-  /** Sealed build environment, or null for none (previews never inherit one). */
+  /** Sealed worker build environment, or null for none/apps. */
   buildEnvironment: string | null
-  /** True when the caller already holds the worker queue advisory lock. */
+  /** True when the caller already holds the target queue advisory lock. */
   queueLocked?: boolean
   supersedeMessage?: string
 }
 
+/** Existing worker callers keep the narrower worker-shaped input. */
+export interface WorkerDeploymentIntent extends Omit<
+  TargetDeploymentIntent,
+  'targetType' | 'targetId' | 'targetName'
+> {
+  workerId: string
+  workerName: string
+}
+
 /**
- * Queue a deployment for one worker inside the caller's transaction: dedupe
- * against a QUEUED job for the same commit, insert the job and its queue
- * event, then supersede every other QUEUED job for that worker.
+ * Queue a job for one target inside the caller's transaction: dedupe against a
+ * QUEUED job for the same commit, insert the immutable snapshot and its queue
+ * event, then supersede every other QUEUED job for that target. App targets
+ * additionally signal already-running older checkouts; the runner observes the
+ * request and the handoff fence rejects it if it still reaches the plane.
  */
-export async function enqueueWorkerDeployment(
+export async function enqueueGitTargetDeployment(
   client: PoolClient,
-  intent: WorkerDeploymentIntent
+  intent: TargetDeploymentIntent
 ): Promise<PushJob> {
   const binding = intent.binding
-  if (!intent.queueLocked) await lockWorkerDeploymentQueue(client, intent.workerId)
+  if (!intent.queueLocked) {
+    await lockGitDeploymentQueue(client, { type: intent.targetType, id: intent.targetId })
+  }
   const metadata = assertJsonMetadata(intent.metadata)
+  const targetIdColumn = intent.targetType === 'app' ? 'container_id' : 'worker_id'
   const existingQueued = await client.query(
     `select deployment_id, binding_id
          from plane_git_deployments
-        where worker_id=$1 and commit_sha=$2 and status='QUEUED'
+        where target_type=$1 and ${targetIdColumn}=$2 and commit_sha=$3 and status='QUEUED'
         order by created_at asc limit 1
         for update`,
-    [intent.workerId, intent.commitSha]
+    [intent.targetType, intent.targetId, intent.commitSha]
   )
   const queued = existingQueued.rows[0] as SqlRow | undefined
   if (queued) {
+    if (intent.targetType === 'app') {
+      await markAppContainerBuildingForSourceJob(client, intent.targetId)
+    }
     return {
       outcome: 'DEDUPLICATED',
       bindingId: text(binding.binding_id),
@@ -684,11 +721,12 @@ export async function enqueueWorkerDeployment(
   const insertedDeployment = await client.query(
     `insert into plane_git_deployments
          (deployment_id, binding_id, delivery_id, installation_id,
-          team_id, cell_id, worker_id, worker_name,
+          team_id, cell_id, target_type, worker_id, worker_name, container_id, container_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
-          root_directory, install_command, build_command,
+          commit_message, commit_author_login, root_directory, install_command, build_command,
+          strategy_preference, dockerfile_path, build_target, build_args, build_overrides,
           status, metadata, build_environment, provider, connection_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21,$22)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,'QUEUED',$29::jsonb,$30,$31,$32)
        returning *`,
     [
       deploymentId,
@@ -697,8 +735,11 @@ export async function enqueueWorkerDeployment(
       binding.installation_id,
       binding.team_id,
       binding.cell_id,
-      intent.workerId,
-      intent.workerName,
+      intent.targetType,
+      intent.targetType === 'worker' ? intent.targetId : null,
+      intent.targetType === 'worker' ? intent.targetName : null,
+      intent.targetType === 'app' ? intent.targetId : null,
+      intent.targetType === 'app' ? intent.targetName : null,
       binding.repo_owner,
       binding.repo_name,
       intent.branch,
@@ -706,9 +747,16 @@ export async function enqueueWorkerDeployment(
       intent.commitSha,
       intent.beforeCommitSha ?? null,
       intent.actorLogin ?? null,
+      intent.commitMessage ?? null,
+      intent.commitAuthorLogin ?? null,
       binding.root_directory,
       binding.install_command,
       binding.build_command,
+      binding.strategy_preference ?? null,
+      binding.dockerfile_path ?? null,
+      binding.build_target ?? null,
+      binding.build_args ?? null,
+      binding.build_overrides ?? null,
       JSON.stringify(metadata),
       intent.buildEnvironment,
       providerValue(binding.provider),
@@ -719,23 +767,25 @@ export async function enqueueWorkerDeployment(
   await insertDeploymentEvent(client, deploymentId, {
     state: 'QUEUED',
     step: 'queue',
-    message: 'deployment queued',
+    message: intent.targetType === 'app' ? 'source checkout queued' : 'deployment queued',
     metadata: { deliveryId: intent.deliveryId },
   })
 
-  // Only QUEUED jobs are superseded. A job that already entered CLONING or a
-  // later executing state is allowed to finish; the newly queued replacement
-  // becomes claimable once that execution reaches a terminal state.
+  // Only QUEUED worker jobs are superseded. A worker job that already entered
+  // CLONING or a later executing state is allowed to finish; the newly queued
+  // replacement becomes claimable once that execution reaches a terminal
+  // state. App checkouts are inert until handoff, so an executing older app
+  // checkout receives explicit supersede intent instead.
   const superseded = await client.query(
     `update plane_git_deployments
           set status='SUPERSEDED',
-              superseded_by_deployment_id=$2,
+              superseded_by_deployment_id=$3,
               error_code=coalesce(error_code,'SUPERSEDED'),
               finished_at=coalesce(finished_at,now()),
               updated_at=now()
-        where worker_id=$1 and status='QUEUED' and deployment_id<>$2
+        where target_type=$1 and ${targetIdColumn}=$2 and status='QUEUED' and deployment_id<>$3
         returning deployment_id`,
-    [intent.workerId, deploymentId]
+    [intent.targetType, intent.targetId, deploymentId]
   )
   const supersededIds = (superseded.rows as SqlRow[]).map((row) => text(row.deployment_id))
   for (const supersededId of supersededIds) {
@@ -747,10 +797,37 @@ export async function enqueueWorkerDeployment(
     })
   }
 
+  if (intent.targetType === 'app') {
+    await requestAppSupersede(
+      client,
+      intent.targetId,
+      deploymentId,
+      intent.supersedeMessage ?? 'supersede requested by a newer push'
+    )
+  }
+
+  if (intent.targetType === 'app') {
+    await markAppContainerBuildingForSourceJob(client, intent.targetId)
+  }
+
   return {
     outcome: 'ENQUEUED',
     bindingId: text(deployment.binding_id),
     deploymentId,
     supersededIds,
   }
+}
+
+/** Compatibility wrapper for existing Worker artifact deployments. */
+export async function enqueueWorkerDeployment(
+  client: PoolClient,
+  intent: WorkerDeploymentIntent
+): Promise<PushJob> {
+  const { workerId, workerName, ...rest } = intent
+  return enqueueGitTargetDeployment(client, {
+    ...rest,
+    targetType: 'worker',
+    targetId: workerId,
+    targetName: workerName,
+  })
 }

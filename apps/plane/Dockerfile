@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
@@ -10,9 +10,10 @@ COPY packages/app-build/package.json packages/app-build/
 COPY packages/control/tsconfig.json packages/control/tsconfig.build.json packages/control/
 COPY packages/control/src packages/control/src
 COPY apps/plane/package.json apps/plane/
-# The plane's e2e sources import openflare-runner-core (a devDependency) and
-# `tsc` compiles them, so its declarations must exist. Its `prepare` script
-# generates them during install, so the whole package lands before install.
+# The plane imports openflare-runner-core at runtime (shared runner
+# primitives and stage-log limits) and `tsc` compiles e2e sources that use
+# it, so its declarations must exist. Its `prepare` script generates them
+# during install, so the whole package lands before install.
 COPY packages/runner-core packages/runner-core
 RUN pnpm install --frozen-lockfile --prod=false
 COPY packages/control packages/control
@@ -25,7 +26,7 @@ RUN pnpm --filter openflare-control --filter openflare-app-build build && pnpm -
 # devDependency (tsc, vitest, tsx…) into the runtime image.
 RUN pnpm --filter openflare-plane deploy --prod /deploy
 
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 ARG OPENFLARE_VERSION=dev
 ARG OPENFLARE_REVISION=dev
 ARG OPENFLARE_CONTRACT_REV=dev
@@ -50,7 +51,7 @@ COPY --from=build /src/apps/plane/dist ./dist
 # directories; a missing image-side mount point would be created root-owned and
 # writes would fail with EACCES for the `node` user. Same for the sqlite
 # metrics volume (PLANE_METRICS_DIR default).
-RUN mkdir -p /data/bundles /data/assets /data/browser-artifacts /data/container-uploads /var/lib/openflare/plane-metrics \
+RUN mkdir -p /data/bundles /data/assets /data/browser-artifacts /data/container-uploads /var/lib/openflare/plane-metrics /var/lib/openflare/plane-logs \
   && chown -R node:node /data /var/lib/openflare
 USER node
 EXPOSE 8787

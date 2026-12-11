@@ -281,9 +281,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const ms = Date.now()
     seedResourceSample(cellId, 'do', `${shopId}/Cart`, ms, { instances: 2, storageBytes: 6144 })
     await history.getByRole('button', { name: 'Refresh' }).click()
-    await expect.poll(() => history.textContent(), T).toMatch(/\b2\s*Last sample · [^·]* UTC/)
-    await history.getByRole('combobox', { name: 'History metric' }).selectOption('storageBytes')
+    // Storage is the default DO metric; Instances is one switch away
     await expect.poll(() => history.textContent(), T).toMatch(/6\.0 KiB\s*Last sample · [^·]* UTC/)
+    await history.getByRole('combobox', { name: 'History metric' }).selectOption('instances')
+    await expect.poll(() => history.textContent(), T).toMatch(/\b2\s*Last sample · [^·]* UTC/)
 
     // Worker settings link
     await main.getByRole('link', { name: 'Worker settings' }).click()

@@ -58,6 +58,133 @@ export type ApiKey = {
   lastUsedAt: string | null
 }
 
+export type AppGitBinding = {
+  bindingId: string
+  provider: 'github'
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'app'
+  target: {
+    type: 'app'
+    id: string
+    name: string
+  }
+  workerId: null
+  workerName: null
+  containerId: string
+  containerName: string
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  rootDirectory: string
+  watchPaths: Array<string>
+  strategy: 'auto' | 'dockerfile' | 'generated' | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: {
+    framework?: string | null
+    install?: string | null
+    build?: string | null
+    start?: string | null
+    outputDir?: string | null
+    port?: number | null
+    runtimeVersion?: string | null
+  }
+  installCommand: null
+  buildCommand: null
+  status: 'ACTIVE' | 'DISABLED'
+  createdAt: string | null
+  updatedAt: string | null
+  latestDeploymentId?: string | null
+  latestCommitSha?: string | null
+}
+
+export type AppGitDeployment = {
+  provider: string
+  repository: string
+  branch: string
+  commitSha: string
+  commitMessage: string | null
+  authorLogin: string | null
+  actorLogin: string | null
+  sourceJobId: string
+  rootDirectory: string
+  dockerfilePath: string | null
+}
+
+export type AppGitSourceJob = {
+  deploymentId: string
+  bindingId: string | null
+  provider: 'github'
+  deliveryId: string
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'app'
+  target: {
+    type: 'app'
+    id: string
+    name: string
+  }
+  workerId: null
+  workerName: null
+  containerId: string | null
+  containerName: string | null
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  ref: string
+  commitSha: string
+  beforeCommitSha: string | null
+  actorLogin: string | null
+  commitMessage: string | null
+  commitAuthorLogin: string | null
+  rootDirectory: string
+  installCommand: null
+  buildCommand: null
+  strategy: 'auto' | 'dockerfile' | 'generated' | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: Record<string, unknown>
+  imageBuildId: string | null
+  containerDeploymentId: string | null
+  status:
+    | 'QUEUED'
+    | 'CLONING'
+    | 'BUILDING'
+    | 'PACKING'
+    | 'UPLOADING'
+    | 'DEPLOYING'
+    | 'VERIFYING'
+    | 'HANDED_OFF'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'SUPERSEDED'
+    | 'CANCELED'
+    | 'SKIPPED'
+  errorCode: string | null
+  errorMessage: string | null
+  metadata: Record<string, unknown>
+  attemptCount: number
+  supersededByDeploymentId: string | null
+  supersedeRequestedAt: string | null
+  createdAt: string | null
+  claimedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
+}
+
 export type AppPreviewSettings = {
   enabled: boolean
   ttlSeconds: number
@@ -193,8 +320,63 @@ export type ContainerBuild = {
     | 'FAILED'
     | 'CANCELED'
     | 'SUPERSEDED'
-  strategy: string
+  strategy: 'auto' | 'dockerfile' | 'generated'
   strategyVersion: string
+  strategyPreference: 'auto' | 'dockerfile' | 'generated'
+  framework:
+    | 'nuxt'
+    | 'next'
+    | 'sveltekit'
+    | 'astro'
+    | 'vite-spa'
+    | 'cra'
+    | 'angular'
+    | 'node'
+    | 'python'
+    | 'go'
+    | 'static'
+    | null
+  templateId: string | null
+  detection: {
+    framework:
+      | 'nuxt'
+      | 'next'
+      | 'sveltekit'
+      | 'astro'
+      | 'vite-spa'
+      | 'cra'
+      | 'angular'
+      | 'node'
+      | 'python'
+      | 'go'
+      | 'static'
+      | null
+    confidence: 'high' | 'low'
+    evidence: Array<string>
+    packageManager: 'npm' | 'pnpm' | 'yarn' | null
+    packageManagerVersion: string | null
+    runtimeVersion: string | null
+    install: string | null
+    build: string | null
+    start: string | null
+    outputDir: string | null
+    port: number | null
+    templateId: string | null
+    outputMode: 'standalone' | 'server' | 'node' | 'static' | null
+    lockfile: string | null
+    manifestFiles: Array<string>
+    hasPublicDir: boolean
+  } | null
+  evidence: Array<string>
+  overrides: {
+    framework?: string | null
+    install?: string | null
+    build?: string | null
+    start?: string | null
+    outputDir?: string | null
+    port?: number | null
+    runtimeVersion?: string | null
+  }
   dockerfilePath: string
   target: string | null
   buildArgs: {
@@ -205,6 +387,36 @@ export type ContainerBuild = {
   sourceCommit: string | null
   sourceBytes: number
   expiresAt: string
+}
+
+export type ContainerBuildCancellation = {
+  outcome: 'CANCELED' | 'CANCEL_REQUESTED'
+  deployment: ContainerDeployment
+  build: {
+    buildId: string
+    deploymentId: string
+    status:
+      | 'QUEUED'
+      | 'PREPARING'
+      | 'BUILDING'
+      | 'PUSHING'
+      | 'SUCCEEDED'
+      | 'FAILED'
+      | 'CANCELED'
+      | 'SUPERSEDED'
+    attempt: number
+    cancelRequested: boolean
+    supersedeRequested: boolean
+  }
+}
+
+export type ContainerBuildEnvironment = {
+  revision: string
+  variables: Array<{
+    name: string
+    secret: boolean
+    value?: string
+  }>
 }
 
 export type ContainerBuildStageLog = {
@@ -223,6 +435,85 @@ export type ContainerBuildStageLogSummary = {
   truncated: boolean
   bytes: number
   createdAt: string | null
+}
+
+export type ContainerBuildSummary = {
+  buildId: string
+  status:
+    | 'QUEUED'
+    | 'PREPARING'
+    | 'BUILDING'
+    | 'PUSHING'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'CANCELED'
+    | 'SUPERSEDED'
+  strategy: 'auto' | 'dockerfile' | 'generated'
+  strategyVersion: string
+  strategyPreference: 'auto' | 'dockerfile' | 'generated'
+  framework:
+    | 'nuxt'
+    | 'next'
+    | 'sveltekit'
+    | 'astro'
+    | 'vite-spa'
+    | 'cra'
+    | 'angular'
+    | 'node'
+    | 'python'
+    | 'go'
+    | 'static'
+    | null
+  templateId: string | null
+  detection: {
+    framework:
+      | 'nuxt'
+      | 'next'
+      | 'sveltekit'
+      | 'astro'
+      | 'vite-spa'
+      | 'cra'
+      | 'angular'
+      | 'node'
+      | 'python'
+      | 'go'
+      | 'static'
+      | null
+    confidence: 'high' | 'low'
+    evidence: Array<string>
+    packageManager: 'npm' | 'pnpm' | 'yarn' | null
+    packageManagerVersion: string | null
+    runtimeVersion: string | null
+    install: string | null
+    build: string | null
+    start: string | null
+    outputDir: string | null
+    port: number | null
+    templateId: string | null
+    outputMode: 'standalone' | 'server' | 'node' | 'static' | null
+    lockfile: string | null
+    manifestFiles: Array<string>
+    hasPublicDir: boolean
+  } | null
+  evidence: Array<string>
+  overrides: {
+    framework?: string | null
+    install?: string | null
+    build?: string | null
+    start?: string | null
+    outputDir?: string | null
+    port?: number | null
+    runtimeVersion?: string | null
+  }
+  dockerfilePath: string
+  target: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  sourceKind: 'upload' | 'github'
+  sourceRef: string
+  sourceCommit: string | null
+  sourceBytes: number
 }
 
 export type ContainerDeployment = {
@@ -265,6 +556,50 @@ export type ContainerDeployment = {
     bytes: number | null
     sha256: string | null
   }>
+}
+
+export type ContainerDeploymentWithBuild = {
+  deploymentId: string
+  cause: string
+  createdBy: string | null
+  createdAt: string | null
+  active: boolean
+  status: 'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+  source: 'image' | 'upload' | 'github'
+  sourceRef: string | null
+  buildId: string | null
+  error: {
+    code: string | null
+    message: string | null
+  } | null
+  freezeState: 'legacy' | 'frozen'
+  imageDigest: string | null
+  envKeys: Array<string>
+  sourceCommit: string | null
+  spec: Record<string, unknown> | null
+  tlsAudit: {
+    version: number
+    status: 'ok' | 'failed' | 'unknown'
+    error: string | null
+    checkedAt: string
+    hostnames: Array<{
+      hostname: string
+      status: string
+      error: string | null
+      errorKind: string | null
+      certExpiresAt: string | null
+      actionRequired: boolean
+    }>
+  } | null
+  preDeployBackups: Array<{
+    backupId: string
+    volumeId: string
+    status: string
+    bytes: number | null
+    sha256: string | null
+  }>
+  build: ContainerBuildSummary | null
+  git?: AppGitDeployment | null
 }
 
 export type ContainerExec = {
@@ -327,6 +662,83 @@ export type ContainerExecSummary = {
   createdAt: string | null
   startedAt: string | null
   finishedAt: string | null
+}
+
+export type ContainerGitHubCreateInput = {
+  name: string
+  project?: string
+  environment?: string
+  command?: Array<string> | null
+  args?: Array<string> | null
+  env?: Array<{
+    name: string
+    value: string
+  }>
+  ports: Array<{
+    name: string
+    containerPort: number
+    protocol?: 'http' | 'tcp'
+  }>
+  instance:
+    | string
+    | {
+        vcpuMicros: number
+        memoryMib: number
+        diskMb: number
+      }
+  replicas?: number
+  healthCheck?: {
+    kind: 'http' | 'tcp'
+    portName: string
+    path?: string
+    intervalSecs?: number
+    timeoutSecs?: number
+    retries?: number
+    startPeriodSecs?: number
+  } | null
+  volumes?: Array<{
+    name: string
+    mountPath: string
+    sizeGb: number
+    readOnly?: boolean
+  }>
+  restartPolicy?: 'always' | 'onFailure'
+  readonlyRootfs?: boolean
+  secrets?: Array<{
+    name: string
+    value: string
+    asFile?: boolean
+  }>
+  domains?: Array<{
+    hostname: string
+    portName: string
+  }>
+  autoDomain?: boolean
+  source: {
+    github: {
+      installationId: string
+      repository: string
+      branch: string
+      rootDirectory?: string
+      watchPaths?: Array<string>
+      strategy?: 'auto' | 'dockerfile' | 'generated'
+      dockerfilePath?: string
+      buildTarget?: string
+      buildArgs?: {
+        [key: string]: string
+      }
+      overrides?: {
+        framework?: string | null
+        install?: string | null
+        build?: string | null
+        start?: string | null
+        outputDir?: string | null
+        port?: number | null
+        runtimeVersion?: string | null
+      }
+      commitSha?: string
+    }
+  }
 }
 
 export type ContainerInput = {
@@ -527,6 +939,76 @@ export type ContainerSecretReveal = {
   } | null
 }
 
+export type ContainerSourceInput = {
+  name: string
+  project?: string
+  environment?: string
+  command?: Array<string> | null
+  args?: Array<string> | null
+  env?: Array<{
+    name: string
+    value: string
+  }>
+  ports: Array<{
+    name: string
+    containerPort: number
+    protocol?: 'http' | 'tcp'
+  }>
+  instance:
+    | string
+    | {
+        vcpuMicros: number
+        memoryMib: number
+        diskMb: number
+      }
+  replicas?: number
+  healthCheck?: {
+    kind: 'http' | 'tcp'
+    portName: string
+    path?: string
+    intervalSecs?: number
+    timeoutSecs?: number
+    retries?: number
+    startPeriodSecs?: number
+  } | null
+  volumes?: Array<{
+    name: string
+    mountPath: string
+    sizeGb: number
+    readOnly?: boolean
+  }>
+  restartPolicy?: 'always' | 'onFailure'
+  readonlyRootfs?: boolean
+  secrets?: Array<{
+    name: string
+    value: string
+    asFile?: boolean
+  }>
+  domains?: Array<{
+    hostname: string
+    portName: string
+  }>
+  autoDomain?: boolean
+  source: {
+    upload: string
+    dockerfile?: string
+    target?: string
+    buildArgs?: {
+      [key: string]: string
+    }
+    strategy?: 'auto' | 'dockerfile' | 'generated'
+    overrides?: {
+      framework?: string | null
+      install?: string | null
+      build?: string | null
+      start?: string | null
+      outputDir?: string | null
+      port?: number | null
+      runtimeVersion?: string | null
+    }
+  }
+}
+
 export type ContainerUpload = {
   uploadId: string
   sha256: string
@@ -716,6 +1198,25 @@ export type GitDetectionPreview = {
   commitSha: string
 }
 
+export type GitSourceBranch = {
+  name: string
+  sha: string
+}
+
+export type GitSourceInstallation = {
+  installationId: string
+  appId: string
+  accountLogin: string
+  accountType: string
+  status: string
+}
+
+export type GitSourceRepository = {
+  id: number
+  name: string
+  defaultBranch: string
+}
+
 export type Hyperdrive = {
   hyperdrive_id: string
   team_id: string
@@ -844,7 +1345,13 @@ export type Passkey = {
 export type Preview = {
   previewId: string
   bindingId: string | null
-  baseWorkerId: string
+  targetType: 'worker' | 'app'
+  baseWorkerId: string | null
+  baseContainerId: string | null
+  baseContainerName: string | null
+  previewContainerId: string | null
+  previewContainerName: string | null
+  portName: string | null
   teamId: string
   cellId: string
   provider: string
@@ -853,7 +1360,7 @@ export type Preview = {
   headBranch: string | null
   headSha: string
   approvedSha: string | null
-  workerName: string
+  workerName: string | null
   hostname: string
   url: string
   accessMode: 'TOKEN' | 'PUBLIC'

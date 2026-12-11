@@ -445,6 +445,28 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('container build cancellation: containers authorization boundary', () => {
+    it('rejects other-team members, viewers and non-write keys before cancellation', async () => {
+      const path =
+        `/api/v1/cells/${CELL}/teams/authz-a/containers/buildapp/` +
+        'deployments/dep_00000000000000000000/cancel'
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('POST', path, auth, {})
+        expect(res.status, who).toBe(403)
+      }
+
+      const writeKey = await key(['containers:write'])
+      const res = await call('POST', path, writeKey, {})
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+    })
+  })
+
   describe('container upload detection preview: same authorization as upload', () => {
     const path = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/uploads/` +
@@ -478,6 +500,35 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('effective Dockerfile download: containers read boundary', () => {
+    const path = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/deployments/` +
+      `dep_${'a'.repeat(20)}/dockerfile`
+
+    it('admits container readers and refuses other teams and non-container keys', async () => {
+      // A viewer of the owning team reads container build metadata, like the
+      // deployment list; the unknown deployment is a handler 404.
+      const viewer = await call('GET', path('authz-a'), viewerA)
+      expect(viewer.status).toBe(404)
+      // The container does not exist yet in this suite; reaching the handler
+      // (rather than a 403) is what admission means here.
+      expect(viewer.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+
+      const readKey = await key(['containers:read'])
+      const read = await call('GET', path('authz-a'), readKey)
+      expect(read.status).toBe(404)
+      expect(read.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('GET', path('authz-a'), auth)
+        expect(res.status, who).toBe(403)
+      }
+    })
+  })
+
   describe('container build logs: containers read boundary', () => {
     const fixtureId = `authzlog${Date.now().toString(36)}`
     const containerName = `logapp-${fixtureId}`
@@ -502,11 +553,20 @@ maybe('authorization negative matrix e2e', () => {
          values ($1,'authz-a',$2,$3,$4,'ACTIVE')`,
         [containerId, CELL, environmentId, containerName]
       )
+      // A container with no active deployment always reserves the spec its
+      // first build activates; a spec-less pending row is not a state the
+      // plane produces, and the boot-time queued-build cancel of a later
+      // plane started on this database could never make it terminal.
       await pool.query(
         `insert into plane_container_deployments
            (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
-         values ($1,$2,null,'DEPLOY','test','BUILDING','upload',$3)`,
-        [deploymentId, containerId, 'a'.repeat(64)]
+         values ($1,$2,$3::jsonb,'DEPLOY','test','BUILDING','upload',$4)`,
+        [
+          deploymentId,
+          containerId,
+          JSON.stringify({ image: `registry.invalid/authz-a/${containerName}:pending` }),
+          'a'.repeat(64),
+        ]
       )
       await pool.query(
         `insert into plane_image_builds
@@ -573,6 +633,60 @@ maybe('authorization negative matrix e2e', () => {
         truncated: true,
         stdout: 'compiled',
       })
+    })
+  })
+
+  describe('container build environment: containers authorization boundary', () => {
+    const envPath = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/build-environment`
+    const onePath = (team: string) => `${envPath(team)}/NPM_TOKEN`
+    const mutations = (team: string): [string, string, unknown?][] => [
+      ['PUT', envPath(team), { variables: [{ name: 'NPM_TOKEN', secret: true, value: 'x' }] }],
+      ['DELETE', onePath(team)],
+    ]
+
+    it('rejects other-team members, viewers on writes, worker tokens and non-write keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-build-env',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['worker-token-a', workerToken],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        for (const [method, path, body] of mutations('authz-a')) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${who} ${method} ${path}`).toBe(403)
+        }
+      }
+      // Reads are closed to the other team, worker tokens and non-container
+      // keys; same-team members and container read keys are pinned below.
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('GET', envPath('authz-a'), auth)
+        expect(res.status, `${who} GET`).toBe(403)
+      }
+    })
+
+    it('admits a same-team viewer and container keys to reads, containers:write to writes', async () => {
+      // No container named buildapp exists here, so an admitted request
+      // reaches the handler and answers 404, never the authorizer's 403.
+      expect((await call('GET', envPath('authz-a'), viewerA)).status).toBe(404)
+      const reader = await key(['containers:read'])
+      expect((await call('GET', envPath('authz-a'), reader)).status).toBe(404)
+      expect((await call('PUT', envPath('authz-a'), reader, { variables: [] })).status).toBe(403)
+      const writer = await key(['containers:write'])
+      expect((await call('GET', envPath('authz-a'), writer)).status).toBe(404)
+      expect((await call('PUT', envPath('authz-a'), writer, { variables: [] })).status).toBe(404)
+      expect((await call('DELETE', onePath('authz-a'), writer)).status).toBe(404)
     })
   })
 
@@ -798,9 +912,13 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
-  describe('standalone app preview settings: containers authorization boundary', () => {
+  describe('standalone app previews: containers authorization boundary', () => {
+    const scope = (team: string, container = 'buildapp') =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy`
     const path = (team: string, container = 'buildapp') =>
-      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/preview-settings`
+      `${scope(team, container)}/preview-settings`
+    const previews = (team: string) => `${scope(team)}/previews`
+    const preview = (team: string) => `${previews(team)}/pv0000000000000000000000a1`
 
     it('rejects other-team members, worker tokens and non-container keys', async () => {
       const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
@@ -819,6 +937,16 @@ maybe('authorization negative matrix e2e', () => {
         expect(read.status, `${who} GET`).toBe(403)
         const write = await call('PUT', path('authz-a'), auth, { enabled: true })
         expect(write.status, `${who} PUT`).toBe(403)
+        const list = await call('GET', previews('authz-a'), auth)
+        expect(list.status, `${who} previews GET`).toBe(403)
+        const link = await call('POST', `${preview('authz-a')}/link`, auth, {})
+        expect(link.status, `${who} link`).toBe(403)
+        const approve = await call('POST', `${preview('authz-a')}/approve`, auth, {
+          headSha: 'a'.repeat(40),
+        })
+        expect(approve.status, `${who} approve`).toBe(403)
+        const teardown = await call('DELETE', preview('authz-a'), auth)
+        expect(teardown.status, `${who} delete`).toBe(403)
       }
     })
 
@@ -829,18 +957,337 @@ maybe('authorization negative matrix e2e', () => {
       expect(read.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
       const write = await call('PUT', path('authz-a'), viewerA, { enabled: true })
       expect(write.status).toBe(403)
+      const listed = await call('GET', previews('authz-a'), viewerA)
+      expect(listed.status).toBe(404)
+      expect(listed.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+      const viewerLink = await call('POST', `${preview('authz-a')}/link`, viewerA, {})
+      expect(viewerLink.status).toBe(403)
+      const viewerApprove = await call('POST', `${preview('authz-a')}/approve`, viewerA, {
+        headSha: 'a'.repeat(40),
+      })
+      expect(viewerApprove.status).toBe(403)
 
       const reader = await key(['containers:read'])
       const readerRead = await call('GET', path('authz-a'), reader)
       expect(readerRead.status).toBe(404)
       const readerWrite = await call('PUT', path('authz-a'), reader, { enabled: true })
       expect(readerWrite.status).toBe(403)
+      const readerLink = await call('POST', `${preview('authz-a')}/link`, reader, {})
+      expect(readerLink.status).toBe(403)
+      const readerApprove = await call('POST', `${preview('authz-a')}/approve`, reader, {
+        headSha: 'a'.repeat(40),
+      })
+      expect(readerApprove.status).toBe(403)
 
       const writer = await key(['containers:write'])
       const writerRead = await call('GET', path('authz-a'), writer)
       expect(writerRead.status).toBe(404)
       const writerWrite = await call('PUT', path('authz-a'), writer, { enabled: true })
       expect(writerWrite.status).toBe(404)
+      const writerList = await call('GET', previews('authz-a'), writer)
+      expect(writerList.status).toBe(404)
+      expect(writerList.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+    })
+  })
+
+  describe('app git source discovery: containers authorization boundary', () => {
+    const discover = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/git-deploy/installations`
+    const catalog = (team: string, installationId: string) =>
+      `${discover(team)}/${installationId}/catalog`
+    const unclaimedId = '900641001'
+    const foreignId = '900641002'
+    const claimBindingId = `gb${'641'.padEnd(24, '0')}`
+
+    let deployerA: Headers
+    let workerToken: Headers
+
+    const setAllowA = (allowed: boolean) =>
+      pool.query('update plane_teams set allow_member_container_deploy=$2 where team_id=$1', [
+        'authz-a',
+        allowed,
+      ])
+
+    beforeAll(async () => {
+      const member = await ok('POST', '/api/v1/members', {
+        login: `deployer-a-${Date.now().toString(36)}`,
+        teamId: 'authz-a',
+        role: 'deployer',
+      })
+      deployerA = bearer(member.data.credential)
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-discovery',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      workerToken = bearer(minted.data.token)
+      for (const installationId of [unclaimedId, foreignId]) {
+        await pool.query(
+          `insert into plane_github_installations
+             (installation_id, app_id, account_login, account_type, status,
+              private_key_secret_ref, webhook_secret_ref)
+           values ($1, '5001', 'authz-acct', 'Organization', 'ACTIVE',
+              'file:/run/secrets/authz-private.pem', 'env-file:AUTHZ_WEBHOOK_SENTINEL')
+           on conflict (installation_id) do nothing`,
+          [installationId]
+        )
+      }
+      // Team B claims the second installation through a repository binding.
+      if (!(await workerExists('authz-b', 'discovery-claim')))
+        await ok('POST', `/api/v1/cells/${CELL}/workers`, {
+          teamId: 'authz-b',
+          name: 'discovery-claim',
+        })
+      await pool.query(
+        `insert into plane_git_repositories
+           (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
+            repo_owner, repo_name, branch)
+         values ($1, $2, 'authz-b', $3, 'authz-b:discovery-claim', 'discovery-claim',
+            'acme', 'site', 'main')
+         on conflict (binding_id) do nothing`,
+        [claimBindingId, foreignId, CELL]
+      )
+    })
+
+    afterAll(async () => {
+      await setAllowA(false)
+      await pool.query('delete from plane_git_repositories where binding_id=$1', [claimBindingId])
+      await pool.query('delete from plane_workers where id=$1', ['authz-b:discovery-claim'])
+      await pool.query('delete from plane_github_installations where installation_id=$1', [
+        foreignId,
+      ])
+      await pool.query('delete from plane_github_installations where installation_id=$1', [
+        unclaimedId,
+      ])
+    })
+
+    it('lets a same-team deployer list usable installations only when the team allows member container deploy', async () => {
+      await setAllowA(false)
+      expect((await call('GET', discover('authz-a'), deployerA)).status).toBe(403)
+      await setAllowA(true)
+      const res = await call('GET', discover('authz-a'), deployerA)
+      expect(res.status).toBe(200)
+      const ids = res.body.data.installations.map((i: any) => i.installationId)
+      expect(ids).toContain(unclaimedId)
+      expect(ids).not.toContain(foreignId)
+      const text = JSON.stringify(res.body)
+      expect(text).not.toContain('authz-private')
+      expect(text).not.toContain('AUTHZ_WEBHOOK_SENTINEL')
+    })
+
+    it('denies viewers, other-team deployers and worker tokens on both discovery routes', async () => {
+      await setAllowA(true)
+      for (const [who, auth] of [
+        ['viewer-a', viewerA],
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+      ] as [string, Headers][]) {
+        expect((await call('GET', discover('authz-a'), auth)).status, `${who} list`).toBe(403)
+        expect(
+          (await call('GET', catalog('authz-a', unclaimedId), auth)).status,
+          `${who} catalog`
+        ).toBe(403)
+      }
+    })
+
+    it('API keys need containers:write; a write key is filtered by the first-team claim', async () => {
+      for (const scopes of [['containers:read'], ['git-deploy:read'], ['workers:write']]) {
+        const auth = await key(scopes)
+        expect((await call('GET', discover('authz-a'), auth)).status, `${scopes} list`).toBe(403)
+        expect(
+          (await call('GET', catalog('authz-a', unclaimedId), auth)).status,
+          `${scopes} catalog`
+        ).toBe(403)
+      }
+      const writer = await key(['containers:write'])
+      const list = await call('GET', discover('authz-a'), writer)
+      expect(list.status).toBe(200)
+      const ids = list.body.data.installations.map((i: any) => i.installationId)
+      expect(ids).toContain(unclaimedId)
+      expect(ids).not.toContain(foreignId)
+      // An installation team B claimed first is refused in the handler.
+      const foreign = await call('GET', catalog('authz-a', foreignId), writer)
+      expect(foreign.status).toBe(403)
+      expect(foreign.body.error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
+      // An unclaimed installation reaches the runner catalog, which this app
+      // does not configure: 503 proves the handler admitted the request.
+      expect((await call('GET', catalog('authz-a', unclaimedId), writer)).status).toBe(503)
+    })
+
+    describe('app source detection preview', () => {
+      const preview = (team: string, installationId: string) =>
+        `${discover(team)}/${installationId}/detection-preview?` +
+        new URLSearchParams({
+          repositoryOwner: 'acme',
+          repositoryName: 'site',
+          branch: 'main',
+          rootDirectory: '.',
+        }).toString()
+      // The seeded private key reference does not resolve in this test, so a
+      // request that passed authorization and the claim rule stops at the
+      // credentials read: 503 proves the handler admitted it.
+      const admitted = (res: { status: number; body: any }, who: string) => {
+        expect(res.status, `${who}: ${JSON.stringify(res.body)}`).toBe(503)
+        expect(res.body.error.code).toBe('OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE')
+      }
+      const notOwned = (res: { status: number; body: any }, who: string) => {
+        expect(res.status, `${who}: ${JSON.stringify(res.body)}`).toBe(403)
+        expect(res.body.error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
+      }
+
+      it('admits a same-team deployer on an unclaimed usable installation', async () => {
+        await setAllowA(false)
+        expect((await call('GET', preview('authz-a', unclaimedId), deployerA)).status).toBe(403)
+        await setAllowA(true)
+        admitted(await call('GET', preview('authz-a', unclaimedId), deployerA), 'deployer-a')
+      })
+
+      it('rejects an installation another team claimed and an unknown installation', async () => {
+        await setAllowA(true)
+        notOwned(await call('GET', preview('authz-a', foreignId), deployerA), 'deployer-a')
+        const unknown = await call('GET', preview('authz-a', '900641999'), deployerA)
+        expect(unknown.status).toBe(404)
+        expect(unknown.body.error.code).toBe('OF_GITHUB_INSTALLATION_NOT_FOUND')
+      })
+
+      it('denies viewers, other-team deployers and worker tokens', async () => {
+        await setAllowA(true)
+        for (const [who, auth] of [
+          ['viewer-a', viewerA],
+          ['deployer-b', deployerB],
+          ['worker-token-a', workerToken],
+        ] as [string, Headers][]) {
+          const res = await call('GET', preview('authz-a', unclaimedId), auth)
+          expect(res.status, `${who} preview`).toBe(403)
+          expect(res.body?.error?.code, who).not.toBe('OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE')
+        }
+      })
+
+      it('API keys need containers:write; a write key gets the first-team claim', async () => {
+        for (const scopes of [['containers:read'], ['git-deploy:read'], ['workers:write']]) {
+          const auth = await key(scopes)
+          expect(
+            (await call('GET', preview('authz-a', unclaimedId), auth)).status,
+            `${scopes} preview`
+          ).toBe(403)
+        }
+        const writer = await key(['containers:write'])
+        admitted(await call('GET', preview('authz-a', unclaimedId), writer), 'containers-write')
+        notOwned(await call('GET', preview('authz-a', foreignId), writer), 'containers-write')
+      })
+
+      it('keeps the operator preview on its bound-installation rule', async () => {
+        const reader = await key(['git-deploy:read'])
+        const operator =
+          `/api/v1/cells/${CELL}/teams/authz-a/git-deploy/detection-preview?` +
+          new URLSearchParams({
+            installationId: unclaimedId,
+            repositoryOwner: 'acme',
+            repositoryName: 'site',
+            branch: 'main',
+            rootDirectory: '.',
+          }).toString()
+        notOwned(await call('GET', operator, reader), 'git-deploy-read operator')
+      })
+    })
+  })
+
+  describe('standalone app git source settings: containers authorization boundary', () => {
+    const path = (team: string, container = 'buildapp') =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/binding`
+    const body = {
+      installationId: '123456',
+      repository: 'OpenFlare-Test/repo',
+      branch: 'main',
+    }
+
+    it('rejects other-team members, worker tokens and non-container keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-app-git-source',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+        ['git-deploy-read-key', await key(['git-deploy:read'])],
+        ['teams-write-key', await key(['teams:write'])],
+      ] as [string, Headers][]) {
+        const read = await call('GET', path('authz-a'), auth)
+        expect(read.status, `${who} GET`).toBe(403)
+        const write = await call('PUT', path('authz-a'), auth, body)
+        expect(write.status, `${who} PUT`).toBe(403)
+        const remove = await call('DELETE', path('authz-a'), auth)
+        expect(remove.status, `${who} DELETE`).toBe(403)
+      }
+    })
+
+    it('lets a same-team viewer read but not write, and requires containers:write', async () => {
+      const read = await call('GET', path('authz-a'), viewerA)
+      // Member read is admitted; the missing container is a handler 404.
+      expect(read.status).toBe(404)
+      expect(read.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      expect((await call('PUT', path('authz-a'), viewerA, body)).status).toBe(403)
+      expect((await call('DELETE', path('authz-a'), viewerA)).status).toBe(403)
+
+      const reader = await key(['containers:read'])
+      const readerRead = await call('GET', path('authz-a'), reader)
+      expect(readerRead.status).toBe(404)
+      expect(readerRead.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      expect((await call('PUT', path('authz-a'), reader, body)).status).toBe(403)
+      expect((await call('DELETE', path('authz-a'), reader)).status).toBe(403)
+
+      const writer = await key(['containers:write'])
+      const writerRead = await call('GET', path('authz-a'), writer)
+      expect(writerRead.status).toBe(404)
+      expect(writerRead.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      const writerWrite = await call('PUT', path('authz-a'), writer, body)
+      expect(writerWrite.status).toBe(404)
+      expect(writerWrite.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      const writerDelete = await call('DELETE', path('authz-a'), writer)
+      expect(writerDelete.status).toBe(404)
+      expect(writerDelete.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+    })
+  })
+
+  describe('standalone app manual redeploy: containers authorization boundary', () => {
+    const path = (team: string, container = 'buildapp') =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/redeploy`
+
+    it('rejects other-team members, worker tokens and non-container keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-app-redeploy',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+        ['git-deploy-read-key', await key(['git-deploy:read'])],
+        ['teams-write-key', await key(['teams:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('POST', path('authz-a'), auth, {})
+        expect(res.status, `${who} POST`).toBe(403)
+      }
+    })
+
+    it('requires containers:write for same-team members and API keys', async () => {
+      const viewer = await call('POST', path('authz-a'), viewerA, {})
+      expect(viewer.status).toBe(403)
+
+      const reader = await key(['containers:read'])
+      const readerWrite = await call('POST', path('authz-a'), reader, {})
+      expect(readerWrite.status).toBe(403)
+
+      const writer = await key(['containers:write'])
+      const writerWrite = await call('POST', path('authz-a'), writer, {})
+      // The scope admits the request; the missing container is a handler 404.
+      expect(writerWrite.status).toBe(404)
+      expect(writerWrite.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
     })
   })
 

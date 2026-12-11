@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
+import { GIT_STAGE_LOG_BYTES } from 'openflare-runner-core'
 import { type AdminDeps, parse, readJson, resourceId, rows } from './context.js'
 import { lockGitDeploymentForArtifactAccess, type GitDeploymentStatus } from '../gitDeployments.js'
 import { gitWorkerScope } from './gitBuildEnvironment.js'
@@ -11,6 +12,7 @@ const stages = z.enum([
   'git-fetch',
   'git-checkout',
   'git-revision',
+  'pack',
   'build',
   'artifact',
   'upload',
@@ -23,13 +25,14 @@ const states: Record<z.infer<typeof stages>, GitDeploymentStatus[]> = {
   'git-fetch': ['CLONING'],
   'git-checkout': ['CLONING'],
   'git-revision': ['CLONING'],
+  pack: ['PACKING'],
   build: ['BUILDING'],
   artifact: ['UPLOADING'],
   upload: ['UPLOADING'],
   deploy: ['DEPLOYING', 'VERIFYING'],
   verify: ['VERIFYING'],
 }
-const captureBytes = 4 * 1024 * 1024
+const captureBytes = GIT_STAGE_LOG_BYTES
 const attemptSchema = z.number().int().positive().max(2147483647)
 const bodySchema = z
   .object({

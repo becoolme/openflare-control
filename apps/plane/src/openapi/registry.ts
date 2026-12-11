@@ -21,9 +21,12 @@ import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  createContainerFromGitHubInput,
+  createContainerFromUploadInput,
   exposePublicPortInput,
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
+import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import {
   confirmContainerMigrationCutoverInput,
@@ -44,8 +47,21 @@ import {
   previewListQuery,
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
-import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
-import { gitDetectionPreviewResponse, uploadDetectionPreviewResponse } from '../appBuildSchemas.js'
+import {
+  appGitDetectionPreviewQuery,
+  gitDetectionPreviewQuery,
+} from '../admin/gitDetectionPreview.js'
+import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../admin/gitCatalog.js'
+import { appGitBindingInput } from '../admin/appGitSources.js'
+import {
+  appBuildDetectionSchema,
+  appBuildFrameworkSchema,
+  appBuildOverridesSchema,
+  appBuildStrategyPreferenceSchema,
+  gitDetectionPreviewResponse,
+  uploadDetectionPreviewResponse,
+} from '../appBuildSchemas.js'
+import { containerBuildEnvironmentInput } from '../admin/containerBuildEnvironment.js'
 import {
   createNotificationChannelInput,
   patchNotificationChannelInput,
@@ -83,6 +99,13 @@ import { deployBody, versionBody } from '../admin/workers.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
+import {
+  baseQuery as observabilityLogsQuery,
+  statsQuery as observabilityStatsQuery,
+  fieldsQuery as observabilityFieldsQuery,
+  invocationsQuery as observabilityInvocationsQuery,
+  tailQuery as observabilityTailQuery,
+} from '../admin/observability.js'
 
 /**
  * Typed request/response contracts for the stable management surface.
@@ -109,6 +132,8 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 // Large request fragments shared by several operations.
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
+named('ContainerSourceInput', createContainerFromUploadInput)
+named('ContainerGitHubCreateInput', createContainerFromGitHubInput)
 named('ContainerPatch', patchContainerInput)
 named('ContainerExecInput', containerExecInput)
 
@@ -672,6 +697,24 @@ const TlsCheckResult = z.looseObject({
   tlsStale: z.boolean().optional(),
 })
 
+const DomainConnectOffer = z.looseObject({
+  supported: z.boolean(),
+  applyUrl: z.string().optional(),
+  providerName: z.string().optional(),
+  reason: z
+    .enum([
+      'not_configured',
+      'no_domain_connect',
+      'no_synchronous_flow',
+      'template_not_supported',
+      'apex_not_supported',
+      'no_cname_target',
+      'verification_expired',
+      'unavailable',
+    ])
+    .optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -866,8 +909,23 @@ export const ContainerUpload = named(
   'A short-lived compressed build-context upload. Context bytes are never returned.'
 )
 
-export const ContainerBuild = named(
-  'ContainerBuild',
+export const ContainerBuildEnvironment = named(
+  'ContainerBuildEnvironment',
+  z.looseObject({
+    revision: z.string(),
+    variables: z.array(
+      z.looseObject({
+        name: z.string(),
+        secret: z.boolean(),
+        value: z.string().optional(),
+      })
+    ),
+  }),
+  'Per-app sealed build environment. Secret entries carry only their name and `secret: true`; their values are never returned.'
+)
+
+export const ContainerBuildSummary = named(
+  'ContainerBuildSummary',
   z.looseObject({
     buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
     status: z.enum([
@@ -880,8 +938,31 @@ export const ContainerBuild = named(
       'CANCELED',
       'SUPERSEDED',
     ]),
-    strategy: z.string(),
+    strategy: appBuildStrategyPreferenceSchema.describe(
+      'Resolved strategy once the runner reports it; `auto` while an auto build is queued or running.'
+    ),
     strategyVersion: z.string(),
+    strategyPreference: appBuildStrategyPreferenceSchema.describe(
+      'Strategy requested at enqueue (`auto`, `dockerfile` or `generated`).'
+    ),
+    framework: appBuildFrameworkSchema
+      .nullable()
+      .describe('Detected or override framework; null until known.'),
+    templateId: z
+      .string()
+      .nullable()
+      .describe(
+        'Generated-Dockerfile template id reported by the runner; null for dockerfile builds.'
+      ),
+    detection: appBuildDetectionSchema
+      .nullable()
+      .describe('Bounded detection evidence reported by the runner; null until reported.'),
+    evidence: z
+      .array(z.string())
+      .describe('Detection evidence strings; empty until the runner reports detection.'),
+    overrides: appBuildOverridesSchema.describe(
+      'Validated app-build overrides stored at enqueue (empty object when none were supplied).'
+    ),
     dockerfilePath: z.string(),
     target: z.string().nullable(),
     buildArgs: z.record(z.string(), z.string()),
@@ -893,6 +974,13 @@ export const ContainerBuild = named(
       .nullable()
       .describe('Exact commit the context was packed from; set only for github builds.'),
     sourceBytes: z.number().int().nonnegative(),
+  }),
+  'An image build with its requested strategy, validated overrides and runner-reported detection. The effective Dockerfile is served by the deployment dockerfile download route, never inline.'
+)
+
+export const ContainerBuild = named(
+  'ContainerBuild',
+  ContainerBuildSummary.extend({
     expiresAt: z.string().describe('Expiry of the referenced build-context upload.'),
   }),
   'A queued or running image build. The response shape is currently returned when the build is enqueued.'
@@ -922,6 +1010,23 @@ export const ContainerBuildStageLog = named(
     stderr: z.string(),
   }),
   'One retained, already-redacted image-build stage capture.'
+)
+
+export const AppGitDeployment = named(
+  'AppGitDeployment',
+  z.looseObject({
+    provider: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    commitSha: z.string(),
+    commitMessage: z.string().nullable(),
+    authorLogin: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    sourceJobId: z.string(),
+    rootDirectory: z.string(),
+    dockerfilePath: z.string().nullable(),
+  }),
+  'Immutable GitHub source provenance for one git-built standalone app deployment.'
 )
 
 export const ContainerDeployment = named(
@@ -974,6 +1079,54 @@ export const ContainerDeployment = named(
         sha256: z.string().nullable(),
       })
     ),
+  })
+)
+
+export const ContainerBuildCancellation = named(
+  'ContainerBuildCancellation',
+  z.looseObject({
+    outcome: z
+      .enum(['CANCELED', 'CANCEL_REQUESTED'])
+      .describe(
+        'CANCELED when a queued build became terminal atomically; CANCEL_REQUESTED when a running build was signaled for runner acknowledgment.'
+      ),
+    deployment: ContainerDeployment,
+    build: z.looseObject({
+      buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
+      deploymentId: z.string(),
+      status: z.enum([
+        'QUEUED',
+        'PREPARING',
+        'BUILDING',
+        'PUSHING',
+        'SUCCEEDED',
+        'FAILED',
+        'CANCELED',
+        'SUPERSEDED',
+      ]),
+      attempt: z.number().int().nonnegative(),
+      cancelRequested: z.boolean(),
+      supersedeRequested: z.boolean(),
+    }),
+  }),
+  'Result of a user cancellation request for a build-backed container deployment.'
+)
+
+/** Deployment view used by the deployment list and upload-deploy responses:
+ * the same deployment plus its linked image build (strategy, framework,
+ * template id, detection evidence and overrides), or `null` for image
+ * deployments. Other deployment responses keep the plain schema. */
+export const ContainerDeploymentWithBuild = named(
+  'ContainerDeploymentWithBuild',
+  ContainerDeployment.extend({
+    build: ContainerBuildSummary.nullable().describe(
+      'Linked image build with strategy, framework, template id, detection evidence and overrides; null for image deployments.'
+    ),
+    git: AppGitDeployment.nullable()
+      .optional()
+      .describe(
+        'Source-checkout provenance when the deployment image or its configuration came from a git build.'
+      ),
   })
 )
 
@@ -1250,12 +1403,123 @@ export const AppPreviewSettings = named(
   'Pull request preview settings of a git-bound standalone app. Secret values are never returned.'
 )
 
+export const AppGitBinding = named(
+  'AppGitBinding',
+  z.looseObject({
+    bindingId: z.string(),
+    provider: z.literal('github'),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.literal('app'),
+    target: z.looseObject({
+      type: z.literal('app'),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.null(),
+    workerName: z.null(),
+    containerId: z.string(),
+    containerName: z.string(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    rootDirectory: z.string(),
+    watchPaths: z.array(z.string()),
+    strategy: z.enum(['auto', 'dockerfile', 'generated']).nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({
+      framework: z.string().nullable().optional(),
+      install: z.string().nullable().optional(),
+      build: z.string().nullable().optional(),
+      start: z.string().nullable().optional(),
+      outputDir: z.string().nullable().optional(),
+      port: z.number().nullable().optional(),
+      runtimeVersion: z.string().nullable().optional(),
+    }),
+    installCommand: z.null(),
+    buildCommand: z.null(),
+    status: z.enum(['ACTIVE', 'DISABLED']),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    latestDeploymentId: z.string().nullable().optional(),
+    latestCommitSha: z.string().nullable().optional(),
+  }),
+  'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
+)
+
+export const AppGitSourceJob = named(
+  'AppGitSourceJob',
+  z.looseObject({
+    deploymentId: z.string(),
+    bindingId: z.string().nullable(),
+    provider: z.literal('github'),
+    deliveryId: z.string(),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.literal('app'),
+    target: z.looseObject({
+      type: z.literal('app'),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.null(),
+    workerName: z.null(),
+    containerId: z.string().nullable(),
+    containerName: z.string().nullable(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    ref: z.string(),
+    commitSha: z.string(),
+    beforeCommitSha: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    commitMessage: z.string().nullable(),
+    commitAuthorLogin: z.string().nullable(),
+    rootDirectory: z.string(),
+    installCommand: z.null(),
+    buildCommand: z.null(),
+    strategy: z.enum(['auto', 'dockerfile', 'generated']).nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({}),
+    imageBuildId: z.string().nullable(),
+    containerDeploymentId: z.string().nullable(),
+    status: z.enum(GIT_DEPLOYMENT_STATUSES),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    metadata: z.looseObject({}),
+    attemptCount: z.number().int().nonnegative(),
+    supersededByDeploymentId: z.string().nullable(),
+    supersedeRequestedAt: timestamp,
+    createdAt: timestamp,
+    claimedAt: timestamp,
+    finishedAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'One app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed. Redeploy copies the current binding settings onto an immutable job snapshot.'
+)
+
 export const Preview = named(
   'Preview',
   z.looseObject({
     previewId: z.string(),
     bindingId: z.string().nullable(),
-    baseWorkerId: z.string(),
+    targetType: z.enum(['worker', 'app']),
+    baseWorkerId: z.string().nullable(),
+    baseContainerId: z.string().nullable(),
+    baseContainerName: z.string().nullable(),
+    previewContainerId: z.string().nullable(),
+    previewContainerName: z.string().nullable(),
+    portName: z.string().nullable(),
     teamId: z.string(),
     cellId: z.string(),
     provider: z.string(),
@@ -1264,7 +1528,7 @@ export const Preview = named(
     headBranch: z.string().nullable(),
     headSha: z.string(),
     approvedSha: z.string().nullable(),
-    workerName: z.string(),
+    workerName: z.string().nullable(),
     hostname: z.string(),
     url: z.string(),
     accessMode: z.enum(['TOKEN', 'PUBLIC']),
@@ -1276,7 +1540,7 @@ export const Preview = named(
     updatedAt: timestamp,
     closedAt: timestamp,
   }),
-  'A pull request preview: a short-lived Worker deployed from a pull request head.'
+  'A pull request preview: a short-lived Worker or standalone app container deployed from a pull request head.'
 )
 
 const deleted = z.looseObject({ deleted: z.literal(true) })
@@ -1309,12 +1573,79 @@ export interface OperationContract {
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
 const C = '/api/v1/cells/:cellId/teams/:teamId/containers'
+const GitSourceInstallation = named(
+  'GitSourceInstallation',
+  z.looseObject({
+    installationId: z.string(),
+    appId: z.string(),
+    accountLogin: z.string(),
+    accountType: z.string(),
+    status: z.string(),
+  })
+)
+const GitSourceRepository = named(
+  'GitSourceRepository',
+  z.looseObject({
+    id: z.number().int().positive(),
+    name: z.string(),
+    defaultBranch: z.string(),
+  })
+)
+const GitSourceBranch = named(
+  'GitSourceBranch',
+  z.looseObject({ name: z.string(), sha: z.string() })
+)
 const P = '/api/v1/teams/:teamId/projects'
 const GN = '/api/v1/notifications/channels'
 const TN = '/api/v1/teams/:teamId/notifications/channels'
 
 /** Keyed by `METHOD <hono route path>`. */
 export const contracts: Record<string, OperationContract> = {
+  // ------------------------------------------------------- observability
+  'GET /api/v1/observability/logs': {
+    summary: 'Query observability logs',
+    description:
+      'Cross-cell log search over the plane-local UTC-day store. `where` clauses use `<key> <op> [value]`; values are compared as JSON values but never echo credentials because meta URLs have redacted query values.',
+    query: observabilityLogsQuery,
+    response: z.looseObject({
+      logs: z.array(z.looseObject({})),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'GET /api/v1/observability/invocations': {
+    summary: 'List invocation summaries',
+    query: observabilityInvocationsQuery,
+    response: z.looseObject({
+      invocations: z.array(z.looseObject({})),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'GET /api/v1/observability/invocations/:id': {
+    summary: 'Get all stored logs for one invocation',
+    query: z.looseObject({ team: z.string().optional(), workers: z.string().optional() }),
+    response: z.looseObject({ invocationId: z.string(), logs: z.array(z.looseObject({})) }),
+  },
+  'GET /api/v1/observability/logs/stats': {
+    summary: 'Aggregate observability log counts',
+    query: observabilityStatsQuery,
+    response: z.looseObject({
+      intervalMs: z.number().int(),
+      groupBy: z.string(),
+      buckets: z.array(z.looseObject({})),
+    }),
+  },
+  'GET /api/v1/observability/fields': {
+    summary: 'List structured log field keys',
+    query: observabilityFieldsQuery,
+    response: z.looseObject({ fields: z.array(z.string()), hours: z.number().int() }),
+  },
+  'GET /api/v1/observability/tail': {
+    summary: 'Live-tail observability logs over server-sent events',
+    query: observabilityTailQuery,
+    response: z.looseObject({}),
+  },
   // ------------------------------------------------------------- backups
   'GET /api/v1/backups/settings': {
     summary: 'Get system backup settings',
@@ -1687,6 +2018,28 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/hostnames/:hostname/verify`]: {
     summary: 'Verify a pending hostname',
     response: z.looseObject({ hostname: z.string(), status: z.string() }),
+  },
+  [`GET ${W}/hostnames/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending hostname',
+    description:
+      'Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: z.looseObject({
+      supported: z.boolean(),
+      applyUrl: z.string().optional(),
+      providerName: z.string().optional(),
+      reason: z
+        .enum([
+          'not_configured',
+          'no_domain_connect',
+          'no_synchronous_flow',
+          'template_not_supported',
+          'apex_not_supported',
+          'no_cname_target',
+          'verification_expired',
+          'unavailable',
+        ])
+        .optional(),
+    }),
   },
   [`POST ${W}/hostnames/:hostname/tls-check`]: {
     summary: 'Probe a verified custom worker hostname TLS state now',
@@ -2387,6 +2740,99 @@ export const contracts: Record<string, OperationContract> = {
     body: appPreviewSettingsInput,
     response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
   },
+  [`GET ${C}/:name/git-deploy/previews`]: {
+    summary: 'List standalone app pull request previews',
+    query: previewListQuery,
+    response: z.looseObject({ previews: z.array(Preview) }),
+  },
+  [`GET ${C}/:name/git-deploy/previews/:previewId`]: {
+    summary: 'Get a standalone app pull request preview',
+    response: z.looseObject({ preview: Preview }),
+  },
+  [`DELETE ${C}/:name/git-deploy/previews/:previewId`]: {
+    summary: 'Tear down a standalone app pull request preview',
+    response: z.looseObject({ preview: Preview.nullable() }),
+  },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/link`]: {
+    summary: 'Get a shareable standalone app preview link',
+    description: 'For `TOKEN` previews the link carries the preview access token.',
+    response: z.looseObject({ preview: Preview, accessUrl: z.string().nullable() }),
+  },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/approve`]: {
+    summary: 'Approve a fork standalone app preview at a head commit',
+    body: approvePreviewInput,
+    response: z.looseObject({
+      outcome: z.string(),
+      deploymentId: z.string().nullable(),
+      preview: Preview.nullable(),
+    }),
+  },
+  [`GET ${C}/git-deploy/installations`]: {
+    summary: 'List GitHub App installations usable by the team for an app source',
+    description:
+      'Returns ACTIVE installations the team may bind under the first-team claim rule: ' +
+      'an installation no other team binds, or one this team already binds. ' +
+      'The response carries only the public installation account fields, never secret references or secret values. ' +
+      'Paged by `page` (100 per page); `nextPage` is the following page or null.',
+    query: gitSourceInstallationsQuery,
+    response: z.looseObject({
+      installations: z.array(GitSourceInstallation),
+      nextPage: z.number().int().positive().nullable(),
+    }),
+  },
+  [`GET ${C}/git-deploy/installations/:installationId/catalog`]: {
+    summary: 'List repositories or branches of a team-usable GitHub App installation',
+    description:
+      'Without `repositoryId`, returns the repositories the installation can reach; with it, that ' +
+      "repository's branches. Both lists are read through the installation token by the trusted runner " +
+      'catalog and paged by `page` (100 per page). An installation another team has claimed is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+    query: gitSourceCatalogQuery,
+    response: z.looseObject({
+      repositories: z.array(GitSourceRepository).optional(),
+      branches: z.array(GitSourceBranch).optional(),
+      nextPage: z.number().int().positive().nullable(),
+    }),
+  },
+  [`GET ${C}/git-deploy/installations/:installationId/detection-preview`]: {
+    summary: 'Preview app build detection for a team-usable GitHub App installation',
+    description:
+      'The app GitHub import preview: reads the selected branch tree and the detector allowlist through ' +
+      'the installation, with no clone, checkout or build job, and returns the same result as the ' +
+      'operator `git-deploy` detection preview, including the reviewed `commitSha`. It has the app source ' +
+      'discovery authorization and its first-team claim rule: an installation no other team binds, or ' +
+      'one this team already binds, is accepted; one another team has claimed is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+    query: appGitDetectionPreviewQuery,
+    response: GitDetectionPreview,
+  },
+  [`GET ${C}/:name/git-deploy/binding`]: {
+    summary: 'Get the GitHub source settings of a standalone app',
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`PUT ${C}/:name/git-deploy/binding`]: {
+    summary: 'Connect a standalone app to a GitHub repository',
+    description:
+      'Creates or replaces the app target binding. Repository, branch, root directory, build strategy, Dockerfile path, Dockerfile stage, public build arguments, app-build overrides and watch paths are stored. Build secrets stay on the container build environment. An installation already owned by another team, or a repository outside the installation account, is refused. GitHub is asked whether the installation can read the repository and whether the branch exists before the binding is stored. Returns 201 on create and 200 on replace.',
+    body: appGitBindingInput,
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`DELETE ${C}/:name/git-deploy/binding`]: {
+    summary: 'Disconnect a standalone app from its GitHub repository',
+    description:
+      'Sets the binding to DISABLED. The binding row, app name, domains, variables, volumes and sealed build environment are kept; repeating the call is idempotent.',
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`POST ${C}/:name/git-deploy/redeploy`]: {
+    summary: 'Redeploy the newest known commit of a standalone app',
+    description:
+      'Queues one source checkout and image build of the newest commit already recorded for the app binding, using the current binding settings. Every queued job for the app is superseded and an executing checkout is asked to stop at its handoff fence. A branch head is not fetched again, so a moved branch cannot change what is rebuilt. No known commit is `409 OF_GIT_REDEPLOY_COMMIT_UNKNOWN`; a disabled binding is `409 OF_GIT_BINDING_DISABLED`; a disabled image-build feature is `409 OF_IMAGE_BUILDS_DISABLED`. Returns the queued job and the ids it superseded.',
+    status: 201,
+    response: z.looseObject({
+      job: AppGitSourceJob,
+      supersededDeploymentIds: z.array(z.string()),
+    }),
+  },
   'GET /api/v1/image-builds/settings': {
     summary: 'Read image build availability and upload limits',
     description:
@@ -2501,12 +2947,40 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`POST ${C}`]: {
-    summary: 'Create a standalone container (from an image or a template)',
-    body: z.union([createContainerInput, createFromTemplateInput]),
+    summary:
+      'Create a standalone container (from an image, an upload, a GitHub repository or a template)',
+    description:
+      'Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. ' +
+      'An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ' +
+      'ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. ' +
+      'A GitHub source (`source.github`, the same settings as connecting an existing app) creates the container in `BUILDING` state ' +
+      'with a reserved first `BUILDING` deployment, stores an ACTIVE app binding and enqueues the first source job for the exact ' +
+      'branch-head commit (supplied as `commitSha`, or resolved from the branch at create time); `build` is absent until the checkout ' +
+      'hands off to the image build queue, and the cell receives nothing until that first build succeeds. ' +
+      'A failed first build leaves the container `ERROR` and deletable, and a later deployment (or, for GitHub, the next push) can retry the build.',
+    body: z.union([
+      createContainerInput,
+      createFromTemplateInput,
+      createContainerFromUploadInput,
+      createContainerFromGitHubInput,
+    ]),
     status: 201,
     response: z.looseObject({
       container: Container,
-      deployment: ContainerDeployment,
+      deployment: ContainerDeployment.describe(
+        'For upload and GitHub creates, the reserved first BUILDING deployment (GitHub stamps its source and commit at handoff).'
+      ),
+      build: ContainerBuild.optional().describe(
+        'The queued first image build for upload creates. Absent for a GitHub create until the source-job handoff enqueues one; read it back from the deployment.'
+      ),
+      binding: AppGitBinding.optional().describe(
+        'GitHub creates only: the ACTIVE app source binding created with the container.'
+      ),
+      job: AppGitSourceJob.nullable()
+        .optional()
+        .describe(
+          'GitHub creates only: the first QUEUED source job, for the exact branch-head commit the git-runner will check out.'
+        ),
       revision,
       generatedSecrets: z
         .array(z.looseObject({ name: z.string(), value: z.string() }))
@@ -2575,9 +3049,60 @@ export const contracts: Record<string, OperationContract> = {
       'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
     response: TlsCheckResult,
   },
+  [`GET ${C}/:name/domains/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
+  },
+  [`GET ${C}/:name/hostnames/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Alias of the container domains Domain Connect route, mirroring the worker hostnames route naming. Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
+  },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
-    response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
+    description:
+      'Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.',
+    response: z.looseObject({ deployments: z.array(ContainerDeploymentWithBuild) }),
+  },
+  [`POST ${C}/:name/deployments/:deploymentId/cancel`]: {
+    summary: 'Cancel a build-backed container deployment',
+    description:
+      'Returns 202 after recording cancellation. A queued build becomes CANCELED atomically; a running build keeps its state with `cancelRequested: true` until the owning runner reports the CANCELED terminal state. Once activation committed the route returns 409 OF_BUILD_TERMINAL and rollback is the recovery path. The route remains available while the plane image-build flag is off so an operator can explicitly cancel a running build.',
+    status: 202,
+    response: ContainerBuildCancellation,
+  },
+  [`GET ${C}/:name/build-environment`]: {
+    summary: 'Get the sealed container build environment',
+    description:
+      'Lists the per-app build variables. Secret entries return only their name and `secret: true` — secret values are write-only and never returned. The response revision is the `If-Match` value for the next write.',
+    response: ContainerBuildEnvironment,
+  },
+  [`PUT ${C}/:name/build-environment`]: {
+    summary: 'Set the sealed container build environment',
+    description:
+      'Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited. This write does not compare names with future per-build public arguments; the `OF_BUILD_ARG_SECRET_COLLISION` check runs when a build is enqueued.',
+    body: containerBuildEnvironmentInput,
+    response: ContainerBuildEnvironment,
+  },
+  [`DELETE ${C}/:name/build-environment/:variableName`]: {
+    summary: 'Delete one sealed container build variable',
+    description:
+      'Removes one build variable and requires the current revision in `If-Match` (412 when stale, 404 when the variable does not exist). The response carries the new revision and the remaining variables, with secret values omitted.',
+    response: z.looseObject({
+      revision: z.string(),
+      variables: z.array(
+        z.looseObject({
+          name: z.string(),
+          secret: z.boolean(),
+          value: z.string().optional(),
+        })
+      ),
+      name: z.string(),
+      deleted: z.boolean(),
+    }),
   },
   [`GET ${C}/:name/deployments/:deploymentId/logs`]: {
     summary: 'List retained build-stage logs for a container deployment',
@@ -2599,13 +3124,22 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Deploy a container from an image or enqueue an upload-backed build',
     description:
       'Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. ' +
-      'An upload source creates a BUILDING deployment and a QUEUED dockerfile build without changing the active deployment, then returns 202.',
+      'An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. ' +
+      'Public `source.buildArgs` values can appear in image metadata and must never contain secrets. ' +
+      'A key that names a sealed build secret is rejected during this enqueue with `400 OF_BUILD_ARG_SECRET_COLLISION` ' +
+      'before any deployment or build row is created. The build-environment write cannot perform that check because ' +
+      'build arguments arrive with each deployment; if a matching secret is added while a build is queued, the queued ' +
+      'build fails at claim with the same error code. ' +
+      '`source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides ' +
+      '(framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build ' +
+      'validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the ' +
+      'resolved strategy, detection and rendered Dockerfile; all are exposed on the build and on each deployment (`build`).',
     body: containerDeploymentInput,
     status: 201,
     alsoStatus: [202],
     response: z.looseObject({
       container: Container,
-      deployment: ContainerDeployment,
+      deployment: ContainerDeploymentWithBuild,
       build: ContainerBuild.optional(),
       revision,
     }),
@@ -2662,7 +3196,10 @@ export const contracts: Record<string, OperationContract> = {
       '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
       'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
       'registered edge endpoint when verified hostnames exist, ' +
-      'and have no same-name container or source service-binding consumer. The same `callerKey` with the ' +
+      'and have no same-name container or source service-binding consumer. The rollback planner must ' +
+      'prove the frozen image can be re-pulled or rebuilt for the target and that the source container ' +
+      'is still present for an in-place restore; otherwise planning answers 409 ' +
+      '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The same `callerKey` with the ' +
       'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
       'workload; step executors drive the persisted state machine separately.',
     body: createContainerMigrationInput,

@@ -25,6 +25,7 @@
  * so the normal Console typecheck actually checks the assertions.
  */
 import type {
+  ContainerBuildEnvironment as PlaneContainerBuildEnvironment,
   D1Database as PlaneD1Database,
   GitConnection as PlaneGitConnection,
   KvNamespace as PlaneKvNamespace,
@@ -37,6 +38,7 @@ import type {
 } from '~/types/generated/plane-openapi.v1'
 import type {
   BindingInfo,
+  ContainerBuildEnvironmentInfo,
   D1DatabaseInfo,
   GitConnectionInfo,
   GitPreviewSettingsInfo,
@@ -58,6 +60,11 @@ type Assignable<From, To> = [From] extends [To] ? true : false
 type ResourceBackedWorkerBinding = Extract<PlaneWorkerBinding, { resourceId: string }>
 
 export type ConsoleOpenApiContract = {
+  ContainerBuildEnvironment: {
+    consoleType: 'ContainerBuildEnvironmentInfo'
+    direction: 'schema-consumed'
+    compatible: Assignable<PlaneContainerBuildEnvironment, ContainerBuildEnvironmentInfo>
+  }
   D1Database: {
     consoleType: 'D1DatabaseInfo'
     direction: 'schema-consumed'
@@ -111,6 +118,11 @@ export type ConsoleOpenApiContract = {
  * assignment makes this object fail to satisfy the type.
  */
 export const consoleOpenApiContract = {
+  ContainerBuildEnvironment: {
+    consoleType: 'ContainerBuildEnvironmentInfo',
+    direction: 'schema-consumed',
+    compatible: true,
+  },
   D1Database: {
     consoleType: 'D1DatabaseInfo',
     direction: 'schema-consumed',

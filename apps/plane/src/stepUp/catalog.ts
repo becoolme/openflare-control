@@ -680,6 +680,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Deploy a container service',
       [`POST ${CONTAINER}/deployments`],
     ],
+    [
+      'containers.build.cancel',
+      'low',
+      'Cancel a container image build',
+      [`POST ${CONTAINER}/deployments/:deploymentId/cancel`],
+    ],
     ['containers.restart', 'low', 'Restart a container service', [`POST ${CONTAINER}/restart`]],
     [
       'containers.rollback',
@@ -694,10 +700,58 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`PUT ${CONTAINER}/rollback-settings`],
     ],
     [
+      'containers.git.bind',
+      'medium',
+      'Connect a container to a git repository',
+      [`PUT ${CONTAINER}/git-deploy/binding`],
+    ],
+    [
+      'containers.git.disable',
+      'medium',
+      'Disconnect a container from its git repository',
+      [`DELETE ${CONTAINER}/git-deploy/binding`],
+    ],
+    [
+      'containers.git.redeploy',
+      'medium',
+      'Redeploy a container from git',
+      [`POST ${CONTAINER}/git-deploy/redeploy`],
+    ],
+    [
       'containers.git.preview_settings.set',
       'medium',
       'Change standalone app preview settings',
       [`PUT ${CONTAINER}/git-deploy/preview-settings`],
+    ],
+    [
+      'containers.git.preview.approve',
+      'medium',
+      'Approve a standalone app preview',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/approve`],
+    ],
+    [
+      'containers.git.preview.link',
+      'low',
+      'Create a standalone app preview link',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
+    ],
+    [
+      'containers.git.preview.delete',
+      'low',
+      'Delete a standalone app preview',
+      [`DELETE ${CONTAINER}/git-deploy/previews/:previewId`],
+    ],
+    [
+      'containers.build_environment.set',
+      'medium',
+      'Set the sealed container build environment',
+      [`PUT ${CONTAINER}/build-environment`],
+    ],
+    [
+      'containers.build_environment.delete',
+      'medium',
+      'Delete a sealed container build variable',
+      [`DELETE ${CONTAINER}/build-environment/:variableName`],
     ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [

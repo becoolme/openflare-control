@@ -179,7 +179,10 @@ The claim response contains only what the runner needs for one attempt:
   "buildId": "bld_...",
   "deploymentId": "dep_...",
   "teamId": "team-...",
+  "projectId": "prj_...",
+  "environmentId": "env_...",
   "cellId": "cell-...",
+  "containerId": "ctr_...",
   "containerName": "api",
   "strategy": "dockerfile",
   "strategyVersion": "dockerfile-v1",
@@ -207,7 +210,16 @@ The claim response contains only what the runner needs for one attempt:
     "timeoutMs": 1200000,
     "outputLimitBytes": 2097152,
     "maxImageBytes": 5368709120
-  }
+  },
+  "cachePolicy": { "mode": "off" },
+  "protectedOwners": [
+    {
+      "teamId": "team-...",
+      "projectId": "prj_...",
+      "environmentId": "env_...",
+      "containerId": "ctr_..."
+    }
+  ]
 }
 ```
 
@@ -223,6 +235,21 @@ Rules:
 - The push repository must equal `<teamId>/<containerName>` and the tag must
   equal `build-<buildId>`. The plane rejects a completion that names another
   repository, even if the registry accepted the push.
+- `projectId`, `environmentId` and `containerId` are the build-cache owner
+  fields (build-cache design §4.1): identifiers only, never display names or
+  secrets. `projectId` and `environmentId` are `null` for a legacy container
+  without an environment; a claim with any null owner id is a cache-off build
+  and the runner must never invent an owner (§12).
+- `cachePolicy` is the policy recorded on the job row at enqueue. It is `off`
+  until the per-owner worker exists (§15 step 2); a missing or malformed
+  recorded policy also reads as `off` at claim time.
+- `protectedOwners` is the bounded queued-owner snapshot (§8.4): the distinct
+  cache owners with a `QUEUED`, `PREPARING`, `BUILDING` or `PUSHING` build on
+  the claimed build's cell, including the claimed owner, sorted by owner
+  tuple and capped at 256 entries. Entries carry identifier fields only —
+  never build arguments, build-environment values, push credentials or any
+  secret-derived value. The snapshot rides on a successful claim; when no job
+  is claimed there is no snapshot and eviction falls back to active leases.
 
 ### 4.3 Runner endpoints
 
@@ -238,13 +265,32 @@ the same way the git runner token is checked.
 | `POST` | `/jobs/:buildId/state`       | Record `PREPARING`, `BUILDING` or `PUSHING` with bounded metadata. |
 | `GET`  | `/jobs/:buildId/context`     | Stream the compressed context; verify the digest.                  |
 | `PUT`  | `/jobs/:buildId/logs/:stage` | Store one redacted stage capture.                                  |
+| `POST` | `/jobs/:buildId/release`     | Release the lease on shutdown; requeue without failing the build.  |
 | `POST` | `/jobs/:buildId/complete`    | Report the digest and image reference.                             |
 | `POST` | `/jobs/:buildId/fail`        | Report a terminal error code and message.                          |
 
 Claim, heartbeat, complete and fail use the same fencing rules as
 `git-runner`: a runner that no longer owns the current attempt gets a typed
 `409` and cannot mutate the job. A lease that expires is requeued once, then
-failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded.
+failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded. A
+runner that shuts down mid-build stops claiming, gives the attempt a bounded
+grace period to finish, and otherwise calls `release`: the attempt returns
+to `QUEUED` under the same budget (releasing the final attempt fails it with
+`BUILD_LEASE_EXPIRED`), so a routine restart never fails a user's build. If
+the release cannot reach the plane, the lease expires and requeues from
+there instead. The terminal report endpoint accepts `CANCELED` only when
+`cancel_requested_at` is set and `SUPERSEDED` only when a newer build exists
+for the same app; an unrequested cancellation or supersede report is a typed
+`409`, not a terminal state the runner can invent.
+
+Stage logs, state reports and failures are redacted with the attempt's build
+secrets and registry push credentials. That material is re-derived from
+durable state on each report — the sealed build environment is read from the
+container row and the push credentials are requested with the same claim
+inputs — so a restarted plane or another replica redacts the attempt the same
+way. Once the registry credential issuer exists it must persist a resolvable
+reference per attempt, because a re-issued credential is not necessarily the
+value the claim delivered.
 
 ### 4.4 Completion and activation
 
@@ -255,10 +301,15 @@ failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded.
 2. Resolves the manifest with the team's read credential and requires the
    reported digest to match the manifest digest. A missing manifest, a tag that
    moved, or an authentication failure is a failed build, not a success.
-3. In one transaction, writes the digest spec, marks the deployment `ACTIVE`,
-   points `plane_containers.active_deployment_id` at it, records the audit event
-   and publishes the cell revision.
-4. Leaves the previous active deployment untouched if any step fails. The
+3. Inside the activation transaction, after the idempotent-replay and attempt
+   fencing checks, refuses activation when cancellation was requested or a
+   newer build exists. That check is serialized with the user-cancel and
+   enqueue transactions by the per-container lock, so a concurrent
+   cancel/supersede cannot race the activation commit.
+4. In the same transaction, writes the digest spec, marks the deployment
+   `ACTIVE`, points `plane_containers.active_deployment_id` at it, records the
+   audit event and publishes the cell revision.
+5. Leaves the previous active deployment untouched if any step fails. The
    runner may retry `complete`; a retry after a successful activation returns
    the existing result instead of publishing again.
 
@@ -285,12 +336,24 @@ the only client.**
 - On hosts with `runsc`, the BuildKit container uses `runsc`; otherwise it uses
   the host runtime with rootless user namespaces. A build that cannot run
   rootless fails closed instead of falling back to a root daemon.
+- All capabilities are dropped except `SETUID`/`SETGID`. Those two are part of
+  the container engine's default capability set and are required by the
+  sandbox mechanism itself: without them the setuid `newuidmap`/`newgidmap`
+  helpers cannot execute, so rootlesskit cannot establish the subordinate
+  uid/gid map that keeps every build step unprivileged on the host. No other
+  capability is granted, and `no-new-privileges` is deliberately not set for
+  the same reason.
 - Build steps never see the host Docker socket, the runner token, the plane
-  token or the registry push credential. The runner talks to BuildKit over a
-  private Unix socket or a loopback-only gRPC endpoint created for the job.
-- The context directory is mounted read-only into BuildKit. The output is
-  pushed directly from BuildKit; the runner does not write an image tarball to
-  the host filesystem.
+  token or the registry push credential. The runner talks to BuildKit through
+  the container engine's stdio connection helper (`docker exec` into the
+  per-build container), so the daemon exposes neither a host socket nor a
+  network listener.
+- The daemon container has no host mounts at all. The context, the Dockerfile
+  and the secret files are streamed through the BuildKit session from the
+  trusted runner side instead of mounting the context directory read-only,
+  so even a daemon-level compromise has no host path to escape through. The
+  output is pushed directly from BuildKit; the runner does not write an image
+  tarball to the host filesystem.
 
 A future image can swap BuildKit for another OCI builder as long as the same
 job boundary and result shape are preserved.
@@ -338,7 +401,20 @@ that could reach the platform or a cloud control plane:
 The policy is implemented with network-namespace rules owned by the runner,
 not by user-supplied Dockerfile instructions. Tests start a fake metadata
 server and a fake plane-internal service and assert that build steps cannot
-reach either.
+reach either. The runner creates a dedicated bridge per build, starts BuildKit
+on that bridge with only the configured public resolvers as DNS upstreams,
+then starts an idle holder container in the daemon's network namespace and
+installs and verifies an nftables output chain there before the first
+`buildctl` call. The only DNS destinations the namespace can reach are the
+operator's public resolvers and Docker's embedded resolver, which forwards
+exclusively to those upstreams; no cell or plane resolver is configured.
+Setup failures are terminal `BUILD_NETWORK_POLICY_FAILED` failures; there is no
+unfiltered fallback.
+
+Operators can tune the policy with `BUILD_RUNNER_DNS_SERVERS` (comma-separated
+public resolvers), `BUILD_RUNNER_DENY_CIDRS` (extra plane/cell/registry ranges)
+and `BUILD_RUNNER_NETWORK_IMAGE` (an explicit holder image; the runner defaults
+to its own image).
 
 ### 5.4 Context extraction
 
@@ -538,14 +614,22 @@ Rollback keeps working without a rebuild:
 
 - Enqueueing a build for an app marks older `QUEUED` builds for the same app
   `SUPERSEDED` in the same transaction.
-- A `BUILDING` build is not silently killed by a new enqueue. The new build is
-  queued; the plane sets a supersede intent on the older build. The runner sees
-  it on the next heartbeat, aborts, and reports `SUPERSEDED`. The older
-  deployment never activates.
-- A user cancel sets `cancel_requested_at`, returns `202`, and keeps the
-  previous deployment running. The runner aborts within one heartbeat interval.
-  A build that has already completed activation cannot be canceled; the caller
-  gets a `409` and can roll back instead.
+- A claimed `PREPARING`, `BUILDING` or `PUSHING` build is not silently killed
+  by a new enqueue. The new build is queued; because a newer build row exists,
+  the older attempt's heartbeat returns `supersedeRequested: true`. The runner
+  aborts and reports `SUPERSEDED`. The older deployment never activates, even
+  if the runner attempts `complete` first or the replacement later fails.
+- `POST .../containers/{name}/deployments/{deploymentId}/cancel` cancels the
+  build linked to a build-backed deployment. A `QUEUED` build becomes terminal
+  `CANCELED` atomically. A claimed build keeps its current state, gets
+  `cancel_requested_at`, and returns `202` with outcome `CANCEL_REQUESTED`; the
+  runner sees `cancelRequested: true` on the next heartbeat, aborts, and
+  reports `CANCELED`. If the runner disappears, lease expiry makes the outcome
+  terminal instead of leaving the deployment running forever.
+- The cancel route stays available while `PLANE_IMAGE_BUILDS` is off so an
+  operator can explicitly cancel a running build. A build that has already
+  completed activation cannot be canceled; the caller gets
+  `409 OF_BUILD_TERMINAL` and can roll back instead.
 - A canceled or failed build leaves the upload context until its TTL so the
   user can inspect logs and retry without re-uploading.
 
@@ -658,6 +742,21 @@ Rules:
   `409 OF_IMAGE_BUILDS_DISABLED`. Uploads are refused in the same state so a
   user does not create contexts that can never build.
 
+### 9.2.1 Console preview and strategy pinning
+
+Before sending any bytes, the console runs `planAppBuild` from
+`openflare-app-build` on the packed file list. A Dockerfile at the chosen path
+is shown as the build source; otherwise the detected framework, its evidence
+and the rendered Dockerfile are shown with editable start and port overrides.
+When neither matches, the console blocks submission and lists what the detector
+checked, so the user adds a Dockerfile or a supported manifest (or runs the CLI
+command) instead of uploading a context that cannot build.
+
+The deployment source then pins the previewed decision: `dockerfile` with the
+chosen `dockerfile` path, or `generated` with the start/port overrides the user
+applied. The build runner still re-runs detection on the extracted context and
+remains authoritative.
+
 ### 9.3 Create an app from an upload
 
 `POST .../containers` accepts `source` in place of `image`. The container row is
@@ -669,6 +768,19 @@ can retry with a new deployment or delete the container.
 
 This is the same state machine as a later upload deployment, so create and
 deploy share one code path.
+
+`POST .../containers` also accepts a GitHub source (`source.github`, the same
+settings as connecting an existing app; see
+[app-git-sources.md](app-git-sources.md#93-initial-deployment-when-connecting-git)).
+The container is created `BUILDING` with a reserved first `BUILDING`
+deployment carrying the pending spec, an `ACTIVE` app binding is stored, and
+the first source job is queued for the exact branch-head commit — supplied as
+`commitSha` from the provider catalog, or resolved from the branch through
+the GitHub API at create time. The git-runner checkout then hands off to the
+same image build queue as a push, reusing the reserved deployment; the cell
+receives nothing until that build succeeds. A failed checkout or first build
+leaves the container `ERROR` with the binding still `ACTIVE`, so the next
+push retries it.
 
 ### 9.4 Build logs
 
@@ -694,26 +806,57 @@ Every deployment view gains:
 - `buildId`: present for build-backed deployments.
 - `error`: `{ code, message }` for a failed build, otherwise null.
 
+A generated build also shows the resolved strategy, the generated-Dockerfile
+template id, the detected framework and the bounded evidence strings. Its
+**Download Dockerfile** action reads
+`GET .../containers/{name}/deployments/{deploymentId}/dockerfile`, so the saved
+file is the exact redacted Dockerfile the builder used.
+
 Existing image deployments return `status: "ACTIVE"` and `source: "image"`, so
 the console can use one model for both.
 
 ## 10. Build strategy hook
 
-The job carries a resolved strategy. Phase 1 ships `dockerfile` only, but the
-shape does not assume a user-supplied Dockerfile:
+The job carries a requested strategy preference and, once the runner reports
+back, a resolved strategy. The shape does not assume a user-supplied
+Dockerfile:
 
-- `strategy`: `dockerfile` now; `generated` later.
-- `strategyVersion`: the generator or Dockerfile-contract version.
+- `strategyPreference`: `auto` (default), `dockerfile` or `generated`, as
+  requested on the deployment source. `overrides` carries the validated
+  app-build overrides (framework, install/build/start commands, output
+  directory, port, runtime version) from the `openflare-app-build` validator.
+- `strategy`: the preference while queued (`auto` until resolved), then the
+  runner-reported `dockerfile` or `generated` resolution.
+- `strategyVersion`: the generator or Dockerfile-contract version
+  (`dockerfile-v1`, `generated-v1`, or `auto-v1` while unresolved).
 - `dockerfilePath`: the resolved path, or the synthetic path for a generated
   Dockerfile.
-- `effectiveDockerfile`: the exact bytes the builder used, capped and stored on
-  the build for reproducibility and support.
+- `framework` / `templateId`: the override or detected framework and the
+  generated-Dockerfile template id, once known.
+- `effectiveDockerfile`: the exact bytes the builder used, capped at 256 KiB,
+  stored on the build for reproducibility and support, and downloadable per
+  deployment.
 - `detection`: for generated strategies, the detected framework and version
-  metadata, stored as bounded JSON.
+  metadata, stored as bounded JSON (16 KiB).
 
-A `generated` job later supplies the generated Dockerfile through the same
-claim payload. The runner does not read a hidden file or assume the context has
-a Dockerfile. This keeps #393 additive.
+The runner is the authoritative detector: after extracting the context it runs
+`planAppBuild` from `openflare-app-build` with the requested
+`strategyPreference`, `dockerfilePath`, the validated `overrides` and the public
+`buildArgs`. A repository Dockerfile wins under `auto`; pinning `dockerfile`
+never falls back to generation, and pinning `generated` never reads a
+repository Dockerfile. A missing pinned Dockerfile or an app that matches no
+framework fails in `PREPARING`, before `BUILDING`, with the package's message
+and the list of inputs it checked.
+
+For `generated`, the rendered Dockerfile and the default ignore file (written
+as the BuildKit `<filename>.dockerignore`, the generated equivalent of the
+repository's `.dockerignore`) go into a runner-private directory outside the
+extracted context. The runner reports `resolvedStrategy`, `framework`,
+`templateId`, `detection` (evidence included) and the exact
+`effectiveDockerfile` in a `PREPARING` `plan` state report before it enters
+`BUILDING`. A build step can therefore never read or copy its generated
+Dockerfile or default ignore file, and the plane records the resolution before
+BuildKit starts.
 
 ## 11. Cache
 
@@ -884,17 +1027,33 @@ code. They never include context bytes, secret values or registry credentials.
 
 Metrics and logs:
 
-- Queue depth and oldest queued age per cell.
-- Build duration by strategy and terminal state.
-- Failure counts by error code.
-- Upload bytes and expired-upload cleanup.
+- Queue depth and oldest queued age per cell (`image_build_queue_depth`,
+  `image_build_queue_oldest_age_seconds` gauges, sampled into the `cell`
+  metrics bucket).
+- Build duration by strategy and terminal state
+  (`image_build_duration_seconds_sum`/`_count`/`_bucket` histogram plus
+  `image_build_terminal_total`), measured claimed-to-terminal, or
+  enqueue-to-terminal for a build that was never claimed.
+- Failure counts by error code (`image_build_failures_total`); strategy and
+  error-code labels are allowlisted and fold unknown values into `other`, so
+  label cardinality stays bounded. A build that ends before the runner
+  resolves `auto` (superseded or cancelled while queued) keeps
+  `strategy="auto"`.
+- Upload bytes (`image_build_upload_bytes`, counted once per stored upload)
+  and expired-upload cleanup (`image_build_uploads_expired_total`).
 - Registry push/pull failures.
 - Stage logs are the primary user-facing diagnostic; the plane records the
   terminal error code and a bounded message.
 
-Notifications can reuse the existing deploy-failure channel once the event
-source exists; a separate `container.build.failed` event is a follow-up so this
-phase does not widen the notification contract.
+Notifications use the team-scoped `container.build.failed` event. The plane
+emits it inside the same transaction as a terminal build failure when the
+runner reports `/fail`, when the final lease expires, or when claim-time
+validation refuses a queued build. Its dedupe key is
+`container.build.failed:<build-id>`; superseded and canceled builds do not
+emit it. The payload contract is documented in
+[notifications.md](notifications.md#payload): app, deployment id, build id,
+cell id, attempt, error code and bounded terminal error message only — no log
+content, build metadata, credentials or secret values.
 
 ## 16. Contracts and generated artifacts
 
@@ -927,9 +1086,12 @@ Implementation must update all of the following in the same change as the code:
 - The all-in-one composition adds the registry and build-runner under a
   `builds` profile. Enabling the profile requires the registry hostname, TLS
   material, the builder token and a registry volume.
-- Disabling the flag cancels queued builds and stops claiming new ones. Running
-  builds are allowed to finish or are canceled explicitly; the previous
-  deployment keeps serving.
+- Disabling the flag cancels queued builds at plane startup and in the job
+  sweeper, and stops claiming new ones. The upload, upload-deploy and claim
+  endpoints are closed in that state, while attempt-fenced heartbeat, state,
+  context, log, completion and terminal-report endpoints remain available so a
+  running build can finish or be canceled explicitly; the previous deployment
+  keeps serving.
 - Existing image deployments, rollbacks, domains, volumes, secrets and
   registry credentials are unaffected.
 - An upgrade that enables builds must not reuse the release-image registry
@@ -1005,8 +1167,9 @@ platform in a working state.
    extraction, network policy, secrets, stage logs, runner tests.
 5. **Registry and GC.** Registry service, ACL, TLS, system pull credentials,
    digest verification, image GC, registry quota.
-6. **Console and CLI.** Upload card with the CLI command, deployment source and
-   build logs; `of apps deploy` is tracked in the CLI repository.
+6. **Console and CLI.** Upload card with browser drag-and-drop, an upload
+   deployment panel on an app's Deployments tab, deployment source and build
+   logs; `of apps deploy` is tracked in the CLI repository.
 
 Steps 2 and 3 can land before the runner exists only if the feature flag stays
 off and the endpoints fail closed. Step 4 is the first point where an upload can
@@ -1026,7 +1189,6 @@ actually deploy.
 - Build cache: #360.
 - Generated Dockerfiles: #393.
 - GitHub-sourced apps: #385.
-- Console drag-and-drop: #386.
 - Compose `build:`: #361.
 - App previews: #387, designed in
   [previews.md](previews.md#container-app-previews-design).

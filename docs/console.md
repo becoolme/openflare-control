@@ -318,6 +318,13 @@ The console is also part of the real Docker and kind e2e runs: the scripts
 assert the UI returns HTML and that `/api/v1/cells` is reachable through the
 proxy.
 
+Browser e2e tests launch Chromium, Firefox and WebKit. Install all three before
+running the console suite:
+
+```sh
+pnpm --filter openflare-console exec playwright install --with-deps chromium firefox webkit
+```
+
 ## What is live
 
 The console selects a cell from `GET /api/v1/cells` (top-bar selector) and the
@@ -383,6 +390,16 @@ Use **Add build variable** during Git import or **Worker Settings → Git build 
 
 The install command, build command and artifact build run with these variables in the container. Worker runtime bindings are configured separately. Repository code can deliberately write environment values into its output artifacts. The runner masks literal secret values and their URL-encoded, JSON-escaped and base64 forms in build diagnostics, disables Docker's persistent output log for secret-bearing builds, and omits clipped streams that could contain a partial secret. Upgrade the runner along with the plane to execute jobs that use this feature. [Cloudflare build environment](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-variables-and-secrets)
 
+### App build variables and secrets
+
+For an app image build, open **Apps → {app} → Settings → Build variables and secrets**. The plane stores the set sealed on the app and does not copy it onto a build job row. When a runner claims a build, the plane decrypts the current set into that claim's memory-only `buildEnvironment` block. Editing the set therefore affects builds claimed after the edit, including a build that was already queued but had not been claimed yet.
+
+The runner passes every entry to BuildKit through its secret-input channel, as a file outside the build context. A Dockerfile reads one explicitly, for example `RUN --mount=type=secret,id=NPM_TOKEN ./build-with-token.sh`; BuildKit exposes it at `/run/secrets/NPM_TOKEN` for that command only. Entries are not passed as build arguments or environment variables, and a build must never copy one into an `ARG`, `ENV`, label or image layer. The **Secret** flag does not change this delivery channel; it changes readback and redaction. Non-secret values remain readable in the editor. Secret values are write-only: the editor shows **Stored secret** but never the value, and the runner redacts them from build diagnostics. Leaving a stored secret's value blank keeps it, entering a value replaces it, and removing the row deletes it when the whole set is saved.
+
+Saving replaces the whole set and is checked against the revision the editor loaded. If someone else saves first, the console reloads the latest values and shows a revision conflict; review the reloaded entries before saving again. When the step-up policy protects this action, **Confirm it's you** opens before the save; after confirmation the console retries the save with the same revision header. A viewer member can read the list but cannot save it.
+
+Public Dockerfile inputs are supplied separately as build arguments when a build is enqueued. Build arguments can appear in image metadata, so never put secrets in them. If a build argument and a secret build variable share a name, the plane rejects the deployment request with `400 OF_BUILD_ARG_SECRET_COLLISION` while enqueueing the build, before creating the deployment or build rows. This check cannot run when the build environment is saved, because build arguments arrive with each deployment. If the secret is added while a build is already queued, that build instead fails when it is claimed with the same error code. Rename either the argument or the secret and deploy again.
+
 ## Browser Run
 
 The left navigation contains **Browser Run** on cells that report the `browser`
@@ -406,3 +423,11 @@ without their own authentication. That probe is deliberately not part of the
 shipped UI: it would turn any managed public hostname into a browser-control
 proxy. Binding-level verification should instead be performed by an ordinary
 tenant Worker with application-controlled authentication.
+
+## Localization
+
+The console ships in English and Simplified Chinese. Message catalogs live in
+`apps/console/app/locales/`, the language choice is saved in localStorage, and
+the first visit follows the browser language. See
+[console localization](console-i18n.md) for the architecture, the English-only
+source policy and the steps to add a locale.

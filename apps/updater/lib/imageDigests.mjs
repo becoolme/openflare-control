@@ -147,6 +147,47 @@ export async function inspectImageDigestEvidence(images, execTextImpl, execOptio
   return entries
 }
 
+/** Inspect the local image's platform identity after a pull: the
+ *  OS/architecture pair Docker selected and Docker's image ID. The image ID
+ *  is store-dependent — the config digest on the classic overlay2 store, the
+ *  pulled manifest or manifest-list digest on the containerd image store — so
+ *  it is recorded as-is and matched against the signed platform record by
+ *  `verifyReleaseImageDigestEntries`. Every entry is validated here so a
+ *  malformed or missing inspection fails before the rollout mutates services. */
+export async function inspectImagePlatformEvidence(images, execTextImpl, execOptions = {}) {
+  const uniqueImages = [...new Set(images)]
+  const entries = []
+  for (const image of uniqueImages) {
+    assertReferencePart(image, 'image reference')
+    let stdout
+    try {
+      const result = await execTextImpl(
+        'docker',
+        ['image', 'inspect', image, '--format', '{{.Os}}/{{.Architecture}} {{.Id}}'],
+        execOptions
+      )
+      stdout = result.stdout
+    } catch (error) {
+      throw new Error(
+        `unable to inspect image platform evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    const line = String(stdout ?? '').trim()
+    const match = /^(linux\/(?:amd64|arm64)) (sha256:[0-9a-f]{64})$/.exec(line)
+    if (!match) {
+      throw new Error(
+        `docker recorded malformed platform evidence for image ${image}: ${line || '(empty)'}`
+      )
+    }
+    entries.push({
+      image,
+      platform: match[1],
+      imageId: match[2],
+    })
+  }
+  return entries
+}
+
 export function formatImageDigestRecord(entries) {
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error('image digest record must contain at least one entry')

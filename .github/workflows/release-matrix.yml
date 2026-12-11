@@ -6,11 +6,85 @@ name: Release resource matrix
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Published release tag to verify for multi-platform images (empty skips the release-image job)'
+        required: false
+        default: ''
+      image_registry:
+        description: 'Release image registry/repository prefix'
+        required: false
+        default: 'ghcr.io/becoolme'
 
 permissions:
   contents: read
 
 jobs:
+  # Release-image platform proof. Dispatch this workflow with a release tag to
+  # verify that every published manifest list resolves both supported
+  # platforms and that the native platform image pulls and starts. The release
+  # workflow runs the same assertion before publishing release assets; this
+  # entry point keeps an independent post-publication check available.
+  release-multiarch-images:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux/amd64, arch: amd64, runner: ubuntu-24.04 }
+          - { platform: linux/arm64, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Assert every release manifest list exposes both platforms
+        env:
+          TAG: ${{ inputs.release_tag }}
+          REGISTRY: ${{ inputs.image_registry }}
+        run: |
+          images=''
+          for name in \
+            host provider sql cell-controller container-agent plane console \
+            updater git-builder git-runner cell-router backup-runner build-runner; do
+            images="${images:+${images},}${REGISTRY}/openflare-${name}:${TAG}"
+          done
+          node scripts/lib/multiarch-release.mjs verify --images "$images"
+      - name: Pull and start the native release image
+        env:
+          TAG: ${{ inputs.release_tag }}
+          REGISTRY: ${{ inputs.image_registry }}
+        run: |
+          image="${REGISTRY}/openflare-git-builder:${TAG}"
+          docker pull "$image"
+          started=$(docker run --rm "$image" sh -c 'uname -m; test -x /usr/local/bin/of && echo openflare-git-builder-ok')
+          printf '%s\n' "$started"
+          printf '%s\n' "$started" | grep -q openflare-git-builder-ok
+          expected=x86_64
+          [ "${{ matrix.arch }}" = "arm64" ] && expected=aarch64
+          printf '%s\n' "$started" | grep -qx "$expected"
+
+  # Real build-network egress matrix: Docker bridges, a NET_ADMIN holder and
+  # nftables, with fake metadata, plane-internal and public endpoints. This
+  # needs a privileged Linux Docker daemon, so it stays out of daily CI.
+  e2e-build-network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Real build-network egress matrix
+        env:
+          OF_BUILD_NETWORK_INTEGRATION: '1'
+        run: pnpm --filter openflare-build-runner exec node --test test/networkPolicy.integration.test.mjs
+      - name: Cache eviction host-resource isolation
+        env:
+          OF_BUILD_CACHE_INTEGRATION: '1'
+        run: pnpm --filter openflare-build-runner exec node --test test/cacheEviction.integration.test.mjs
+
   # All-in-one compose e2e: the whole stack (control plane + cell) really
   # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
   # and an ingress invoke through the real workerd image.
@@ -41,17 +115,17 @@ jobs:
       CONTRACT_MATRIX_COMPOSE_PROJECT: openflare-matrix-${{ github.run_id }}
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: pnpm }
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Verify the exact Runtime source pin

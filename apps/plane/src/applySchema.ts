@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Pool } from 'pg'
 import { formatHostnameMigrationIssues, inspectHostnameMigration } from './hostnameMigration.js'
+import { backfillPublicationAssets } from './publicationAssetBackfill.js'
 
 /**
  * `create ... if not exists` is not concurrency-safe in Postgres: two
@@ -22,6 +23,26 @@ export async function applySchema(pool: Pool): Promise<void> {
     await client.query(sql)
     await client.query('commit')
     inTransaction = false
+
+    // Index asset references of publications written before
+    // plane_publication_assets existed. Batched and time-bounded after COMMIT
+    // so an upgrade never expands every envelope under the schema locks; the
+    // retention sweep finishes whatever this pass leaves, and asset retention
+    // reads unindexed rows' envelopes meanwhile, so a failure here is not fatal.
+    try {
+      const backfill = await backfillPublicationAssets(client)
+      if (!backfill.done) {
+        console.warn(
+          `[openflare-plane] indexed asset references of ${backfill.indexed} publications at boot; ` +
+            'the retention sweep continues the backfill'
+        )
+      }
+    } catch (error) {
+      console.warn(
+        '[openflare-plane] publication asset backfill failed; retention will retry',
+        error
+      )
+    }
 
     // PostgreSQL warnings do not reliably reach operators through the pg
     // driver. Audit through the real TypeScript canonicalizer on every boot:

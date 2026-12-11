@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
-import { enqueueDeploymentCommitStatus } from './gitCommitStatuses.js'
+import { enqueueDeploymentCommitStatus, isAppPreviewDeployment } from './gitCommitStatuses.js'
 import { enqueueNotification } from './notifications/outbox.js'
 import {
   GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
@@ -9,8 +9,10 @@ import {
   nullableText,
   numberValue,
   text,
+  gitTargetTypeValue,
   type GitDeploymentStatus,
   type GitInstallationDto,
+  type GitTargetType,
   type JsonObject,
   type SqlRow,
 } from './gitDeploymentModel.js'
@@ -149,30 +151,138 @@ export interface GitDeploymentExecutionOptions {
   leaseMs?: number
 }
 
+export interface GitDeploymentTargetLock {
+  type: GitTargetType
+  id: string
+}
+
+/** Stable target identity used for queue serialization and ordering. */
+export function gitDeploymentTargetKey(row: SqlRow): GitDeploymentTargetLock {
+  const type = gitTargetTypeValue(row.target_type)
+  return {
+    type,
+    id: type === 'app' ? text(row.container_id) : text(row.worker_id),
+  }
+}
+
 /**
- * Queue mutations for one worker are serialized with a transaction-scoped
+ * Queue mutations for one target are serialized with a transaction-scoped
  * advisory lock. Row locks alone cannot express "there is no queued row" —
  * that predicate depends on rows another transaction may be about to insert.
  */
+export async function lockGitDeploymentQueue(
+  client: PoolClient,
+  target: GitDeploymentTargetLock
+): Promise<void> {
+  await client.query('select pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
+    `openflare-git-deploy-${target.type}`,
+    target.id,
+  ])
+}
+
+/** Compatibility wrapper for existing Worker artifact deployments. */
 export async function lockWorkerDeploymentQueue(
   client: PoolClient,
   workerId: string
 ): Promise<void> {
-  await client.query('select pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
-    'openflare-git-deploy-worker',
-    workerId,
-  ])
+  await lockGitDeploymentQueue(client, { type: 'worker', id: workerId })
+}
+
+/**
+ * First-build state for app source jobs: a container created from GitHub has
+ * no active deployment while its first checkout/build runs. When the last
+ * pending source job or image build reaches a terminal outcome without
+ * activating anything, the container becomes ERROR (never rendered to the
+ * cell); the binding stays ACTIVE so a later push can retry it. While any
+ * newer job or build is still pending — or an active deployment exists —
+ * the status is left alone.
+ */
+export async function markAppContainerErrorIfIdle(
+  client: PoolClient,
+  containerId: string
+): Promise<void> {
+  await client.query(
+    `update plane_containers c
+        set status='ERROR', updated_at=now()
+      where c.container_id=$1 and c.status='BUILDING' and c.active_deployment_id is null
+        and not exists (
+          select 1 from plane_git_deployments pending
+           where pending.target_type='app' and pending.container_id=c.container_id
+             and pending.status in ('QUEUED','CLONING','BUILDING','PACKING','UPLOADING')
+        )
+        and not exists (
+          select 1 from plane_image_builds pending_build
+           where pending_build.container_id=c.container_id
+             and pending_build.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+        )`,
+    [containerId]
+  )
+}
+
+/**
+ * The retry counterpart of {@link markAppContainerErrorIfIdle}: enqueueing a
+ * new source job for a never-activated container moves it back from ERROR to
+ * BUILDING while the retry is pending.
+ */
+export async function markAppContainerBuildingForSourceJob(
+  client: PoolClient,
+  containerId: string
+): Promise<void> {
+  await client.query(
+    `update plane_containers
+        set status='BUILDING', updated_at=now()
+      where container_id=$1 and status='ERROR' and active_deployment_id is null`,
+    [containerId]
+  )
 }
 
 export const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
   'CLONING',
   'BUILDING',
+  'PACKING',
   'UPLOADING',
   'DEPLOYING',
   'VERIFYING',
 ] as const
 
-const RECLAIMABLE_EXPIRED_STATUSES = new Set<string>(['CLONING', 'BUILDING'])
+/**
+ * Give already-running app checkouts explicit supersede intent. Only QUEUED
+ * rows become terminally SUPERSEDED at enqueue time; an executing checkout is
+ * inert until handoff, so it keeps its state and observes the request on the
+ * next heartbeat or at the handoff fence. The replacement row must already
+ * exist because the immediate foreign key points at it.
+ */
+export async function requestAppSupersede(
+  client: PoolClient,
+  containerId: string,
+  replacementDeploymentId: string,
+  message: string
+): Promise<string[]> {
+  const signaled = await client.query(
+    `update plane_git_deployments
+        set supersede_requested_at=coalesce(supersede_requested_at,now()),
+            superseded_by_deployment_id=$2,
+            updated_at=now()
+      where target_type='app' and container_id=$1
+        and deployment_id<>$2
+        and status in ('CLONING','BUILDING','PACKING','UPLOADING')
+        and supersede_requested_at is null
+      returning deployment_id, status`,
+    [containerId, replacementDeploymentId]
+  )
+  const ids: string[] = []
+  for (const row of signaled.rows as SqlRow[]) {
+    const deploymentId = text(row.deployment_id)
+    ids.push(deploymentId)
+    await insertDeploymentEvent(client, deploymentId, {
+      state: text(row.status) as GitDeploymentStatus,
+      step: 'queue',
+      message,
+      metadata: { supersededByDeploymentId: replacementDeploymentId, supersedeRequested: true },
+    })
+  }
+  return ids
+}
 
 export interface GitDeploymentLeaseExpiryResult {
   requeuedDeploymentIds: string[]
@@ -182,17 +292,25 @@ export interface GitDeploymentLeaseExpiryResult {
 
 interface LeaseExpiryScope {
   workerId?: string
+  targetType?: GitTargetType
+  targetId?: string
 }
 
-/**
- * Reconcile expired execution leases inside the caller's transaction.
- *
- * Policy: expired CLONING/BUILDING attempts are safe to requeue (those phases
- * have no plane-visible deployment side effect) up to three claims, but only
- * when no queued replacement exists. UPLOADING and later states are terminal
- * FAILED with RUNNER_LEASE_EXPIRED because re-execution could duplicate an
- * externally visible upload/deploy. Nothing here ever fabricates success.
- */
+function leaseExpiryTarget(scope: LeaseExpiryScope): GitDeploymentTargetLock | null {
+  if (scope.targetType && scope.targetId) return { type: scope.targetType, id: scope.targetId }
+  if (scope.workerId) return { type: 'worker', id: scope.workerId }
+  return null
+}
+
+function expiredLeaseIsReclaimable(row: SqlRow, status: GitDeploymentStatus): boolean {
+  if (status === 'CLONING' || status === 'BUILDING' || status === 'PACKING') return true
+  // App upload bytes are inert until the atomic handoff. A crashed uploader can
+  // therefore be retried; worker artifact UPLOADING stays non-reclaimable
+  // because worker artifact upload and activation are externally visible phases
+  // in the legacy protocol.
+  return gitTargetTypeValue(row.target_type) === 'app' && status === 'UPLOADING'
+}
+
 /** Enqueue deploy.succeeded / deploy.failed inside the transition's
  * transaction, so the notification commits (or rolls back) with the state. */
 export async function notifyDeploymentOutcome(
@@ -202,6 +320,7 @@ export async function notifyDeploymentOutcome(
   errorCode: string | null,
   errorMessage: string | null
 ): Promise<void> {
+  if (gitTargetTypeValue(row.target_type) !== 'worker') return
   const deploymentId = text(row.deployment_id)
   const worker = text(row.worker_name)
   const repo = `${text(row.repo_owner)}/${text(row.repo_name)}`
@@ -238,18 +357,19 @@ export async function expireGitDeploymentLeasesWithClient(
   scope: LeaseExpiryScope = {}
 ): Promise<GitDeploymentLeaseExpiryResult> {
   const values: unknown[] = []
-  let workerFilter = ''
-  if (scope.workerId !== undefined) {
-    values.push(scope.workerId)
-    workerFilter = 'and worker_id=$1'
+  let targetFilter = ''
+  const scopedTarget = leaseExpiryTarget(scope)
+  if (scopedTarget) {
+    values.push(scopedTarget.type, scopedTarget.id)
+    targetFilter = 'and target_type=$1 and coalesce(container_id, worker_id)=$2'
   }
   const candidates = await client.query(
-    `select deployment_id, worker_id
+    `select deployment_id, target_type, worker_id, container_id
        from plane_git_deployments
-      where status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+      where status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
         and (lease_expires_at is null or lease_expires_at <= now())
-        ${workerFilter}
-      order by worker_id asc, deployment_id asc
+        ${targetFilter}
+      order by coalesce(container_id, worker_id) asc, deployment_id asc
       limit 500`,
     values
   )
@@ -261,14 +381,14 @@ export async function expireGitDeploymentLeasesWithClient(
   }
 
   for (const candidate of candidates.rows as SqlRow[]) {
-    const workerId = text(candidate.worker_id)
+    const target = gitDeploymentTargetKey(candidate)
     const deploymentId = text(candidate.deployment_id)
-    await lockWorkerDeploymentQueue(client, workerId)
+    await lockGitDeploymentQueue(client, target)
     const locked = await client.query(
       `select *, (lease_expires_at is null or lease_expires_at <= now()) as lease_expired
          from plane_git_deployments
         where deployment_id=$1
-          and status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+          and status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
           and (lease_expires_at is null or lease_expires_at <= now())
         for update`,
       [deploymentId]
@@ -285,19 +405,23 @@ export async function expireGitDeploymentLeasesWithClient(
 
     const attemptCount = numberValue(row.attempt_count)
     const cancelRequested = row.cancel_requested_at != null
+    const supersedeRequested = row.supersede_requested_at != null
+    const targetIdColumn = target.type === 'app' ? 'container_id' : 'worker_id'
     const queuedReplacement = await client.query(
       `select deployment_id
          from plane_git_deployments
-        where worker_id=$1 and status='QUEUED'
+        where target_type=$1 and ${targetIdColumn}=$2 and status='QUEUED'
         order by created_at asc, deployment_id asc
         limit 1`,
-      [workerId]
+      [target.type, target.id]
     )
     const hasQueuedReplacement = (queuedReplacement.rowCount ?? 0) > 0
+    const reclaimable = expiredLeaseIsReclaimable(row, status)
     const canRequeue =
-      RECLAIMABLE_EXPIRED_STATUSES.has(status) &&
+      reclaimable &&
       attemptCount < GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS &&
-      !hasQueuedReplacement
+      !hasQueuedReplacement &&
+      !supersedeRequested
 
     if (cancelRequested && status !== 'VERIFYING') {
       // Exact cancellation is sound for every pre-VERIFYING state, not just
@@ -324,7 +448,32 @@ export async function expireGitDeploymentLeasesWithClient(
           attemptCount,
         },
       })
+      if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
       result.canceledDeploymentIds.push(deploymentId)
+      continue
+    }
+
+    if (supersedeRequested) {
+      await client.query(
+        `update plane_git_deployments
+            set status='SUPERSEDED', error_code='SUPERSEDED',
+                error_message='superseded by a newer commit before runner lease recovery',
+                finished_at=coalesce(finished_at,now()), updated_at=now()
+          where deployment_id=$1`,
+        [deploymentId]
+      )
+      await insertDeploymentEvent(client, deploymentId, {
+        state: 'SUPERSEDED',
+        step: 'lease-expired',
+        message: 'superseded after runner lease expiry',
+        metadata: {
+          previousStatus: status,
+          runnerId: nullableText(row.runner_id),
+          attemptCount,
+        },
+      })
+      if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
+      result.failedDeploymentIds.push(deploymentId)
       continue
     }
 
@@ -352,7 +501,7 @@ export async function expireGitDeploymentLeasesWithClient(
       continue
     }
 
-    const reason = RECLAIMABLE_EXPIRED_STATUSES.has(status)
+    const reason = reclaimable
       ? hasQueuedReplacement
         ? 'a queued replacement exists'
         : 'the maximum claim attempts were exhausted'
@@ -377,6 +526,7 @@ export async function expireGitDeploymentLeasesWithClient(
         reason,
       },
     })
+    if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
     result.failedDeploymentIds.push(deploymentId)
   }
   return result
@@ -423,13 +573,18 @@ export async function insertDeploymentEvent(
   // resolution) as well as real edges.
   const current = await client.query(
     `select deployment_id, provider, repo_owner, repo_name, commit_sha, ref,
-            worker_name, status, error_code, metadata, installation_id,
+            target_type, worker_name, status, error_code, metadata, installation_id,
             connection_id, team_id
        from plane_git_deployments where deployment_id=$1`,
     [deploymentId]
   )
   const row = current.rows[0] as SqlRow | undefined
-  if (row) await enqueueDeploymentCommitStatus(client, row)
+  // Worker deployments publish their own lifecycle. App checkouts hand off to
+  // an image build, so only app pull request previews report checkout progress;
+  // production app statuses keep waiting for their own context.
+  if (row && (gitTargetTypeValue(row.target_type) === 'worker' || isAppPreviewDeployment(row))) {
+    await enqueueDeploymentCommitStatus(client, row)
+  }
 }
 
 /** Append an event inside a caller-owned transaction (used by the artifact deploy fence). */
@@ -480,6 +635,13 @@ export async function lockGitDeploymentForArtifactAccess(
       409,
       'deployment cancellation was requested before activation',
       'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+    )
+  }
+  if (options.rejectCancelRequested && row.supersede_requested_at != null) {
+    throw new OfControlError(
+      409,
+      'deployment supersede was requested before activation',
+      'OF_GIT_DEPLOYMENT_SUPERSEDED'
     )
   }
   return row

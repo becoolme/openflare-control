@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
+import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
   APPS_PAGE,
   IMAGE_BUILD_SETTINGS_PATH,
@@ -33,9 +34,16 @@ const router = useRouter()
 const { activeCell } = useCellSelection()
 
 /* ---------- source ----------
- * The chooser comes first. An image (official template or custom) is the only
- * source today; `?source=image` opens its form. */
+ * The chooser comes first. GitHub is the recommended source because the plane
+ * tracks the repository binding; image and compose imports remain available
+ * for registries and existing compose files. */
 const SOURCES = [
+  {
+    id: 'github',
+    title: 'Import from GitHub',
+    description: 'Pick a repository, branch and root directory. The plane detects the Dockerfile or framework, builds the image and deploys it.',
+    icon: 'github',
+  },
   {
     id: 'image',
     title: 'Deploy an image',
@@ -75,6 +83,44 @@ const { data: buildSettings } = useLazyAsyncData(
 )
 const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
 const buildsKnown = computed(() => buildSettings.value !== undefined)
+
+/* ---------- browser upload ----------
+ * The Upload card accepts a drop directly. Opening the panel on the same page
+ * keeps the packed bytes (and later the build logs) in memory: navigating to
+ * `?source=upload` from a drop would lose them. The query form still works as
+ * a direct entry point and simply starts with an empty drop zone. */
+const uploadOpen = ref(route.query.source === 'upload')
+const uploadItems = ref<readonly DataTransferItemLike[] | null>(null)
+const uploadFiles = ref<readonly BuildContextFileInput[] | null>(null)
+
+function openUpload() {
+  if (!buildsEnabled.value) return
+  uploadOpen.value = true
+}
+
+function droppedItems(items: DataTransferItemLike[]) {
+  if (!buildsEnabled.value) return
+  uploadItems.value = items
+  uploadFiles.value = null
+  uploadOpen.value = true
+}
+
+function pickedFiles(files: BuildContextFileInput[]) {
+  if (!buildsEnabled.value) return
+  uploadFiles.value = files
+  uploadItems.value = null
+  uploadOpen.value = true
+}
+
+function closeUpload() {
+  uploadOpen.value = false
+  uploadItems.value = null
+  uploadFiles.value = null
+  if (route.query.source === 'upload') {
+    const { source: _source, ...query } = route.query
+    void router.replace({ path: NEW_APP_PAGE, query })
+  }
+}
 
 const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
@@ -254,6 +300,7 @@ async function submit() {
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
         <template v-if="source === 'compose'">Review a compose file before deploying its services. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else-if="source === 'github'">Import a repository, review the build detection and deploy the selected branch. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
       </p>
@@ -263,10 +310,68 @@ async function submit() {
       Cell <span class="mono">{{ activeCell || '—' }}</span> does not report support for apps. Creating one will be refused until the cell is upgraded.
     </UiBanner>
 
-    <section v-if="!source" class="nc-src-grid" aria-label="App source" data-source-chooser>
+    <section v-if="uploadOpen" class="card csf-sec" data-upload-page>
+      <div class="ch-h">
+        <span class="t">Upload a project</span>
+        <UiBadge v-if="buildsEnabled" tone="ok" dot>builds available</UiBadge>
+      </div>
+      <p class="csf-hint" style="margin-top: 0">
+        The browser packs the project, applies its <span class="mono">.dockerignore</span>, uploads it,
+        and the control plane builds the image before the app starts.
+      </p>
+      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+        Select a cell and team before uploading a project.
+      </UiBanner>
+      <AppUploadPanel
+        v-else-if="buildsEnabled"
+        :cell="activeCell"
+        :team-id="team"
+        mode="create"
+        :max-upload-bytes="buildSettings?.maxUploadBytes"
+        :initial-items="uploadItems"
+        :initial-files="uploadFiles"
+      />
+      <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
+      <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
+        Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>).
+        Use <span class="mono" data-upload-command>{{ uploadCommand }}</span> once an operator enables builds.
+      </UiBanner>
+      <div style="display: flex; justify-content: flex-start">
+        <UiButton variant="secondary" type="button" data-upload-back @click="closeUpload">Back</UiButton>
+      </div>
+    </section>
+
+    <section v-else-if="source === 'github'" class="card csf-sec" data-github-page>
+      <div class="ch-h">
+        <span class="t">Import from GitHub</span>
+        <UiBadge tone="ok" dot>recommended</UiBadge>
+        <UiBadge v-if="buildsEnabled" tone="ok" dot>builds available</UiBadge>
+      </div>
+      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+        Select a cell and team before importing a repository.
+      </UiBanner>
+      <AppGitImport
+        v-else-if="buildsEnabled"
+        :cell="activeCell"
+        :team-id="team"
+      />
+      <p v-else-if="!buildsKnown" class="csf-hint" data-git-build-checking>Checking image build availability…</p>
+      <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
+        Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>).
+        GitHub imports are refused until an operator enables builds.
+      </UiBanner>
+      <div style="display: flex; justify-content: flex-start">
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+      </div>
+    </section>
+
+    <section v-else-if="!source" class="nc-src-grid" aria-label="App source" data-source-chooser>
       <NuxtLink v-for="s in SOURCES" :key="s.id" :to="sourceLink(s.id)" class="card nc-src" :data-source="s.id">
         <UiIcon :name="s.icon" />
-        <span style="font-weight: 600">{{ s.title }}</span>
+        <span style="display: flex; align-items: center; gap: 8px; font-weight: 600">
+          {{ s.title }}
+          <UiBadge v-if="s.id === 'github'" tone="ok" dot>recommended</UiBadge>
+        </span>
         <span class="muted" style="font-size: 12.5px">{{ s.description }}</span>
       </NuxtLink>
       <article
@@ -276,14 +381,22 @@ async function submit() {
       >
         <div class="nc-upload-top">
           <UiIcon name="upload" />
-          <span style="font-weight: 600">Upload from the CLI</span>
+          <span style="font-weight: 600">Upload a project</span>
           <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>
             {{ buildsEnabled ? 'available' : 'disabled' }}
           </UiBadge>
         </div>
         <span class="muted" style="font-size: 12.5px">
-          Build an image from a local project directory and deploy it as an app. The CLI packs the context, uploads it and streams the build.
+          Drop a project folder, a <span class="mono">.zip</span> or a <span class="mono">.tar.gz</span>:
+          the console packs the build context, uploads it with progress and shows the build logs.
+          Larger projects can use the CLI command below.
         </span>
+        <AppUploadDropZone
+          compact
+          :disabled="!buildsEnabled"
+          @items="droppedItems"
+          @files="pickedFiles"
+        />
         <div class="nc-cmd">
           <code class="mono" data-upload-command>{{ uploadCommand }}</code>
           <UiButton variant="secondary" size="sm" type="button" :disabled="!buildsEnabled" @click="copy(uploadCommand)">Copy</UiButton>
@@ -295,6 +408,11 @@ async function submit() {
         <p v-else class="csf-hint">
           Runs against cell <span class="mono">{{ activeCell || '—' }}</span> and team <span class="mono">{{ team || '—' }}</span>.
         </p>
+        <div v-if="buildsEnabled" style="display: flex; justify-content: flex-start">
+          <UiButton variant="secondary" size="sm" type="button" data-upload-open-panel @click="openUpload">
+            Open the upload panel
+          </UiButton>
+        </div>
       </article>
     </section>
 

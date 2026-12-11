@@ -1,7 +1,11 @@
 import type { Pool } from 'pg'
 import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.js'
 import { expireGitDeploymentLeases } from './gitDeployments.js'
-import { expireImageBuildLeases } from './imageBuilds.js'
+import {
+  cancelQueuedImageBuilds,
+  expireImageBuildLeases,
+  type ImageBuildMetricsSink,
+} from './imageBuilds.js'
 import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitCommitStatuses.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
@@ -81,9 +85,20 @@ export interface SweepResult {
   commitStatuses: CommitStatusSweepResult
 }
 
-export async function sweepStuckJobs(pool: Pool): Promise<SweepResult> {
+export async function sweepStuckJobs(
+  pool: Pool,
+  options: { metrics?: ImageBuildMetricsSink; imageBuildsEnabled?: boolean } = {}
+): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
-  const imageBuilds = await expireImageBuildLeases(pool)
+  const disabledCancellation =
+    options.imageBuildsEnabled === false
+      ? await cancelQueuedImageBuilds(pool, { metrics: options.metrics })
+      : { canceledBuildIds: [] }
+  const leaseExpiry = await expireImageBuildLeases(pool, { metrics: options.metrics })
+  const imageBuilds = {
+    ...leaseExpiry,
+    canceledBuildIds: [...disabledCancellation.canceledBuildIds, ...leaseExpiry.canceledBuildIds],
+  }
   const backups = await expireStaleBackupJobs(pool)
   const publications = await expireUnacknowledgedPublications(pool)
   const notifications = await sweepNotificationOutbox(pool)
@@ -106,6 +121,20 @@ export interface JobSweeper {
 export function startJobSweeper(opts: {
   pool: Pool
   intervalMs: number
+  metrics?: ImageBuildMetricsSink
+  imageBuildsEnabled?: boolean
+  /**
+   * Optional single-flight/leadership wrapper (the plane job runner in
+   * main.ts, issue #679). When supplied, each tick's work runs through it
+   * under the `job-sweeper` name: an overlapping tick or a tick on a replica
+   * that does not hold leadership is skipped instead of re-running every
+   * fenced step. Without it the sweeper keeps only its own in-process guard.
+   */
+  runGuard?: <T>(
+    jobName: string,
+    work: () => Promise<T>,
+    opts?: { intervalMs?: number }
+  ) => Promise<T | undefined>
   log: (msg: string) => void
   /** Container volume backups: expiry, scheduling and retention ride the
    * same tick (independently guarded — a failure there never blocks the
@@ -115,58 +144,73 @@ export function startJobSweeper(opts: {
 }): JobSweeper {
   let running = false
   let stopped = false
-  const tick = (): Promise<void> =>
-    runWithJobContext('job-sweeper', async (): Promise<void> => {
-      if (running || stopped) return
-      running = true
-      try {
-        const r = await sweepStuckJobs(opts.pool)
-        const touched =
-          r.git.requeuedDeploymentIds.length +
-          r.git.failedDeploymentIds.length +
-          r.git.canceledDeploymentIds.length +
-          r.imageBuilds.requeuedBuildIds.length +
-          r.imageBuilds.failedBuildIds.length +
-          r.backups.failedJobIds.length +
-          r.publications.expired +
-          r.publications.superseded +
-          r.notifications.reclaimed +
-          r.notifications.expired +
-          r.commitStatuses.reclaimed +
-          r.commitStatuses.expired
-        if (touched > 0) {
+  const body = async (): Promise<void> => {
+    try {
+      const r = await sweepStuckJobs(opts.pool, {
+        metrics: opts.metrics,
+        imageBuildsEnabled: opts.imageBuildsEnabled,
+      })
+      const touched =
+        r.git.requeuedDeploymentIds.length +
+        r.git.failedDeploymentIds.length +
+        r.git.canceledDeploymentIds.length +
+        r.imageBuilds.requeuedBuildIds.length +
+        r.imageBuilds.failedBuildIds.length +
+        r.imageBuilds.canceledBuildIds.length +
+        r.imageBuilds.supersededBuildIds.length +
+        r.backups.failedJobIds.length +
+        r.publications.expired +
+        r.publications.superseded +
+        r.notifications.reclaimed +
+        r.notifications.expired +
+        r.commitStatuses.reclaimed +
+        r.commitStatuses.expired
+      if (touched > 0) {
+        opts.log(
+          `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
+            `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
+            `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length} ` +
+            `canceled=${r.imageBuilds.canceledBuildIds.length} superseded=${r.imageBuilds.supersededBuildIds.length}; ` +
+            `backups failed=${r.backups.failedJobIds.length}; ` +
+            `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
+            `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
+            `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}`
+        )
+      }
+    } catch (err) {
+      if (opts.reportError) opts.reportError(err)
+      else opts.log(`job sweep failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      if (opts.volumeBackups) {
+        const v = await runVolumeBackupTick(opts.volumeBackups)
+        if (v.expired + v.released + v.scheduled + v.refused + v.pruned > 0) {
           opts.log(
-            `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
-              `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
-              `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length}; ` +
-              `backups failed=${r.backups.failedJobIds.length}; ` +
-              `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
-              `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
-              `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}`
+            `volume backups: expired=${v.expired} released=${v.released} ` +
+              `scheduled=${v.scheduled} refused=${v.refused} pruned=${v.pruned}`
           )
         }
-      } catch (err) {
-        if (opts.reportError) opts.reportError(err)
-        else opts.log(`job sweep failed: ${err instanceof Error ? err.message : String(err)}`)
       }
-      try {
-        if (opts.volumeBackups) {
-          const v = await runVolumeBackupTick(opts.volumeBackups)
-          if (v.expired + v.released + v.scheduled + v.refused + v.pruned > 0) {
-            opts.log(
-              `volume backups: expired=${v.expired} released=${v.released} ` +
-                `scheduled=${v.scheduled} refused=${v.refused} pruned=${v.pruned}`
-            )
-          }
-        }
-      } catch (err) {
-        if (opts.reportError) opts.reportError(err)
-        else
-          opts.log(`volume backup tick failed: ${err instanceof Error ? err.message : String(err)}`)
-      } finally {
-        running = false
+    } catch (err) {
+      if (opts.reportError) opts.reportError(err)
+      else
+        opts.log(`volume backup tick failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  const tick = (): Promise<void> => {
+    if (running || stopped) return Promise.resolve()
+    running = true
+    const execute = async (): Promise<void> => {
+      if (opts.runGuard) {
+        await opts.runGuard('job-sweeper', body, { intervalMs: opts.intervalMs })
+        return
       }
+      await runWithJobContext('job-sweeper', body)
+    }
+    return execute().finally(() => {
+      running = false
     })
+  }
   const firstSweep = tick()
   const timer =
     opts.intervalMs > 0

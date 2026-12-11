@@ -555,8 +555,60 @@ describe('backups page tabs', () => {
     await flushPromises()
     expect(w.find('[data-system-tab]').exists()).toBe(true)
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
-    expect(w.text()).toContain('Offsite destinations')
+    expect(w.text()).not.toContain('Offsite destinations')
     expect(w.text()).toContain('Back up now')
+  })
+
+  it('polls backups only while a job is active', async () => {
+    vi.useFakeTimers()
+    let backupFetches = 0
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') {
+        backupFetches += 1
+        return {
+          backups:
+            backupFetches === 1
+              ? [
+                  {
+                    id: 'backup-1',
+                    kind: 'manual',
+                    status: 'running',
+                    requestedAt: null,
+                    finishedAt: null,
+                    artifactFile: null,
+                    artifactBytes: null,
+                    artifactSha256: null,
+                    uploads: [],
+                    error: null,
+                  },
+                ]
+              : [],
+        }
+      }
+      return { destinations: [] }
+    })
+    page()
+    await flushPromises()
+    expect(backupFetches).toBe(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(backupFetches).toBe(2)
+    await vi.advanceTimersByTimeAsync(9000)
+    await flushPromises()
+    expect(backupFetches).toBe(2)
+    vi.useRealTimers()
+  })
+
+  it('shows offsite destinations on their own tab from ?tab=destinations', async () => {
+    route.query = { tab: 'destinations' }
+    api.mockResolvedValue({ backups: [], destinations: [] })
+    const w = page()
+    await flushPromises()
+    expect(w.text()).toContain('Offsite destinations')
+    expect(w.text()).toContain('No offsite destinations')
+    expect(w.find('[data-system-tab]').exists()).toBe(false)
+    expect(w.find('[data-apps-tab]').exists()).toBe(false)
+    expect(w.text()).not.toContain('Back up now')
   })
 
   it('switches to the apps tab from ?tab=apps', async () => {

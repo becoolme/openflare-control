@@ -220,6 +220,60 @@ describe('vendored cell-report wire fixture', () => {
   })
 })
 
+describe('DO usage wire field', () => {
+  // The per worker x class `usage` block from the runtime's
+  // `fixtures/of-wire/cell-report.json` (becoolme/openflare#525). The vendored
+  // fixture predates it, so the block is grafted onto that fixture here; once
+  // the pin moves, the vendored fixture test above covers it too.
+  const usage = () => ({
+    rowsRead: 812,
+    rowsWritten: 26,
+    kvRowsReadEstimated: 120,
+    kvRowsWrittenEstimated: 40,
+    deleteAllCalls: 1,
+    requests: { http: 40, rpc: 12, alarm: 2, wsUpgrade: 1, wsMessagesIn: 3 },
+    activeSeconds: 12.5,
+    complete: true,
+  })
+  const withUsage = (value: unknown) => {
+    const raw = JSON.parse(
+      readFileSync(
+        new URL('../../../packages/control/test/fixtures/cell-report.json', import.meta.url),
+        'utf8'
+      )
+    )
+    raw.resources.durableObjects['team-001:api'].Counter.usage = value
+    return raw
+  }
+
+  it('accepts the runtime fixture usage block as an additive optional key', () => {
+    const parsed = cellReportSchema.safeParse(withUsage(usage()))
+    if (!parsed.success) console.error(parsed.error.issues)
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.resources?.durableObjects['team-001:api']?.Counter?.usage).toEqual(usage())
+    }
+  })
+
+  it('still accepts a DO class entry without usage', () => {
+    const raw = withUsage(undefined)
+    delete raw.resources.durableObjects['team-001:api'].Counter.usage
+    expect(cellReportSchema.safeParse(raw).success).toBe(true)
+  })
+
+  it.each([
+    ['an unknown usage field', { ...usage(), cpuSeconds: 1 }],
+    ['an unknown request kind', { ...usage(), requests: { ...usage().requests, cron: 1 } }],
+    ['a negative row count', { ...usage(), rowsRead: -1 }],
+    ['a negative request count', { ...usage(), requests: { ...usage().requests, rpc: -1 } }],
+    ['negative active seconds', { ...usage(), activeSeconds: -0.5 }],
+    ['a fractional counter', { ...usage(), rowsWritten: 1.5 }],
+    ['a missing field', (({ complete: _, ...rest }) => rest)(usage())],
+  ])('rejects %s', (_name, value) => {
+    expect(cellReportSchema.safeParse(withUsage(value)).success).toBe(false)
+  })
+})
+
 describe('d1 query counters wire field', () => {
   // The vendored fixture carries the section, but the additive contract is
   // pinned explicitly here: a well-formed `queries` block parses and a

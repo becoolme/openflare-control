@@ -154,7 +154,12 @@ describe('worker deployments publications', () => {
 
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Activate')!
+      .find((button) => button.text() === 'Review')!
+      .trigger('click')
+    await flush()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Activate this version')!
       .trigger('click')
     await flush()
     expect(consoleApiMock.mock.calls.some(([path]) => String(path).includes('/activate'))).toBe(
@@ -162,6 +167,46 @@ describe('worker deployments publications', () => {
     )
     expect(refreshDetail).toHaveBeenCalled()
     expect(publicationCalls()).toBe(4)
+  })
+
+  it('does not poll terminal publication states', async () => {
+    vi.useFakeTimers()
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({ publications: [{ ...publication, ackStatus: 'REJECTED' }] })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    mountPage()
+    await flush()
+    const publicationCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
+    const before = publicationCalls()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flush()
+    expect(publicationCalls()).toBe(before)
+    vi.useRealTimers()
+  })
+
+  it('polls pending publication states', async () => {
+    vi.useFakeTimers()
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({ publications: [{ ...publication, ackStatus: 'PENDING' }] })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    mountPage()
+    await flush()
+    const publicationCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
+    const before = publicationCalls()
+    await vi.advanceTimersByTimeAsync(2500)
+    await flush()
+    expect(publicationCalls()).toBeGreaterThan(before)
+    vi.useRealTimers()
   })
 
   it('compares a row against the active version in a dialog, not a detached panel', async () => {
@@ -187,7 +232,7 @@ describe('worker deployments publications', () => {
     await flush()
     expect(wrapper.text()).not.toContain('Publication history')
     expect(wrapper.find('details').exists()).toBe(false)
-    const compare = wrapper.findAll('button').filter((b) => b.text() === 'Compare')
+    const compare = wrapper.findAll('button').filter((b) => b.text() === 'Review')
     expect(compare).toHaveLength(1) // only the inactive row
     await compare[0]!.trigger('click')
     await flush()

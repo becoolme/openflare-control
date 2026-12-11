@@ -7,7 +7,10 @@ fi
 OPENFLARE_INSTALL_CONFIG_SH=1
 
 DOTENV_VALUE=''
-INSTALLER_SECRET_KEY_LIST=(
+# The release manifest can declare additional generated secrets. Keep the
+# built-in contract separate so a refresh never duplicates entries or loses
+# the fixed base set that the compose model always requires.
+INSTALLER_BUILTIN_SECRET_KEY_LIST=(
   PLANE_ADMIN_TOKEN
   PLANE_SIGNING_SECRET
   PLANE_SECRETS_KEY
@@ -23,6 +26,17 @@ INSTALLER_SECRET_KEY_LIST=(
   OF_R2_BINDING_ACCESS_KEY
   OF_R2_BINDING_SECRET_KEY
 )
+INSTALLER_SECRET_KEY_LIST=("${INSTALLER_BUILTIN_SECRET_KEY_LIST[@]}")
+
+# Declarations read from the checked-out release manifest. Keys are generated
+# at their declared length, and profile-gated entries are only generated when
+# that Compose profile is active. Existing assignments always win.
+INSTALLER_GENERATED_SECRET_KEYS=()
+declare -A INSTALLER_GENERATED_SECRET_LENGTHS=()
+declare -A INSTALLER_GENERATED_SECRET_PROFILES=()
+declare -A INSTALLER_GENERATED_SECRET_DECLARED=()
+declare -A INSTALLER_GENERATED_SECRET_PRESENT=()
+INSTALLER_GENERATED_SECRETS_LOADED=0
 
 INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_VERSION OPENFLARE_IMAGE_TAG OPENFLARE_INSTALL_DIR OPENFLARE_CONFIG_ROOT
@@ -350,6 +364,7 @@ reconfigure_load_existing_nonsecrets() {
 installer_legacy_env_key_is_supported() {
   local wanted=$1
   local key
+  installer_ensure_generated_secret_declarations_loaded
   for key in "${INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST[@]}" "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     [[ $key == "$wanted" ]] && return 0
   done
@@ -631,7 +646,7 @@ legacy_migration_import_secrets() {
     fi
 
     if ((legacy_present)); then
-      minimum=$(secret_minimum_length "$key")
+      minimum=$(installer_secret_minimum_for_key "$key")
       validate_secret_material_or_die "$key" "$value" "$minimum"
       var_name="INSTALLER_LEGACY_SECRET_$key"
       printf -v "$var_name" '%s' "$value"
@@ -707,6 +722,7 @@ load_existing_cloudflare_tokens() {
 installer_env_key_is_known() {
   local wanted=$1
   local key
+  installer_ensure_generated_secret_declarations_loaded
   for key in "${INSTALLER_ENV_KNOWN_KEY_LIST[@]}" "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     [[ $key == "$wanted" ]] && return 0
   done
@@ -717,6 +733,7 @@ validate_existing_env_keys_or_die() {
   local file=$OPENFLARE_ENV_FILE
   local line key seen='|' rc=0
 
+  installer_ensure_generated_secret_declarations_loaded
   [[ -f $file ]] || return 0
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
@@ -764,14 +781,265 @@ secret_minimum_length() {
   esac
 }
 
+# Manifest-declared generated secrets follow the updater's add-only contract:
+# an existing assignment is preserved even when it predates the declaration,
+# so only non-emptiness is required. Installer-managed built-in secrets keep
+# their historical minimum length.
+installer_secret_minimum_for_key() {
+  local key=$1
+  if installer_secret_key_is_declared "$key"; then
+    printf '1'
+  else
+    secret_minimum_length "$key"
+  fi
+}
+
+installer_secret_key_is_builtin() {
+  local wanted=$1 key
+  for key in "${INSTALLER_BUILTIN_SECRET_KEY_LIST[@]}"; do
+    [[ $key == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+installer_secret_key_is_declared() {
+  local key=$1
+  [[ -n ${INSTALLER_GENERATED_SECRET_DECLARED[$key]:-} ]]
+}
+
+installer_generated_secret_profiles_active() {
+  local key=$1 profiles=${INSTALLER_GENERATED_SECRET_PROFILES[$1]:-}
+  [[ -n $profiles ]] || return 0
+  local profile
+  local IFS=','
+  for profile in $profiles; do
+    case $profile in
+      tls)
+        return 0
+        ;;
+      update)
+        [[ ${OPENFLARE_ENABLE_UPDATER:-0} == 1 ]] && return 0
+        ;;
+      gitdeploy)
+        [[ ${OPENFLARE_ENABLE_GIT_DEPLOY:-0} == 1 ]] && return 0
+        ;;
+      containers)
+        [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]] && return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+installer_generated_secret_length() {
+  local key=$1
+  printf '%s' "${INSTALLER_GENERATED_SECRET_LENGTHS[$key]:-32}"
+}
+
+installer_refresh_secret_key_lists() {
+  local key
+  INSTALLER_SECRET_KEY_LIST=("${INSTALLER_BUILTIN_SECRET_KEY_LIST[@]}")
+  for key in "${INSTALLER_GENERATED_SECRET_KEYS[@]}"; do
+    installer_secret_key_is_builtin "$key" && continue
+    INSTALLER_SECRET_KEY_LIST+=("$key")
+  done
+}
+
+# Read generatedSecrets from the checked-out release manifest. The updater
+# treats this as a strict schema extension; the installer validates the same
+# key/length bounds and profile syntax so one malformed release cannot make
+# fresh installs and upgrades disagree about a shared secret. An absent
+# manifest or field is compatible with releases that predate the extension.
+installer_load_release_generated_secrets() {
+  INSTALLER_GENERATED_SECRET_KEYS=()
+  INSTALLER_GENERATED_SECRET_LENGTHS=()
+  INSTALLER_GENERATED_SECRET_PROFILES=()
+  INSTALLER_GENERATED_SECRET_DECLARED=()
+  INSTALLER_GENERATED_SECRET_PRESENT=()
+  INSTALLER_GENERATED_SECRETS_LOADED=1
+
+  local manifest=''
+  if [[ -n ${OPENFLARE_INSTALL_DIR:-} ]]; then
+    manifest="$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json"
+  fi
+  if [[ -z $manifest ]]; then
+    installer_refresh_secret_key_lists
+    return 0
+  fi
+  if [[ ! -e $manifest && ! -L $manifest ]]; then
+    installer_refresh_secret_key_lists
+    return 0
+  fi
+  if [[ -L $manifest || ! -f $manifest || ! -r $manifest ]]; then
+    die_input 'E_RELEASE_REQUIREMENTS' \
+      "release requirements manifest is not a readable regular file: $manifest"
+  fi
+
+  local flat
+  flat=$(mktemp "${TMPDIR:-/tmp}/openflare-release-requirements.XXXXXX") || \
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'unable to create a temporary file for release requirements'
+  if ! json_flatten_file "$manifest" "$flat"; then
+    rm -f -- "$flat" 2>/dev/null || true
+    die_input 'E_RELEASE_REQUIREMENTS' \
+      "release requirements manifest is not valid JSON: $manifest"
+  fi
+
+  local root_type
+  root_type=$(json_path_type "$flat" '' 2>/dev/null || true)
+  if [[ $root_type != object ]]; then
+    rm -f -- "$flat" 2>/dev/null || true
+    die_input 'E_RELEASE_REQUIREMENTS' "release requirements manifest must be a JSON object: $manifest"
+  fi
+  if ! json_path_exists "$flat" '/generatedSecrets'; then
+    rm -f -- "$flat" 2>/dev/null || true
+    installer_refresh_secret_key_lists
+    return 0
+  fi
+  local generated_type
+  generated_type=$(json_path_type "$flat" '/generatedSecrets')
+  if [[ $generated_type != array ]]; then
+    rm -f -- "$flat" 2>/dev/null || true
+    die_input 'E_RELEASE_REQUIREMENTS' 'release requirements generatedSecrets must be an array'
+  fi
+
+  local count index entry key field length profiles profile profiles_type
+  local -a fields=()
+  count=$(json_array_count "$flat" '/generatedSecrets')
+  for ((index = 0; index < count; index++)); do
+    entry="/generatedSecrets/$index"
+    if [[ $(json_path_type "$flat" "$entry" 2>/dev/null || true) != object ]]; then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' "release requirements generatedSecrets[$index] must be an object"
+    fi
+
+    fields=()
+    while IFS= read -r field; do
+      [[ -n $field ]] && fields+=("$field")
+    done < <(awk -F '\t' -v base="$entry" '
+      index($1, base "/") == 1 {
+        rest = substr($1, length(base) + 2)
+        if (rest != "" && index(rest, "/") == 0) print rest
+      }
+    ' "$flat" | sort -u)
+    local has_key=0 has_length=0
+    for field in "${fields[@]}"; do
+      case $field in
+        key) has_key=1 ;;
+        length) has_length=1 ;;
+        profiles) ;;
+        *)
+          rm -f -- "$flat" 2>/dev/null || true
+          die_input 'E_RELEASE_REQUIREMENTS' \
+            "release requirements generatedSecrets[$index] has unknown field: $field"
+          ;;
+      esac
+    done
+    if ((has_key == 0 || has_length == 0)); then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets[$index] requires key and length"
+    fi
+
+    key=$(json_path_value "$flat" "$entry/key") || {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' "release requirements generatedSecrets[$index].key must be a string"
+    }
+    [[ $(json_path_type "$flat" "$entry/key") == string && $key =~ ^[A-Z][A-Z0-9_]*$ ]] || {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets[$index].key must be an upper-case environment key"
+    }
+    installer_secret_key_is_declared "$key" && {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements contains duplicate generatedSecrets key $key"
+    }
+
+    length=$(json_path_value "$flat" "$entry/length") || {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' "release requirements generatedSecrets[$index].length must be an even integer between 32 and 512"
+    }
+    if [[ $(json_path_type "$flat" "$entry/length") != number || ! $length =~ ^[0-9]+$ ]] || \
+      ((10#$length < 32 || 10#$length > 512 || 10#$length % 2 != 0)); then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets[$index].length must be an even integer between 32 and 512"
+    fi
+
+    profiles=''
+    if json_path_exists "$flat" "$entry/profiles"; then
+      profiles_type=$(json_path_type "$flat" "$entry/profiles")
+      [[ $profiles_type == array ]] || {
+        rm -f -- "$flat" 2>/dev/null || true
+        die_input 'E_RELEASE_REQUIREMENTS' \
+          "release requirements generatedSecrets[$index].profiles must be an array"
+      }
+      local profile_count
+      profile_count=$(json_array_count "$flat" "$entry/profiles")
+      for ((profile = 0; profile < profile_count; profile++)); do
+        local profile_value
+        profile_value=$(json_path_value "$flat" "$entry/profiles/$profile") || profile_value=''
+        [[ $(json_path_type "$flat" "$entry/profiles/$profile" 2>/dev/null || true) == string && \
+          $profile_value =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || {
+          rm -f -- "$flat" 2>/dev/null || true
+          die_input 'E_RELEASE_REQUIREMENTS' \
+            "release requirements generatedSecrets[$index].profiles contains an invalid Compose profile"
+        }
+        case ",$profiles," in
+          *",$profile_value,"*)
+            # The updater parser de-duplicates profile names. Match that so a
+            # manifest accepted on upgrade is also accepted by the installer.
+            continue
+            ;;
+        esac
+        if [[ -z $profiles ]]; then
+          profiles=$profile_value
+        else
+          profiles+=",$profile_value"
+        fi
+      done
+    fi
+
+    if awk -F '\t' -v alias="$key" '
+      $1 ~ /^\/requiredEnv\/[0-9]+\/aliases\/[0-9]+$/ && $3 == alias {found = 1; exit}
+      END {exit(found ? 0 : 1)}
+    ' "$flat"; then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets key $key must not be a requiredEnv alias"
+    fi
+
+    INSTALLER_GENERATED_SECRET_KEYS+=("$key")
+    INSTALLER_GENERATED_SECRET_LENGTHS[$key]=$((10#$length))
+    INSTALLER_GENERATED_SECRET_PROFILES[$key]=$profiles
+    INSTALLER_GENERATED_SECRET_DECLARED[$key]=1
+  done
+
+  rm -f -- "$flat" 2>/dev/null || true
+  installer_refresh_secret_key_lists
+}
+
+installer_ensure_generated_secret_declarations_loaded() {
+  if [[ ${INSTALLER_GENERATED_SECRETS_LOADED:-0} != 1 ]]; then
+    installer_load_release_generated_secrets
+  fi
+}
+
 collect_or_generate_secrets() {
   local key var_name value minimum rc legacy_var_name legacy_value
+  local present=0 declared=0 active=1 builtin=0 chars
+  # Read the release manifest on every collection so a checkout update or a
+  # profile change is reflected, while existing env assignments remain the
+  # authority and are never rotated.
+  INSTALLER_GENERATED_SECRETS_LOADED=0
+  installer_load_release_generated_secrets
   validate_existing_env_keys_or_die
   for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     var_name="SECRET_$key"
     legacy_var_name="INSTALLER_LEGACY_SECRET_$key"
     legacy_value=${!legacy_var_name:-}
     value=''
+    present=0
 
     if [[ -f $OPENFLARE_ENV_FILE ]]; then
       [[ ! -L $OPENFLARE_ENV_FILE ]] || die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
@@ -783,6 +1051,7 @@ collect_or_generate_secrets() {
       case $rc in
         0)
           value=$DOTENV_VALUE
+          present=1
           ;;
         1)
           ;;
@@ -792,8 +1061,21 @@ collect_or_generate_secrets() {
       esac
     fi
 
+    declared=0
+    active=1
+    if installer_secret_key_is_builtin "$key"; then
+      builtin=1
+    else
+      builtin=0
+    fi
+    if installer_secret_key_is_declared "$key"; then
+      declared=1
+      ((present)) && INSTALLER_GENERATED_SECRET_PRESENT[$key]=1
+      installer_generated_secret_profiles_active "$key" || active=0
+    fi
+
     if [[ -n $legacy_value ]]; then
-      if [[ -n $value && $value != "$legacy_value" ]]; then
+      if ((present)) && [[ $value != "$legacy_value" ]]; then
         die_input 'E_LEGACY_ENV' \
           "legacy and external env files differ for secret $key; refusing to choose a value or rotate it automatically"
       fi
@@ -803,12 +1085,36 @@ collect_or_generate_secrets() {
       fi
     fi
 
-    if [[ -z $value ]]; then
-      value=$(random_hex 32)
-      log_verbose "generated missing secret: $key"
+    # A generated key for an inactive profile is never added by a fresh
+    # install, but an existing operator assignment is carried forward intact.
+    if ((declared && !active && !builtin)); then
+      if ((present)) || [[ -n $legacy_value ]]; then
+        printf -v "$var_name" '%s' "$value"
+        if [[ -n $value ]]; then
+          minimum=$(installer_secret_minimum_for_key "$key")
+          validate_secret_material_or_die "$key" "$value" "$minimum"
+          register_secret_value "$value"
+        fi
+      else
+        unset "$var_name" 2>/dev/null || true
+      fi
+      continue
     fi
 
-    minimum=$(secret_minimum_length "$key")
+    if [[ -z $value ]]; then
+      # Add-only also means an explicitly empty assignment is operator state:
+      # leave it empty so post-install requirement validation fails clearly
+      # instead of silently rotating a value the operator chose.
+      if ((declared && present)); then
+        :
+      else
+        chars=$(installer_generated_secret_length "$key")
+        value=$(random_hex $((chars / 2)))
+        log_verbose "generated missing secret: $key"
+      fi
+    fi
+
+    minimum=$(installer_secret_minimum_for_key "$key")
     validate_secret_material_or_die "$key" "$value" "$minimum"
     printf -v "$var_name" '%s' "$value"
     register_secret_value "$value"
@@ -1023,7 +1329,15 @@ render_env_content() {
 
   for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     var_name="SECRET_$key"
-    value=${!var_name}
+    value=${!var_name:-}
+    # A profile-gated generation that is inactive on a fresh install is not
+    # written at all. An existing assignment, including an explicit empty one,
+    # is still carried forward.
+    if ! installer_secret_key_is_builtin "$key" && installer_secret_key_is_declared "$key" && \
+      ! installer_generated_secret_profiles_active "$key" && \
+      [[ -z ${INSTALLER_GENERATED_SECRET_PRESENT[$key]:-} ]]; then
+      [[ -n $value ]] || continue
+    fi
     content+="$key=$value"$'\n'
   done
 

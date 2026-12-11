@@ -42,8 +42,9 @@ const requiredTokens = [
     file: 'apps/plane/src/gitPreviews.ts',
     why: 'fork PR previews build only an approved head SHA, never receive production secrets and cannot bind shared resources unless opted in',
     tokens: [
-      'pr.isFork && approvedSha !== pr.headSha',
-      'buildEnvironment: null',
+      // Worker PR previews and standalone app previews each carry these.
+      { token: 'pr.isFork && approvedSha !== pr.headSha', min: 2 },
+      { token: 'buildEnvironment: null', min: 2 },
       'PREVIEW_SAFE_BINDING_TYPES',
       'OF_PREVIEW_HEAD_CHANGED',
       'OF_PREVIEW_BINDING_DENIED',
@@ -468,8 +469,13 @@ const requiredTokens = [
 ]
 
 /** Return the required invariant tokens absent from `text`. */
+// A token is a string that must appear at least once, or `{ token, min }`
+// when the invariant must hold on several code paths in the same file.
 export function missingRequiredTokens(text, tokens) {
-  return tokens.filter((token) => !text.includes(token))
+  return tokens
+    .map((entry) => (typeof entry === 'string' ? { token: entry, min: 1 } : entry))
+    .filter(({ token, min }) => text.split(token).length - 1 < min)
+    .map(({ token }) => token)
 }
 
 function isProductionSource(path) {

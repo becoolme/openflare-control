@@ -39,12 +39,16 @@ const fixturesSupported = new Set([
   'plain-worker',
   'error-worker',
   'live-recipe',
+  'control-plane-unit',
 ])
 for (const scenario of defs.scenarios) {
   if (scenario.fixture === 'live-recipe') validateLiveRecipe(scenario)
   if (!fixturesSupported.has(scenario.fixture))
     throw new Error(`unsupported metric fixture ${scenario.fixture}`)
-  if (!scenario.actions?.length || !scenario.assertions?.length)
+  // control-plane-unit scenarios read a plane-only endpoint directly (no worker
+  // fixture), so they declare assertions but no ingress actions.
+  const needsActions = scenario.fixture !== 'control-plane-unit'
+  if ((needsActions && !scenario.actions?.length) || !scenario.assertions?.length)
     throw new Error(`metric scenario ${scenario.id} requires actions and assertions`)
 }
 
@@ -277,6 +281,7 @@ function endpoints(ctx) {
     usageSeries: `/api/v1/cells/${CELL}/teams/${ctx.team}/workers/${ctx.worker}/usage/series?${q}`,
     workerMetrics: `/api/v1/cells/${CELL}/teams/${ctx.team}/workers/${ctx.worker}/metrics?${q}`,
     cellMetrics: `/api/v1/cells/${CELL}/metrics?${q}`,
+    observabilityLogStats: `/api/v1/observability/logs/stats?groupBy=level&interval=60000`,
   }
 }
 function assertValue(assertion, value, ctx, observations) {
@@ -326,6 +331,12 @@ function assertValue(assertion, value, ctx, observations) {
       break
     case 'one':
       if (value !== 1) fail('expected one')
+      break
+    case 'nonempty':
+      if (
+        !(typeof value === 'string' ? value.length > 0 : Array.isArray(value) && value.length > 0)
+      )
+        fail('expected non-empty string or array')
       break
     case 'null':
       if (value !== null) fail('expected null')
@@ -440,11 +451,13 @@ async function runScenario(scenario) {
   }
   console.error(`[metrics] starting ${scenario.id}`)
   const ctx =
-    scenario.fixture === 'd1-worker'
-      ? await setupD1()
-      : scenario.fixture === 'queue-worker'
-        ? await setupQueue()
-        : await setupPlain(scenario.fixture === 'error-worker')
+    scenario.fixture === 'control-plane-unit'
+      ? {}
+      : scenario.fixture === 'd1-worker'
+        ? await setupD1()
+        : scenario.fixture === 'queue-worker'
+          ? await setupQueue()
+          : await setupPlain(scenario.fixture === 'error-worker')
   const eps = endpoints(ctx)
   const observations = {}
   if (scenario.fixture === 'error-worker') {

@@ -64,6 +64,7 @@ export const API_KEY_RESOURCES = [
   'containers',
   'browser-run',
   'notifications',
+  'observability',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -72,6 +73,18 @@ export const apiKeyScopeShape = z
   .max(64)
 
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
+
+export const API_KEY_TOUCH_INTERVAL_MS = 60_000
+
+/** Last-used timestamps are minute-precision observability. Avoid turning
+ * every authenticated read into a write on the same hot row; the SQL guard
+ * also collapses concurrent touches racing the JS-side check. */
+export function shouldTouchApiKeyLastUsed(lastUsedAt: unknown, nowMs = Date.now()): boolean {
+  if (lastUsedAt == null) return true
+  const lastUsedMs =
+    lastUsedAt instanceof Date ? lastUsedAt.getTime() : new Date(lastUsedAt as string).getTime()
+  return Number.isNaN(lastUsedMs) || nowMs - lastUsedMs >= API_KEY_TOUCH_INTERVAL_MS
+}
 
 type OpChannel = 'cell' | 'd1'
 
@@ -464,6 +477,23 @@ export function staticScopeRequirement(
   ) {
     return anyOf(['containers:write'])
   }
+  // App GitHub source discovery (installations, repositories, branches, and
+  // the detection preview of a selected source) keeps the binding write's
+  // authorization even though it is a GET: the reads are derived through
+  // the installation token while preparing a binding write, like the upload
+  // detection preview above.
+  if (
+    cellPath &&
+    (method === 'GET' || method === 'HEAD') &&
+    segments[6] === 'containers' &&
+    segments[7] === 'git-deploy' &&
+    segments[8] === 'installations' &&
+    (segments.length === 9 ||
+      (segments.length === 11 &&
+        (segments[10] === 'catalog' || segments[10] === 'detection-preview')))
+  ) {
+    return anyOf(['containers:write'])
+  }
   // Standalone containers: everything under a team's containers path
   // (domains, secrets, vars, deployments …) is the container resource, not
   // the last matching segment (`domains` would otherwise win).
@@ -575,9 +605,15 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   }
   // Last-used bookkeeping is observability, not a gate — fire and forget,
   // and never let a write hiccup fail an otherwise authorized call.
-  deps.pool
-    .query('update plane_api_keys set last_used_at=now() where id=$1', [key.id])
-    .catch(() => {})
+  if (shouldTouchApiKeyLastUsed(key.last_used_at)) {
+    deps.pool
+      .query(
+        `update plane_api_keys set last_used_at=now()
+          where id=$1 and (last_used_at is null or last_used_at < now() - make_interval(secs => $2::double precision))`,
+        [key.id, API_KEY_TOUCH_INTERVAL_MS / 1000]
+      )
+      .catch(() => {})
+  }
   c.set('apiKey', {
     id: String(key.id),
     scopes,

@@ -85,7 +85,12 @@ function containerRow(service, { state = 'running', exitCode = 0 } = {}) {
   }
 }
 
-function requirementsText({ extraEnv = [], requiredFiles = [], reconcileRequired = true } = {}) {
+function requirementsText({
+  extraEnv = [],
+  generatedSecrets = [],
+  requiredFiles = [],
+  reconcileRequired = true,
+} = {}) {
   return `${JSON.stringify(
     {
       schemaVersion: 1,
@@ -102,6 +107,7 @@ function requirementsText({ extraEnv = [], requiredFiles = [], reconcileRequired
         { key: 'OPENFLARE_UPDATER_TOKEN', secret: true, profiles: ['update'] },
         ...extraEnv,
       ],
+      generatedSecrets,
       requiredFiles,
       reconcile: {
         script: 'scripts/all-in-one-reconcile.mjs',
@@ -951,7 +957,11 @@ test('performUpdate uses the external env file, validates requirements, reconcil
       `subprocess must be deadline-bounded: ${call.cmd} ${call.args.join(' ')}`
     )
   }
-  assert.equal(calls[backupIndex].timeoutMs, 120_000, 'pg_dump is bounded at ~120s')
+  assert.equal(
+    calls[backupIndex].timeoutMs,
+    3_600_000,
+    'pg_dump uses the one-hour default deadline'
+  )
   const pullCall = rawComposeCalls.find((call) => composeActionArgs(call.args)[0] === 'pull')
   assert.equal(pullCall.timeoutMs, 600_000, 'compose pull is bounded at ~600s')
   for (const call of rawComposeCalls.filter((c) => composeActionArgs(c.args)[0] === 'up')) {
@@ -1522,7 +1532,11 @@ test('pre-upgrade pg_dump streams through age when backup recipients are configu
   assert.equal(ageCalls.length, 1, 'the dump went through the age pipeline')
   assert.deepEqual(ageCalls[0].recipients, [AGE_RECIPIENT_A, AGE_RECIPIENT_B])
   assert.ok(ageCalls[0].args.includes('pg_dump'))
-  assert.equal(ageCalls[0].timeoutMs, 120_000, 'the encrypted dump keeps the pg_dump deadline')
+  assert.equal(
+    ageCalls[0].timeoutMs,
+    3_600_000,
+    'the encrypted dump uses the one-hour default deadline'
+  )
   assert.match(ageCalls[0].file, /-postgres\.sql\.age$/)
   assert.equal(
     mock.calls.filter((call) => call.outputFile !== undefined).length,
@@ -1538,6 +1552,33 @@ test('pre-upgrade pg_dump streams through age when backup recipients are configu
     'no plaintext dump exists on the updater volume'
   )
   assert.ok(finished.log.some((line) => /dumping Postgres through age \(2 recipient/.test(line)))
+})
+
+test('the pre-upgrade pg_dump timeout is configurable through the authoritative env file', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS=765000')
+  await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${AGE_RECIPIENT_A}`)
+  const { job: finished, ageCalls } = await runUpdateWithAge(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(ageCalls.length, 1)
+  assert.equal(ageCalls[0].timeoutMs, 765_000)
+  assert.ok(finished.log.some((line) => /pg_dump timeout 765000 ms/.test(line)))
+  assert.ok(finished.log.some((line) => /backup: wrote .* in \d+ ms/.test(line)))
+})
+
+test('an invalid pg_dump timeout fails preflight before any mutation', async () => {
+  for (const value of ['0', 'abc', '999', '86400001']) {
+    const deployment = await makeDeployment()
+    await withEnvLine(deployment, `OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS=${value}`)
+    const { job: finished, mock, ageCalls } = await runUpdateWithAge(deployment)
+
+    assert.equal(finished.status, 'FAILED')
+    assert.equal(finished.step, 'preflight')
+    assert.match(finished.error, /OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS/)
+    assert.equal(ageCalls.length, 0)
+    assert.equal(mock.calls.filter((call) => call.args.includes?.('pg_dump')).length, 0)
+  }
 })
 
 test('pre-upgrade dump without recipients stays plaintext 0600 and is flagged', async () => {
@@ -2607,6 +2648,37 @@ test('operator-triggered rollback restores the recorded previous release and dig
   )
 })
 
+test('operator-triggered rollback provisions an absent generated secret before recreation', async () => {
+  const deployment = await makeDeployment({
+    pinTag: 'v0.8.0',
+    requirements: requirementsText({
+      extraEnv: [{ key: 'OF_ROLLBACK_GENERATED_TOKEN', secret: true }],
+      generatedSecrets: [{ key: 'OF_ROLLBACK_GENERATED_TOKEN', length: 64 }],
+    }),
+  })
+
+  const { job: finished } = await runRollback(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  const envText = await readFile(deployment.envFile, 'utf8')
+  const generated = /^OF_ROLLBACK_GENERATED_TOKEN=([0-9a-f]{64})$/m.exec(envText)
+  assert.ok(generated, 'rollback restored the release pin and generated the absent shared secret')
+  assert.match(envText, /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+  assert.ok(
+    finished.log.some(
+      (line) =>
+        line.includes('rollback: generated missing shared secret') &&
+        line.includes('OF_ROLLBACK_GENERATED_TOKEN (64 hex chars)')
+    ),
+    'the rollback log records only the generated key name and length'
+  )
+  assert.equal(
+    JSON.stringify(finished).includes(generated[1]),
+    false,
+    'the generated value is not persisted in job state'
+  )
+})
+
 test('a failed operator-triggered rollback leaves a consistent FAILED job record', async () => {
   const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
   const { job: finished, source } = await runRollback(deployment, {
@@ -2665,4 +2737,85 @@ test('operator-triggered rollback refuses a source job whose recorded target doe
   assert.equal(finished.step, 'preflight')
   assert.match(finished.error, /does not match the recorded update evidence/)
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
+test('performUpdate provisions declared generated secrets add-only before rollout', async () => {
+  const deployment = await makeDeployment({
+    requirements: requirementsText({
+      extraEnv: [
+        { key: 'OF_NEW_UPGRADE_TOKEN', secret: true },
+        { key: 'OF_EXISTING_UPGRADE_TOKEN', secret: true },
+      ],
+      generatedSecrets: [
+        { key: 'OF_NEW_UPGRADE_TOKEN', length: 64 },
+        { key: 'OF_EXISTING_UPGRADE_TOKEN', length: 64 },
+      ],
+    }),
+  })
+  await writeFile(
+    deployment.envFile,
+    `${await readFile(deployment.envFile, 'utf8')}OF_EXISTING_UPGRADE_TOKEN=operator-kept-value\n`,
+    { mode: 0o600 }
+  )
+
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  const generated = finalEnv.match(/^OF_NEW_UPGRADE_TOKEN=([a-f0-9]{64})$/m)?.[1]
+  assert.ok(generated, 'the missing required generated secret was added before validation')
+  assert.match(finalEnv, /^OF_EXISTING_UPGRADE_TOKEN=operator-kept-value$/m)
+  assert.equal(
+    finalEnv.match(/^OF_EXISTING_UPGRADE_TOKEN=/gm).length,
+    1,
+    'the pre-existing generated-secret value was not duplicated or overwritten'
+  )
+  assert.match(finalEnv, /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+  assert.equal((await stat(deployment.envFile)).mode & 0o777, 0o600)
+  assert.ok(
+    finished.log.some(
+      (line) =>
+        line.includes('env: generated missing shared secret(s)') &&
+        line.includes('OF_NEW_UPGRADE_TOKEN (64 hex chars)') &&
+        line.includes('existing values were not overwritten')
+    ),
+    'the durable update log records which keys were added'
+  )
+  assert.ok(
+    !finished.log.some((line) => line.includes('OF_EXISTING_UPGRADE_TOKEN')),
+    'keys that already had values are not reported as generated'
+  )
+  assert.equal(
+    JSON.stringify(finished).includes(generated),
+    false,
+    'generated secret values never enter durable job state'
+  )
+})
+
+test('an explicitly emptied generated secret is never overwritten and still fails preflight', async () => {
+  const deployment = await makeDeployment({
+    requirements: requirementsText({
+      extraEnv: [{ key: 'OF_NEW_UPGRADE_TOKEN', secret: true }],
+      generatedSecrets: [{ key: 'OF_NEW_UPGRADE_TOKEN', length: 64 }],
+    }),
+  })
+  await writeFile(
+    deployment.envFile,
+    `${await readFile(deployment.envFile, 'utf8')}OF_NEW_UPGRADE_TOKEN=\n`,
+    { mode: 0o600 }
+  )
+
+  const { job: finished, mock } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /missing non-empty OF_NEW_UPGRADE_TOKEN/)
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.match(finalEnv, /^OF_NEW_UPGRADE_TOKEN=$/m)
+  assert.match(finalEnv, /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0,
+    'the explicit-empty refusal happens before checkout'
+  )
 })

@@ -18,7 +18,7 @@ const metrics = {
     oldestMessageAgeMs: 'Oldest message age',
   },
   r2: { objects: 'Objects', sizeBytes: 'Size' },
-  do: { instances: 'Instances', storageBytes: 'Storage' },
+  do: { storageBytes: 'Storage', instances: 'Instances' },
   workflow: { instances: 'Instances', storageBytes: 'Storage' },
 }
 interface Point {

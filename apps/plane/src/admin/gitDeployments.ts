@@ -6,15 +6,17 @@ import {
   storeContainerUpload,
   uploadSettings,
 } from './containerUploads.js'
-import { containerUploadBuildSourceInput, enqueueContainerBuild } from './standaloneContainers.js'
+import { enqueueContainerBuildWithClient, mapContainerBuild } from './standaloneContainers.js'
+import { appBuildOverridesSchema, appBuildStrategyPreferenceSchema } from '../appBuildSchemas.js'
 import { containerName } from '../containerSpec.js'
 import { readDeploymentCommitStatuses, registerGitCommitStatuses } from './gitCommitStatuses.js'
 import { gitWorkerScope, registerGitBuildEnvironment } from './gitBuildEnvironment.js'
-import { registerGitCatalog } from './gitCatalog.js'
+import { registerGitCatalog, registerGitSourceDiscovery } from './gitCatalog.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { isValidChangedFilesWatchPath, OfControlError } from 'openflare-control'
+import type { AppBuildOverrides } from 'openflare-app-build'
 import {
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
@@ -38,10 +40,22 @@ import {
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
 import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
+import {
+  githubCredentialsUnavailable,
+  verifyGitHubBindingRepository,
+} from './githubBindingCheck.js'
 import { registerGitConnections } from './gitConnections.js'
 import { registerGitPreviews } from './gitPreviews.js'
+import { registerAppGitSources } from './appGitSources.js'
 import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
 import { registerGitDeploymentResources } from './gitDeploymentResources.js'
+import {
+  assertLeaseActive,
+  assertRunner,
+  deploymentForUpdate,
+  insertDeploymentEvent,
+} from '../gitDeploymentPersistence.js'
+import { emitImageBuildTerminals } from '../metrics/imageBuilds.js'
 import {
   type AdminDeps,
   cellId,
@@ -181,6 +195,30 @@ function bindingRepository(body: z.output<typeof bindingBody>): { owner: string;
   return { owner: body.repositoryOwner!, name: body.repositoryName! }
 }
 
+/**
+ * Ask GitHub whether the installation can reach the repository and whether the
+ * branch exists. Disconnecting is a local state change and never calls GitHub.
+ */
+async function verifyBindingRepository(
+  deps: AdminDeps,
+  body: z.output<typeof bindingBody>,
+  scope: BindingScopeStatus,
+  repository: { owner: string; name: string }
+): Promise<void> {
+  if (body.provider !== 'github' || body.status === 'DISABLED') return
+  if (!scope.github || body.installationId === undefined) {
+    throw githubCredentialsUnavailable()
+  }
+  await verifyGitHubBindingRepository(deps, {
+    installationId: body.installationId,
+    appId: scope.github.appId,
+    privateKeySecretRef: scope.github.privateKeySecretRef,
+    owner: repository.owner,
+    name: repository.name,
+    branch: body.branch,
+  })
+}
+
 const claimBody = z.object({ runnerId }).strict()
 const heartbeatBody = z.object({ runnerId }).strict()
 const emptyBody = z.object({}).strict()
@@ -245,11 +283,17 @@ function parseAdvertisedProviders(header: string | undefined): string[] {
     .filter((value) => isGitProviderId(value))
 }
 
-/** Status of the installation or connection a binding request names. */
+interface BindingScopeStatus {
+  status: string
+  /** Installation credentials for a bind-time GitHub repository check. */
+  github?: { appId: string; privateKeySecretRef: string }
+}
+
+/** Status and credentials of the installation or connection a binding names. */
 async function bindingScopeStatus(
   deps: AdminDeps,
   body: { provider: string; installationId?: string; connectionId?: string }
-): Promise<string> {
+): Promise<BindingScopeStatus> {
   if (body.connectionId !== undefined) {
     const [connection] = await rows(
       deps,
@@ -259,11 +303,12 @@ async function bindingScopeStatus(
     if (!connection) {
       throw new OfControlError(404, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
     }
-    return String(connection.status)
+    return { status: String(connection.status) }
   }
   const [installation] = await rows(
     deps,
-    'select status from plane_github_installations where installation_id=$1',
+    `select status, app_id, private_key_secret_ref
+       from plane_github_installations where installation_id=$1`,
     [body.installationId]
   )
   if (!installation) {
@@ -273,7 +318,13 @@ async function bindingScopeStatus(
       'OF_GITHUB_INSTALLATION_NOT_FOUND'
     )
   }
-  return String(installation.status)
+  return {
+    status: String(installation.status),
+    github: {
+      appId: String(installation.app_id),
+      privateKeySecretRef: String(installation.private_key_secret_ref),
+    },
+  }
 }
 
 const newBindingId = (): string => `gb${randomBytes(16).toString('hex')}`.slice(0, 26)
@@ -334,14 +385,81 @@ const gitBuildHandoffBody = z
     teamId,
     cellId,
     name: z.string().min(1).max(128),
+    jobId: resourceId,
     uploadId: z.string().min(1).max(128),
     commitSha: z.string().regex(/^[0-9a-f]{40}$/),
     dockerfile: z.string().optional(),
     target: z.string().optional(),
     buildArgs: z.record(z.string(), z.unknown()).optional(),
+    strategy: appBuildStrategyPreferenceSchema.optional(),
+    overrides: appBuildOverridesSchema.optional(),
     runnerId: runnerId.optional(),
   })
   .strict()
+
+function jsonRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function stringRecord(value: unknown): Record<string, string> {
+  const input = jsonRecord(value)
+  return Object.fromEntries(
+    Object.entries(input).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  )
+}
+
+/**
+ * Shared runner/job fence for context upload and handoff. Upload bytes are
+ * inert, but tying them to a live owned app checkout prevents an arbitrary
+ * runner bearer from stuffing context objects under app names; handoff then
+ * repeats the check under the row lock inside its enqueue transaction.
+ */
+function assertGitBuildContextJob(
+  row: Record<string, unknown>,
+  input: { team: string; cell: string; name: string; runnerId: string; commitSha?: string }
+): void {
+  if (
+    String(row.target_type ?? 'worker') !== 'app' ||
+    String(row.team_id) !== input.team ||
+    String(row.cell_id) !== input.cell ||
+    String(row.container_name) !== input.name
+  ) {
+    throw new OfControlError(404, 'Git source job not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
+  }
+  const status = String(row.status)
+  if (!['PACKING', 'UPLOADING'].includes(status)) {
+    throw new OfControlError(
+      409,
+      `cannot upload a build context for source job in ${status}`,
+      'OF_GIT_DEPLOYMENT_INVALID_STATE'
+    )
+  }
+  assertRunner(row, input.runnerId)
+  assertLeaseActive(row)
+  if (row.cancel_requested_at != null) {
+    throw new OfControlError(
+      409,
+      'source job cancellation was requested',
+      'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+    )
+  }
+  if (row.supersede_requested_at != null) {
+    throw new OfControlError(
+      409,
+      'source job was superseded by a newer commit',
+      'OF_GIT_DEPLOYMENT_SUPERSEDED'
+    )
+  }
+  if (input.commitSha !== undefined && String(row.commit_sha) !== input.commitSha) {
+    throw new OfControlError(
+      409,
+      'source job commit does not match the handoff commit',
+      'OF_GIT_SOURCE_COMMIT_MISMATCH'
+    )
+  }
+}
 
 /**
  * Trusted-runner intake for git-packed build contexts (app-git-sources §5).
@@ -381,6 +499,17 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
     }
 
     const runnerIdHeader = c.req.header('x-git-runner-id') ?? ''
+    const jobId = parse(resourceId, c.req.header('x-git-deployment-id') ?? '')
+    const jobRows = await deps.pool.query(
+      `select *, (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lease_expired
+         from plane_git_deployments where deployment_id=$1`,
+      [jobId]
+    )
+    const job = jobRows.rows[0] as Record<string, unknown> | undefined
+    if (!job) {
+      throw new OfControlError(404, 'Git source job not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
+    }
+    assertGitBuildContextJob(job, { team, cell, name, runnerId: runnerIdHeader })
     const row = await storeContainerUpload(deps, c, {
       team,
       cell,
@@ -405,47 +534,175 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
   app.post('/api/internal/git-deploy/build-contexts/handoff', async (c) => {
     const body = parse(gitBuildHandoffBody, await readJson(c, 32 * 1024))
     const name = parse(containerName, body.name)
-    const source = parse(containerUploadBuildSourceInput, {
-      upload: body.uploadId,
-      ...(body.dockerfile !== undefined ? { dockerfile: body.dockerfile } : {}),
-      ...(body.target !== undefined ? { target: body.target } : {}),
-      ...(body.buildArgs !== undefined ? { buildArgs: body.buildArgs } : {}),
-    })
     const runnerIdValue = body.runnerId ?? c.req.header('x-git-runner-id') ?? ''
-    const outcome = await enqueueContainerBuild(deps, c, {
-      team: body.teamId,
-      cell: body.cellId,
-      name,
-      uploadId: source.upload,
-      sourceKind: 'github',
-      sourceCommit: body.commitSha,
-      dockerfile: source.dockerfile,
-      target: source.target ?? null,
-      buildArgs: source.buildArgs,
-      createdBy: runnerIdValue ? `git_runner:${runnerIdValue}` : 'git_runner',
-      auditActor: { kind: 'git_runner', id: runnerIdValue },
-    })
-    const build = outcome.build
+    if (!runnerIdValue) {
+      throw new OfControlError(400, 'runnerId is required', 'OF_GIT_RUNNER_ID_REQUIRED')
+    }
+
+    const client = await deps.pool.connect()
+    let supersededTerminals: Parameters<typeof emitImageBuildTerminals>[1] = []
+    let outcome: Awaited<ReturnType<typeof enqueueContainerBuildWithClient>>['outcome']
+    try {
+      await client.query('begin')
+      const job = await deploymentForUpdate(client, body.jobId)
+      if (String(job.status) === 'HANDED_OFF' && job.image_build_id != null) {
+        // A runner cannot know whether its successful handoff response was
+        // lost. Replaying the exact terminal mutation is therefore a read-only
+        // success, not a second enqueue and not a lease-dependent operation.
+        if (
+          String(job.target_type ?? 'worker') !== 'app' ||
+          String(job.team_id) !== body.teamId ||
+          String(job.cell_id) !== body.cellId ||
+          String(job.container_name) !== name ||
+          String(job.commit_sha) !== body.commitSha
+        ) {
+          throw new OfControlError(404, 'Git source job not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
+        }
+        assertRunner(job, runnerIdValue)
+        const buildRow = (
+          await client.query('select * from plane_image_builds where build_id=$1', [
+            String(job.image_build_id),
+          ])
+        ).rows[0] as Record<string, unknown> | undefined
+        const deploymentRow = buildRow
+          ? ((
+              await client.query(
+                'select * from plane_container_deployments where deployment_id=$1',
+                [String(buildRow.deployment_id)]
+              )
+            ).rows[0] as Record<string, unknown> | undefined)
+          : undefined
+        const uploadRow = (
+          await client.query(
+            'select upload_id, sha256, bytes, expires_at from plane_container_uploads where upload_id=$1',
+            [body.uploadId]
+          )
+        ).rows[0] as Record<string, unknown> | undefined
+        if (
+          !buildRow ||
+          !deploymentRow ||
+          !uploadRow ||
+          String(buildRow.source_ref) !== String(uploadRow.sha256)
+        ) {
+          throw new OfControlError(
+            409,
+            'handoff replay does not match the original build context',
+            'OF_GIT_SOURCE_HANDOFF_MISMATCH'
+          )
+        }
+        outcome = {
+          deployment: deploymentRow,
+          build: buildRow,
+          upload: uploadRow,
+          replayed: true,
+        }
+        await client.query('commit')
+      } else {
+        assertGitBuildContextJob(job, {
+          team: body.teamId,
+          cell: body.cellId,
+          name,
+          runnerId: runnerIdValue,
+          commitSha: body.commitSha,
+        })
+        if (String(job.status) !== 'UPLOADING') {
+          throw new OfControlError(
+            409,
+            `cannot hand off source job in ${String(job.status)}`,
+            'OF_GIT_DEPLOYMENT_INVALID_STATE'
+          )
+        }
+        const dockerfile = job.dockerfile_path == null ? '' : String(job.dockerfile_path)
+        if (!dockerfile) {
+          throw new OfControlError(
+            409,
+            'source job does not carry a Dockerfile path snapshot',
+            'OF_GIT_SOURCE_BUILD_SETTINGS_INVALID'
+          )
+        }
+        if (body.dockerfile !== undefined && body.dockerfile !== dockerfile) {
+          throw new OfControlError(
+            409,
+            'handoff Dockerfile does not match the immutable source-job snapshot',
+            'OF_GIT_SOURCE_BUILD_SETTINGS_MISMATCH'
+          )
+        }
+        const buildArgs = stringRecord(job.build_args)
+        const overrides = jsonRecord(job.build_overrides) as AppBuildOverrides
+        const result = await enqueueContainerBuildWithClient(
+          deps,
+          c,
+          {
+            team: body.teamId,
+            cell: body.cellId,
+            name,
+            uploadId: body.uploadId,
+            sourceKind: 'github',
+            sourceCommit: body.commitSha,
+            dockerfile,
+            target: job.build_target == null ? null : String(job.build_target),
+            buildArgs,
+            strategyPreference:
+              (job.strategy_preference as 'auto' | 'dockerfile' | 'generated' | null) ?? undefined,
+            overrides,
+            createdBy: `git_runner:${runnerIdValue}`,
+            auditActor: { kind: 'git_runner', id: runnerIdValue },
+          },
+          client
+        )
+        outcome = result.outcome
+        supersededTerminals = result.supersededTerminals
+        const updated = await client.query(
+          `update plane_git_deployments
+            set status='HANDED_OFF',
+                image_build_id=$2,
+                container_deployment_id=$3,
+                finished_at=coalesce(finished_at,now()),
+                heartbeat_at=now(),
+                updated_at=now()
+          where deployment_id=$1
+          returning *`,
+          [body.jobId, s(outcome.build.build_id), s(outcome.deployment.deployment_id)]
+        )
+        if ((updated.rowCount ?? 0) !== 1) {
+          throw new OfControlError(
+            409,
+            'source job changed during handoff',
+            'OF_GIT_DEPLOYMENT_INVALID_STATE'
+          )
+        }
+        await insertDeploymentEvent(client, body.jobId, {
+          state: 'HANDED_OFF',
+          step: 'handoff',
+          message: 'build context handed off to the image build queue',
+          metadata: {
+            buildId: s(outcome.build.build_id),
+            deploymentId: s(outcome.deployment.deployment_id),
+            uploadId: body.uploadId,
+            replayed: outcome.replayed,
+          },
+        })
+        await client.query('commit')
+      }
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    emitImageBuildTerminals(deps.metrics, supersededTerminals)
+    const build = outcome!.build
     return c.json(
       {
         data: {
-          deploymentId: s(outcome.deployment.deployment_id),
-          buildId: s(build.build_id),
-          status: s(build.status),
-          strategy: s(build.strategy),
-          strategyVersion: s(build.strategy_version),
-          dockerfilePath: s(build.dockerfile_path),
-          target: build.target == null ? null : s(build.target),
-          buildArgs: (build.build_args as Record<string, string> | null) ?? {},
-          sourceKind: s(build.source_kind),
-          sourceRef: s(build.source_ref),
-          sourceCommit: build.source_commit == null ? null : s(build.source_commit),
-          sourceBytes: Number(build.source_bytes),
-          expiresAt: iso(outcome.upload.expires_at),
-          replayed: outcome.replayed,
+          jobId: body.jobId,
+          deploymentId: s(outcome!.deployment.deployment_id),
+          ...mapContainerBuild(build),
+          expiresAt: iso(outcome!.upload.expires_at),
+          replayed: outcome!.replayed,
         },
       },
-      outcome.replayed ? 200 : 202
+      outcome!.replayed ? 200 : 202
     )
   })
 }
@@ -469,6 +726,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   })
 
   registerGitCatalog(app, deps)
+  registerGitSourceDiscovery(app, deps)
   registerGitConnections(app, deps)
 
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
@@ -526,6 +784,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
 
   registerGitBuildEnvironment(app, deps)
   registerGitPreviews(app, deps)
+  registerAppGitSources(app, deps)
 
   app.put(`${scoped}/binding`, async (c) => {
     const params = scopedParams(c)
@@ -536,7 +795,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     // credential or remote repository state. It must remain available even
     // after the installation/connection is suspended or removed; every other
     // mutation still requires an ACTIVE scope.
-    if (scope !== 'ACTIVE' && body.status !== 'DISABLED') {
+    if (scope.status !== 'ACTIVE' && body.status !== 'DISABLED') {
       throw body.connectionId
         ? new OfControlError(409, 'Git connection is not active', 'OF_GIT_CONNECTION_INACTIVE')
         : new OfControlError(
@@ -546,6 +805,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
           )
     }
     const repository = bindingRepository(body)
+    await verifyBindingRepository(deps, body, scope, repository)
     const existing = await rows(
       deps,
       'select binding_id from plane_git_repositories where worker_id=$1',

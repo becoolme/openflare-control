@@ -24,7 +24,7 @@ never taken from a request body.
 | POST   | `/d1-ops/ack`       | D1 op results (reference plane: accepted, none applied)             |
 | GET    | `/cell-ops`         | pending generic cell ops (reference plane: empty)                   |
 | POST   | `/cell-ops/ack`     | cell-op results (reference plane: accepted, none applied)           |
-| POST   | `/logs`             | worker log batches (reference plane: accepted, dropped)             |
+| POST   | `/logs`             | worker log batches (accepted, dropped, optional fastDrain)          |
 
 ## `GET /desired`
 
@@ -94,6 +94,47 @@ Serves `application/octet-stream` for a digest referenced by one of the cell's
 retained publications. Unreferenced and absent digests are both `404` (no
 existence oracle). Bundles above `PLANE_MAX_BUNDLE_BYTES` (default 128 MiB) are
 refused with `413`.
+
+## `POST /logs`
+
+Body:
+
+```json
+{
+  "podId": "pod-1",
+  "bootId": "boot-1",
+  "records": [
+    {
+      "workerId": "team:worker",
+      "seq": 1,
+      "tsMs": 1780000000000,
+      "level": "info",
+      "kind": "log",
+      "message": "request completed",
+      "invocationId": "optional-invocation",
+      "meta": { "trigger": "http", "method": "GET", "url": "https://example.test/" },
+      "fields": { "cacheStatus": "HIT" }
+    }
+  ]
+}
+```
+
+`invocationId`, `meta` and `fields` are optional. `meta` carries invocation
+metadata such as trigger, method, URL, status, outcome, CPU/wall time, script
+version, client IP and geo data; URL query values are redacted and headers are
+limited to a fixed allowlist before storage. `fields` is the structured-log
+object. Records are idempotent on `(cell, worker, boot, seq)`; malformed or
+unknown-worker records are dropped without rejecting the whole batch.
+
+Response:
+
+```json
+{ "data": { "accepted": 1, "dropped": 0, "fastDrain": ["team:worker"] } }
+```
+
+`fastDrain` is optional and lists pushed workers with an active live-tail
+subscription. Cells that support it may shorten their drain interval for those
+workers; older cells can ignore the field.
 
 ## Status codes
 

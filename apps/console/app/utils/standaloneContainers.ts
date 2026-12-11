@@ -5,6 +5,10 @@
  * share one implementation.
  */
 import type { ContainerInstanceType } from './containers'
+import type {
+  ContainerBuildSummary,
+  ContainerDeployment,
+} from '../types/generated/plane-openapi.v1'
 
 export type ContainerKind = 'worker' | 'standalone'
 export type RestartPolicy = 'always' | 'onFailure'
@@ -62,6 +66,12 @@ export interface WorkerContainerRow {
   updatedAt?: string | null
 }
 
+export interface AppGitSourceSummary {
+  repository: string
+  branch: string
+  status: 'ACTIVE' | 'DISABLED'
+}
+
 export interface StandaloneContainerRow {
   kind: 'standalone'
   name: string
@@ -74,6 +84,8 @@ export interface StandaloneContainerRow {
   projectName?: string | null
   environmentName?: string | null
   updatedAt?: string | null
+  /** Connected repository intent; null when the app runs a manual image. */
+  git?: AppGitSourceSummary | null
 }
 
 export type ContainerListRow = WorkerContainerRow | StandaloneContainerRow
@@ -179,6 +191,13 @@ export interface StandaloneDeployment {
   createdBy?: string | null
   active?: boolean
   createdAt: string
+  status?: ContainerDeployment['status']
+  source?: ContainerDeployment['source']
+  sourceRef?: string | null
+  buildId?: string | null
+  error?: ContainerDeployment['error']
+  build?: ContainerBuildSummary | null
+  sourceCommit?: string | null
   freezeState?: 'frozen' | 'legacy'
   imageDigest?: string | null
   envKeys?: string[]
@@ -187,10 +206,24 @@ export interface StandaloneDeployment {
   tlsAudit?: StandaloneTlsAudit | null
   /** Volume backups a deploy waited for before it started. */
   preDeployBackups?: PreDeployBackup[]
+  /** Exact source-checkout provenance when the image came from a git build. */
+  git?: AppGitDeploymentInfo | null
   /** Older mocked shape. */
-  status?: string
   image?: string
   reason?: string | null
+}
+
+export interface AppGitDeploymentInfo {
+  provider: string
+  repository: string
+  branch: string
+  commitSha: string
+  commitMessage: string | null
+  authorLogin: string | null
+  actorLogin: string | null
+  sourceJobId: string
+  rootDirectory: string
+  dockerfilePath: string | null
 }
 
 export interface ContainerRollbackEnvDiff {
@@ -659,6 +692,25 @@ export function isInternal(hostnames: readonly string[] | null | undefined): boo
   return !hostnames || hostnames.length === 0
 }
 
+/**
+ * The public hostname an app header should show: a routed custom domain when
+ * one is attached, else the platform-managed domain, else the first hostname.
+ * `domains` preserves the kind/status the flat `hostnames` strings lose.
+ */
+export function canonicalStandaloneHostname(
+  container: Pick<StandaloneContainer, 'domains' | 'hostnames'> | null | undefined
+): string | null {
+  const domains = (container?.domains ?? []).filter(
+    (domain) => !domain.status || domain.status === 'VERIFIED'
+  )
+  return (
+    domains.find((domain) => domain.kind === 'CUSTOM')?.hostname ??
+    domains.find((domain) => domain.kind === 'MANAGED')?.hostname ??
+    container?.hostnames?.[0] ??
+    null
+  )
+}
+
 /** Preview of the auto-assigned hostname, `<name>.<team>.<base-domain>`. */
 export function autoDomainPreview(name: string, team: string, baseDomain?: string | null): string {
   return `${name || '<name>'}.${team || '<team>'}.${baseDomain || '<base-domain>'}`
@@ -698,12 +750,24 @@ export function standalonePath(c: { name: string; teamId: string }, sub = ''): s
   return `${APPS_PAGE}/${encodeURIComponent(c.name)}${sub}?team=${encodeURIComponent(c.teamId)}`
 }
 
-/** Where an app's code comes from. Only prebuilt images exist today; upload
- *  and repository sources are added by the phases that implement them. */
-export type AppSource = 'image'
+/** Where an app's continuous source comes from. A connected repository owns
+ *  future image production even before the first git build activates. */
+export type AppSource = 'image' | 'git'
 
-export function appSource(_row: { image?: string | null }): AppSource {
-  return 'image'
+export function appSource(row: { image?: string | null; git?: unknown }): AppSource {
+  return row.git ? 'git' : 'image'
+}
+
+/** Canonical commit page for the only provider the app source API accepts. */
+export function gitCommitUrl(
+  provider: string | null | undefined,
+  repository: string,
+  commitSha: string
+): string | null {
+  if (provider && provider !== 'github') return null
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) return null
+  if (!/^[0-9a-f]{40}$/.test(commitSha)) return null
+  return `https://github.com/${repository}/commit/${commitSha}`
 }
 
 export function standaloneApiPath(cell: string, teamId: string, name?: string): string {

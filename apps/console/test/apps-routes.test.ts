@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { declaredContainerClasses, workerContainersPath } from '~/utils/containers'
-import { legacyContainersRedirect } from '~/utils/legacyRoutes'
+import { legacyContainersRedirect, legacyUsageRedirect } from '~/utils/legacyRoutes'
 import {
   APPS_PAGE,
   NEW_APP_PAGE,
@@ -13,6 +13,16 @@ import {
 } from '~/utils/standaloneContainers'
 
 const seg = (path: string) => path.split('/').filter(Boolean)
+
+describe('legacy usage redirect', () => {
+  it('moves /usage to observability metrics with query and hash', () => {
+    expect(legacyUsageRedirect({ windowMs: '3600000' }, '#workers')).toEqual({
+      path: '/observability/metrics',
+      query: { windowMs: '3600000' },
+      hash: '#workers',
+    })
+  })
+})
 
 describe('old /containers URLs', () => {
   it('sends the list to /apps and keeps the other filters', () => {
@@ -91,9 +101,15 @@ describe('app paths', () => {
     expect(standalonePath({ name: 'api', teamId: 't1' }, '/logs')).toBe('/apps/api/logs?team=t1')
   })
 
-  it('reports image as the only app source today', () => {
+  it('reports a connected repository over the current image', () => {
     expect(appSource({ image: 'ghcr.io/acme/api:1' })).toBe('image')
     expect(appSource({ image: null })).toBe('image')
+    expect(
+      appSource({
+        image: 'ghcr.io/acme/api:1',
+        git: { repository: 'acme/api', branch: 'main', status: 'ACTIVE' },
+      })
+    ).toBe('git')
   })
 
   it('reserves the names of static pages under /apps', () => {

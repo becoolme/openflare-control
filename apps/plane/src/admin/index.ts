@@ -15,6 +15,7 @@ import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
 import { registerContainerBuildLogs } from './containerBuildLogs.js'
 import { registerContainerUploads } from './containerUploads.js'
+import { registerContainerBuildEnvironment } from './containerBuildEnvironment.js'
 import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
@@ -37,6 +38,7 @@ import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
 import { registerCertificates } from './certificates.js'
 import { registerLogs } from './logs.js'
+import { registerObservability } from './observability.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
 import { registerServices } from './services/index.js'
@@ -196,6 +198,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerStandaloneContainers(app, normalizedDeps)
   registerContainerBuildLogs(app, normalizedDeps)
   registerContainerUploads(app, normalizedDeps)
+  registerContainerBuildEnvironment(app, normalizedDeps)
   registerContainerMigrations(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
@@ -204,6 +207,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTrafficRoutes(app, normalizedDeps)
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
+  registerObservability(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
   registerImageBuilds(app, normalizedDeps)
   registerGitDetectionPreview(app, normalizedDeps)

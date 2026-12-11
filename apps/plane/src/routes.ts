@@ -1,4 +1,6 @@
 import type { MetricsStore } from './metrics/store.js'
+import type { LogStore, TailHub } from './logstore/index.js'
+import { createPrometheusApp } from './metrics/prometheusRoute.js'
 import { Hono, type Context } from 'hono'
 import { createHash } from 'node:crypto'
 import { OfControlError, type BundleStore, type OfControlStore } from 'openflare-control'
@@ -28,12 +30,21 @@ import {
   type ErrorExportQueue,
 } from './observability.js'
 import { StepUpRequiredError } from './stepUp/enforce.js'
+import { isDatabaseBusyError } from './dbPool.js'
 
 export interface AppDeps {
   store: OfControlStore
   pool: Pool
+  /** Bound on contended advisory-lock waits (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). */
+  advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Plane-local observability log store. Undefined only in legacy tests. */
+  logstore?: LogStore
+  /** In-process live-log fanout fed by successful ingest. */
+  tailHub?: TailHub
+  /** Optional Prometheus exporter. Absent: /metrics is not registered. */
+  prometheus?: { token: string; windowMs?: number; maxSeries?: number }
   errorExporter?: ErrorExportQueue
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
@@ -54,6 +65,8 @@ export interface AppDeps {
   gitCatalogUrl?: string
   /** GitHub API overrides for the clone-free detection preview. */
   gitDetection?: import('./gitDetectionPreview.js').GitDetectionPreviewDeps
+  /** GitHub API overrides and credential hook for bind-time repository checks. */
+  gitBinding?: import('./gitProviders/githubBinding.js').GitHubBindingDeps
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   /** Needed by the management publish endpoint. */
@@ -68,6 +81,13 @@ export interface AppDeps {
       hostname — a fresh worker is browsable with zero extra steps. */
   resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Domain Connect signing identity. Absent: one-click DNS setup is not
+      offered and the console keeps the manual TXT/CNAME guidance. */
+  domainConnect?: {
+    config: import('./domainConnect.js').DomainConnectConfig
+    /** Test-only transport override. Production uses a pinned HTTPS GET. */
+    http?: import('./domainConnect.js').DomainConnectHttp
+  }
   /** Zone pull request previews are served under (`pr-<n>--<worker>.<zone>`).
       Defaults to `defaultWorkerDomain`; undefined disables preview creation. */
   previewDomain?: string
@@ -106,6 +126,11 @@ export interface AppDeps {
     limits?: import('./buildLimits.js').BuildLimits
     /** Registry push credential issuer. Absent: claims fail closed with no job. */
     pushCredentialProvider?: import('./imageBuilds.js').ImageBuildPushCredentialProvider
+    /** Team-scoped registry read credential issuer used by completion verification. */
+    readCredentialProvider?: import('./imageBuilds.js').ImageBuildReadCredentialProvider
+    /** Completion manifest verifier. Tests and embedders can replace the default
+        imageResolver+read-credential implementation. */
+    manifestVerifier?: import('./imageBuildCompletion.js').ImageBuildManifestVerifier
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
@@ -141,6 +166,7 @@ function isForeignKeyViolation(error: unknown): boolean {
 export function errorResponse(c: Context, error: unknown, exporter?: ErrorExportQueue): Response {
   const report = reportError(error, { exporter, context: requestContextFromHono(c) })
   if (error instanceof OfControlError) {
+    if (error.status === 503 && error.errorCode === 'OF_RESOURCE_BUSY') c.header('Retry-After', '1')
     return c.json(
       {
         data: null,
@@ -152,6 +178,19 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
         errorId: report.errorId,
       },
       error.status as 400
+    )
+  }
+  if (isDatabaseBusyError(error)) {
+    // A pool, lock or statement wait bound was reached. That is transient
+    // load, not a fault in the request, so answer with a retryable 503.
+    c.header('Retry-After', '1')
+    return c.json(
+      {
+        data: null,
+        error: { code: 'OF_DATABASE_BUSY', message: 'Database is busy; retry shortly' },
+        errorId: report.errorId,
+      },
+      503
     )
   }
   if (isForeignKeyViolation(error)) {
@@ -248,7 +287,8 @@ export function createApp(deps: AppDeps): Hono {
            left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
            join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
            left join plane_git_previews pv
-             on pv.worker_id=h.worker_id and pv.access_mode='TOKEN'
+             on pv.access_mode='TOKEN'
+            and (pv.worker_id=h.worker_id or pv.preview_container_id=h.container_id)
             and pv.status in ${PREVIEW_LIVE_SQL}
           where (w.id is not null or ct.container_id is not null)
             and h.status='VERIFIED' and h.route_enabled
@@ -287,6 +327,14 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   app.get('/healthz', (c) => c.json({ ok: true }))
+
+  // Optional Prometheus exposition. The endpoint is not registered at all
+  // without a token, so a stock installation cannot leak metrics by accident.
+  // Scrape it over loopback or a private network; the bearer token is a
+  // second gate, not a substitute for network placement.
+  if (deps.prometheus) {
+    app.route('/', createPrometheusApp(deps.metrics, deps.prometheus))
+  }
 
   // Fixed-path GitHub webhook ingress. This is deliberately separate from the
   // bearer-authenticated management API; the edge proxy is expected to expose

@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NewContainerPage from '~/pages/apps/new.vue'
 import SettingsPage from '~/pages/apps/[name]/settings.vue'
 import StandalonePublicAccess from '~/components/StandalonePublicAccess.vue'
+import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import UiSegment from '~/components/ui/Segment.vue'
 import UiSegmented from '~/components/ui/Segmented.vue'
 import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
@@ -117,10 +119,25 @@ function mountPage(page: Component) {
       global: {
         components: {
           ContainerSpecForm,
+          ContainerBuildSettings: defineComponent({
+            props: { apiPath: String, teamId: String },
+            setup: (props) => () =>
+              h('div', {
+                'data-container-build-settings': '',
+                'data-api-path': props.apiPath,
+                'data-team-id': props.teamId,
+              }),
+          }),
           ComposeImportReview: defineComponent({
             props: { cell: String, team: String },
             setup: () => () => h('div', { 'data-compose-review-stub': '' }),
           }),
+          AppGitImport: defineComponent({
+            props: { cell: String, teamId: String },
+            setup: () => () => h('div', { 'data-git-import-stub': '' }),
+          }),
+          AppUploadDropZone,
+          AppUploadPanel,
           StandalonePublicAccess,
           UiBadge,
           UiBanner,
@@ -145,36 +162,43 @@ function mountPage(page: Component) {
 }
 
 describe('new app source chooser', () => {
-  it('asks for a source first and offers image, compose import and CLI upload', async () => {
+  it('asks for a source first and recommends GitHub before image and compose', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
     expect(w.find('form').exists()).toBe(false)
     const cards = w.findAll('[data-source-chooser] [data-source]')
-    expect(cards.map((c) => c.attributes('data-source'))).toEqual(['image', 'compose'])
-    expect(cards[0]!.text()).toContain('Deploy an image')
+    expect(cards.map((c) => c.attributes('data-source'))).toEqual(['github', 'image', 'compose'])
+    expect(cards[0]!.text()).toContain('Import from GitHub')
+    expect(cards[0]!.text()).toContain('recommended')
     expect(JSON.parse(cards[0]!.attributes('data-to')!)).toEqual({
+      path: '/apps/new',
+      query: { team: 'team-1', source: 'github' },
+    })
+    expect(cards[1]!.text()).toContain('Deploy an image')
+    expect(JSON.parse(cards[1]!.attributes('data-to')!)).toEqual({
       path: '/apps/new',
       query: { team: 'team-1', source: 'image' },
     })
-    expect(cards[1]!.text()).toContain('Import compose')
-    expect(JSON.parse(cards[1]!.attributes('data-to')!)).toEqual({
+    expect(cards[2]!.text()).toContain('Import compose')
+    expect(JSON.parse(cards[2]!.attributes('data-to')!)).toEqual({
       path: '/apps/new',
       query: { team: 'team-1', source: 'compose' },
     })
   })
 
-  it('shows the CLI upload card with the selected cell and team', async () => {
+  it('shows the upload card with the selected cell, team and CLI fallback', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
     const card = w.get('[data-upload-card]')
     expect(card.attributes('data-builds')).toBe('enabled')
-    expect(card.text()).toContain('Upload from the CLI')
+    expect(card.text()).toContain('Upload a project')
     expect(card.get('[data-upload-command]').text()).toBe(
       'of apps deploy --cell cell-1 --team team-1 .'
     )
     expect(card.text()).toContain('team-1')
+    expect(card.find('[data-upload-drop]').exists()).toBe(true)
   })
 
   it('shows the disabled build state when the plane has image builds off', async () => {
@@ -196,6 +220,25 @@ describe('new app source chooser', () => {
     expect(w.find('[data-compose-review-stub]').exists()).toBe(true)
     expect(w.find('form').exists()).toBe(false)
     expect(w.text()).toContain('Review a compose file')
+  })
+
+  it('opens the GitHub import flow for ?source=github', async () => {
+    routeQuery = { team: 'team-1', source: 'github' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    expect(w.find('[data-git-import-stub]').exists()).toBe(true)
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.text()).toContain('Import a repository')
+  })
+
+  it('shows the disabled build state on the GitHub import page', async () => {
+    buildSettings = { enabled: false, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+    routeQuery = { team: 'team-1', source: 'github' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('[data-git-import-stub]').exists()).toBe(false)
+    expect(w.get('[data-git-build-disabled]').text()).toContain('OF_IMAGE_BUILDS_DISABLED')
   })
 
   it('opens the image form for ?source=image', async () => {
@@ -539,6 +582,17 @@ describe('public TCP access card', () => {
 })
 
 describe('standalone container settings', () => {
+  it('shows the build environment section for this app', async () => {
+    api.mockResolvedValue({ volumes: [] })
+    const w = mountPage(SettingsPage)
+    await flushPromises()
+    const section = w.get('[data-container-build-settings]')
+    expect(section.attributes('data-api-path')).toBe(
+      '/api/v1/cells/cell-1/teams/team-1/containers/api'
+    )
+    expect(section.attributes('data-team-id')).toBe('team-1')
+  })
+
   async function openDelete() {
     api.mockResolvedValue({ volumes: [] })
     const w = mountPage(SettingsPage)

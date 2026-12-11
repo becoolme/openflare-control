@@ -5,18 +5,24 @@ import { Readable } from 'node:stream'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { requireBuildRunner } from '../buildRunnerAuth.js'
+import { appBuildDetectionSchema, appBuildFrameworkSchema } from '../appBuildSchemas.js'
 import {
+  IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES,
+  IMAGE_BUILD_EVENT_METADATA_RESERVE_BYTES,
   IMAGE_BUILD_METADATA_BYTES,
   IMAGE_BUILD_STAGE_LOG_BYTES,
   IMAGE_BUILD_STAGES,
   claimNextImageBuild,
   failImageBuild,
   heartbeatImageBuild,
+  loadImageBuildRedactionValues,
   lockImageBuildContext,
   recordImageBuildStageLog,
+  releaseImageBuild,
   transitionImageBuildState,
-  type ImageBuildClaim,
 } from '../imageBuilds.js'
+import { jsonbTextByteLength } from '../jsonbText.js'
+import { completeImageBuild } from '../imageBuildCompletion.js'
 import { Redactor, sanitizeJson } from '../redaction.js'
 import { type AdminDeps, parse, readJson } from './context.js'
 
@@ -32,6 +38,22 @@ const stateBody = attemptBody
     step: z.string().max(64).optional(),
     message: z.string().max(2048).nullable().optional(),
     metadata: metadata,
+    // Runner-reported resolution (image build pipeline §10). All optional:
+    // an omitted field keeps the value stored at enqueue (or by an earlier
+    // attempt). `detection` wins over the standalone framework/templateId.
+    resolvedStrategy: z.enum(['dockerfile', 'generated']).optional(),
+    framework: appBuildFrameworkSchema.nullable().optional(),
+    templateId: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$/)
+      .nullable()
+      .optional(),
+    detection: appBuildDetectionSchema.nullable().optional(),
+    effectiveDockerfile: z
+      .string()
+      .max(IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES)
+      .nullable()
+      .optional(),
   })
   .strict()
 const logBody = attemptBody
@@ -39,6 +61,12 @@ const logBody = attemptBody
     stdout: z.string(),
     stderr: z.string(),
     truncated: z.boolean(),
+  })
+  .strict()
+const completeBody = attemptBody
+  .extend({
+    digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    imageRef: z.string().min(1).max(512),
   })
   .strict()
 const failBody = attemptBody
@@ -99,7 +127,16 @@ function boundedRedactedMetadata(
   } catch {
     throw new OfControlError(400, 'metadata must be JSON-serializable')
   }
-  if (!encoded || Buffer.byteLength(encoded, 'utf8') > IMAGE_BUILD_METADATA_BYTES) {
+  // The event column CHECK measures `octet_length(metadata::text)`, which adds
+  // whitespace to the compact JSON measured above. Reserve the room the core
+  // adds for `attempt`, the resolution summary and `errorCode`, so a payload
+  // that fits here can never fail the column constraint (a 500) after the
+  // build row has already moved.
+  if (
+    !encoded ||
+    jsonbTextByteLength(clean) + IMAGE_BUILD_EVENT_METADATA_RESERVE_BYTES >
+      IMAGE_BUILD_METADATA_BYTES
+  ) {
     throw new OfControlError(400, 'metadata exceeds the 16 KiB limit')
   }
   return clean
@@ -117,47 +154,35 @@ async function digestOf(stream: Readable): Promise<{ sha256: string; bytes: numb
 }
 
 export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
-  // Memory-only redaction material for the lifetime of one attempt. The values
-  // are exactly the values already placed in that attempt's claim response;
-  // they are never written to Postgres or log rows. A small FIFO bound keeps a
-  // long-lived plane from accumulating one entry per historical build.
-  const attemptSecrets = new Map<string, string[]>()
-  const rememberAttemptSecrets = (claim: ImageBuildClaim): void => {
-    const key = `${claim.buildId}:${claim.attempt}`
-    attemptSecrets.delete(key)
-    const values = [
-      claim.push.username,
-      claim.push.password,
-      ...claim.buildEnvironment.filter((entry) => entry.secret).map((entry) => entry.value),
-    ]
-    attemptSecrets.set(key, values)
-    while (attemptSecrets.size > 1024) {
-      const oldest = attemptSecrets.keys().next().value
-      if (oldest === undefined) break
-      attemptSecrets.delete(oldest)
-    }
-  }
-  const redactorFor = (build: string, attemptNumber: number): Redactor =>
-    new Redactor([
-      deps.buildRunnerToken,
-      ...(attemptSecrets.get(`${build}:${attemptNumber}`) ?? []),
-    ])
+  // Redaction material is re-derived from durable state on every report, not
+  // kept in this process after the claim: a restarted plane or another
+  // replica serves later stage logs and state reports for the same attempt.
+  const attemptSecretValues = async (build: string, attemptNumber: number) => [
+    deps.buildRunnerToken,
+    ...(await loadImageBuildRedactionValues(deps.pool, build, attemptNumber, {
+      pushCredentialProvider: deps.imageBuilds?.pushCredentialProvider,
+      secrets: deps.secrets,
+    })),
+  ]
+  const redactorFor = async (build: string, attemptNumber: number): Promise<Redactor> =>
+    new Redactor(await attemptSecretValues(build, attemptNumber))
 
   app.use('/api/internal/image-builds/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     requireBuildRunner(c, deps)
-    assertImageBuildsEnabled(deps)
     await next()
   })
 
   app.post('/api/internal/image-builds/jobs/claim', async (c) => {
+    assertImageBuildsEnabled(deps)
     const body = parse(claimBody, await readJson(c, 16 * 1024))
     const job = await claimNextImageBuild(deps.pool, body.runnerId, {
       leaseMs: deps.imageBuilds?.leaseMs,
       limits: deps.imageBuilds?.limits,
       pushCredentialProvider: deps.imageBuilds?.pushCredentialProvider,
+      secrets: deps.secrets,
+      metrics: deps.metrics,
     })
-    if (job) rememberAttemptSecrets(job)
     return c.json({ data: { job } })
   })
 
@@ -166,14 +191,18 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     const body = parse(attemptBody, await readJson(c, 16 * 1024))
     const job = await heartbeatImageBuild(deps.pool, id, body, {
       leaseMs: deps.imageBuilds?.leaseMs,
+      metrics: deps.metrics,
     })
     return c.json({ data: { job } })
   })
 
   app.post('/api/internal/image-builds/jobs/:buildId/state', async (c) => {
     const id = parse(buildId, c.req.param('buildId'))
-    const body = parse(stateBody, await readJson(c, 64 * 1024))
-    const redactor = redactorFor(id, body.attempt)
+    // The state body may carry the rendered Dockerfile (256 KiB cap) plus its
+    // detection evidence; JSON escaping can expand that further, so the read
+    // cap sits well above the field caps the core enforces.
+    const body = parse(stateBody, await readJson(c, 1024 * 1024))
+    const redactor = await redactorFor(id, body.attempt)
     const job = await transitionImageBuildState(
       deps.pool,
       id,
@@ -182,8 +211,17 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
         step: body.step == null ? undefined : redactor.redact(body.step).slice(0, 64),
         message: body.message == null ? null : redactor.redact(body.message).slice(0, 2048),
         metadata: boundedRedactedMetadata(body.metadata, redactor),
+        // A secret value must never be persisted inside the rendered
+        // Dockerfile or the detection evidence (pipeline §14): redact with
+        // the attempt's memory-only credential material before storage.
+        effectiveDockerfile:
+          body.effectiveDockerfile == null ? null : redactor.redact(body.effectiveDockerfile),
+        detection:
+          body.detection == null
+            ? null
+            : (JSON.parse(redactor.redact(JSON.stringify(body.detection))) as never),
       },
-      { leaseMs: deps.imageBuilds?.leaseMs }
+      { leaseMs: deps.imageBuilds?.leaseMs, metrics: deps.metrics }
     )
     return c.json({ data: { job } })
   })
@@ -204,10 +242,15 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     )
     const parsedRunner = parse(runnerId, runner)
     const parsedAttempt = parse(attempt, attemptValue)
-    const access = await lockImageBuildContext(deps.pool, id, {
-      runnerId: parsedRunner,
-      attempt: parsedAttempt,
-    })
+    const access = await lockImageBuildContext(
+      deps.pool,
+      id,
+      {
+        runnerId: parsedRunner,
+        attempt: parsedAttempt,
+      },
+      { metrics: deps.metrics }
+    )
     const verifyStream = await store.open(access.storageKey)
     if (!verifyStream) {
       throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
@@ -242,7 +285,7 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     if (body.stdout.includes('\0') || body.stderr.includes('\0')) {
       throw new OfControlError(400, 'Invalid log text')
     }
-    const redactor = redactorFor(id, body.attempt)
+    const redactor = await redactorFor(id, body.attempt)
     const stdout = redactor.redact(body.stdout)
     const stderr = redactor.redact(body.stderr)
     if (
@@ -255,29 +298,69 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
         'OF_BUILD_STAGE_LOG_TOO_LARGE'
       )
     }
-    const written = await recordImageBuildStageLog(deps.pool, id, {
-      ...body,
-      stage,
-      stdout,
-      stderr,
-    })
+    const written = await recordImageBuildStageLog(
+      deps.pool,
+      id,
+      {
+        ...body,
+        stage,
+        stdout,
+        stderr,
+      },
+      { metrics: deps.metrics }
+    )
     return c.json({ data: written })
+  })
+
+  app.post('/api/internal/image-builds/jobs/:buildId/complete', async (c) => {
+    const id = parse(buildId, c.req.param('buildId'))
+    const body = parse(completeBody, await readJson(c, 64 * 1024))
+    const result = await completeImageBuild(deps, c, {
+      buildId: id,
+      runnerId: body.runnerId,
+      attempt: body.attempt,
+      digest: body.digest,
+      imageRef: body.imageRef,
+    })
+    if (result.replayed) c.set('auditHandled', true)
+    return c.json({
+      data: {
+        job: result.job,
+        deploymentId: result.deploymentId,
+        digest: result.digest,
+        imageRef: result.imageRef,
+        revision: result.revision,
+        replayed: result.replayed,
+      },
+    })
+  })
+
+  app.post('/api/internal/image-builds/jobs/:buildId/release', async (c) => {
+    const id = parse(buildId, c.req.param('buildId'))
+    const body = parse(attemptBody, await readJson(c, 16 * 1024))
+    const job = await releaseImageBuild(deps.pool, id, body, { metrics: deps.metrics })
+    return c.json({ data: { job } })
   })
 
   app.post('/api/internal/image-builds/jobs/:buildId/fail', async (c) => {
     const id = parse(buildId, c.req.param('buildId'))
     const body = parse(failBody, await readJson(c, 64 * 1024))
-    const redactor = redactorFor(id, body.attempt)
+    const secretValues = await attemptSecretValues(id, body.attempt)
+    const redactor = new Redactor(secretValues)
     const errorMessage =
       body.errorMessage == null ? null : redactor.redact(body.errorMessage).slice(0, 2048)
-    const job = await failImageBuild(deps.pool, id, {
-      ...body,
-      errorMessage,
-      step: body.step == null ? undefined : redactor.redact(body.step).slice(0, 64),
-      message: body.message == null ? errorMessage : redactor.redact(body.message).slice(0, 2048),
-      metadata: boundedRedactedMetadata(body.metadata, redactor),
-    })
-    attemptSecrets.delete(`${id}:${body.attempt}`)
+    const job = await failImageBuild(
+      deps.pool,
+      id,
+      {
+        ...body,
+        errorMessage,
+        step: body.step == null ? undefined : redactor.redact(body.step).slice(0, 64),
+        message: body.message == null ? errorMessage : redactor.redact(body.message).slice(0, 2048),
+        metadata: boundedRedactedMetadata(body.metadata, redactor),
+      },
+      { metrics: deps.metrics, notificationSecrets: secretValues }
+    )
     return c.json({ data: { job } })
   })
 }

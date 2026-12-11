@@ -1,0 +1,600 @@
+import { isIP } from 'node:net'
+import { RunnerError } from 'openflare-runner-core'
+
+/**
+ * Build-network egress policy (docs/image-build-pipeline.md §5.3 and
+ * docs/build-cache.md §7.2).
+ *
+ * The runner gives every build a dedicated Docker bridge and starts BuildKit
+ * on it. A small trusted holder container then joins the daemon's network
+ * namespace and the runner installs an nftables output chain there before the
+ * first build call. The chain allows established traffic and DNS only through
+ * the configured public resolvers, drops every non-public destination
+ * (including the bridge gateway and operator-declared platform ranges) and
+ * accepts the remaining globally routable destinations.
+ *
+ * Destination rules run after name resolution because they match packet
+ * addresses, not names. A public name that resolves to a denied address is
+ * therefore still dropped (DNS rebinding).
+ */
+
+/** Public resolvers used when BUILD_RUNNER_DNS_SERVERS is not set. */
+export const DEFAULT_DNS_SERVERS = Object.freeze([
+  '1.1.1.1',
+  '1.0.0.1',
+  '8.8.8.8',
+  '8.8.4.4',
+  '2606:4700:4700::1111',
+  '2001:4860:4860::8888',
+])
+
+/** Explicit cloud metadata endpoints; the ranges below also cover most. */
+export const CLOUD_METADATA_ADDRESSES = Object.freeze({
+  v4: Object.freeze(['169.254.169.254', '169.254.170.2', '100.100.100.200']),
+  v6: Object.freeze(['fd00:ec2::254']),
+})
+
+/**
+ * Non-public destination ranges from the design. The explicit metadata
+ * addresses are still emitted as their own rules so the intent is visible
+ * even though the ranges already cover them.
+ */
+export const BASE_DENY_CIDRS = Object.freeze({
+  v4: Object.freeze([
+    '0.0.0.0/8',
+    '10.0.0.0/8',
+    '100.64.0.0/10',
+    '127.0.0.0/8',
+    '169.254.0.0/16',
+    '172.16.0.0/12',
+    '192.168.0.0/16',
+    '224.0.0.0/4',
+    '240.0.0.0/4',
+  ]),
+  v6: Object.freeze([
+    '::/128',
+    '::1/128',
+    // IPv4-mapped and NAT64 forms could otherwise smuggle a denied IPv4
+    // destination past the IPv4 set.
+    '::ffff:0:0/96',
+    '64:ff9b::/96',
+    'fc00::/7',
+    'fe80::/10',
+    'ff00::/8',
+  ]),
+})
+
+const TABLE = 'openflare_build'
+const SAFE_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}$/
+const DOCKER_IMAGE_ID = /^sha256:[0-9a-f]{64}$/
+
+/**
+ * @param {string} message
+ * @param {unknown} [error]
+ * @returns {never}
+ */
+function policyFailure(message, error) {
+  throw new RunnerError('BUILD_NETWORK_POLICY_FAILED', message, {
+    step: 'build',
+    ...(error === undefined ? {} : { cause: error }),
+  })
+}
+
+/**
+ * @param {string} input
+ * @returns {bigint | null}
+ */
+function ipv4ToBigInt(input) {
+  const parts = input.split('.')
+  if (parts.length !== 4) return null
+  let value = 0n
+  for (const part of parts) {
+    if (!/^[0-9]{1,3}$/.test(part)) return null
+    const octet = Number(part)
+    if (octet < 0 || octet > 255) return null
+    value = (value << 8n) | BigInt(octet)
+  }
+  return value
+}
+
+/**
+ * @param {string} input
+ * @returns {bigint | null}
+ */
+function ipv6ToBigInt(input) {
+  if (input.includes('%')) return null
+  let address = input.toLowerCase()
+  const lastColon = address.lastIndexOf(':')
+  const lastPart = address.slice(lastColon + 1)
+  if (lastPart.includes('.')) {
+    const ipv4 = ipv4ToBigInt(lastPart)
+    if (ipv4 === null) return null
+    address = `${address.slice(0, lastColon + 1)}${(ipv4 >> 16n).toString(16)}:${(
+      ipv4 & 0xffffn
+    ).toString(16)}`
+  }
+  const sides = address.split('::')
+  if (sides.length > 2) return null
+  /** @param {string} side @returns {number[]} */
+  const parseSide = (side) => {
+    if (side === '') return []
+    const parts = side.split(':')
+    const parsed = []
+    for (const part of parts) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return []
+      parsed.push(Number.parseInt(part, 16))
+    }
+    return parsed
+  }
+  const left = parseSide(sides[0] ?? '')
+  const right = parseSide(sides[1] ?? '')
+  if (left.length === 0 && sides[0] !== '') return null
+  if (right.length === 0 && sides.length === 2 && sides[1] !== '') return null
+  let hextets
+  if (sides.length === 1) {
+    if (left.length !== 8) return null
+    hextets = left
+  } else {
+    const missing = 8 - left.length - right.length
+    if (missing < 1) return null
+    hextets = [...left, ...Array.from({ length: missing }, () => 0), ...right]
+  }
+  let value = 0n
+  for (const hextet of hextets) value = (value << 16n) | BigInt(hextet)
+  return value
+}
+
+/**
+ * @param {string} address
+ * @returns {{ version: 4 | 6, value: bigint } | null}
+ */
+export function parseIpAddress(address) {
+  const literal = address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address
+  const version = isIP(literal)
+  if (version === 4) {
+    const value = ipv4ToBigInt(literal)
+    return value === null ? null : { version: 4, value }
+  }
+  if (version === 6) {
+    const value = ipv6ToBigInt(literal)
+    return value === null ? null : { version: 6, value }
+  }
+  return null
+}
+
+/**
+ * Parse and validate `address/prefix`.
+ *
+ * @param {string} cidr
+ * @returns {{ version: 4 | 6, start: bigint, end: bigint, prefix: number, text: string }}
+ */
+export function parseCidr(cidr) {
+  const text = typeof cidr === 'string' ? cidr.trim() : ''
+  const slash = text.indexOf('/')
+  if (slash <= 0 || slash !== text.lastIndexOf('/')) {
+    policyFailure(`invalid build-network CIDR: ${text || '(empty)'}`)
+  }
+  const address = text.slice(0, slash)
+  const prefixText = text.slice(slash + 1)
+  if (!/^[0-9]{1,3}$/.test(prefixText)) {
+    policyFailure(`invalid build-network CIDR prefix: ${text}`)
+  }
+  const parsed = parseIpAddress(address)
+  if (!parsed) policyFailure(`invalid build-network CIDR address: ${text}`)
+  const bits = parsed.version === 4 ? 32 : 128
+  const prefix = Number(prefixText)
+  if (prefix < 0 || prefix > bits) {
+    policyFailure(`invalid build-network CIDR prefix length: ${text}`)
+  }
+  const hostBits = BigInt(bits - prefix)
+  const max = (1n << BigInt(bits)) - 1n
+  const hostMask = (1n << hostBits) - 1n
+  const start = parsed.value & (max ^ hostMask)
+  const end = start | hostMask
+  return { version: parsed.version, start, end, prefix, text }
+}
+
+/**
+ * @param {string} address
+ * @returns {string}
+ */
+function hostCidr(address) {
+  const parsed = parseIpAddress(address)
+  if (!parsed) policyFailure(`invalid build-network address: ${address}`)
+  return `${address}/${parsed.version === 4 ? 32 : 128}`
+}
+
+/**
+ * Remove ranges already contained by a wider range. nftables interval sets
+ * reject overlapping elements, and operator platform ranges commonly overlap
+ * the base private ranges.
+ *
+ * @param {string[]} cidrs
+ * @returns {string[]}
+ */
+export function normalizeCidrs(cidrs) {
+  const parsed = cidrs.map(parseCidr)
+  parsed.sort((left, right) => {
+    if (left.version !== right.version) return left.version - right.version
+    if (left.prefix !== right.prefix) return left.prefix - right.prefix
+    return left.start < right.start ? -1 : left.start > right.start ? 1 : 0
+  })
+  /** @type {typeof parsed} */
+  const kept = []
+  for (const candidate of parsed) {
+    if (
+      kept.some(
+        (outer) =>
+          outer.version === candidate.version &&
+          outer.start <= candidate.start &&
+          outer.end >= candidate.end
+      )
+    ) {
+      continue
+    }
+    kept.push(candidate)
+  }
+  return kept.map((entry) => entry.text)
+}
+
+/**
+ * @param {string} address
+ * @param {string} cidr
+ * @returns {boolean}
+ */
+function addressInCidr(address, cidr) {
+  const parsedAddress = parseIpAddress(address)
+  if (!parsedAddress) return false
+  const parsedCidr = parseCidr(cidr)
+  return (
+    parsedAddress.version === parsedCidr.version &&
+    parsedAddress.value >= parsedCidr.start &&
+    parsedAddress.value <= parsedCidr.end
+  )
+}
+
+/**
+ * @param {string} address
+ * @returns {boolean}
+ */
+export function isCloudMetadataAddress(address) {
+  return (
+    CLOUD_METADATA_ADDRESSES.v4.some((entry) => addressInCidr(address, `${entry}/32`)) ||
+    CLOUD_METADATA_ADDRESSES.v6.some((entry) => addressInCidr(address, `${entry}/128`))
+  )
+}
+
+/**
+ * True only for an address outside every denied range. Resolver configuration
+ * uses this so a build cannot be pointed at a plane, cell or loopback resolver.
+ *
+ * @param {string} address
+ * @returns {boolean}
+ */
+export function isGloballyRoutableAddress(address) {
+  if (isCloudMetadataAddress(address)) return false
+  for (const cidr of [...BASE_DENY_CIDRS.v4, ...BASE_DENY_CIDRS.v6]) {
+    if (addressInCidr(address, cidr)) return false
+  }
+  return true
+}
+
+/**
+ * Validate and de-duplicate the operator resolver list. An empty list, a
+ * non-IP entry or a non-public address fails closed: the runner cannot prove
+ * which resolver the build would otherwise use.
+ *
+ * @param {string | string[] | undefined} input
+ * @returns {string[]}
+ */
+export function parseDnsServers(input) {
+  const values =
+    input === undefined
+      ? [...DEFAULT_DNS_SERVERS]
+      : Array.isArray(input)
+        ? input
+        : String(input)
+            .split(',')
+            .map((entry) => entry.trim())
+            .filter((entry) => entry !== '')
+  if (values.length === 0) policyFailure('at least one public DNS resolver is required')
+  /** @type {string[]} */
+  const result = []
+  for (const value of values) {
+    const address = value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value
+    if (!parseIpAddress(address)) {
+      policyFailure(`BUILD_RUNNER_DNS_SERVERS entry is not an IP address: ${value}`)
+    }
+    if (!isGloballyRoutableAddress(address)) {
+      policyFailure(`BUILD_RUNNER_DNS_SERVERS entry is not a public resolver: ${address}`)
+    }
+    if (!result.includes(address)) result.push(address)
+  }
+  return result
+}
+
+/**
+ * Validate operator-declared extra denied ranges (plane, cell and registry
+ * networks).
+ *
+ * @param {string | string[] | undefined} input
+ * @returns {string[]}
+ */
+export function parseDenyCidrs(input) {
+  const values =
+    input === undefined
+      ? []
+      : Array.isArray(input)
+        ? input
+        : String(input)
+            .split(',')
+            .map((entry) => entry.trim())
+            .filter((entry) => entry !== '')
+  /** @type {string[]} */
+  const result = []
+  for (const value of values) {
+    const parsed = parseCidr(value)
+    if (!result.includes(parsed.text)) result.push(parsed.text)
+  }
+  return result
+}
+
+/**
+ * @param {string} image
+ * @returns {string}
+ */
+export function validateNetworkImage(image) {
+  if (typeof image !== 'string' || !(SAFE_IMAGE.test(image) || DOCKER_IMAGE_ID.test(image))) {
+    policyFailure('build-network holder image reference is invalid')
+  }
+  return image
+}
+
+/** @param {string} buildId */
+export function buildNetworkName(buildId) {
+  if (!/^bld_[0-9a-f]{24}$/.test(buildId)) {
+    policyFailure('build id is invalid for a build network')
+  }
+  return `ofbn-${buildId.slice(4)}`
+}
+
+/** @param {string} buildId */
+export function buildNetworkHolderName(buildId) {
+  if (!/^bld_[0-9a-f]{24}$/.test(buildId)) {
+    policyFailure('build id is invalid for a build-network holder')
+  }
+  return `ofnh-${buildId.slice(4)}`
+}
+
+/**
+ * `docker network create` argv. Inter-container communication is disabled so
+ * two containers on the build bridge cannot talk to each other; the build
+ * still reaches public addresses through the bridge NAT.
+ *
+ * @param {{ networkName: string, buildId: string, runnerId: string }} input
+ * @returns {string[]}
+ */
+export function buildNetworkCreateArguments(input) {
+  return [
+    'network',
+    'create',
+    '--driver',
+    'bridge',
+    '--label',
+    'openflare.component=image-build-network',
+    '--label',
+    `openflare.build=${input.buildId}`,
+    '--label',
+    `openflare.runner=${input.runnerId}`,
+    '--opt',
+    'com.docker.network.bridge.enable_icc=false',
+    input.networkName,
+  ]
+}
+
+/**
+ * The holder is a trusted, idle network-namespace anchor. It runs as root only
+ * because nftables needs NET_ADMIN; it executes no build input and no shell.
+ *
+ * @param {{ holderName: string, image: string, networkName: string, buildId: string, runnerId: string }} input
+ * @returns {string[]}
+ */
+export function buildNetworkHolderRunArguments(input) {
+  return [
+    'run',
+    '--detach',
+    `--name=${input.holderName}`,
+    '--label',
+    'openflare.component=image-build-network-holder',
+    '--label',
+    `openflare.build=${input.buildId}`,
+    '--label',
+    `openflare.runner=${input.runnerId}`,
+    `--network=${input.networkName}`,
+    '--user=0:0',
+    '--read-only',
+    '--cap-drop=ALL',
+    '--cap-add=NET_ADMIN',
+    '--security-opt=no-new-privileges',
+    '--pids-limit=64',
+    '--memory=64m',
+    '--cpus=0.25',
+    '--entrypoint=/bin/sleep',
+    validateNetworkImage(input.image),
+    'infinity',
+  ]
+}
+
+/** @param {string} networkName */
+export function buildNetworkInspectArguments(networkName) {
+  return ['network', 'inspect', '--format', '{{json .IPAM.Config}}', networkName]
+}
+
+/**
+ * First host address (network + 1) of a subnet, or null when unparsable.
+ *
+ * @param {unknown} subnet
+ * @returns {string | null}
+ */
+function firstHostAddress(subnet) {
+  if (typeof subnet !== 'string') return null
+  const slash = subnet.indexOf('/')
+  if (slash <= 0) return null
+  const parsed = parseIpAddress(subnet.slice(0, slash))
+  if (!parsed) return null
+  let cidr
+  try {
+    cidr = parseCidr(subnet)
+  } catch {
+    return null
+  }
+  const bits = parsed.version === 4 ? 32 : 128
+  if (cidr.prefix >= bits) return null
+  const value = cidr.start + 1n
+  if (parsed.version === 4) {
+    return [24n, 16n, 8n, 0n].map((shift) => String((value >> shift) & 0xffn)).join('.')
+  }
+  return Array.from({ length: 8 }, (_, index) =>
+    ((value >> BigInt((7 - index) * 16)) & 0xffffn).toString(16)
+  ).join(':')
+}
+
+/**
+ * @param {string} stdout
+ * @returns {string[]}
+ */
+export function parseNetworkGatewayAddresses(stdout) {
+  /** @type {unknown} */
+  let decoded
+  try {
+    decoded = JSON.parse(stdout.trim())
+  } catch (error) {
+    policyFailure('build-network inspect output is not valid JSON', error)
+  }
+  if (!Array.isArray(decoded)) {
+    policyFailure('build-network inspect output has an invalid shape')
+  }
+  /** @type {string[]} */
+  const gateways = []
+  for (const entry of decoded) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = /** @type {Record<string, unknown>} */ (entry)
+    // Docker 28 omits an auto-assigned gateway from IPAM.Config (29 reports
+    // it). The default IPAM driver always gives the bridge the first host
+    // address of the subnet, so derive it rather than leave the gateway
+    // undenied.
+    const gateway =
+      typeof record.Gateway === 'string' && parseIpAddress(record.Gateway)
+        ? record.Gateway
+        : firstHostAddress(record.Subnet)
+    if (gateway === null) continue
+    if (!gateways.includes(gateway)) gateways.push(gateway)
+  }
+  return gateways
+}
+
+/**
+ * @param {{
+ *   denyCidrs?: string[],
+ *   resolvers?: string[],
+ *   gatewayAddresses?: string[],
+ * }} [input]
+ * @returns {string}
+ */
+export function buildEgressRuleset(input = {}) {
+  const resolvers = parseDnsServers(input.resolvers)
+  const extraDeny = parseDenyCidrs(input.denyCidrs)
+  const gateways = (input.gatewayAddresses ?? []).map(hostCidr)
+  const deny = [...BASE_DENY_CIDRS.v4, ...BASE_DENY_CIDRS.v6, ...extraDeny, ...gateways]
+  const denyV4 = normalizeCidrs(deny.filter((entry) => parseCidr(entry).version === 4))
+  const denyV6 = normalizeCidrs(deny.filter((entry) => parseCidr(entry).version === 6))
+  const resolversV4 = resolvers.filter((entry) => parseIpAddress(entry)?.version === 4)
+  const resolversV6 = resolvers.filter((entry) => parseIpAddress(entry)?.version === 6)
+
+  /** @type {string[]} */
+  const lines = [`table inet ${TABLE} {`]
+  lines.push('  set deny_v4 {', '    type ipv4_addr', '    flags interval', '    elements = {')
+  for (const cidr of denyV4) lines.push(`      ${cidr},`)
+  lines.push('    }', '  }')
+  lines.push('  set deny_v6 {', '    type ipv6_addr', '    flags interval', '    elements = {')
+  for (const cidr of denyV6) lines.push(`      ${cidr},`)
+  lines.push('    }', '  }')
+  lines.push('  chain output {', '    type filter hook output priority 0; policy drop;')
+  lines.push('    ct state established,related accept')
+  // Docker's embedded resolver lives on 127.0.0.11 inside a user-defined
+  // bridge and forwards only to the --dns upstreams supplied to the daemon.
+  // DNAT rewrites the query to a random resolver port, so the address is
+  // allowed as a whole; no other loopback destination is reachable.
+  lines.push('    ip daddr 127.0.0.11 accept')
+  for (const resolver of resolversV4) {
+    lines.push(`    udp dport 53 ip daddr ${resolver} accept`)
+    lines.push(`    tcp dport 53 ip daddr ${resolver} accept`)
+  }
+  for (const resolver of resolversV6) {
+    lines.push(`    udp dport 53 ip6 daddr ${resolver} accept`)
+    lines.push(`    tcp dport 53 ip6 daddr ${resolver} accept`)
+  }
+  lines.push(
+    `    ip daddr { ${CLOUD_METADATA_ADDRESSES.v4.join(', ')} } drop`,
+    `    ip6 daddr ${CLOUD_METADATA_ADDRESSES.v6[0]} drop`,
+    '    udp dport 53 drop',
+    '    tcp dport 53 drop',
+    '    ip daddr @deny_v4 drop',
+    '    ip6 daddr @deny_v6 drop',
+    // Everything left is a globally routable destination.
+    '    accept',
+    '  }',
+    '}',
+    ''
+  )
+  return lines.join('\n')
+}
+
+/**
+ * Apply the ruleset through the holder's network namespace. The ruleset is
+ * passed on stdin, never through a shell or a host path.
+ *
+ * @param {string} holderName
+ * @returns {string[]}
+ */
+export function buildNetworkRulesExecArguments(holderName) {
+  return ['exec', '-i', holderName, 'nft', '-f', '-']
+}
+
+/**
+ * Read the installed table back so a silent nft failure cannot leave the
+ * sandbox open.
+ *
+ * @param {string} holderName
+ * @returns {string[]}
+ */
+export function buildNetworkVerifyExecArguments(holderName) {
+  return ['exec', holderName, 'nft', 'list', 'table', 'inet', TABLE]
+}
+
+/** @param {string} holderName */
+export function buildNetworkHolderRemoveArguments(holderName) {
+  return ['rm', '--force', holderName]
+}
+
+/** @param {string} networkName */
+export function buildNetworkRemoveArguments(networkName) {
+  return ['network', 'rm', networkName]
+}
+
+/**
+ * Validate that the readback is the policy the runner intended, not an empty
+ * or unrelated table.
+ *
+ * @param {string} stdout
+ * @returns {boolean}
+ */
+export function verifyEgressRuleset(stdout) {
+  return (
+    typeof stdout === 'string' &&
+    stdout.includes(`table inet ${TABLE}`) &&
+    stdout.includes('policy drop') &&
+    stdout.includes('@deny_v4') &&
+    stdout.includes('@deny_v6')
+  )
+}

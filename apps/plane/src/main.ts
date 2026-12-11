@@ -11,22 +11,39 @@ import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { parseCertificateTakeoverDays } from './certificateStore.js'
-import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
-import { pruneRetention, retentionFromEnv } from './retention.js'
+import { cancelQueuedImageBuilds } from './imageBuilds.js'
+import {
+  DEFAULT_RETENTION_BOOT_DELAY_MS,
+  DEFAULT_RETENTION_BUDGET_MS,
+  emptyRetentionReport,
+  pruneRetention,
+  retentionFromEnv,
+  startRetentionSweeper,
+} from './retention.js'
+import { createPlaneJobRunner } from './planeJobs.js'
+import {
+  DEFAULT_PUBLICATION_RENEWAL_CONCURRENCY,
+  MAX_PUBLICATION_RENEWAL_CONCURRENCY,
+  renewAllCellPublicationsIfDue,
+} from './publicationRenewal.js'
 import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
+import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
+import { parseDomainConnectConfig } from './domainConnect.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
+import { openLogStore, TailHub } from './logstore/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
+import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
@@ -52,7 +69,7 @@ import {
 } from './notifications/evaluators.js'
 import { startNotificationLoop, type NotificationsConfig } from './notifications/outbox.js'
 import { createErrorExporter } from './errorExporter.js'
-import { logPlaneEvent, reportError, runWithJobContext } from './observability.js'
+import { logPlaneEvent, reportError } from './observability.js'
 import { isIP } from 'node:net'
 import { readFileSync } from 'node:fs'
 
@@ -234,7 +251,10 @@ if (!Number.isSafeInteger(maxBundleBytes) || maxBundleBytes < 1) {
 // file-first secret mechanism (DATABASE_URL_FILE as a compose secret mount)
 // instead of sitting plaintext in the container environment. The plain env
 // form stays accepted for non-compose runtimes.
-const pool = new Pool({ connectionString: requireEnvSecret('DATABASE_URL') })
+// Pool size and wait bounds come from PLANE_DB_* (see dbPool.ts): callers
+// fail fast with a retryable error instead of queueing forever.
+const dbPoolConfig = dbPoolConfigFromEnv()
+const pool = new Pool(dbPoolOptions(requireEnvSecret('DATABASE_URL'), dbPoolConfig))
 // Schema is fully idempotent (`create table if not exists`), so the plane
 // applies it at boot instead of dying with relation errors on first
 // request. Operators running a least-privilege DB role opt out with
@@ -356,6 +376,7 @@ if (
   throw new Error('PLANE_BUILD_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
 }
 const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
+const bundleStore = new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles'))
 const browserRunArtifactStore = new DirBrowserRunArtifactStore(
   env('PLANE_BROWSER_ARTIFACT_DIR', './data/browser-artifacts')
 )
@@ -417,9 +438,35 @@ if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const metrics = openMetrics(process.env)
+const logstore = openLogStore(process.env)
+const tailHub = new TailHub()
+// Optional Prometheus exporter. Off unless a token is configured; the token
+// must carry real entropy because it is the only gate on a endpoint that can
+// reveal tenant labels.
+const prometheusToken = envSecret('PLANE_PROMETHEUS_TOKEN')
+if (prometheusToken && prometheusToken.length < 32) {
+  throw new Error('PLANE_PROMETHEUS_TOKEN must be at least 32 characters when set')
+}
+const prometheusWindowMs = intEnv(
+  'PLANE_PROMETHEUS_WINDOW_MS',
+  15 * 60_000,
+  60_000,
+  24 * 60 * 60_000
+)
+const prometheusMaxSeries = intEnv('PLANE_PROMETHEUS_MAX_SERIES', 5000, 100, 100_000)
 const tlsProbeSettings = parseTlsProbeConfig()
 const secrets = createSecretsCipher(secretsKey)
 const certificateTakeoverDays = parseCertificateTakeoverDays()
+// Domain Connect stays disabled unless a signing key is configured; a partial
+// configuration fails at boot rather than emitting URLs providers reject.
+const domainConnectConfig = parseDomainConnectConfig({
+  privateKey: envSecret('PLANE_DOMAIN_CONNECT_PRIVATE_KEY'),
+  providerId: process.env.PLANE_DOMAIN_CONNECT_PROVIDER_ID,
+  serviceId: process.env.PLANE_DOMAIN_CONNECT_SERVICE_ID,
+  syncPubKeyDomain: process.env.PLANE_DOMAIN_CONNECT_SYNC_PUB_KEY_DOMAIN,
+  keyName: process.env.PLANE_DOMAIN_CONNECT_KEY_NAME,
+  redirectUri: process.env.PLANE_DOMAIN_CONNECT_REDIRECT_URI,
+})
 
 function intEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name]
@@ -457,15 +504,20 @@ const structuredLog = (msg: string, extra?: object): void => {
   logPlaneEvent('info', msg, extra ? { details: extra as Record<string, unknown> } : {})
 }
 
-const runPlaneJob = async <T>(jobName: string, work: () => Promise<T>): Promise<T | undefined> =>
-  runWithJobContext(jobName, async () => {
-    try {
-      return await work()
-    } catch (error) {
-      reportError(error, { exporter: errorExporter })
-      return undefined
-    }
-  })
+// Periodic jobs run through one runner (issue #679): per-job in-process
+// single-flight plus a cross-replica session advisory leader lock, with
+// duration-vs-interval metrics. A skipped tick (previous pass still
+// running, or another replica holds leadership) resolves undefined.
+const planeJobRunner = createPlaneJobRunner({
+  pool,
+  metrics,
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
+})
+const runPlaneJob = <T>(
+  jobName: string,
+  work: () => Promise<T>,
+  opts?: { intervalMs?: number }
+): Promise<T | undefined> => planeJobRunner.run(jobName, work, opts)
 
 // Notifications: SMTP is optional (email channels are refused without it);
 // plain-http webhook targets are a test/dev escape hatch only.
@@ -484,6 +536,17 @@ const certExpiryWarnDays = intEnv(
 const advisories = new AdvisoryService(pool, advisoryConfigFromEnv())
 const app = createApp({
   metrics,
+  logstore,
+  tailHub,
+  ...(prometheusToken
+    ? {
+        prometheus: {
+          token: prometheusToken,
+          windowMs: prometheusWindowMs,
+          maxSeries: prometheusMaxSeries,
+        },
+      }
+    : {}),
   errorExporter,
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
@@ -496,7 +559,8 @@ const app = createApp({
   reservedWorkerLabels: parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS),
   store,
   pool,
-  bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
+  advisoryLockTimeoutMs: dbPoolConfig.advisoryLockTimeoutMs,
+  bundleStore,
   adminToken,
   consolePassword,
   consoleSessions,
@@ -510,6 +574,7 @@ const app = createApp({
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.
   secrets,
   certificateTakeoverDays,
+  ...(domainConnectConfig ? { domainConnect: { config: domainConnectConfig } } : {}),
   notifications: notificationsConfig,
   assetStore,
   browserRunArtifactStore,
@@ -541,13 +606,40 @@ const app = createApp({
   advisories,
 })
 
+if (!imageBuilds.enabled) {
+  // Best-effort housekeeping: a row this sweep cannot make terminal must not
+  // keep the whole control plane from booting. The builds stay queued (and
+  // unclaimable while builds are disabled) until the next boot retries them.
+  try {
+    const canceled = await cancelQueuedImageBuilds(pool, { metrics })
+    if (canceled.canceledBuildIds.length > 0) {
+      structuredLog('image builds disabled; canceled queued builds', {
+        canceled: canceled.canceledBuildIds.length,
+      })
+    }
+  } catch (err) {
+    logPlaneEvent('error', 'image builds disabled; canceling queued builds failed', {
+      details: { error: err instanceof Error ? err.message : String(err) },
+    })
+  }
+}
+
 console.log(`openflare-plane listening on :${port}`)
+console.log(
+  prometheusToken
+    ? `prometheus: enabled at /metrics (window=${prometheusWindowMs}ms cap=${prometheusMaxSeries})`
+    : 'prometheus: disabled (PLANE_PROMETHEUS_TOKEN unset)'
+)
 console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`)
 console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
-    `publications=${retention.keepPerCell}/cell audit=${retention.auditRetentionDays}d ` +
+    `publications=${retention.keepPerCell}/cell versions=${retention.versionKeep}/worker ` +
+    `bundles=${retention.bundleRetentionDays}d ` +
+    `git=${retention.gitDeploymentKeep}/worker+${retention.gitDeploymentRetentionDays}d ` +
+    `webhooks=${retention.gitWebhookIgnoredRetentionDays}d/${retention.gitWebhookRetentionDays}d ` +
+    `audit=${retention.auditRetentionDays}d ` +
     `traffic=${retention.trafficMinuteHours}h/${retention.trafficDayDays}d ` +
-    `sweep=${retention.sweepMs}ms`
+    `sweep=${retention.sweepMs}ms budget=${retention.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS}ms`
 )
 const server = serve({ fetch: app.fetch, port })
 advisories.start()
@@ -594,31 +686,73 @@ const hostSampler =
       })
     : undefined
 
-if (retention.sweepMs > 0) {
-  const timer = setInterval(() => {
-    void runPlaneJob('retention-sweep', () =>
-      pruneRetention(
-        pool,
-        store,
-        retention,
-        assetStore,
-        browserRunArtifactStore,
-        d1TransferArtifactStore,
-        containerUploadStore
-      )
-    )
-  }, retention.sweepMs)
-  timer.unref()
+// Image-build queue gauges (depth and oldest-queued age per cell), sampled
+// from the queue table into the cell metrics bucket.
+const imageBuildQueueSampler = startImageBuildQueueSampler(pool, metrics, {
+  log: (msg, extra) =>
+    logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
+})
+
+// Retention sweep: one pass shortly after boot (a plane restarting more
+// often than the interval must still prune and roll up traffic days), then
+// one per sweepMs. Passes never overlap in-process, and the plane job
+// runner additionally elects one replica across the fleet: a replica that
+// loses leadership substitutes an empty report so the sweeper logs a quiet
+// no-op instead of redoing every batched delete. A pass that hits a
+// per-table budget logs the backlog at warn (see startRetentionSweeper).
+const retentionSweeper = startRetentionSweeper({
+  run: async () =>
+    (await runPlaneJob(
+      'retention-sweep',
+      () =>
+        pruneRetention(
+          pool,
+          store,
+          retention,
+          assetStore,
+          browserRunArtifactStore,
+          d1TransferArtifactStore,
+          containerUploadStore,
+          { metrics, bundleStore }
+        ),
+      { intervalMs: retention.sweepMs }
+    )) ?? emptyRetentionReport(),
+  intervalMs: retention.sweepMs,
+  bootDelayMs: DEFAULT_RETENTION_BOOT_DELAY_MS,
+  log: (level, msg, details) =>
+    logPlaneEvent(level, msg, { details: details as Record<string, unknown> }),
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
+})
+
+// UTC-day log-store retention and size-cap maintenance. Deleting whole day
+// files is cheap and independent of the PostgreSQL deployment-retention sweep.
+const logsMaintainMs = Number(process.env.PLANE_LOGS_MAINTAIN_MS ?? 300_000)
+if (!Number.isSafeInteger(logsMaintainMs) || logsMaintainMs < 1000) {
+  throw new Error('PLANE_LOGS_MAINTAIN_MS must be an integer >= 1000')
 }
+const logsMaintainTimer = setInterval(() => {
+  try {
+    const report = logstore.maintain()
+    if (report.deletedFiles) {
+      console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
+    }
+  } catch (error) {
+    console.error('[openflare-plane] logstore maintenance failed:', error)
+  }
+}, logsMaintainMs)
+logsMaintainTimer.unref()
 
 // Pull request previews: expire past-TTL previews, remove previews of
 // projects that disabled them or were unbound, and retry failed teardowns.
 // Terminal rows stay for history.
 const previewSweepMs = Number(process.env.PLANE_PREVIEW_SWEEP_INTERVAL_MS ?? 5 * 60_000)
 if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
-  const timer = setInterval(
-    () => {
-      void runPlaneJob('preview-sweep', async () => {
+  const previewIntervalMs = Math.max(previewSweepMs, 10_000)
+  const timer = setInterval(() => {
+    void runPlaneJob(
+      'preview-sweep',
+      async () => {
         const report = await sweepPreviews({ pool, signing })
         if (report.marked || report.tornDown || report.failed) {
           logPlaneEvent('info', 'preview sweep', {
@@ -629,10 +763,10 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
             },
           })
         }
-      })
-    },
-    Math.max(previewSweepMs, 10_000)
-  )
+      },
+      { intervalMs: previewIntervalMs }
+    )
+  }, previewIntervalMs)
   timer.unref()
 }
 
@@ -650,21 +784,28 @@ if (tlsProbeSettings.intervalMs > 0) {
     intervalMs: tlsProbeSettings.intervalMs,
   }
   const sweep = () =>
-    runPlaneJob('tls-verification-sweep', async () => {
-      const report = await runTlsVerificationSweep(sweepDeps)
-      if (report.scanned > 0) {
-        logPlaneEvent('info', 'tls verification sweep', {
-          details: {
-            probed: report.scanned,
-            active: report.active,
-            pending: report.pending,
-            failed: report.failed,
-            unknown: report.unknown,
-            skipped: report.skipped,
-          },
-        })
-      }
-    })
+    runPlaneJob(
+      'tls-verification-sweep',
+      async () => {
+        const report = await runTlsVerificationSweep(sweepDeps)
+        if (report.scanned > 0 || report.truncated) {
+          logPlaneEvent(report.truncated ? 'warn' : 'info', 'tls verification sweep', {
+            details: {
+              probed: report.scanned,
+              candidates: report.candidates,
+              deferred: report.candidates - report.scanned,
+              truncated: report.truncated,
+              active: report.active,
+              pending: report.pending,
+              failed: report.failed,
+              unknown: report.unknown,
+              skipped: report.skipped,
+            },
+          })
+        }
+      },
+      { intervalMs: tlsProbeSettings.intervalMs }
+    )
   const warmup = setTimeout(() => void sweep(), 30_000)
   warmup.unref()
   const timer = setInterval(() => void sweep(), tlsProbeSettings.intervalMs)
@@ -683,35 +824,47 @@ if (tlsProbeSettings.intervalMs > 0) {
 // third of its TTL). Renewal allocates a fresh revision even when the
 // payload is unchanged — the cell-side revision fence forbids re-signing
 // at the same revision — and is marked SYSTEM_RENEWAL so user-facing
-// publication history can filter it out.
+// publication history can filter it out. The sweep orders cells by latest
+// expiry and renews with bounded concurrency (publicationRenewal.ts), and
+// the job runner elects one replica to run it (issue #679).
 const heartbeatMs = Number(process.env.PLANE_PUBLISH_HEARTBEAT_MS ?? 15 * 60_000)
+const publicationRenewalConcurrency = intEnv(
+  'PLANE_PUBLISH_RENEWAL_CONCURRENCY',
+  DEFAULT_PUBLICATION_RENEWAL_CONCURRENCY,
+  1,
+  MAX_PUBLICATION_RENEWAL_CONCURRENCY
+)
 if (heartbeatMs > 0) {
   const republish = async (): Promise<void> => {
-    const { rows } = await pool.query<{ cluster_id: string }>('select cluster_id from plane_cells')
-    for (const row of rows) {
-      await store
-        .runCellTransaction(row.cluster_id, (tx) =>
-          renewCellPublicationIfDue(tx, { now: new Date(), signing })
-        )
-        .catch((error) => {
-          reportError(error, {
-            exporter: errorExporter,
-            context: { principalType: 'cell', principalId: row.cluster_id },
-          })
+    const report = await renewAllCellPublicationsIfDue({
+      pool,
+      store,
+      signing,
+      concurrency: publicationRenewalConcurrency,
+      onError: (error, clusterId) => {
+        reportError(error, {
+          exporter: errorExporter,
+          context: { principalType: 'cell', principalId: clusterId },
         })
+      },
+    })
+    if (report.renewed > 0 || report.failed > 0) {
+      logPlaneEvent('info', 'publication renewal sweep', { details: { ...report } })
     }
   }
-  void runPlaneJob('publication-renewal', republish)
+  void runPlaneJob('publication-renewal', republish, { intervalMs: heartbeatMs })
   const beat = setInterval(() => {
-    void runPlaneJob('publication-renewal', republish)
+    void runPlaneJob('publication-renewal', republish, { intervalMs: heartbeatMs })
   }, heartbeatMs)
   beat.unref()
 }
 
 // Container migration target deployment/verification. Only states with real
 // executors in this slice are scanned; earlier states must be composed by
-// their own implementation slices rather than advanced by a no-op. The
-// per-migration advisory and row locks make overlapping plane replicas safe.
+// their own implementation slices rather than advanced by a no-op. The job
+// runner's single-flight and leader lock keep one scan at a time here and
+// across replicas; the per-migration advisory and row locks remain the
+// correctness fence inside the scan.
 const containerMigrationReconcileMs = intEnv(
   'PLANE_CONTAINER_MIGRATION_RECONCILE_MS',
   5_000,
@@ -726,12 +879,10 @@ if (containerMigrationReconcileMs > 0) {
     secrets,
     signing,
   })
-  let migrationScanRunning = false
   const scan = (): Promise<void> =>
-    runPlaneJob('container-migration-reconcile', async () => {
-      if (migrationScanRunning) return
-      migrationScanRunning = true
-      try {
+    runPlaneJob(
+      'container-migration-reconcile',
+      async () => {
         const report = await reconcileContainerMigrationTargetStepsOnce({
           pool,
           migrationStore,
@@ -746,10 +897,9 @@ if (containerMigrationReconcileMs > 0) {
             },
           })
         }
-      } finally {
-        migrationScanRunning = false
-      }
-    }).then(() => undefined)
+      },
+      { intervalMs: containerMigrationReconcileMs }
+    ).then(() => undefined)
   void scan()
   const timer = setInterval(() => void scan(), containerMigrationReconcileMs)
   timer.unref()
@@ -763,7 +913,10 @@ if (containerMigrationReconcileMs > 0) {
 const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS)
 const jobSweeper = startJobSweeper({
   pool,
+  imageBuildsEnabled: imageBuilds.enabled,
+  metrics,
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
+  runGuard: (name, work, opts) => runPlaneJob(name, work, opts),
   log: (msg) => logPlaneEvent('info', msg),
   reportError: (error) => reportError(error, { exporter: errorExporter }),
   volumeBackups: { pool, secrets, backupAgeRecipients },
@@ -781,18 +934,22 @@ const notificationLoop =
     : null
 if (notificationsCheckMs > 0) {
   const check = (): Promise<void> =>
-    runPlaneJob('notification-state-checks', async () => {
-      try {
-        await checkCertificateExpiry(pool, certExpiryWarnDays)
-      } catch (error) {
-        reportError(error, { exporter: errorExporter })
-      }
-      try {
-        await checkQuotaThresholds(pool)
-      } catch (error) {
-        reportError(error, { exporter: errorExporter })
-      }
-    }).then(() => undefined)
+    runPlaneJob(
+      'notification-state-checks',
+      async () => {
+        try {
+          await checkCertificateExpiry(pool, certExpiryWarnDays)
+        } catch (error) {
+          reportError(error, { exporter: errorExporter })
+        }
+        try {
+          await checkQuotaThresholds(pool)
+        } catch (error) {
+          reportError(error, { exporter: errorExporter })
+        }
+      },
+      { intervalMs: notificationsCheckMs }
+    ).then(() => undefined)
   const warmup = setTimeout(() => void check(), 60_000)
   warmup.unref()
   const timer = setInterval(() => void check(), notificationsCheckMs)
@@ -827,13 +984,17 @@ const shutdown = async (signal: string): Promise<void> => {
   })
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
+  imageBuildQueueSampler.stop()
+  retentionSweeper.stop()
   jobSweeper.stop()
   advisories.stop()
   await metricsRunner.stop()
   await notificationLoop?.stop()
+  clearInterval(logsMaintainTimer)
   await errorExporter.stop()
   await pool.end()
   metrics.close()
+  logstore.close()
   process.exit(0)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

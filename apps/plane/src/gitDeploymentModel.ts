@@ -6,9 +6,11 @@ export const GIT_DEPLOYMENT_STATUSES = [
   'QUEUED',
   'CLONING',
   'BUILDING',
+  'PACKING',
   'UPLOADING',
   'DEPLOYING',
   'VERIFYING',
+  'HANDED_OFF',
   'SUCCEEDED',
   'FAILED',
   'SUPERSEDED',
@@ -20,6 +22,7 @@ export type GitDeploymentStatus = (typeof GIT_DEPLOYMENT_STATUSES)[number]
 export const GIT_DEPLOYMENT_PROGRESS_STATUSES = [
   'CLONING',
   'BUILDING',
+  'PACKING',
   'UPLOADING',
   'DEPLOYING',
   'VERIFYING',
@@ -27,6 +30,7 @@ export const GIT_DEPLOYMENT_PROGRESS_STATUSES = [
 export type GitDeploymentProgressStatus = (typeof GIT_DEPLOYMENT_PROGRESS_STATUSES)[number]
 
 export const TERMINAL_GIT_DEPLOYMENT_STATUSES = [
+  'HANDED_OFF',
   'SUCCEEDED',
   'FAILED',
   'SUPERSEDED',
@@ -63,9 +67,10 @@ export const hasControlCharacters = (value: string): boolean => {
 
 const TRANSITIONS: Record<GitDeploymentStatus, readonly GitDeploymentStatus[]> = {
   QUEUED: ['CLONING', 'FAILED', 'SUPERSEDED', 'CANCELED'],
-  CLONING: ['BUILDING', 'FAILED', 'CANCELED'],
+  CLONING: ['BUILDING', 'PACKING', 'FAILED', 'CANCELED'],
   BUILDING: ['UPLOADING', 'FAILED', 'CANCELED'],
-  UPLOADING: ['DEPLOYING', 'FAILED', 'CANCELED'],
+  PACKING: ['UPLOADING', 'FAILED', 'SUPERSEDED', 'CANCELED'],
+  UPLOADING: ['DEPLOYING', 'HANDED_OFF', 'FAILED', 'SUPERSEDED', 'CANCELED'],
   // VERIFYING is deliberately absent here: the only writer of
   // DEPLOYING→VERIFYING is the atomic artifact-deploy fence, which performs
   // the transition inside its own activation/publication transaction. If the
@@ -77,6 +82,7 @@ const TRANSITIONS: Record<GitDeploymentStatus, readonly GitDeploymentStatus[]> =
   // longer exist. Post-activation cancellation is an honest manual-review
   // failure instead.
   VERIFYING: ['SUCCEEDED', 'FAILED'],
+  HANDED_OFF: [],
   SUCCEEDED: [],
   FAILED: [],
   SUPERSEDED: [],
@@ -141,6 +147,12 @@ export interface GitRepositoryBindingDto {
   branch: string
   rootDirectory: string
   watchPaths: string[]
+  /** App-target Dockerfile settings. Worker rows keep these NULL/empty. */
+  strategy: string | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: Record<string, string>
+  overrides: Record<string, unknown>
   installCommand: string | null
   buildCommand: string | null
   status: string
@@ -160,8 +172,12 @@ export interface GitDeploymentDto {
   connectionId: string | null
   teamId: string
   cellId: string
-  workerId: string
-  workerName: string
+  targetType: GitTargetType
+  target: GitTargetDto
+  workerId: string | null
+  workerName: string | null
+  containerId: string | null
+  containerName: string | null
   repositoryOwner: string
   repositoryName: string
   repository: string
@@ -170,9 +186,18 @@ export interface GitDeploymentDto {
   commitSha: string
   beforeCommitSha: string | null
   actorLogin: string | null
+  commitMessage: string | null
+  commitAuthorLogin: string | null
   rootDirectory: string
   installCommand: string | null
   buildCommand: string | null
+  strategy: string | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: Record<string, string>
+  overrides: Record<string, unknown>
+  imageBuildId: string | null
+  containerDeploymentId: string | null
   status: GitDeploymentStatus
   errorCode: string | null
   errorMessage: string | null
@@ -184,6 +209,7 @@ export interface GitDeploymentDto {
   runnerId: string | null
   attemptCount: number
   supersededByDeploymentId: string | null
+  supersedeRequestedAt: string | null
   leaseExpiresAt: string | null
   heartbeatAt: string | null
   cancelRequestedAt: string | null
@@ -272,6 +298,11 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
     branch: text(row.branch),
     rootDirectory: text(row.root_directory),
     watchPaths: Array.isArray(row.watch_paths) ? row.watch_paths.map(String) : [],
+    strategy: nullableText(row.strategy_preference),
+    dockerfilePath: nullableText(row.dockerfile_path),
+    buildTarget: nullableText(row.build_target),
+    buildArgs: (row.build_args as Record<string, string> | null) ?? {},
+    overrides: (row.build_overrides as Record<string, unknown> | null) ?? {},
     installCommand: nullableText(row.install_command),
     buildCommand: nullableText(row.build_command),
     status: text(row.status),
@@ -298,8 +329,12 @@ export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
     connectionId: nullableText(row.connection_id),
     teamId: text(row.team_id),
     cellId: text(row.cell_id),
-    workerId: text(row.worker_id),
-    workerName: text(row.worker_name),
+    targetType: gitTargetTypeValue(row.target_type),
+    target: mapGitTarget(row),
+    workerId: nullableText(row.worker_id),
+    workerName: nullableText(row.worker_name),
+    containerId: nullableText(row.container_id),
+    containerName: nullableText(row.container_name),
     repositoryOwner: owner,
     repositoryName: name,
     repository: `${owner}/${name}`,
@@ -308,9 +343,18 @@ export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
     commitSha: text(row.commit_sha),
     beforeCommitSha: nullableText(row.before_commit_sha),
     actorLogin: nullableText(row.actor_login),
+    commitMessage: nullableText(row.commit_message),
+    commitAuthorLogin: nullableText(row.commit_author_login),
     rootDirectory: text(row.root_directory),
     installCommand: nullableText(row.install_command),
     buildCommand: nullableText(row.build_command),
+    strategy: nullableText(row.strategy_preference),
+    dockerfilePath: nullableText(row.dockerfile_path),
+    buildTarget: nullableText(row.build_target),
+    buildArgs: (row.build_args as Record<string, string> | null) ?? {},
+    overrides: (row.build_overrides as Record<string, unknown> | null) ?? {},
+    imageBuildId: nullableText(row.image_build_id),
+    containerDeploymentId: nullableText(row.container_deployment_id),
     status: text(row.status) as GitDeploymentStatus,
     errorCode: nullableText(row.error_code),
     errorMessage: nullableText(row.error_message),
@@ -322,6 +366,7 @@ export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
     runnerId: nullableText(row.runner_id),
     attemptCount: numberValue(row.attempt_count),
     supersededByDeploymentId: nullableText(row.superseded_by_deployment_id),
+    supersedeRequestedAt: timestamp(row.supersede_requested_at),
     leaseExpiresAt: timestamp(row.lease_expires_at),
     heartbeatAt: timestamp(row.heartbeat_at),
     cancelRequestedAt: timestamp(row.cancel_requested_at),

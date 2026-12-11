@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { fetchWithTimeout } from './fetchWithTimeout.mjs'
 import { readResponseTextPrefix } from './httpResponse.mjs'
 
@@ -22,6 +22,8 @@ export const S3_ERROR_BODY_READ_BYTES = 2048
 export const S3_CONTROL_REQUEST_TIMEOUT_MS = 60_000
 export const S3_UPLOAD_MIN_TIMEOUT_MS = 10 * 60_000
 export const S3_UPLOAD_MAX_TIMEOUT_MS = 2 * 60 * 60_000
+export const S3_MULTIPART_THRESHOLD_BYTES = 100 * 1024 * 1024
+export const S3_MULTIPART_PART_BYTES = 64 * 1024 * 1024
 const S3_UPLOAD_ASSUMED_BYTES_PER_SECOND = 128 * 1024
 
 export function s3UploadTimeoutMs(sizeBytes) {
@@ -74,6 +76,7 @@ async function signedRequest(
     payloadHash,
     headers = {},
     body,
+    query = {},
     timeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
     fetchImpl = fetch,
   } = {}
@@ -94,7 +97,18 @@ async function signedRequest(
 
   const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${hash}\nx-amz-date:${amzDate}\n`
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date'
-  const canonicalRequest = [method, path, '', canonicalHeaders, signedHeaders, hash].join('\n')
+  const canonicalQuery = Object.keys(query)
+    .sort()
+    .map((name) => `${encodeURIComponent(name)}=${encodeURIComponent(query[name] ?? '')}`)
+    .join('&')
+  const canonicalRequest = [
+    method,
+    path,
+    canonicalQuery,
+    canonicalHeaders,
+    signedHeaders,
+    hash,
+  ].join('\n')
 
   const scope = `${dateStamp}/${s3.region}/s3/aws4_request`
   const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join('\n')
@@ -111,7 +125,7 @@ async function signedRequest(
     `SignedHeaders=${signedHeaders}, Signature=${signature}`
 
   return fetchScrubbed(
-    `${s3.endpoint.replace(/\/+$/, '')}${path}`,
+    `${s3.endpoint.replace(/\/+$/, '')}${path}${canonicalQuery ? `?${canonicalQuery}` : ''}`,
     {
       method,
       headers: {
@@ -133,15 +147,143 @@ async function signedRequest(
  * uploads have always used, so retention finds older copies too). */
 export const s3ObjectKey = (s3, name) => `${s3.prefix}/${name}`
 
+const s3Failure = async (res, label) => {
+  const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
+  return new Error(`S3 ${label} failed: HTTP ${res.status} ${text.slice(0, 300)}`)
+}
+
+const xmlEscape = (value) =>
+  String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+
+async function initiateMultipart(s3, key, { fetchImpl } = {}) {
+  const res = await signedRequest(s3, 'POST', key, {
+    query: { uploads: '' },
+    payloadHash: sha256Hex(''),
+    timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
+    ...(fetchImpl ? { fetchImpl } : {}),
+  })
+  if (!res.ok) throw await s3Failure(res, 'multipart initiate')
+  const text = await readResponseTextPrefix(res, 64 * 1024)
+  const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(text)?.[1]
+  if (!uploadId) throw new Error('S3 multipart initiate returned no UploadId')
+  return uploadId
+}
+
+async function uploadPart(s3, key, uploadId, number, part, { fetchImpl } = {}) {
+  const res = await signedRequest(s3, 'PUT', key, {
+    query: { partNumber: String(number), uploadId },
+    payloadHash: sha256Hex(part),
+    headers: { 'content-length': String(part.length) },
+    body: part,
+    timeoutMs: s3UploadTimeoutMs(part.length),
+    ...(fetchImpl ? { fetchImpl } : {}),
+  })
+  if (!res.ok) throw await s3Failure(res, `multipart part ${number}`)
+  const etag = res.headers.get('etag')
+  if (!etag) throw new Error(`S3 multipart part ${number} returned no ETag`)
+  return etag
+}
+
+async function completeMultipart(s3, key, uploadId, parts, { fetchImpl } = {}) {
+  const body = Buffer.from(
+    '<CompleteMultipartUpload>' +
+      parts
+        .map(
+          (part) =>
+            `<Part><PartNumber>${part.number}</PartNumber><ETag>${xmlEscape(part.etag)}</ETag></Part>`
+        )
+        .join('') +
+      '</CompleteMultipartUpload>'
+  )
+  const res = await signedRequest(s3, 'POST', key, {
+    query: { uploadId },
+    payloadHash: sha256Hex(body),
+    headers: { 'content-type': 'application/xml' },
+    body,
+    timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
+    ...(fetchImpl ? { fetchImpl } : {}),
+  })
+  if (!res.ok) throw await s3Failure(res, 'multipart complete')
+}
+
+async function abortMultipart(s3, key, uploadId, { fetchImpl } = {}) {
+  // Best effort: the original failure is the one the caller needs to see.
+  await signedRequest(s3, 'DELETE', key, {
+    query: { uploadId },
+    timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
+    ...(fetchImpl ? { fetchImpl } : {}),
+  }).catch(() => {})
+}
+
+async function uploadMultipart(
+  s3,
+  key,
+  filePath,
+  size,
+  { fetchImpl, partBytes = S3_MULTIPART_PART_BYTES } = {}
+) {
+  if (!Number.isSafeInteger(partBytes) || partBytes < 1) {
+    throw new Error('S3 multipart part size must be a positive integer')
+  }
+  const handle = await open(filePath, 'r')
+  try {
+    const uploadId = await initiateMultipart(s3, key, { fetchImpl })
+    try {
+      const parts = []
+      let offset = 0
+      let number = 1
+      while (offset < size) {
+        const length = Math.min(partBytes, size - offset)
+        const part = Buffer.allocUnsafe(length)
+        const { bytesRead } = await handle.read(part, 0, length, offset)
+        if (bytesRead !== length) {
+          throw new Error(`short read at ${offset}: got ${bytesRead} of ${length} bytes`)
+        }
+        parts.push({
+          number,
+          etag: await uploadPart(s3, key, uploadId, number, part, { fetchImpl }),
+        })
+        offset += length
+        number += 1
+      }
+      await completeMultipart(s3, key, uploadId, parts, { fetchImpl })
+    } catch (error) {
+      await abortMultipart(s3, key, uploadId, { fetchImpl })
+      throw error
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
 /**
  * @param {object} s3 — { endpoint, bucket, accessKey, secretKey, region, prefix }
  * @param {string} filePath local artifact path
  * @param {string} name object name within the prefix
  */
-export async function uploadToS3(s3, filePath, name, { timeoutMs, fetchImpl } = {}) {
-  const payloadHash = await hashFile(filePath)
+export async function uploadToS3(
+  s3,
+  filePath,
+  name,
+  {
+    timeoutMs,
+    fetchImpl,
+    multipartThresholdBytes = S3_MULTIPART_THRESHOLD_BYTES,
+    partBytes = S3_MULTIPART_PART_BYTES,
+  } = {}
+) {
   const size = (await stat(filePath)).size
   const key = s3ObjectKey(s3, name)
+  if (size > multipartThresholdBytes) {
+    await uploadMultipart(s3, key, filePath, size, { fetchImpl, partBytes })
+    return { key, bytes: size, multipart: true }
+  }
+  const payloadHash = await hashFile(filePath)
   const res = await signedRequest(s3, 'PUT', key, {
     payloadHash,
     headers: {
@@ -150,7 +292,7 @@ export async function uploadToS3(s3, filePath, name, { timeoutMs, fetchImpl } = 
     },
     body: createReadStream(filePath),
     timeoutMs: timeoutMs ?? s3UploadTimeoutMs(size),
-    fetchImpl,
+    ...(fetchImpl ? { fetchImpl } : {}),
   })
   if (!res.ok) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')

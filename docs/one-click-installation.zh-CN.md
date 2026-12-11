@@ -926,7 +926,7 @@ preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
 
 1. release workflow 上传自包含的 `ofctl` 和兼容 shim `install.sh`；
 2. 同时上传两者的 `.sha256` 与 `.sigstore.json`；
-3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
+3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256，并用内嵌 pin 校验的 cosign 验证 `ofctl.sigstore.json`（exact release-workflow identity，失败即终止）、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
 
 推荐的一行安装：
 
@@ -945,7 +945,7 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
 - installer/updater 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 可以先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导）；一行 bootstrap 也会对 `ofctl` 执行同样的 sigstore 验证（内嵌 sha256 pin 的 cosign、exact tag identity、失败即终止，逃生舱口为 `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1`）；此后 installer/updater 用同一 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
@@ -1018,7 +1018,7 @@ sudo ofctl install --reconfigure [需要变更的 flags]
 - 防火墙/安全组是否允许入站 80/443；
 - 动态 IP 和 NAT 环境必须有显式 override；IPv6-only 环境明确不支持（见 §7.1）。
 
-第一版只承诺 `linux/amd64`。在最开始检测 `uname -m`；非 amd64 直接退出，不能装到一半才失败。
+支持 `linux/amd64` 与 `linux/arm64`。在最开始检测 `uname -m`；其他架构直接退出，不能装到一半才失败。
 
 #### Docker 检查
 
@@ -1389,7 +1389,7 @@ GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret
 
 当前 compose 实现中，Docker Compose 不能按 profile 条件化 always-on plane 的 secret mount；禁用时 source 是零字节占位文件且上述变量为空，启用时 installer 才把 source 指到 `$OPENFLARE_CONFIG_ROOT/secrets` 下的外部文件。secret 内容不进入 `.env` 或 `docker compose config` 输出。
 
-plane 用 App private key mint 短期 installation token。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。
+plane 用 App private key mint 短期 installation token。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。All-in-one 的 `plane` 服务同时挂载同一个 private key：detection preview、push compare fallback 和绑定时仓库检查都在 plane 内完成；`git-runner` 与 `plane` 是仅有的两个挂载该 key 的服务。
 
 PAT/GitHub Actions 外部部署可以作为以后的 fallback，但不是 managed auto-deploy 的第一版主路径。
 
@@ -1615,13 +1615,11 @@ install.sh.sha256
 install.sh.sigstore.json
 ```
 
-`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
+`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；同一 tag 的 installer 与 release workflow 要求完整的十三镜像 train（含 build-only 的 `openflare-build-runner`），updater 在 release discovery 时确认 exact-tag asset 存在、可解析且覆盖其部署的十二个运行时镜像，额外条目（如 build-runner）被接受；不满足时该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 
-第一版只支持 `linux/amd64`；installer 在 preflight 最开始拒绝 arm64。
-
-如果要支持 arm64，必须让整个 release train 都发布 multi-arch manifest，而不是只构建部分镜像。
+支持 `linux/amd64` 与 `linux/arm64`。release train 的每个镜像都发布 multi-arch manifest list，installer/updater 按运行平台选择并校验对应的 platform digest；缺失或不匹配时 fail closed。
 
 ### 17.3 版本一致性
 
@@ -1808,7 +1806,7 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 - 外部 `.env` 生成；
 - env 映射测试；
 - compose 启动和诊断；
-- amd64-only 明确支持矩阵。
+- amd64/arm64 明确支持矩阵。
 
 ### M3：file-provider Traefik + Cloudflare DNS-01
 
@@ -1871,7 +1869,7 @@ installer 入口。在此之前 installer 对版本变更保持 fail-closed（�
 
 以下问题在动手前应明确：
 
-1. 第一版是否只承诺 `linux/amd64`；
+1. 支持矩阵是否限定为 `linux/amd64` 与 `linux/arm64`；
 2. updater 是否在交互安装中默认启用；
 3. 是否允许 installer 在 `--create-dns` 下自动写 Cloudflare DNS；
 4. 单团队默认体验是否接受 worker 名全局唯一；

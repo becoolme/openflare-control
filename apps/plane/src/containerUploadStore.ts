@@ -215,7 +215,7 @@ async function deleteObjects(
 async function expireBatch(
   client: PoolClient,
   batchSize: number
-): Promise<{ upload_id: string; storage_key: string }[]> {
+): Promise<{ upload_id: string; storage_key: string; cell_id: string }[]> {
   await client.query('begin')
   try {
     await client.query(
@@ -234,8 +234,12 @@ async function expireBatch(
           )`,
       [CONTAINER_UPLOAD_BUILD_GRACE_MS]
     )
-    const selected = await client.query<{ upload_id: string; storage_key: string }>(
-      `select upload_id, storage_key from plane_container_uploads
+    const selected = await client.query<{
+      upload_id: string
+      storage_key: string
+      cell_id: string
+    }>(
+      `select upload_id, storage_key, cell_id from plane_container_uploads
         where status = 'READY' and expires_at <= now()
         order by expires_at, upload_id
         limit $1
@@ -262,6 +266,8 @@ export const CONTAINER_UPLOAD_ORPHAN_GRACE_MS = 60 * 60 * 1000
 export interface ContainerUploadRetentionReport {
   expiredUploads: number
   objectsDeleted: number
+  /** Expired metadata rows by cell, for the expired-upload metric. */
+  expiredByCell: Record<string, number>
 }
 
 /** Delete expired upload metadata in bounded batches, then delete byte objects whose
@@ -275,9 +281,10 @@ export async function pruneContainerUploads(
 ): Promise<ContainerUploadRetentionReport> {
   let expiredUploads = 0
   let objectsDeleted = 0
+  const expiredByCell: Record<string, number> = {}
   for (let round = 0; round < 20; round++) {
     const client = await pool.connect()
-    let expired: { upload_id: string; storage_key: string }[]
+    let expired: { upload_id: string; storage_key: string; cell_id: string }[]
     try {
       expired = await expireBatch(client, batchSize)
     } finally {
@@ -285,6 +292,7 @@ export async function pruneContainerUploads(
     }
     if (expired.length === 0) break
     expiredUploads += expired.length
+    for (const row of expired) expiredByCell[row.cell_id] = (expiredByCell[row.cell_id] ?? 0) + 1
     objectsDeleted += await deleteObjects(
       store,
       expired.map((row) => row.storage_key)
@@ -311,5 +319,5 @@ export async function pruneContainerUploads(
         .filter((uploadId) => !liveKeys.has(uploadId))
     )
   }
-  return { expiredUploads, objectsDeleted }
+  return { expiredUploads, objectsDeleted, expiredByCell }
 }

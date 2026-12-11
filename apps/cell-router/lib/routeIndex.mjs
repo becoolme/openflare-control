@@ -173,8 +173,8 @@ export function parseEndpoint(endpoint) {
 
 /**
  * Resolution policy for one request host:
- * - exact route hit with a wired cell -> that cell's first endpoint
- *   (multi-endpoint failover is a documented later milestone);
+ * - exact route hit with a wired cell -> that cell's endpoints in round-robin
+ *   order, so a proxy can spread load and retry connect failures;
  * - exact route hit but the cell has no registered endpoints -> 'unwired',
  *   a distinct 503: the worker exists but cannot be reached at all;
  * - no route -> the fallback cell, so of-host itself produces the correct
@@ -189,23 +189,35 @@ export function parseEndpoint(endpoint) {
  * @param {{ cells: Map<string, string[]>, routes: Map<string, string>, access?: Map<string, string> }} table
  * @param {string} host
  * @param {string} fallbackCell
- * @returns {{ kind: 'routed' | 'fallback', cellId: string, endpoint: { host: string, port: number }, tokenSha256?: string } | { kind: 'unwired', cellId: string } | { kind: 'no-fallback' } | { kind: 'denied' }}
+ * @returns {{ kind: 'routed' | 'fallback', cellId: string, endpoint: { host: string, port: number }, endpoints: { host: string, port: number }[], tokenSha256?: string } | { kind: 'unwired', cellId: string } | { kind: 'no-fallback' } | { kind: 'denied' }}
  */
+const endpointCursors = new Map()
+
+function rotateEndpoints(cellId, endpoints) {
+  if (endpoints.length < 2) return endpoints.map(parseEndpoint)
+  const cursor = endpointCursors.get(cellId) ?? 0
+  endpointCursors.set(cellId, cursor + 1)
+  return endpoints.map((_, index) => parseEndpoint(endpoints[(cursor + index) % endpoints.length]))
+}
+
 export function resolveUpstream(table, host, fallbackCell) {
   const cellId = table.routes.get(host)
   if (cellId !== undefined) {
     const endpoints = table.cells.get(cellId) ?? []
     if (endpoints.length === 0) return { kind: 'unwired', cellId }
     const tokenSha256 = table.access?.get(host)
+    const ordered = rotateEndpoints(cellId, endpoints)
     return {
       kind: 'routed',
       cellId,
-      endpoint: parseEndpoint(endpoints[0]),
+      endpoint: ordered[0],
+      endpoints: ordered,
       ...(tokenSha256 ? { tokenSha256 } : {}),
     }
   }
   if (PREVIEW_HOST.test(host)) return { kind: 'denied' }
   const fallback = table.cells.get(fallbackCell) ?? []
   if (fallback.length === 0) return { kind: 'no-fallback' }
-  return { kind: 'fallback', cellId: fallbackCell, endpoint: parseEndpoint(fallback[0]) }
+  const ordered = rotateEndpoints(fallbackCell, fallback)
+  return { kind: 'fallback', cellId: fallbackCell, endpoint: ordered[0], endpoints: ordered }
 }

@@ -1,5 +1,6 @@
 import {
   stageCapture,
+  GIT_STAGE_LOG_BYTES,
   conciseText,
   failurePayloadForError,
   PlaneApiError,
@@ -12,7 +13,11 @@ import {
   LeaseSupervisor,
   systemClock,
 } from 'openflare-runner-core'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { packRepositoryContext } from './buildContext.mjs'
 import { isPreviewFetchRef } from './gitClone.mjs'
 import { GitHubProvider } from './providers/github.mjs'
 import { GitProviderRegistry } from './providers/index.mjs'
@@ -67,6 +72,26 @@ function redactedJsonObject(value, redactor) {
   } catch {
     return { omitted: 'not-json-serializable' }
   }
+}
+
+/**
+ * Whether an error chain contains the plane's definitive supersede fence. The
+ * code is emitted only after newer-push intent was durable, unlike a transient
+ * network failure, so the runner may acknowledge SUPERSEDED from it.
+ *
+ * @param {unknown} error thrown failure
+ * @returns {boolean}
+ */
+function hasPlaneSupersedeFencingEvidence(error) {
+  /** @type {unknown} */
+  let current = error
+  for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
+    if (current instanceof PlaneApiError && current.planeCode === 'OF_GIT_DEPLOYMENT_SUPERSEDED') {
+      return true
+    }
+    current = current.cause
+  }
+  return false
 }
 
 /**
@@ -200,9 +225,17 @@ export class GitRunnerService {
       this.logger.warn(`commit status delivery failed: ${message}`)
       return { claimed: true, delivered: false, statusId }
     }
+    // A delivery mints its own credential, so the redactor must return to its
+    // static secrets when the delivery ends. Otherwise every delivered status
+    // leaves dead tokens behind and grows redaction cost for the process life.
+    /** @type {Set<string>} */
+    const deliverySecrets = new Set()
     try {
       const credential = await provider.createCloneCredential(job)
-      for (const secret of credential.secrets) this.redactor.add(secret)
+      for (const secret of credential.secrets) {
+        deliverySecrets.add(secret)
+        this.redactor.add(secret)
+      }
       await provider.reportCommitStatus(job, credential, {
         state: /** @type {import('./providers/index.mjs').CommitStatusState} */ (delivery.state),
         description: String(delivery.description),
@@ -229,6 +262,8 @@ export class GitRunnerService {
       }
       this.logger.warn(`commit status delivery failed: ${message}`)
       return { claimed: true, delivered: false, statusId }
+    } finally {
+      for (const secret of deliverySecrets) this.redactor.remove(secret)
     }
   }
 
@@ -302,6 +337,19 @@ export class GitRunnerService {
     // rejected mutation is guaranteed not to have taken effect.
     const fencingEvidence = hasPlaneCancellationFencingEvidence(error)
     const cancellationObserved = cancelRequestedAt !== null || fencingEvidence
+    const supersedeObserved =
+      supervisor.supersedeRequestedAt !== null || hasPlaneSupersedeFencingEvidence(error)
+    if (supersedeObserved && !boundary.deployStarted) {
+      return {
+        errorCode: 'SUPERSEDED',
+        errorMessage: 'superseded by a newer commit',
+        ...(base.step ? { step: base.step } : {}),
+        metadata: {
+          supersedeRequestedAt: supervisor.supersedeRequestedAt,
+          ...(base.errorCode !== 'SUPERSEDED' ? { causeCode: base.errorCode } : {}),
+        },
+      }
+    }
     if (!cancellationObserved) {
       // Lease loss overrides the phase artifact errors it caused (the aborted
       // child reports its own cancellation-shaped code): when ownership becomes
@@ -419,7 +467,7 @@ export class GitRunnerService {
       )
         return
       try {
-        const capture = stageCapture(output, buildEnvironment, this.redactor)
+        const capture = stageCapture(output, buildEnvironment, this.redactor, GIT_STAGE_LOG_BYTES)
         await this.planeClient.putStageLog(
           job.deploymentId,
           stage,
@@ -484,7 +532,7 @@ export class GitRunnerService {
        * heartbeat responses; a cancellation they reveal must stop the phase
        * that is about to start, so observation is always followed by a check.
        *
-       * @param {'BUILDING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state
+       * @param {'BUILDING' | 'PACKING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state
        * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown> }} patch
        */
       const transition = async (state, patch) => {
@@ -520,6 +568,77 @@ export class GitRunnerService {
         ...(previewFetchRef ? { fetchRef: previewFetchRef } : {}),
         signal: abortController.signal,
       })
+
+      if ((job.targetType ?? 'worker') === 'app') {
+        supervisor.assertActive('pack')
+        await transition('PACKING', {
+          step: 'pack',
+          message: 'build context packing started',
+        })
+        const contextPath = join(workspace.artifactDir, 'context.tar.gz')
+        const packed = await packRepositoryContext(
+          workspace.repoDir,
+          createWriteStream(contextPath, { mode: 0o600 }),
+          { signal: abortController.signal }
+        )
+        await recordResult(
+          'pack',
+          JSON.stringify({
+            sha256: packed.sha256,
+            bytes: packed.bytes,
+            entries: packed.entries,
+            extractedBytes: packed.extractedBytes,
+          })
+        )
+
+        supervisor.assertActive('upload')
+        await transition('UPLOADING', {
+          step: 'upload',
+          message: 'build context upload started',
+        })
+        const contextInfo = await stat(contextPath)
+        if (contextInfo.size !== packed.bytes) {
+          throw new RunnerError('GIT_CONTEXT_INVALID', 'build context changed after packing', {
+            step: 'upload',
+          })
+        }
+        const upload = await this.planeClient.uploadBuildContext(
+          job,
+          this.config.runnerId,
+          /** @type {ReadableStream<Uint8Array>} */ (
+            /** @type {unknown} */ (Readable.toWeb(createReadStream(contextPath)))
+          ),
+          packed.bytes,
+          abortController.signal
+        )
+        if (upload.sha256 !== packed.sha256 || Number(upload.bytes) !== packed.bytes) {
+          throw new RunnerError(
+            'GIT_CONTEXT_UPLOAD_MISMATCH',
+            'plane stored build context bytes differ from the verified checkout context',
+            { step: 'upload' }
+          )
+        }
+        await recordResult(
+          'upload',
+          JSON.stringify({ uploadId: upload.uploadId, sha256: packed.sha256, bytes: packed.bytes })
+        )
+
+        // The handoff is the terminal plane mutation for an app source job:
+        // it locks the row, proves ownership/lease/no supersede intent, and
+        // inserts the linked image build atomically. Once it succeeds this
+        // checkout has no further externally visible step to perform.
+        supervisor.assertActive('handoff')
+        const handoff = await this.planeClient.handoffBuildContext(
+          job,
+          this.config.runnerId,
+          String(upload.uploadId)
+        )
+        supervisor.stop()
+        this.logger.info(
+          `source job ${job.deploymentId} handed off build ${String(handoff.buildId)} for deployment ${String(handoff.deploymentId)}`
+        )
+        return { claimed: true, outcome: 'succeeded', deploymentId: job.deploymentId }
+      }
 
       supervisor.assertActive('build')
       await transition('BUILDING', {

@@ -33,9 +33,9 @@ jobs:
       FEED_RELEASE: security-feed
       FEED_ASSET: signed-advisories.json
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with: { node-version: 22 }
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
 
       - name: Require the advisory signing key
         env:

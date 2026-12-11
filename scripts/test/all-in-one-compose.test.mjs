@@ -543,19 +543,15 @@ test(
 
     assert.equal(
       plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
-      undefined,
-      'plane never carries the GitHub App private key'
+      '',
+      'plane reads the App private key only when gitdeploy is enabled'
     )
     assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
-    // Least privilege in the default render: the App private key is referenced
-    // only by the inactive git-runner service, so compose prunes the secret
-    // entirely — no key material path exists anywhere in the active model.
-    assert.equal(
-      model.secrets?.github_app_private_key,
-      undefined,
-      'github_app_private_key must be pruned from renders without the gitdeploy profile'
-    )
-    for (const name of ['github_webhook_secret']) {
+    // Both GitHub secrets stay file-backed. The checked-in zero-byte
+    // placeholder is mounted into the plane as well: the plane reads the App
+    // key itself for detection preview, push compare and binding checks, so a
+    // missing mount must not pass as "not configured".
+    for (const name of ['github_app_private_key', 'github_webhook_secret']) {
       const source = model.secrets?.[name]?.file
       assert.ok(source, `${name} compose secret missing`)
       assert.ok(
@@ -566,6 +562,10 @@ test(
       assert.equal(model.secrets?.[name]?.environment, undefined, `${name} must be file-backed`)
     }
     assert.ok(plane.secrets?.some((secret) => secret.source === 'github_webhook_secret'))
+    assert.ok(
+      plane.secrets?.some((secret) => secret.source === 'github_app_private_key'),
+      'plane must mount the GitHub App private key placeholder'
+    )
     assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
     assert.equal(
       text.includes(GITHUB_WEBHOOK_SENTINEL),
@@ -603,15 +603,15 @@ test(
 
     assert.equal(
       plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
-      undefined,
-      'plane must not mount the GitHub App private key: only the runner mints installation tokens'
+      '/run/secrets/github_app_private_key',
+      'plane must be able to read the App key for detection preview and compare'
     )
     assert.equal(
       (plane.secrets ?? []).some(
         (secret) => String(secret.source ?? secret) === 'github_app_private_key'
       ),
-      false,
-      'plane secrets must not include github_app_private_key'
+      true,
+      'plane must mount the GitHub App private key with gitdeploy enabled'
     )
     assert.equal(
       plane.environment?.GITHUB_WEBHOOK_SECRET_FILE,
@@ -642,7 +642,7 @@ test(
 
     const runner = model.services['git-runner']
     assert.ok(runner, 'git-runner missing from gitdeploy render')
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.14.1')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.15.0')
     assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
     assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
     assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
@@ -654,7 +654,7 @@ test(
     assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(
       runner.environment?.GIT_BUILDER_IMAGE,
-      'ghcr.io/becoolme/openflare-git-builder:v0.14.1'
+      'ghcr.io/becoolme/openflare-git-builder:v0.15.0'
     )
     assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
     assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
@@ -663,7 +663,7 @@ test(
     assert.equal(
       runner.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
       '/run/secrets/github_app_private_key',
-      'the runner is the only service holding the GitHub App private key'
+      'the runner reads the GitHub App private key for clone and commit status'
     )
     assert.deepEqual(Object.keys(runner.networks ?? {}), ['gitdeploy'])
     assert.ok(
