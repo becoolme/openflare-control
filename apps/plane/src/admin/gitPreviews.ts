@@ -82,6 +82,22 @@ export const appPreviewSettingsInput = z
   })
   .strict()
 
+function parseAppPreviewSettings(raw: unknown): z.output<typeof appPreviewSettingsInput> {
+  const result = appPreviewSettingsInput.safeParse(raw)
+  if (result.success) return result.data
+  if (result.error.issues.some((issue) => issue.path.join('.') === 'instancePreset')) {
+    throw new OfControlError(
+      400,
+      'App preview instancePreset must be one of: lite, basic',
+      'OF_APP_PREVIEW_INSTANCE_TOO_LARGE'
+    )
+  }
+  throw new OfControlError(
+    400,
+    `Invalid request: ${result.error.issues[0]?.path.join('.') ?? 'body'}`
+  )
+}
+
 export const previewListQuery = z
   .object({
     state: z.enum(['live', 'all']).optional(),
@@ -430,7 +446,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
 
   app.put(`${appBase}/preview-settings`, async (c) => {
     const bindingId = await appBindingFor(deps, appScope(c))
-    const body = parse(appPreviewSettingsInput, await readJson(c, 128 * 1024))
+    const body = parseAppPreviewSettings(await readJson(c, 128 * 1024))
     let teardownIds: string[] = []
     let saved: Record<string, unknown> | undefined
     const client = await deps.pool.connect()

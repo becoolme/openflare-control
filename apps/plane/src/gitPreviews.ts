@@ -95,6 +95,7 @@ export const PREVIEW_TOKEN_PARAM = 'openflare_preview_token'
 /** SQL list literal of the live statuses (constant, never user input). */
 export const PREVIEW_LIVE_SQL = `('${PREVIEW_LIVE_STATUSES.join("','")}')`
 const LIVE_SQL = PREVIEW_LIVE_SQL
+const RESOURCE_OWNING_SQL = '(worker_created or preview_container_id is not null)'
 const HEX40 = /^[0-9a-f]{40}$/
 
 type SqlRow = Record<string, unknown>
@@ -560,7 +561,7 @@ async function upsertAppPreview(
               coalesce((select app_previews_max from plane_team_quotas where team_id=$1), $3)::int as app_max,
               (select count(*) from plane_git_previews
                 where team_id=$1 and status in ${LIVE_SQL}
-                  and (worker_created or preview_container_id is not null))::int as used,
+                  and ${RESOURCE_OWNING_SQL})::int as used,
               (select count(*) from plane_git_previews
                 where team_id=$1 and status in ${LIVE_SQL}
                   and target_type='app' and preview_container_id is not null)::int as app_used`,
@@ -873,13 +874,14 @@ async function createPreviewWorker(
   }
 ): Promise<{ status: 'QUOTA_BLOCKED' | 'BLOCKED'; reason: string } | null> {
   // Team-wide quota: serialize concurrent creations for the team, then count
-  // every live preview that already owns a Worker.
+  // every live preview that already owns runtime resources (Worker or app).
   await lockPreviewKey(client, `plane-preview-team:${target.teamId}`)
   const quota = (
     await client.query(
       `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
               (select count(*) from plane_git_previews
-                where team_id=$1 and worker_created and status in ${LIVE_SQL})::int as used`,
+                where team_id=$1 and status in ${LIVE_SQL}
+                  and ${RESOURCE_OWNING_SQL})::int as used`,
       [target.teamId, DEFAULT_PREVIEWS_MAX]
     )
   ).rows[0] as { max: number; used: number }

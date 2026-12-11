@@ -147,9 +147,11 @@ push refresh and close/merge teardown landed in #528: the webhook creates a
 preview container in a hidden single-container environment with a managed
 hostname and a queued app source job, the git-runner handoff reuses the
 reserved deployment, and teardown cancels pending work and removes the
-container, hostname, secrets, volumes and hidden environment. Idle stop and
-wake, preview-route hiding of plane-owned containers, and app-preview commit
-statuses remain follow-up work.
+container, hostname, secrets, volumes and hidden environment. Shared and
+app-specific concurrent quota enforcement, the small default instance shape,
+TTL renewal on accepted heads and expiry teardown landed in #529. Idle stop
+and wake, preview-route hiding of plane-owned containers, and app-preview
+commit statuses remain follow-up work.
 
 Here **app** means one standalone container (`plane_containers` row). It does
 not mean a Worker container declaration, a compose file, or a multi-service
