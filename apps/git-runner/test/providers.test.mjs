@@ -78,6 +78,23 @@ test('GitHub provider mints the same installation token and clone source as befo
   })
 })
 
+test('GitHub provider asks the plane for a job-scoped token when no key is mounted', async () => {
+  /** @type {Array<{ installationId: string, repositoryName: string }>} */
+  const requests = []
+  const provider = new GitHubProvider(null, {
+    tokenProvider: async (job) => {
+      requests.push(job)
+      return { token: testInstallationToken }
+    },
+  })
+  const credential = await provider.createCloneCredential(/** @type {never} */ (testJob()))
+  assert.deepEqual(requests, [{ installationId: '123456', repositoryName: 'worker-repo' }])
+  assert.deepEqual(credential, {
+    token: testInstallationToken,
+    secrets: [testInstallationToken, gitHubBasicCredential(testInstallationToken)],
+  })
+})
+
 test('GitHub provider reports commit status with the existing API shape', async () => {
   const client = githubClientMock()
   const provider = new GitHubProvider(client)

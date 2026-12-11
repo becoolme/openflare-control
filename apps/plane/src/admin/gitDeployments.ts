@@ -39,6 +39,9 @@ import {
   upsertGitInstallation,
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
+import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
+import { mintInstallationToken } from '../gitProviders/githubAppApi.js'
+import { isValidGitHubRepositoryName } from '../gitDeploymentModel.js'
 import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
 import {
   githubCredentialsUnavailable,
@@ -96,8 +99,8 @@ const installationBody = z
     accountLogin: z.string().min(1).max(100),
     accountType: z.enum(['User', 'Organization']),
     status: z.enum(['ACTIVE', 'SUSPENDED', 'REMOVED']).default('ACTIVE'),
-    privateKeySecretRef: secretReference,
-    webhookSecretRef: secretReference,
+    privateKeySecretRef: secretReference.nullable().optional(),
+    webhookSecretRef: secretReference.nullable().optional(),
   })
   .strict()
 
@@ -220,6 +223,15 @@ async function verifyBindingRepository(
 }
 
 const claimBody = z.object({ runnerId }).strict()
+const installationTokenBody = z
+  .object({
+    repositoryName: z
+      .string()
+      .min(1)
+      .max(100)
+      .refine(isValidGitHubRepositoryName, 'invalid GitHub repository name'),
+  })
+  .strict()
 const heartbeatBody = z.object({ runnerId }).strict()
 const emptyBody = z.object({}).strict()
 
@@ -716,10 +728,11 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/git-deploy/installations', async (c) => {
     const list = await rows(
       deps,
-      `select i.*,
+      `select i.*, a.slug as app_slug, a.owner_login as app_owner_login,
               (select count(*)::int from plane_git_repositories b
                 where b.installation_id=i.installation_id) as bindings
          from plane_github_installations i
+         left join plane_github_apps a on a.app_id=i.app_id
         order by i.installation_id`
     )
     return c.json({ data: { installations: list.map(mapGitInstallation) } })
@@ -732,16 +745,41 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
     const id = parse(installationId, c.req.param('installationId'))
     const body = parse(installationBody, await readJson(c, 16 * 1024))
+    const [existing] = await rows(
+      deps,
+      `select i.private_key_secret_ref, i.webhook_secret_ref,
+              exists(select 1 from plane_github_apps a
+                      where a.app_id=i.app_id and a.private_key_enc is not null) as managed
+         from plane_github_installations i where i.installation_id=$1`,
+      [id]
+    )
+    const privateKeySecretRef =
+      body.privateKeySecretRef !== undefined
+        ? body.privateKeySecretRef
+        : ((existing?.private_key_secret_ref as string | null | undefined) ?? null)
+    const webhookSecretRef =
+      body.webhookSecretRef !== undefined
+        ? body.webhookSecretRef
+        : ((existing?.webhook_secret_ref as string | null | undefined) ?? null)
+    // Legacy registrations still name external credential files. A managed
+    // App installation carries its credentials in plane_github_apps, so the
+    // console may update its status/account without repeating secret refs.
+    if (existing?.managed !== true && (!privateKeySecretRef || !webhookSecretRef)) {
+      throw new OfControlError(
+        400,
+        'Invalid request: privateKeySecretRef and webhookSecretRef are required for a legacy installation'
+      )
+    }
     // The upsert enforces the single-credential-tuple invariant for ACTIVE
-    // installations transactionally — see upsertGitInstallation.
+    // installations — see upsertGitInstallation.
     const result = await upsertGitInstallation(deps.pool, {
       installationId: id,
       appId: body.appId,
       accountLogin: body.accountLogin,
       accountType: body.accountType,
       status: body.status,
-      privateKeySecretRef: body.privateKeySecretRef,
-      webhookSecretRef: body.webhookSecretRef,
+      privateKeySecretRef,
+      webhookSecretRef,
     })
     return c.json({ data: { installation: result.installation } }, result.created ? 201 : 200)
   })
@@ -750,10 +788,12 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const id = parse(installationId, c.req.param('installationId'))
     const [row] = await rows(
       deps,
-      `select i.*,
+      `select i.*, a.slug as app_slug, a.owner_login as app_owner_login,
               (select count(*)::int from plane_git_repositories b
                 where b.installation_id=i.installation_id) as bindings
-         from plane_github_installations i where i.installation_id=$1`,
+         from plane_github_installations i
+         left join plane_github_apps a on a.app_id=i.app_id
+        where i.installation_id=$1`,
       [id]
     )
     if (!row) {
@@ -981,6 +1021,51 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   registerGitStageLogs(app, deps)
   registerGitDeploymentArtifacts(app, deps)
   registerGitDeploymentResources(app, deps)
+
+  // Short-lived installation token for one claimed job. The console-managed
+  // App key never leaves the plane, so a runner without a mounted key asks
+  // here instead of signing its own App JWT.
+  app.post('/api/internal/git-deploy/installations/:installationId/token', async (c) => {
+    const installation = parse(installationId, c.req.param('installationId'))
+    const body = parse(installationTokenBody, await readJson(c, 8 * 1024))
+    const [installationRow] = await rows(
+      deps,
+      `select app_id, status from plane_github_installations where installation_id=$1`,
+      [installation]
+    )
+    if (!installationRow) {
+      throw new OfControlError(
+        404,
+        'GitHub installation not found',
+        'OF_GITHUB_INSTALLATION_NOT_FOUND'
+      )
+    }
+    if (installationRow.status !== 'ACTIVE') {
+      throw new OfControlError(
+        409,
+        'GitHub installation is not active',
+        'OF_GITHUB_INSTALLATION_INACTIVE'
+      )
+    }
+    const appId = s(installationRow.app_id)
+    const privateKey = await resolveInstallationPrivateKey(
+      deps.pool,
+      { installationId: installation, appId },
+      { secrets: deps.secrets }
+    )
+    const token = await mintInstallationToken(
+      appId,
+      privateKey,
+      installation,
+      {
+        repositories: [body.repositoryName],
+        permissions: { contents: 'read', statuses: 'write' },
+      },
+      deps.githubAppApi
+    )
+    c.header('Cache-Control', 'no-store')
+    return c.json({ data: token })
+  })
 
   app.post('/api/internal/git-deploy/jobs/claim', async (c) => {
     const body = parse(claimBody, await readJson(c, 16 * 1024))

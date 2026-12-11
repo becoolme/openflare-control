@@ -25,6 +25,7 @@ import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createProxy } from './proxy.mjs'
+import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
@@ -547,6 +548,21 @@ async function handleSessionRequest(req, res, url) {
   const mode = cookieMode(req, trustProxy)
   const token = readSessionToken(req.headers.cookie, mode)
   const expired = () => clearSessionCookies(mode ?? 'local')
+
+  // GitHub's cross-site return carries no Strict session cookie; bounce it
+  // once through a same-origin navigation so the browser attaches it.
+  const relay = githubAppCallbackRelay(url, canonical, method)
+  if (relay) {
+    if (!token) {
+      if (relay.relayed) {
+        res.writeHead(302, { location: signInLocation('/settings'), 'cache-control': 'no-store' })
+        res.end()
+        return
+      }
+      return sendGitHubAppRelayPage(res, relay.relayUrl)
+    }
+    url = relay.url
+  }
 
   const update = updateTarget(url, method)
   const target = update ? null : proxyTarget(url)

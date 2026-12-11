@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ConsoleApiError,
+  apiGitHubApps,
   apiGitInstallations,
   apiPutGitInstallation,
   apiStartUpdate,
@@ -10,6 +11,7 @@ import {
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
+  type GitHubAppInfo,
   type GitInstallationInfo,
   type GitInstallationStatus,
   type UpdateJob,
@@ -32,6 +34,8 @@ definePageMeta({
 
 const status = ref<UpdateStatus | null>(null)
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const job = ref<UpdateJob | null>(null)
 const loading = ref(true)
 const checking = ref(false)
@@ -49,6 +53,9 @@ const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories
  * worker settings links to this card when repository binding has nothing to select. */
 const defaultGitPrivateKeySecretRef = 'file:/run/secrets/github_app_private_key'
 const defaultGitWebhookSecretRef = 'file:/run/secrets/github_webhook_secret'
+const gitHubApps = ref<GitHubAppInfo[]>([])
+const gitHubAppsLoading = ref(true)
+const gitHubAppsError = ref<string | null>(null)
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const gitInstallationsLoading = ref(true)
 const gitInstallationsUnavailable = ref(false)
@@ -99,6 +106,19 @@ async function refreshGitInstallations() {
     }
   } finally {
     gitInstallationsLoading.value = false
+  }
+}
+
+async function refreshGitHubApps() {
+  gitHubAppsError.value = null
+  try {
+    const data = await apiGitHubApps()
+    gitHubApps.value = data.apps
+  } catch (error) {
+    gitHubApps.value = []
+    gitHubAppsError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    gitHubAppsLoading.value = false
   }
 }
 
@@ -552,8 +572,20 @@ function reloadConsole() {
 }
 
 onMounted(async () => {
+  void refreshGitHubApps()
   void refreshGitInstallations()
   void refreshAdvisories()
+  const appMarker = route.query.githubApp
+  if (typeof appMarker === 'string') {
+    if (appMarker === 'created') toasts.ok('GitHub App created')
+    else if (appMarker === 'installed') toasts.ok('GitHub App installed')
+    else if (appMarker === 'requested') toasts.ok('Installation requested; an owner must approve it')
+    else toasts.err(`GitHub App setup failed: ${appMarker}`)
+    const query = { ...route.query }
+    delete query.githubApp
+    void router.replace({ query })
+    if (appMarker === 'installed') void refreshGitInstallations()
+  }
   await refreshStatus()
   useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
   // Backend check on page entry, but do not toast interrupt the operator if
@@ -837,6 +869,13 @@ onBeforeUnmount(() => {
       @cancel="closeGitInstallationDialog"
       @save="saveGitInstallation"
       @transition="transitionGitInstallation"
+    />
+
+    <GitHubAppSettings
+      :apps="gitHubApps"
+      :loading="gitHubAppsLoading"
+      :error="gitHubAppsError"
+      @refresh="refreshGitHubApps"
     />
 
     <Teleport to="body">

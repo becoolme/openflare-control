@@ -6,6 +6,7 @@ import { readBody } from './admin/context.js'
 import { envSecret } from './envSecret.js'
 import { processGitWebhook, type GitWebhookPreviewHandler } from './gitDeployments.js'
 import { getGitProvider, type GitProvider, type GitWebhookEvent } from './gitProviders/index.js'
+import { resolveGitHubWebhookSecret as resolveStoredGitHubWebhookSecret } from './githubAppCredentials.js'
 import { resolvePushChangedFiles, type PushCompareDeps } from './gitPushChangedFiles.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
@@ -23,6 +24,8 @@ export interface GitWebhookPreviewDeps {
 export interface GitHubWebhookDeps {
   pool: Pool
   webhookSecret?: string
+  /** Sealed console-managed App webhook secrets. */
+  secrets?: SecretsCipher
   previews?: GitWebhookPreviewDeps
   /** Compare-API fallback for truncated or forced push payloads. */
   compare?: PushCompareDeps
@@ -126,7 +129,13 @@ export function registerGitProviderWebhook(
 export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void {
   registerGitProviderWebhook(app, getGitProvider('github'), {
     pool: deps.pool,
-    resolveSecret: () => deps.webhookSecret,
+    resolveSecret: (c) =>
+      resolveStoredGitHubWebhookSecret(
+        deps.pool,
+        c.req.header('x-github-hook-installation-target-id'),
+        deps.webhookSecret,
+        { secrets: deps.secrets }
+      ),
     ...(deps.previews ? { previews: deps.previews } : {}),
     ...(deps.compare ? { compare: deps.compare } : {}),
   })

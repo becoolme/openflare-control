@@ -6,13 +6,14 @@
  */
 import { OfControlError } from 'openflare-control'
 import { assertGitHubRepositoryBinding } from '../gitProviders/githubBinding.js'
-import { readSecretReference } from '../gitPushChangedFiles.js'
+import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
 import type { AdminDeps } from './context.js'
 
 export interface GitHubBindingCheckInput {
   installationId: string
   appId: string
-  privateKeySecretRef: string
+  /** Kept for callers that already resolved a legacy reference. */
+  privateKeySecretRef?: string | null
   owner: string
   name: string
   branch: string
@@ -37,8 +38,19 @@ export async function verifyGitHubBindingRepository(
 ): Promise<string | null> {
   let privateKey: string
   try {
-    privateKey = (deps.gitBinding?.readSecretReference ?? readSecretReference)(
-      input.privateKeySecretRef
+    privateKey = await resolveInstallationPrivateKey(
+      deps.pool,
+      {
+        installationId: input.installationId,
+        appId: input.appId,
+        privateKeySecretRef: input.privateKeySecretRef,
+      },
+      {
+        secrets: deps.secrets,
+        ...(deps.gitBinding?.readSecretReference
+          ? { readSecretReference: deps.gitBinding.readSecretReference }
+          : {}),
+      }
     )
   } catch {
     throw githubCredentialsUnavailable()
