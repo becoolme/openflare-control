@@ -169,6 +169,7 @@ OF_R2_SECRET_KEY="$(env_or_generate OF_R2_SECRET_KEY)"
 OF_R2_BINDING_ACCESS_KEY="$(env_or_generate OF_R2_BINDING_ACCESS_KEY)"
 OF_R2_BINDING_SECRET_KEY="$(env_or_generate OF_R2_BINDING_SECRET_KEY)"
 OF_CACHE_PURGE_TOKEN="$(env_or_generate OF_CACHE_PURGE_TOKEN)"
+OF_TRAFFIC_ANALYTICS_TOKEN="$(env_or_generate OF_TRAFFIC_ANALYTICS_TOKEN)"
 # shellcheck disable=SC2034 # consumed through .env, not this shell
 OF_R2_BUCKET="${OF_R2_BUCKET:-of-r2}"
 grep -qE '^OF_R2_BUCKET=' "$ENV_FILE" || printf 'OF_R2_BUCKET=%s\n' "$OF_R2_BUCKET" >>"$ENV_FILE"

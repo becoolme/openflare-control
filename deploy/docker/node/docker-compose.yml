@@ -26,6 +26,9 @@ services:
     entrypoint: ['/usr/local/bin/of-host', '--config', '/etc/of/of-host.toml']
     environment:
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+      # Optional: empty keeps traffic analytics off (install-node.sh
+      # generates it; re-running it backfills older .env files).
+      OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
       OF_CACHE_UPPER_URL: ${OF_CACHE_UPPER_URL:-}
     # The cell-router fleet reaches the ingress here — this is the one port
     # a node must expose, and the installer documents firewalling it down
@@ -60,6 +63,7 @@ services:
       OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
       OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+      OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
     volumes:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/of
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/of:ro

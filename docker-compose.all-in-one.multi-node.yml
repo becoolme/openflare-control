@@ -92,6 +92,7 @@ services:
       - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/of-host --config /etc/of/of-host.toml
     environment:
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+      OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
       OF_CACHE_UPPER_URL: ''
     # Deliberately no published host port: the only legitimate client of
     # this ingress is the cell-router, on the compose network — exactly
@@ -149,6 +150,7 @@ services:
       OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
       OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+      OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
     volumes:
       - node-cell-run:/run/of
       - node-cell-config:/etc/of:ro

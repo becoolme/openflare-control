@@ -82,11 +82,12 @@ services:
       - /bin/sh
       - -ec
       - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/of-host --config /etc/of/of-host.toml
-    # Deliberately no published host port and no cache purge token: the
-    # only legitimate client of this ingress is the cell-router on the
-    # compose network — exactly the production multi-server reachability
-    # contract — and purge capability honestly stays off in a cell
-    # without the shared secret wired.
+    # Deliberately no published host port and no cache purge / traffic
+    # analytics token: the only legitimate client of this ingress is the
+    # cell-router on the compose network — exactly the production
+    # multi-server reachability contract — and purge capability and the
+    # traffic collector honestly stay off in a cell without the shared
+    # secret wired.
     volumes:
       - cellb-run:/run/of
       - cellb-config:/etc/of:ro
@@ -139,11 +140,12 @@ services:
     <<: *of-cell-b
     image: ${OF_MULTINODE_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.15.0}}
     network_mode: 'service:of-host-b'
-    # No OF_KVROCKS_URL / OF_R2_* / OF_CACHE_PURGE_TOKEN, deliberately:
-    # the minimal cell wires no storage/purge executors and the
-    # controller reports those capability bits off — the honest state of
-    # a node without its data-plane services, and nothing here issues
-    # the ops they serve.
+    # No OF_KVROCKS_URL / OF_R2_* / OF_CACHE_PURGE_TOKEN /
+    # OF_TRAFFIC_ANALYTICS_TOKEN, deliberately: the minimal cell wires no
+    # storage/purge executors or traffic collector and the controller
+    # reports those capability bits off — the honest state of a node
+    # without its data-plane services, and nothing here issues the ops
+    # they serve.
     volumes:
       - cellb-run:/run/of
       - cellb-config:/etc/of:ro

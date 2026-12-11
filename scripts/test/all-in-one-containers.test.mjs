@@ -195,6 +195,7 @@ function writeEnv(extra = []) {
       'POSTGRES_PASSWORD=fixture-postgres-password',
       'REDIS_PASSWORD=fixture-redis-password',
       'OF_CACHE_PURGE_TOKEN=fixture-purge-token',
+      'OF_TRAFFIC_ANALYTICS_TOKEN=fixture-traffic-token',
       'OF_R2_ACCESS_KEY=fixture-r2-access',
       'OF_R2_SECRET_KEY=fixture-r2-secret',
       'OF_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',

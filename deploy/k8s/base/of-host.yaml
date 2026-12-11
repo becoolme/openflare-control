@@ -198,6 +198,16 @@ spec:
                   name: of-secrets
                   key: cache-purge-token
                   optional: true
+            # Traffic analytics gate: the host mounts POST
+            # /internal/traffic/collect on the loopback control listener
+            # ONLY when this env is set (fail closed). Same of-secrets key
+            # the cell-controller [traffic_analytics] collector sends.
+            - name: OF_TRAFFIC_ANALYTICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: of-secrets
+                  key: traffic-analytics-token
+                  optional: true
             # Optional shared cache upper tier (A4). Empty = local-only.
             # Set to redis://... AND uncomment [cacheUpper] in the mounted
             # of-host.toml to share entries across pods (prefer a Secret
@@ -435,6 +445,15 @@ spec:
                 secretKeyRef:
                   name: of-secrets
                   key: cache-purge-token
+                  optional: true
+            # [traffic_analytics] tokenEnv — the SAME
+            # traffic-analytics-token key the of-host container reads.
+            # Absent key => the collector logs and stays off.
+            - name: OF_TRAFFIC_ANALYTICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: of-secrets
+                  key: traffic-analytics-token
                   optional: true
           securityContext:
             allowPrivilegeEscalation: false

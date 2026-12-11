@@ -353,6 +353,7 @@ jobs:
       POSTGRES_PASSWORD: mn-e2e-postgres-password
       REDIS_PASSWORD: mn-e2e-redis-password
       OF_CACHE_PURGE_TOKEN: mn-e2e-purge-token-0123456789abcdef
+      OF_TRAFFIC_ANALYTICS_TOKEN: mn-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: mn-e2e-backup-token-0123456789abcdef00
       OF_R2_ACCESS_KEY: mn-e2e-r2-access-key
       OF_R2_SECRET_KEY: mn-e2e-r2-secret-key-01234567
@@ -411,6 +412,7 @@ jobs:
       POSTGRES_PASSWORD: ctr-e2e-postgres-password
       REDIS_PASSWORD: ctr-e2e-redis-password
       OF_CACHE_PURGE_TOKEN: ctr-e2e-purge-token-0123456789abcdef
+      OF_TRAFFIC_ANALYTICS_TOKEN: ctr-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: ctr-e2e-backup-token-0123456789abcdef00
       OF_R2_ACCESS_KEY: ctr-e2e-r2-access-key
       OF_R2_SECRET_KEY: ctr-e2e-r2-secret-key-01234567
@@ -501,6 +503,7 @@ jobs:
       POSTGRES_PASSWORD: tls-edge-postgres-password
       REDIS_PASSWORD: tls-edge-redis-password
       OF_CACHE_PURGE_TOKEN: tls-edge-purge-token-0123456789abcdef
+      OF_TRAFFIC_ANALYTICS_TOKEN: tls-edge-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: tls-edge-backup-token-0123456789abcdef00
       OF_R2_ACCESS_KEY: tls-edge-r2-access-key
       OF_R2_SECRET_KEY: tls-edge-r2-secret-key-01234567
@@ -608,6 +611,7 @@ jobs:
       POSTGRES_PASSWORD: prebuilt-e2e-postgres-password
       REDIS_PASSWORD: prebuilt-e2e-redis-password
       OF_CACHE_PURGE_TOKEN: prebuilt-e2e-purge-token-0123456789abcdef
+      OF_TRAFFIC_ANALYTICS_TOKEN: prebuilt-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: prebuilt-e2e-backup-token-0123456789abcdef00
       OF_R2_ACCESS_KEY: prebuilt-e2e-r2-access-key
       OF_R2_SECRET_KEY: prebuilt-e2e-r2-secret-key-01234567
