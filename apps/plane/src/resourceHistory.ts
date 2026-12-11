@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg'
 import { createHash } from 'node:crypto'
 import { OfControlError } from 'openflare-control'
 import type { CellReport, CellReportResources } from './cellReport.js'
-import { ingestCellReport } from './metrics/ingest.js'
+import { DO_USAGE_FIELDS, ingestCellReport } from './metrics/ingest.js'
 import type { MetricsStore } from './metrics/store.js'
 
 const fiveMinutes = 300_000
@@ -193,7 +193,7 @@ const r2Scans = `select
   and jsonb_typeof(result->'sizeBytes')='number' and result->'sizeBytes' between '0'::jsonb and '9007199254740991'::jsonb
   and (result->>'objects') ~ '^[0-9]+$' and (result->>'sizeBytes') ~ '^[0-9]+$'`
 
-/** Value keys per kind, in the shape `observations` reports them. */
+/** Gauge value keys per kind, in the shape `observations` reports them. */
 const valueKeys: Record<Exclude<Kind, 'r2'>, string[]> = {
   d1: ['sizeBytes', 'pageCount', 'pageSize', 'tableCount', 'indexCount'],
   queue: [
@@ -209,6 +209,12 @@ const valueKeys: Record<Exclude<Kind, 'r2'>, string[]> = {
   workflow: ['instances', 'storageBytes'],
 }
 
+/** Counter value keys per kind: window deltas, so a slot reads their sum over
+ * the slot rather than the newest sample. Resolved per call because
+ * `ingest.ts` imports this module back. */
+const counterKeys = (kind: Exclude<Kind, 'r2'>): string[] =>
+  kind === 'do' ? DO_USAGE_FIELDS.map(([metric]) => metric) : []
+
 interface Sample {
   sampled_ms: number
   values: Values
@@ -217,7 +223,8 @@ interface Sample {
 
 /** Newest observation per slot from the resource bucket. Every observation
  * writes `partial`; a value stored at another instant (or not at all, as a
- * negative queue gauge) was null in that observation. */
+ * negative queue gauge) was null in that observation. Counters (DO usage) are
+ * the slot's sum, null when no observation in the slot reported them. */
 function storedSamples(
   metrics: MetricsStore,
   cell: string,
@@ -237,6 +244,22 @@ function storedSamples(
     agg: 'last',
   })
   const byMetric = new Map(series.map((s) => [s.metric, new Map(s.points.map((p) => [p.t, p]))]))
+  const counters = counterKeys(kind)
+  const sums =
+    counters.length === 0
+      ? new Map<string, Map<number, number | null>>()
+      : new Map(
+          metrics
+            .query('resource', {
+              metric: counters,
+              match: { cell, kind, id },
+              from,
+              to,
+              step,
+              agg: 'sum',
+            })
+            .map((s) => [s.metric, new Map(s.points.map((p) => [p.t, p.v]))])
+        )
   const samples: Sample[] = []
   for (const p of byMetric.get('partial')?.values() ?? []) {
     if (p.v === null || p.lastTs === undefined) continue
@@ -245,6 +268,7 @@ function storedSamples(
       const point = byMetric.get(key)?.get(p.t)
       values[key] = point && point.lastTs === p.lastTs ? point.v : null
     }
+    for (const key of counters) values[key] = sums.get(key)?.get(p.t) ?? null
     samples.push({ sampled_ms: p.lastTs, values, partial: p.v === 1 })
   }
   return samples
