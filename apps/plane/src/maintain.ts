@@ -1,7 +1,8 @@
 /**
  * Retention maintenance. Deletes rows outside the deployment retention policy:
  * logs (the request/error stats source), terminal D1/cell ops (op stats source)
- * and terminal publications beyond N per cell. Pending ops are never deleted.
+ * and resolved publications beyond N per cell (the latest and latest APPLIED
+ * publication always stay). Pending ops are never deleted.
  *
  * Run from cron (daily is plenty) or let the plane's background sweep do it.
  *

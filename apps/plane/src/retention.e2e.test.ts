@@ -215,6 +215,48 @@ maybe('retention e2e', () => {
     expect((await call('DELETE', `/api/v1/cells/${cell}`)).status).toBe(200)
   })
 
+  it('prunes resolved publications beyond keep-N while keeping the latest APPLIED one', async () => {
+    const pruneCell = `${cell}-publications`
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [pruneCell]
+    )
+    const envelope = { schemaVersion: 1, payload: { tenants: [] } }
+    const digest = createHash('sha256').update(`pub-${suffix}`).digest('hex')
+    // One APPLIED revision far in the past, then a month of offline renewals
+    // the sweeper resolved as EXPIRED, and a fresh PENDING row.
+    for (let revision = 1; revision <= 32; revision += 1) {
+      const status = revision === 1 ? 'APPLIED' : revision === 32 ? 'PENDING' : 'EXPIRED'
+      await pool.query(
+        `insert into plane_publications
+           (cell_id, revision, envelope, payload_digest, envelope_digest, cause,
+            issued_at, expires_at, ack_status)
+         values ($1,$2,$3,$4,$4,'SYSTEM_RENEWAL',now(),now() + interval '1 hour',$5)`,
+        [pruneCell, revision, envelope, digest, status]
+      )
+    }
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {
+      logRetentionDays: 7,
+      opsRetentionDays: 30,
+      keepPerCell: 5,
+    })
+    expect(pruned.status).toBe(200)
+    expect(pruned.body.data.publicationsDeleted).toBeGreaterThanOrEqual(25)
+    const remaining = await pool.query(
+      'select revision, ack_status from plane_publications where cell_id=$1 order by revision',
+      [pruneCell]
+    )
+    expect(remaining.rows).toEqual([
+      { revision: '1', ack_status: 'APPLIED' },
+      { revision: '27', ack_status: 'EXPIRED' },
+      { revision: '28', ack_status: 'EXPIRED' },
+      { revision: '29', ack_status: 'EXPIRED' },
+      { revision: '30', ack_status: 'EXPIRED' },
+      { revision: '31', ack_status: 'EXPIRED' },
+      { revision: '32', ack_status: 'PENDING' },
+    ])
+  })
+
   it('prunes more than the old 100k-per-pass cap of expired logs in one pass', async () => {
     const worker = `bulk-${suffix}`
     const total = 120_000
