@@ -47,6 +47,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
   {
     heading: 'Observability',
+    headingKey: 'nav.group.observability',
     items: [
       { key: 'Logs', label: 'Logs', to: '/observability/logs' },
       { key: 'Tail', label: 'Live tail', to: '/observability/tail' },
