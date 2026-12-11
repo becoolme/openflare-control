@@ -14,6 +14,7 @@ import {
   ARTIFACT_FILE,
   ARTIFACT_JOB_ID,
   artifactName,
+  archiveSources,
   backupSources,
   checkAgeRecipients,
   checksumSidecarContent,
@@ -59,6 +60,37 @@ test('backup sources stream into the archive with restore-compatible names', asy
     assert.match(list, /^assets\/b\/2$/m)
     assert.match(list, /^state\/\.env$/m)
     assert.doesNotMatch(list, /bundles-src|assets-src|state-src/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('archive carries the pg dump and manifest beside the data trees', async (t) => {
+  const version = execFileSync('tar', ['--version'], { encoding: 'utf8' })
+  if (!/GNU tar/.test(version)) {
+    t.skip('GNU tar is required for --transform')
+    return
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'backup-archive-'))
+  try {
+    const work = join(dir, 'work')
+    await mkdir(work)
+    await writeFile(join(work, 'plane.pgdump'), 'dump')
+    await writeFile(join(work, 'manifest.json'), '{}')
+    // A state dir whose name prefixes plane.pgdump must not rename it.
+    await mkdir(join(dir, 'plane'))
+    await writeFile(join(dir, 'plane', '.env'), 'state')
+    const sources = archiveSources(work, { stateDir: join(dir, 'plane') }).filter(
+      (source) => source.name !== 'bundles' && source.name !== 'assets'
+    )
+    const archive = join(dir, 'out.tar.gz')
+    execFileSync('tar', tarSourceArgs(sources, archive), { stdio: 'pipe' })
+    const list = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' })
+    assert.match(list, /^plane\.pgdump$/m)
+    assert.match(list, /^manifest\.json$/m)
+    assert.match(list, /^state\/\.env$/m)
+    assert.doesNotMatch(list, /^state\.pgdump$/m)
+    assert.doesNotMatch(list, /^plane\//m)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

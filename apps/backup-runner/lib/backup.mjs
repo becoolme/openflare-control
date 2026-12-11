@@ -19,8 +19,9 @@ const run = promisify(execFile)
  * With age recipients configured the whole tar.gz is sealed with age
  * (`…tar.gz.age`): the archive carries PLANE_SECRETS_KEY beside the
  * ciphertexts it opens, so only whole-artifact encryption protects it.
- * The inputs are staged in a 0700 `.work-<job>` dir on the backup volume
- * while the job runs (pg_dump and cp need a filesystem); it is removed when
+ * The pg dump and manifest are staged in a 0700 `.work-<job>` dir on the
+ * backup volume while the job runs; the data trees stream from their
+ * read-only mounts. The work dir is removed when
  * the job ends and swept at startup if the runner died mid-job.
  * External binaries do the heavy lifting (pg_dump, tar): they are pinned in
  * the image, and orchestrating them beats reimplementing their formats.
@@ -91,16 +92,27 @@ export function tarSourceArgs(sources, output = '-') {
   const args = ['-czf', output]
   for (const source of sources) {
     if (!existsSync(join(source.parent, source.base))) continue
-    args.push(
-      '-C',
-      source.parent,
-      '--transform',
-      `s,^${tarRegex(source.base)},${source.name},`,
-      source.base
-    )
+    args.push('-C', source.parent)
+    // GNU tar applies every --transform to every member, so each rule is
+    // anchored to the whole first path component: a state dir called
+    // `plane` must not rename `plane.pgdump`.
+    if (source.name !== source.base) {
+      const base = tarRegex(source.base)
+      args.push('--transform', `s,^${base}$,${source.name},`)
+      args.push('--transform', `s,^${base}/,${source.name}/,`)
+    }
+    args.push(source.base)
   }
   return args
 }
+
+/** Everything the archive carries: the pg dump and manifest written to the
+ * job's work dir, then the streamed data trees. */
+export const archiveSources = (work, config) => [
+  { parent: work, base: 'plane.pgdump', name: 'plane.pgdump' },
+  { parent: work, base: 'manifest.json', name: 'manifest.json' },
+  ...backupSources(config),
+]
 
 /**
  * Run `tar -czf - …` into `age -r … -o out` without a shell: the plaintext
@@ -219,8 +231,8 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     //    time, not copied into staging. The only files that need scratch are
     //    the pg dump and the manifest, so a backup no longer needs roughly
     //    2x the installation size in free space.
-    const sources = backupSources(config)
-    for (const source of sources) {
+    const sources = archiveSources(work, config)
+    for (const source of backupSources(config)) {
       if (existsSync(join(source.parent, source.base))) continue
       logger.log(
         `[backup-runner] job ${jobId}: ${join(source.parent, source.base)} empty or absent`
@@ -229,7 +241,8 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
       // empty `bundles/`, `assets/` or `state/` directory in the archive.
       const empty = join(work, source.name)
       await mkdir(empty, { recursive: true })
-      sources.push({ parent: work, base: source.name, name: source.name })
+      const at = sources.findIndex((s) => s.name === source.name)
+      sources[at] = { parent: work, base: source.name, name: source.name }
     }
 
     // 3. manifest before packing so the archive carries its own description
