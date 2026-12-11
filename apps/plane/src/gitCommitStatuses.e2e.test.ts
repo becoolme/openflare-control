@@ -11,6 +11,7 @@ import { Pool } from 'pg'
 import { createSecretsCipher } from './secretsCipher.js'
 import { GIT_DEPLOYMENT_STATUSES, type GitDeploymentStatus } from './gitDeployments.js'
 import {
+  GIT_APP_PREVIEW_CONTEXT,
   claimNextGitCommitStatusDelivery,
   deploymentCommitStatus,
   enqueueDeploymentCommitStatus,
@@ -115,6 +116,88 @@ maybe('commit status outbox', () => {
     )
     expect(changed.rows[0]).toMatchObject({ status: 'pending', attempts: 0, state: 'success' })
     expect(changed.rows[0].delivered_digest).toBe(afterDelivery.rows[0].delivered_digest)
+  })
+
+  it('delivers one app preview pending state and one terminal state per commit', async () => {
+    const commit = sha()
+    const pending = input({
+      commitSha: commit,
+      context: GIT_APP_PREVIEW_CONTEXT,
+      state: 'pending',
+      description: 'image build queued',
+      targetUrl: 'https://console.example.test/apps/web',
+    })
+    await enqueueGitCommitStatus(pool, pending)
+    await enqueueGitCommitStatus(pool, pending)
+    expect(
+      (await pool.query('select count(*)::int as n from plane_git_commit_statuses')).rows[0]
+    ).toEqual({ n: 1 })
+
+    const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(first).toMatchObject({
+      context: 'openflare/app-preview',
+      state: 'pending',
+      targetUrl: 'https://console.example.test/apps/web',
+    })
+    expect(
+      await finishGitCommitStatusDelivery(pool, first!.statusId, 'runner-a', { delivered: true })
+    ).toBe('delivered')
+    const deliveredPending = await deliveryRow(first!.externalId)
+
+    const success = input({
+      ...pending,
+      state: 'success',
+      description: 'app preview deployed',
+      targetUrl: 'https://pr-42--web.preview.test/',
+    })
+    await enqueueGitCommitStatus(pool, success)
+    const queuedSuccess = await deliveryRow(first!.externalId)
+    expect(queuedSuccess).toMatchObject({
+      status: 'pending',
+      attempts: 0,
+      state: 'success',
+      target_url: 'https://pr-42--web.preview.test/',
+    })
+    expect(queuedSuccess!.delivered_digest).toBe(deliveredPending!.payload_digest)
+    const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(second?.statusId).toBe(first!.statusId)
+    expect(
+      await finishGitCommitStatusDelivery(pool, second!.statusId, 'runner-a', { delivered: true })
+    ).toBe('delivered')
+
+    // A repeated success is the same payload: no new attempt and no new row.
+    await enqueueGitCommitStatus(pool, success)
+    expect(
+      (await pool.query('select status, attempts, state from plane_git_commit_statuses')).rows[0]
+    ).toEqual({ status: 'delivered', attempts: 1, state: 'success' })
+
+    // A failed build for another commit transitions the same way to failure.
+    const failedCommit = sha()
+    await enqueueGitCommitStatus(pool, {
+      ...pending,
+      commitSha: failedCommit,
+    })
+    const failedPending = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    await finishGitCommitStatusDelivery(pool, failedPending!.statusId, 'runner-a', {
+      delivered: true,
+    })
+    await enqueueGitCommitStatus(pool, {
+      ...success,
+      commitSha: failedCommit,
+      state: 'failure',
+      description: 'app preview build failed: BUILD_FAILED',
+      targetUrl: 'https://console.example.test/apps/web',
+    })
+    const failed = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(failed).toMatchObject({
+      context: 'openflare/app-preview',
+      state: 'failure',
+      description: 'app preview build failed: BUILD_FAILED',
+      targetUrl: 'https://console.example.test/apps/web',
+    })
+    expect(
+      await finishGitCommitStatusDelivery(pool, failed!.statusId, 'runner-a', { delivered: true })
+    ).toBe('delivered')
   })
 
   it('creates one outbox row for every deployment state', async () => {
