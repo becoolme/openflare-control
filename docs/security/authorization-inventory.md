@@ -573,6 +573,25 @@ keys and a read key get 403; a `containers:write` key reaches the handler) and
 queued supersede, executing-checkout intent, flag-off and unknown-binding
 outcomes).
 
+## GitHub App setup
+
+`/api/v1/git-deploy/github-app/...` manages the console App lifecycle:
+`GET` lists active Apps; `POST manifest`, `POST connect`, `PUT .../key` and
+`POST .../installations/start` are mutating. Every route, including both
+redirect callbacks, runs the master-token gate (`OF_GIT_APP_MASTER_ONLY`), so
+an API key, member or worker token cannot reach it. The callbacks additionally
+require a single-use state bound to the admin console session
+(`OF_GITHUB_APP_STATE_INVALID` for forged, expired, replayed or cross-session
+values), and GitHub is not called until the state is consumed.
+
+The private key, webhook secret and client secret are sealed with
+`PLANE_SECRETS_KEY` and never returned. The manifest conversion code is
+exchanged server-side and never logged. Installing re-verifies the App slug and
+owner with `GET /app` before opening GitHub's installation screen, then verifies
+the returned installation with the App JWT. Step-up actions are
+`git.app.create`, `git.app.connect`, `git.app.key.rotate` and
+`git.app.install`. Pinned by `githubApps.e2e.test.ts`.
+
 ## Git detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits

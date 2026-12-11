@@ -56,6 +56,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OF_TLS_EMAIL PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
   CF_ZONE_API_TOKEN_FILE CF_DNS_API_TOKEN_FILE
   OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+  PLANE_GITHUB_WEBHOOK_URL
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
   GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
   OPENFLARE_GIT_RUNNER_TOKEN_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE GIT_RUNNER_WORKSPACE_ROOT PLANE_GIT_RUNNER_TOKEN_FILE GIT_RUNNER_TOKEN_FILE
@@ -1303,14 +1304,18 @@ render_env_content() {
 
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
     content+="OPENFLARE_GITHUB_WEBHOOK_HOST=$OPENFLARE_GITHUB_WEBHOOK_HOST"$'\n'
-    content+="OPENFLARE_GITHUB_APP_ID=$OPENFLARE_GITHUB_APP_ID"$'\n'
-    # Compose resolves these host paths when attaching file-backed secrets.
-    # They deliberately differ from the container paths below: secret bytes
-    # stay outside the checkout and never become interpolated env values.
-    content+="OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"$'\n'
-    content+="OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"$'\n'
-    content+='GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key'$'\n'
-    content+='GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'$'\n'
+    content+="PLANE_GITHUB_WEBHOOK_URL=https://$OPENFLARE_GITHUB_WEBHOOK_HOST/api/integrations/github/webhook"$'\n'
+    # The App can be created from the console, so these are written only when
+    # the operator supplied the legacy installer tuple. Compose resolves these
+    # host paths when attaching file-backed secrets; they deliberately differ
+    # from the container paths below so secret bytes stay outside the checkout.
+    if [[ -n ${OPENFLARE_GITHUB_APP_ID:-} ]]; then
+      content+="OPENFLARE_GITHUB_APP_ID=$OPENFLARE_GITHUB_APP_ID"$'\n'
+      content+="OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"$'\n'
+      content+="OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"$'\n'
+      content+='GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key'$'\n'
+      content+='GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'$'\n'
+    fi
     content+="OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"$'\n'
     content+="OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"$'\n'
     content+="GIT_RUNNER_WORKSPACE_ROOT=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"$'\n'
@@ -1360,9 +1365,8 @@ validate_rendered_env_or_die() {
   )
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
     required_keys+=(
-      OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
-      OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
-      GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
+      OPENFLARE_GITHUB_WEBHOOK_HOST
+      PLANE_GITHUB_WEBHOOK_URL
       OPENFLARE_GIT_RUNNER_TOKEN_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE GIT_RUNNER_WORKSPACE_ROOT PLANE_GIT_RUNNER_TOKEN_FILE GIT_RUNNER_TOKEN_FILE
       GIT_RUNNER_ID GIT_RUNNER_COMMIT_STATUS
       GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
@@ -1567,14 +1571,18 @@ preflight_github_secret_files() {
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
     return 0
   fi
-  github_secret_copy_must_match_if_present \
-    "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
-    "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
-    'GitHub App private key'
-  github_secret_copy_must_match_if_present \
-    "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
-    "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
-    'GitHub webhook secret'
+  if [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]]; then
+    github_secret_copy_must_match_if_present \
+      "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
+      "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
+      'GitHub App private key'
+  fi
+  if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
+    github_secret_copy_must_match_if_present \
+      "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
+      "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
+      'GitHub webhook secret'
+  fi
 }
 
 write_github_secret_files() {
@@ -1582,18 +1590,22 @@ write_github_secret_files() {
     return 0
   fi
   preflight_github_secret_files
-  atomic_copy_file \
-    "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
-    "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
-    0600
-  atomic_copy_file \
-    "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
-    "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
-    0600
-  # The plane validates webhook signatures against this copy and runs as
-  # uid 1000. The App private key is deliberately left root-owned: only the
-  # runner (root in its container) may read it.
-  chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
+  if [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]]; then
+    atomic_copy_file \
+      "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
+      "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
+      0600
+  fi
+  if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
+    atomic_copy_file \
+      "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
+      "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
+      0600
+    # The plane validates webhook signatures against this copy and runs as
+    # uid 1000. The App private key is deliberately left root-owned: only the
+    # plane's one-time import and the runner may read it.
+    chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
+  fi
 }
 
 # Copy installer-staged ACME CA PEMs into the config root atomically with

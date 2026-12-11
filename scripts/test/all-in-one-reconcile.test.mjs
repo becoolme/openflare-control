@@ -1171,6 +1171,7 @@ function gitdeployOverrides(fixture) {
   return {
     OPENFLARE_ENABLE_GIT_DEPLOY: '1',
     OPENFLARE_GITHUB_WEBHOOK_HOST: 'hooks.example.com',
+    PLANE_GITHUB_WEBHOOK_URL: 'https://hooks.example.com/api/integrations/github/webhook',
     OPENFLARE_GITHUB_APP_ID: '123456',
     OPENFLARE_GIT_RUNNER_TOKEN_SOURCE: join(fixture.configRoot, 'secrets', 'git_runner_token'),
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE: join(fixture.dir, 'gitrunner-workspace'),
