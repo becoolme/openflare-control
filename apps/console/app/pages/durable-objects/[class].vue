@@ -357,6 +357,11 @@ async function copy(text: string) {
       :path="historyPath"
       :refresh-key="String(refreshKey)"
     />
+    <DoUsageMetrics
+      v-if="activeCell && owner"
+      :path="historyPath"
+      :refresh-key="String(refreshKey)"
+    />
     <UiBanner v-if="instances?.waiting" tone="info" icon="info">
       <div
         >No instance report yet. The cell controller pushes one every collection interval (30 s by
