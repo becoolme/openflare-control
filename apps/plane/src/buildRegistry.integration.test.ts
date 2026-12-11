@@ -157,7 +157,7 @@ maybe('build registry against a real Distribution registry', () => {
           break
         }
       } catch {
-        // Registry still starting.
+        // ignore: registry still starting; the readiness loop retries until its deadline
       }
       await new Promise((resolve) => setTimeout(resolve, 250))
     }

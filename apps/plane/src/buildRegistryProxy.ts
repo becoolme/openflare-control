@@ -255,6 +255,7 @@ function parseBasicAuth(req: IncomingMessage, secret: string): BuildRegistryPrin
   try {
     decoded = Buffer.from(header.slice('Basic '.length), 'base64').toString('utf8')
   } catch {
+    // ignore: undecodable Basic credentials are treated as unauthenticated
     return null
   }
   const colon = decoded.indexOf(':')
@@ -363,6 +364,7 @@ export function createBuildRegistryServer(
       const base = publicBase(req)
       return `${base}${location.pathname}${location.search}`
     } catch {
+      // ignore: an unparseable Location is passed through unchanged
       return value
     }
   }
@@ -466,6 +468,7 @@ export function createBuildRegistryServer(
     try {
       url = new URL(req.url ?? '/', 'http://build-registry.invalid')
     } catch {
+      // ignore: malformed request targets get an OCI 400 response
       sendOciError(res, 400, 'UNSUPPORTED', 'malformed request target')
       return
     }
@@ -621,6 +624,7 @@ function isDirectRun(): boolean {
   try {
     return realpathSync(entrypoint) === realpathSync(fileURLToPath(import.meta.url))
   } catch {
+    // ignore: an unresolvable entrypoint means this module was imported, not run
     return false
   }
 }

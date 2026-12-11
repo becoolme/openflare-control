@@ -58,6 +58,7 @@ export function declaredBlobsFromManifest(body: Buffer | string): DeclaredBlob[]
   try {
     parsed = JSON.parse(body.toString('utf8')) as unknown
   } catch {
+    // ignore: an unparseable manifest declares no blobs; the upstream registry rejects it
     return []
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return []
@@ -97,6 +98,7 @@ export function teamLinkedDigests(storageDir: string, teamId: string): Set<strin
     try {
       entries = readdirSync(dir)
     } catch {
+      // ignore: a directory removed mid-GC only narrows this usage pass
       return
     }
     for (const entry of entries) {
@@ -108,7 +110,7 @@ export function teamLinkedDigests(storageDir: string, teamId: string): Set<strin
           const content = readFileSync(path, 'utf8').trim()
           if (DIGEST_PATTERN.test(content)) digests.add(content)
         } catch {
-          // A vanished link mid-GC only narrows this pass.
+          // ignore: a vanished link mid-GC only narrows this usage pass
         }
         continue
       }
@@ -126,6 +128,7 @@ function blobSizeBytes(storageDir: string, digest: string): number {
     // directory is the bare hex digest, not the `sha256:`-prefixed form.
     return statSync(join(blobsRoot(storageDir), hex.slice(0, 2), hex, 'data')).size
   } catch {
+    // ignore: a blob missing from storage contributes no bytes
     return 0
   }
 }

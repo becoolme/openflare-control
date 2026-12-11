@@ -194,6 +194,7 @@ export function createBuildRegistryTokenSigner(
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
         claims = parsed as BuildRegistryTokenClaims
       } catch {
+        // ignore: an undecodable token payload fails verification
         return null
       }
       const at = now()
