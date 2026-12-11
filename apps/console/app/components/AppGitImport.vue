@@ -4,8 +4,10 @@
  *
  * The picker uses the team-scoped installation discovery endpoints: an
  * installation another team has claimed is never offered. Once a branch is
- * selected, the plane's no-clone detection preview inspects the selected root
- * and the exact commit it reports is the commit passed to create. The create
+ * selected, the plane's no-clone detection preview (under the same discovery
+ * scope and authorization, so a first import of an unclaimed installation and
+ * a member deployer can both preview) inspects the selected root and the
+ * exact commit it reports is the commit passed to create. The create
  * therefore builds the same tree the operator reviewed.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -47,6 +49,10 @@ function discoveryPath(): string {
 
 function catalogBase(id: string): string {
   return `${discoveryPath()}/${encodeURIComponent(id)}/catalog`
+}
+
+function detectionPreviewPath(id: string): string {
+  return `${discoveryPath()}/${encodeURIComponent(id)}/detection-preview`
 }
 
 async function loadInstallations(page: number) {
@@ -155,15 +161,12 @@ function repositoryParts(repository: string): { owner: string; name: string } {
 async function runDetection(source: GitSource, root: string, installation: string, mine: number) {
   const parts = repositoryParts(source.repository)
   const query = new URLSearchParams({
-    installationId: installation,
     repositoryOwner: parts.owner,
     repositoryName: parts.name,
     branch: source.branch,
     rootDirectory: root,
   })
-  const path =
-    `/api/v1/cells/${encodeURIComponent(props.cell)}/teams/${encodeURIComponent(props.teamId)}` +
-    `/git-deploy/detection-preview?${query}`
+  const path = `${detectionPreviewPath(installation)}?${query}`
   try {
     const result = await consoleApi<GitDetectionPreview>(path)
     if (mine === detectionSeq) detection.value = result
@@ -176,7 +179,7 @@ async function runDetection(source: GitSource, root: string, installation: strin
   }
 }
 
-watch([selectedSource, normalizedRoot, installationId], ([source, root, installation]) => {
+function scheduleDetection() {
   ++detectionSeq
   clearDetectionTimer()
   detection.value = null
@@ -185,6 +188,9 @@ watch([selectedSource, normalizedRoot, installationId], ([source, root, installa
   overrides.value = {}
   portEdited.value = false
   port.value = 8080
+  const source = selectedSource.value
+  const root = normalizedRoot.value
+  const installation = installationId.value
   if (!source || !installation || rootInvalid.value || props.disabled) return
   detectionPending.value = true
   const mine = detectionSeq
@@ -192,7 +198,9 @@ watch([selectedSource, normalizedRoot, installationId], ([source, root, installa
     detectionTimer = null
     void runDetection(source, root, installation, mine)
   }, DETECTION_DEBOUNCE_MS)
-})
+}
+
+watch([selectedSource, normalizedRoot, installationId], scheduleDetection)
 
 onBeforeUnmount(() => {
   ++detectionSeq
@@ -422,7 +430,27 @@ async function submit() {
         v-model:overrides="overrides"
       />
       <UiBanner v-if="detectionError" tone="err" icon="warn" role="alert" data-git-detection-error>
-        {{ detectionError }}
+        <div class="agi-detection-error">
+          <div>
+            <strong>Build detection failed.</strong>
+            <span data-git-detection-error-message>{{ detectionError }}</span>
+          </div>
+          <div class="agi-detection-error-hint">
+            The app can be created once detection succeeds. Retry, or choose another installation,
+            branch or root directory.
+          </div>
+          <div>
+            <UiButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              data-git-detection-retry
+              @click="scheduleDetection"
+            >
+              Retry detection
+            </UiButton>
+          </div>
+        </div>
       </UiBanner>
     </div>
 
@@ -516,6 +544,14 @@ async function submit() {
 }
 .agi-port {
   max-width: 160px;
+}
+.agi-detection-error {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agi-detection-error-hint {
+  font-size: 12.5px;
 }
 .agi-error {
   margin: 0;

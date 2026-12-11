@@ -19,6 +19,17 @@ const selectedRepo = computed(() =>
   repositories.value.find((repo) => repo.id === repositoryId.value)
 )
 let generation = 0
+/* Identity of the last emitted selection. Loading more branches grows
+ * `branches` without changing the selection, and parents reset dependent
+ * state (such as a detection preview) on every `select`. */
+let lastSelection: string | undefined
+
+function select(source: GitSource | null) {
+  const identity = source ? `${source.repository}\n${source.branch}\n${source.commitSha}` : ''
+  if (identity === lastSelection) return
+  lastSelection = identity
+  emit('select', source)
+}
 
 function catalogEndpoint(): string {
   if (props.catalogBase) return props.catalogBase
@@ -85,7 +96,7 @@ watch(
     loading.value = false
     nextRepos.value = 1
     nextBranches.value = null
-    emit('select', null)
+    select(null)
     if (props.installationId) void load('repositories', 1)
   },
   { immediate: true }
@@ -93,15 +104,14 @@ watch(
 watch(repositoryId, (id) => {
   branches.value = []
   branchName.value = ''
-  emit('select', null)
+  select(null)
   nextBranches.value = id ? 1 : null
   if (id) void load('branches', 1)
 })
 watch([selectedRepo, branchName, branches], () => {
   const repo = selectedRepo.value
   const branch = branches.value.find((entry) => entry.name === branchName.value)
-  emit(
-    'select',
+  select(
     repo && branch ? { repository: repo.name, branch: branch.name, commitSha: branch.sha } : null
   )
 })

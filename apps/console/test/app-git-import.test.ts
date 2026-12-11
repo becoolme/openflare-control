@@ -14,7 +14,8 @@ const push = vi.fn()
 const COMMIT = 'a'.repeat(40)
 const BRANCH_COMMIT = 'c'.repeat(40)
 const INSTALLATIONS = '/api/v1/cells/cell-1/teams/team-1/containers/git-deploy/installations'
-const DETECTION = '/api/v1/cells/cell-1/teams/team-1/git-deploy/detection-preview'
+const DETECTION = `${INSTALLATIONS}/101/detection-preview`
+const OPERATOR_DETECTION = '/api/v1/cells/cell-1/teams/team-1/git-deploy/detection-preview'
 
 const FRAMEWORK_DETECTION = {
   framework: 'next' as const,
@@ -138,7 +139,10 @@ function mountImport() {
   })
 }
 
-function mockApi(preview: GitDetectionPreview) {
+function mockApi(
+  preview: GitDetectionPreview | (() => GitDetectionPreview),
+  branchPages: { name: string; sha: string }[][] = [[{ name: 'main', sha: BRANCH_COMMIT }]]
+) {
   api.mockImplementation(async (path: string, options?: { method?: string }) => {
     const url = new URL(path, 'http://console.test')
     if (url.pathname === INSTALLATIONS) {
@@ -157,14 +161,18 @@ function mockApi(preview: GitDetectionPreview) {
     }
     if (url.pathname === `${INSTALLATIONS}/101/catalog`) {
       if (url.searchParams.has('repositoryId')) {
-        return { branches: [{ name: 'main', sha: BRANCH_COMMIT }], nextPage: null }
+        const page = Number(url.searchParams.get('page') ?? '1')
+        return {
+          branches: branchPages[page - 1] ?? [],
+          nextPage: page < branchPages.length ? page + 1 : null,
+        }
       }
       return {
         repositories: [{ id: 42, name: 'acme/site', defaultBranch: 'main' }],
         nextPage: null,
       }
     }
-    if (url.pathname === DETECTION) return preview
+    if (url.pathname === DETECTION) return typeof preview === 'function' ? preview() : preview
     if (
       options?.method === 'POST' &&
       url.pathname === '/api/v1/cells/cell-1/teams/team-1/containers'
@@ -203,7 +211,11 @@ describe('GitHub app import', () => {
     await flushPromises()
 
     const url = previewUrl()
-    expect(url.searchParams.get('installationId')).toBe('101')
+    // The member-scoped preview takes the installation in the path, under the
+    // same discovery scope as the picker; the operator route is never used.
+    expect(url.pathname).toBe(DETECTION)
+    expect(url.searchParams.has('installationId')).toBe(false)
+    expect(api.mock.calls.some(([path]) => String(path).includes(OPERATOR_DETECTION))).toBe(false)
     expect(url.searchParams.get('repositoryOwner')).toBe('acme')
     expect(url.searchParams.get('repositoryName')).toBe('site')
     expect(url.searchParams.get('branch')).toBe('main')
@@ -302,5 +314,69 @@ describe('GitHub app import', () => {
     await flushPromises()
     expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     expect(push).not.toHaveBeenCalled()
+  })
+
+  it('shows a preview error usably and keeps Create disabled until a retry succeeds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let fail = true
+    mockApi(() => {
+      if (fail) throw new Error('GitHub installation is not owned by this team')
+      return dockerfilePreview()
+    })
+    const w = mountImport()
+    await chooseRepository(w)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+
+    const banner = w.get('[data-git-detection-error]')
+    expect(banner.attributes('role')).toBe('alert')
+    expect(banner.get('[data-git-detection-error-message]').text()).toBe(
+      'GitHub installation is not owned by this team'
+    )
+    expect(banner.text()).toContain('Build detection failed.')
+    expect(banner.text()).toContain('created once detection succeeds')
+    expect(w.get('[data-git-submit]').attributes('disabled')).toBeDefined()
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+    expect(push).not.toHaveBeenCalled()
+
+    fail = false
+    await w.get('[data-git-detection-retry]').trigger('click')
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(w.find('[data-git-detection-error]').exists()).toBe(false)
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
+    expect(w.get('[data-git-submit]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('keeps the detection result when more branches load for the same selection', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    mockApi(dockerfilePreview(), [
+      [{ name: 'main', sha: BRANCH_COMMIT }],
+      [{ name: 'release', sha: 'd'.repeat(40) }],
+    ])
+    const w = mountImport()
+    await chooseRepository(w)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
+    const previews = () =>
+      api.mock.calls.filter(([path]) => String(path).includes(DETECTION)).length
+    expect(previews()).toBe(1)
+
+    const more = w.findAll('button').find((button) => button.text() === 'Load branches')
+    expect(more).toBeTruthy()
+    await more!.trigger('click')
+    await flushPromises()
+    expect(
+      w.findAll('select[aria-label="Repository branch"] option').map((option) => option.text())
+    ).toContain('release')
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+
+    expect(previews()).toBe(1)
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
+    expect(w.get('[data-git-submit]').attributes('disabled')).toBeUndefined()
   })
 })
