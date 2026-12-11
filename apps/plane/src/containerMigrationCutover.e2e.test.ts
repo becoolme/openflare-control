@@ -176,6 +176,12 @@ maybe('container migration cutover/rollback e2e', () => {
         [source, team, container.containerId, opts.hostPort, JSON.stringify(['127.0.0.1/32'])]
       )
     }
+    // The migration preflight requires the source to be running in place.
+    await pushRuntime(
+      source,
+      container.containerId as string,
+      container.activeDeploymentId as string
+    )
     const migration = await call(
       'POST',
       `/api/v1/cells/${source}/teams/${team}/containers/${name}/migrations`,

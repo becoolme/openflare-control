@@ -49,6 +49,7 @@ import {
   type MigrationShadowEvidence,
   type PublicationRow,
 } from './containerMigrationTarget.js'
+import { logPlaneEvent } from './observability.js'
 import { publishCell } from './publish.js'
 import type { Row } from './storeRows.js'
 
@@ -564,6 +565,14 @@ async function publishSourceRemoval(
   } catch (error) {
     const reason =
       error instanceof OfControlError ? (error.errorCode ?? error.message) : 'unknown-error'
+    logPlaneEvent('warn', 'container migration source removal publish failed', {
+      details: {
+        migrationId: migration.migrationId,
+        sourceCellId: migration.sourceCellId,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    })
     return `failed:${reason.slice(0, 128)}`
   }
 }
