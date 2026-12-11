@@ -192,13 +192,16 @@ export function validateGitDeploymentJob(input) {
   if (!/^[a-z0-9]{26}$/.test(/** @type {string} */ (job.deploymentId))) throw invalid()
   const targetType = job.targetType ?? 'worker'
   if (targetType === 'worker') {
+    // Worker jobs never carry container coordinates. A plane that predates app
+    // targets omits both keys, so absent and null are the same absence; a
+    // worker job that actually names a container is a mixed target and fails.
     if (
       typeof job.workerId !== 'string' ||
       job.workerId === '' ||
       typeof job.workerName !== 'string' ||
       job.workerName === '' ||
-      job.containerId !== null ||
-      job.containerName !== null
+      (job.containerId !== undefined && job.containerId !== null) ||
+      (job.containerName !== undefined && job.containerName !== null)
     ) {
       throw invalid()
     }

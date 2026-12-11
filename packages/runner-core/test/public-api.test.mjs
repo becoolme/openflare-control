@@ -24,14 +24,24 @@ import {
 const commitSha = '0123456789abcdef0123456789abcdef01234567'
 const deploymentId = 'gd0123456789abcdef01234567'
 
+/**
+ * The canonical claim DTO `plane/src/gitDeploymentModel` maps for a Worker
+ * job: explicit nulls for the app-target coordinates, which are absent in the
+ * app variant below.
+ *
+ * @param {Record<string, unknown>} [overrides]
+ */
 function gitJob(overrides = {}) {
   return {
     deploymentId,
     installationId: '123456',
     teamId: 'team-a',
     cellId: 'cell-a',
+    targetType: 'worker',
     workerId: 'worker-id',
     workerName: 'demo-worker',
+    containerId: null,
+    containerName: null,
     repositoryOwner: 'octo-org',
     repositoryName: 'worker-repo',
     repository: 'octo-org/worker-repo',
@@ -48,14 +58,73 @@ function gitJob(overrides = {}) {
   }
 }
 
-test('job validation accepts the canonical trusted job shape and rejects unsafe paths', () => {
-  assert.equal(validateGitDeploymentJob(gitJob()).deploymentId, deploymentId)
-  assert.equal(isValidRootDirectory('.'), true)
-  assert.equal(isValidRootDirectory('apps/worker'), true)
+/**
+ * The app-target claim DTO: exactly one container coordinate pair, an
+ * immutable Dockerfile snapshot and no worker identity.
+ *
+ * @param {Record<string, unknown>} [overrides]
+ */
+function appJob(overrides = {}) {
+  return gitJob({
+    targetType: 'app',
+    workerId: null,
+    workerName: null,
+    containerId: 'ctr_0123456789abcdef01234567',
+    containerName: 'web',
+    rootDirectory: 'apps/web',
+    installCommand: null,
+    buildCommand: null,
+    strategy: 'auto',
+    dockerfilePath: 'apps/web/Dockerfile',
+    buildTarget: null,
+    buildArgs: {},
+    overrides: {},
+    ...overrides,
+  })
+}
+
+/** @param {() => unknown} fn */
+function assertInvalidJob(fn) {
   assert.throws(
-    () => validateGitDeploymentJob(gitJob({ rootDirectory: '../escape' })),
+    fn,
     (error) => error instanceof Error && 'code' in error && error.code === 'PLANE_JOB_INVALID'
   )
+}
+
+test('job validation accepts the canonical worker and app claim shapes', () => {
+  assert.equal(validateGitDeploymentJob(gitJob()).deploymentId, deploymentId)
+  const app = validateGitDeploymentJob(appJob())
+  assert.equal(app.targetType, 'app')
+  assert.equal(app.containerName, 'web')
+  assert.equal(app.workerId, null)
+  // Plane versions that predate app targets omit the container coordinates
+  // entirely instead of sending explicit nulls; both mean "no container".
+  const legacy = /** @type {Record<string, unknown>} */ (JSON.parse(JSON.stringify(gitJob())))
+  delete legacy.containerId
+  delete legacy.containerName
+  assert.equal(validateGitDeploymentJob(legacy).deploymentId, deploymentId)
+})
+
+test('job validation rejects a mixed or incomplete target shape', () => {
+  assertInvalidJob(() =>
+    validateGitDeploymentJob(gitJob({ containerId: 'ctr_0123456789abcdef01234567' }))
+  )
+  assertInvalidJob(() => validateGitDeploymentJob(gitJob({ containerName: 'web' })))
+  assertInvalidJob(() => validateGitDeploymentJob(gitJob({ workerId: null })))
+  assertInvalidJob(() => validateGitDeploymentJob(appJob({ workerId: 'worker-id' })))
+  assertInvalidJob(() => validateGitDeploymentJob(appJob({ containerId: null })))
+  assertInvalidJob(() => validateGitDeploymentJob(appJob({ containerName: '' })))
+  assertInvalidJob(() => validateGitDeploymentJob(appJob({ dockerfilePath: undefined })))
+  assertInvalidJob(() => validateGitDeploymentJob(appJob({ dockerfilePath: '../Dockerfile' })))
+  assertInvalidJob(() => validateGitDeploymentJob(appJob({ strategy: 'compose' })))
+  assertInvalidJob(() => validateGitDeploymentJob(appJob({ targetType: 'project' })))
+})
+
+test('job validation rejects unsafe paths', () => {
+  assert.equal(isValidRootDirectory('.'), true)
+  assert.equal(isValidRootDirectory('apps/worker'), true)
+  assertInvalidJob(() => validateGitDeploymentJob(gitJob({ rootDirectory: '../escape' })))
+  assertInvalidJob(() => validateGitDeploymentJob(gitJob({ rootDirectory: '/etc' })))
 })
 
 test('artifact deployment completion validation enforces digest and revision coordinates', () => {
