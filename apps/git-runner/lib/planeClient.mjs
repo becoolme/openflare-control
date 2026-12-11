@@ -210,12 +210,13 @@ export class PlaneClient {
   }
 
   /**
-   * Mint a short-lived installation token scoped to one claimed job. Used when
-   * the runner has no mounted App key; the console-managed key stays in plane.
-   * The plane refuses the request unless that job is still claimed by this
-   * runner for the same installation and repository.
+   * Mint a short-lived installation token scoped to one claimed job or
+   * commit-status delivery. Used when the runner has no mounted App key; the
+   * console-managed key stays in plane. The plane refuses the request unless
+   * that job or delivery is still claimed by this runner for the same
+   * installation and repository. Pass exactly one of `jobId` or `statusId`.
    *
-   * @param {{ jobId: string, runnerId: string, installationId: string, repositoryName: string }} input
+   * @param {{ jobId?: string, statusId?: string, runnerId: string, installationId: string, repositoryName: string }} input
    * @returns {Promise<{ token: string, expiresAt: string | null }>}
    */
   async createInstallationToken(input) {
@@ -225,7 +226,7 @@ export class PlaneClient {
         encodeURIComponent(input.installationId) +
         '/token',
       {
-        jobId: input.jobId,
+        ...(input.statusId ? { statusId: input.statusId } : { jobId: input.jobId }),
         runnerId: input.runnerId,
         repositoryName: input.repositoryName,
       },

@@ -225,10 +225,16 @@ async function verifyBindingRepository(
 }
 
 const claimBody = z.object({ runnerId }).strict()
+// The claimed scope is either a deployment job or a commit-status delivery,
+// never both and never neither.
 const installationTokenBody = z
   .object({
     runnerId,
-    jobId: resourceId,
+    jobId: resourceId.optional(),
+    statusId: z
+      .string()
+      .regex(/^cs[a-z0-9]{24}$/)
+      .optional(),
     repositoryName: z
       .string()
       .min(1)
@@ -236,6 +242,10 @@ const installationTokenBody = z
       .refine(isValidGitHubRepositoryName, 'invalid GitHub repository name'),
   })
   .strict()
+  .refine((body) => (body.jobId === undefined) !== (body.statusId === undefined), {
+    message: 'exactly one of jobId or statusId is required',
+    path: ['jobId'],
+  })
 const heartbeatBody = z.object({ runnerId }).strict()
 const emptyBody = z.object({}).strict()
 
@@ -1026,16 +1036,17 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   registerGitDeploymentArtifacts(app, deps)
   registerGitDeploymentResources(app, deps)
 
-  // Short-lived installation token for one claimed job. The console-managed
-  // App key never leaves the plane, so a runner without a mounted key asks
-  // here instead of signing its own App JWT. A runner credential alone is not
-  // authority to ask for an arbitrary installation/repository: the job row is
-  // the scope, and it must still be claimed by this runner under a live lease.
+  // Short-lived installation token for one claimed job or commit-status
+  // delivery. The console-managed App key never leaves the plane, so a runner
+  // without a mounted key asks here instead of signing its own App JWT. A
+  // runner credential alone is not authority to ask for an arbitrary
+  // installation/repository: the claimed row is the scope, and it must still
+  // be held by this runner under a live lease.
   app.post('/api/internal/git-deploy/installations/:installationId/token', async (c) => {
     const installation = parse(installationId, c.req.param('installationId'))
     const body = parse(installationTokenBody, await readJson(c, 8 * 1024))
     const tokenAuditDetails = {
-      jobId: body.jobId,
+      ...(body.jobId ? { jobId: body.jobId } : { statusId: body.statusId }),
       runnerId: body.runnerId,
       repositoryName: body.repositoryName,
     }
@@ -1066,17 +1077,44 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(403, message, code)
     }
 
-    // Check the caller's job scope before reading installation status, so a
-    // runner credential cannot probe installations it holds no job for.
-    const [job] = await rows(
-      deps,
-      `select deployment_id, provider, installation_id, repo_name, runner_id, status,
-              (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lease_expired
-         from plane_git_deployments where deployment_id=$1`,
-      [body.jobId]
-    )
+    // Check the caller's claimed scope before reading installation status, so
+    // a runner credential cannot probe installations it holds no claim for.
+    // A deployment job clones; a commit-status delivery (often sent after the
+    // job is terminal, and possibly by another runner) only posts a status.
+    const forStatus = body.statusId !== undefined
+    const scope = forStatus
+      ? {
+          label: 'Commit status delivery',
+          sql: `select status_id, provider, installation_id, repo_name, runner_id, status,
+                       (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lease_expired
+                  from plane_git_commit_statuses where status_id=$1`,
+          id: body.statusId,
+          running: (status: string) => status === 'sending',
+          codes: {
+            notFound: 'OF_GIT_STATUS_NOT_FOUND',
+            notClaimed: 'OF_GIT_STATUS_NOT_CLAIMED',
+            runnerMismatch: 'OF_GIT_STATUS_RUNNER_MISMATCH',
+            notRunning: 'OF_GIT_STATUS_NOT_SENDING',
+          },
+        }
+      : {
+          label: 'Git deployment job',
+          sql: `select deployment_id, provider, installation_id, repo_name, runner_id, status,
+                       (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lease_expired
+                  from plane_git_deployments where deployment_id=$1`,
+          id: body.jobId,
+          running: (status: string) =>
+            (EXECUTING_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(status),
+          codes: {
+            notFound: 'OF_GIT_DEPLOYMENT_NOT_FOUND',
+            notClaimed: 'OF_GIT_DEPLOYMENT_NOT_CLAIMED',
+            runnerMismatch: 'OF_GIT_DEPLOYMENT_RUNNER_MISMATCH',
+            notRunning: 'OF_GIT_DEPLOYMENT_NOT_RUNNING',
+          },
+        }
+    const [job] = await rows(deps, scope.sql, [scope.id])
     if (!job) {
-      return refuse('JOB_NOT_FOUND', 'Git deployment job not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
+      return refuse('JOB_NOT_FOUND', `${scope.label} not found`, scope.codes.notFound)
     }
     const jobInstallation = s(job.installation_id)
     const jobRepository = s(job.repo_name)
@@ -1087,7 +1125,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     ) {
       refuse(
         'SCOPE_MISMATCH',
-        'Git deployment job does not target this installation and repository',
+        `${scope.label} does not target this installation and repository`,
         'OF_GIT_INSTALLATION_TOKEN_SCOPE_MISMATCH',
         job
       )
@@ -1096,27 +1134,24 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     if (!jobRunner) {
       refuse(
         'RUNNER_MISMATCH',
-        'Git deployment job is not claimed by a runner',
-        'OF_GIT_DEPLOYMENT_NOT_CLAIMED',
+        `${scope.label} is not claimed by a runner`,
+        scope.codes.notClaimed,
         job
       )
     }
     if (jobRunner !== body.runnerId) {
       refuse(
         'RUNNER_MISMATCH',
-        'Git deployment job is claimed by a different runner',
-        'OF_GIT_DEPLOYMENT_RUNNER_MISMATCH',
+        `${scope.label} is claimed by a different runner`,
+        scope.codes.runnerMismatch,
         job
       )
     }
-    if (
-      !(EXECUTING_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(s(job.status)) ||
-      job.lease_expired === true
-    ) {
+    if (!scope.running(s(job.status)) || job.lease_expired === true) {
       refuse(
         'JOB_NOT_RUNNING',
-        'Git deployment job is not running under an active lease',
-        'OF_GIT_DEPLOYMENT_NOT_RUNNING',
+        `${scope.label} is not in progress under an active lease`,
+        scope.codes.notRunning,
         job
       )
     }

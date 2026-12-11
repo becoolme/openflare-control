@@ -79,7 +79,7 @@ test('GitHub provider mints the same installation token and clone source as befo
 })
 
 test('GitHub provider asks the plane for a job-scoped token when no key is mounted', async () => {
-  /** @type {Array<{ jobId: string, runnerId: string, installationId: string, repositoryName: string }>} */
+  /** @type {Array<{ jobId?: string, statusId?: string, runnerId: string, installationId: string, repositoryName: string }>} */
   const requests = []
   const provider = new GitHubProvider(null, {
     tokenProvider: async (job) => {

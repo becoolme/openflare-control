@@ -14,7 +14,7 @@ import { isValidGitHubOwner, isValidGitHubRepositoryName, RunnerError } from 'op
 export class GitHubProvider {
   /**
    * @param {Pick<import('../githubApp.mjs').GitHubAppClient, 'createInstallationToken' | 'createCommitStatus'> | null} client
-   * @param {{ tokenProvider?: (job: { jobId: string, runnerId: string, installationId: string, repositoryName: string }) => Promise<{ token: string }> }} [options]
+   * @param {{ tokenProvider?: (job: { jobId?: string, statusId?: string, runnerId: string, installationId: string, repositoryName: string }) => Promise<{ token: string }> }} [options]
    */
   constructor(client, options = {}) {
     this.client = client
@@ -61,8 +61,13 @@ export class GitHubProvider {
           { step: 'github-token' }
         )
       }
+      // A commit-status delivery is its own claimed scope; a deployment job
+      // is scoped by its id.
+      const commitStatusId = /** @type {{ commitStatusId?: unknown }} */ (job).commitStatusId
       const { token } = await this.tokenProvider({
-        jobId: job.deploymentId,
+        ...(typeof commitStatusId === 'string' && commitStatusId.length > 0
+          ? { statusId: commitStatusId }
+          : { jobId: job.deploymentId }),
         runnerId: job.runnerId,
         installationId: String(job.installationId),
         repositoryName: job.repositoryName,

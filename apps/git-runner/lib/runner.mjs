@@ -194,19 +194,22 @@ export class GitRunnerService {
     const statusId = String(delivery.statusId)
     // The provider contract only needs repository scope plus its credential
     // source; the delivery row carries exactly those fields.
-    const job = /** @type {import('openflare-runner-core').GitDeploymentJob} */ ({
-      deploymentId: delivery.deploymentId ?? 'commit-status',
-      provider: delivery.provider,
-      installationId: delivery.installationId ?? null,
-      // A plane-issued token is scoped to the job this runner still holds.
-      runnerId: this.config.runnerId,
-      connectionId: delivery.connectionId ?? null,
-      ...(delivery.connection ? { connection: delivery.connection } : {}),
-      repositoryOwner: delivery.repoOwner,
-      repositoryName: delivery.repoName,
-      repository: `${delivery.repoOwner}/${delivery.repoName}`,
-      commitSha: delivery.commitSha,
-    })
+    const job =
+      /** @type {import('openflare-runner-core').GitDeploymentJob & { commitStatusId: string }} */ ({
+        deploymentId: delivery.deploymentId ?? 'commit-status',
+        // A plane-issued token is scoped to the delivery this runner holds; the
+        // deployment job may already be terminal or claimed by another runner.
+        commitStatusId: statusId,
+        provider: delivery.provider,
+        installationId: delivery.installationId ?? null,
+        runnerId: this.config.runnerId,
+        connectionId: delivery.connectionId ?? null,
+        ...(delivery.connection ? { connection: delivery.connection } : {}),
+        repositoryOwner: delivery.repoOwner,
+        repositoryName: delivery.repoName,
+        repository: `${delivery.repoOwner}/${delivery.repoName}`,
+        commitSha: delivery.commitSha,
+      })
     /** @type {import('./providers/index.mjs').GitProvider} */
     let provider
     try {

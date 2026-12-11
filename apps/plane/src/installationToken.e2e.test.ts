@@ -124,6 +124,9 @@ maybe('job-bound GitHub installation tokens', () => {
 
   afterAll(async () => {
     const installations = [INSTALLATION_ID, OTHER_INSTALLATION_ID]
+    await pool.query('delete from plane_git_commit_statuses where installation_id = any($1)', [
+      installations,
+    ])
     await pool.query('delete from plane_git_deployments where installation_id = any($1)', [
       installations,
     ])
@@ -139,6 +142,9 @@ maybe('job-bound GitHub installation tokens', () => {
 
   beforeEach(async () => {
     calls.length = 0
+    await pool.query('delete from plane_git_commit_statuses where installation_id = any($1)', [
+      [INSTALLATION_ID, OTHER_INSTALLATION_ID],
+    ])
     await pool.query('delete from plane_git_deployments where installation_id = any($1)', [
       [INSTALLATION_ID, OTHER_INSTALLATION_ID],
     ])
@@ -208,14 +214,48 @@ maybe('job-bound GitHub installation tokens', () => {
     )
   }
 
-  async function auditEvents(jobId: string) {
+  async function auditEvents(id: string, key: 'jobId' | 'statusId' = 'jobId') {
     const result = await pool.query(
       `select outcome, action, details from plane_audit_events
-        where action='git_deploy.installation_token' and details->>'jobId'=$1
+        where action='git_deploy.installation_token' and details->>$2=$1
         order by id desc`,
-      [jobId]
+      [id, key]
     )
     return result.rows
+  }
+
+  async function insertStatusDelivery(
+    overrides: {
+      deploymentId?: string | null
+      repoName?: string
+      runnerId?: string | null
+      status?: string
+      leaseExpired?: boolean
+    } = {}
+  ): Promise<string> {
+    const statusId = 'cs' + randomBytes(12).toString('hex')
+    await pool.query(
+      `insert into plane_git_commit_statuses
+         (status_id, external_id, provider, deployment_id, team_id, repo_owner, repo_name,
+          commit_sha, context, state, description, installation_id, payload_digest,
+          status, runner_id, lease_expires_at, attempts)
+       values ($1,$2,'github',$3,$4,'octo-org',$5,$6,'openflare/git-deploy','success',
+               'deployment succeeded',$7,$8,$9,$10,$11,1)`,
+      [
+        statusId,
+        randomBytes(32).toString('hex'),
+        overrides.deploymentId ?? null,
+        TEAM,
+        overrides.repoName ?? REPO,
+        randomBytes(20).toString('hex'),
+        INSTALLATION_ID,
+        randomBytes(32).toString('hex'),
+        overrides.status ?? 'sending',
+        overrides.runnerId === undefined ? RUNNER_ID : overrides.runnerId,
+        overrides.leaseExpired ? new Date(Date.now() - 60_000) : new Date(Date.now() + 600_000),
+      ]
+    )
+    return statusId
   }
 
   it('mints a repository-scoped token for a live job claimed by the calling runner', async () => {
@@ -349,6 +389,72 @@ maybe('job-bound GitHub installation tokens', () => {
       repositoryName: REPO,
     })
     expect(noRunner.status).toBe(400)
+    expect(calls).toEqual([])
+  })
+
+  it('mints a token for a commit-status delivery after its job is terminal', async () => {
+    // Final statuses are sent after the job finished, possibly by a runner
+    // that never held the job, so the claimed delivery is the scope.
+    const jobId = await insertJob({ status: 'SUCCEEDED', runnerId: 'another-runner' })
+    const statusId = await insertStatusDelivery({ deploymentId: jobId })
+    const response = await mint({ statusId, runnerId: RUNNER_ID, repositoryName: REPO })
+    expect(response.status, JSON.stringify(response.body)).toBe(200)
+    expect(response.body.data.token).toBe('ghs_installation_token_value')
+    expect(calls).toHaveLength(1)
+    expect(await auditEvents(statusId, 'statusId')).toMatchObject([{ outcome: 'success' }])
+  })
+
+  it('refuses a commit-status delivery outside its claim, scope or lease', async () => {
+    const otherRunner = await insertStatusDelivery({ runnerId: 'another-runner' })
+    const byOther = await mint({
+      statusId: otherRunner,
+      runnerId: RUNNER_ID,
+      repositoryName: REPO,
+    })
+    expect(byOther.status).toBe(403)
+    expect(byOther.body.error.code).toBe('OF_GIT_STATUS_RUNNER_MISMATCH')
+
+    const scoped = await insertStatusDelivery()
+    const otherRepo = await mint({
+      statusId: scoped,
+      runnerId: RUNNER_ID,
+      repositoryName: OTHER_REPO,
+    })
+    expect(otherRepo.status).toBe(403)
+    expect(otherRepo.body.error.code).toBe('OF_GIT_INSTALLATION_TOKEN_SCOPE_MISMATCH')
+    expect(await auditEvents(scoped, 'statusId')).toMatchObject([
+      { outcome: 'denied', details: { reason: 'SCOPE_MISMATCH', jobRepositoryName: REPO } },
+    ])
+
+    for (const overrides of [
+      { status: 'delivered' },
+      { status: 'pending' },
+      { leaseExpired: true },
+    ]) {
+      const statusId = await insertStatusDelivery(overrides)
+      const refused = await mint({ statusId, runnerId: RUNNER_ID, repositoryName: REPO })
+      expect(refused.status, JSON.stringify(overrides)).toBe(403)
+      expect(refused.body.error.code).toBe('OF_GIT_STATUS_NOT_SENDING')
+    }
+
+    const unknown = await mint({
+      statusId: 'cs' + '0'.repeat(24),
+      runnerId: RUNNER_ID,
+      repositoryName: REPO,
+    })
+    expect(unknown.status).toBe(403)
+    expect(unknown.body.error.code).toBe('OF_GIT_STATUS_NOT_FOUND')
+    expect(calls).toEqual([])
+  })
+
+  it('requires exactly one of a job id or a delivery id', async () => {
+    const both = await mint({
+      jobId: await insertJob(),
+      statusId: await insertStatusDelivery(),
+      runnerId: RUNNER_ID,
+      repositoryName: REPO,
+    })
+    expect(both.status).toBe(400)
     expect(calls).toEqual([])
   })
 
