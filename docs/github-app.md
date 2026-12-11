@@ -17,7 +17,11 @@ it from the console lets an operator:
 The installer still needs the public webhook hostname (`OPENFLARE_GITHUB_WEBHOOK_HOST`,
 rendered as `PLANE_GITHUB_WEBHOOK_URL` for the plane), because GitHub needs a
 public webhook URL before the App exists. No App id, private key file or
-webhook secret file is required for a fresh install.
+webhook secret file is required for a fresh install. An existing deployment
+that predates this setting can add `PLANE_GITHUB_WEBHOOK_URL` (for example
+`https://hooks.example.com/api/integrations/github/webhook`); without it the
+manifest endpoint answers `409 OF_GITHUB_WEBHOOK_URL_NOT_CONFIGURED` and
+existing installations and bindings keep working.
 
 ## Create an App (manifest flow)
 
