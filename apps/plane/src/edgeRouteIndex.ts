@@ -22,13 +22,85 @@ export function routeIndexEtag(stateVersion: string): string {
   return `"route-index-${stateVersion}"`
 }
 
+/**
+ * A route-index revision is the database epoch plus every per-table counter.
+ * The epoch keeps a restored database from ever reproducing a revision that
+ * was served before the restore, even when its rewound counters later reach
+ * the same values again.
+ */
+export function formatRouteIndexRevision(
+  epoch: string,
+  counters: Readonly<Record<string, string | number>>
+): string {
+  const parts = Object.keys(counters)
+    .sort()
+    .map((source) => `${source}=${String(counters[source])}`)
+  return `${epoch}:${parts.join(';')}`
+}
+
+function revisionParts(revision: string): {
+  epoch: string
+  counters: Map<string, bigint>
+} {
+  const separator = revision.indexOf(':')
+  const epoch = separator === -1 ? revision : revision.slice(0, separator)
+  const counters = new Map<string, bigint>()
+  if (separator !== -1) {
+    for (const pair of revision.slice(separator + 1).split(';')) {
+      if (!pair) continue
+      const equals = pair.indexOf('=')
+      if (equals === -1) continue
+      counters.set(pair.slice(0, equals), BigInt(pair.slice(equals + 1)))
+    }
+  }
+  return { epoch, counters }
+}
+
+/** A candidate is not older when it shares the epoch and no counter went
+ * backwards. A different epoch is a restore/boot boundary and always wins. */
+function revisionNotOlder(candidate: string, current: string): boolean {
+  const next = revisionParts(candidate)
+  const previous = revisionParts(current)
+  if (next.epoch !== previous.epoch) return true
+  for (const [source, version] of previous.counters) {
+    if ((next.counters.get(source) ?? -1n) < version) return false
+  }
+  return true
+}
+
 export async function readRouteIndexVersion(db: Queryable): Promise<string> {
-  const { rows } = await db.query<{ version: string | number }>(
-    'select version from plane_route_index_state where id=1'
+  const { rows } = await db.query<{
+    epoch: string
+    counters: Record<string, string> | null
+  }>(
+    `select e.epoch::text as epoch,
+            coalesce((select json_object_agg(s.source, s.version::text)
+                        from plane_route_index_state s), '{}'::json) as counters
+       from plane_route_index_epoch e
+      where e.id=1`
   )
-  const version = rows[0]?.version
-  if (version === undefined) throw new Error('plane_route_index_state row is missing')
-  return String(version)
+  const row = rows[0]
+  if (!row?.epoch) throw new Error('plane_route_index_epoch row is missing')
+  return formatRouteIndexRevision(row.epoch, row.counters ?? {})
+}
+
+/**
+ * Rotate the database epoch at plane boot. A restore rewinds the counters and
+ * this row to a dump taken by an earlier database incarnation; a fresh random
+ * epoch guarantees that even when the recovered counters later reach a value
+ * that was served before the restore, the ETag cannot repeat. Rotating on
+ * every boot only costs each router one refetch per plane start.
+ */
+export async function rotateRouteIndexEpoch(db: Queryable): Promise<string> {
+  const { rows } = await db.query<{ epoch: string }>(
+    `update plane_route_index_epoch
+        set epoch = gen_random_uuid(), rotated_at = now()
+      where id=1
+      returning epoch::text as epoch`
+  )
+  const epoch = rows[0]?.epoch
+  if (!epoch) throw new Error('plane_route_index_epoch row is missing')
+  return epoch
 }
 
 export async function loadRouteIndexSnapshot(
@@ -124,7 +196,7 @@ async function buildRouteIndexSnapshot(
         },
       }),
     }
-    if (!cache.current || BigInt(cache.current.stateVersion) <= BigInt(stateVersion)) {
+    if (!cache.current || revisionNotOlder(stateVersion, cache.current.stateVersion)) {
       cache.current = snapshot
     }
     return snapshot

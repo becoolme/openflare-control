@@ -355,17 +355,17 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 
 ### 12.1 已交付组件
 
-| 组件                 | 位置                                                                | 说明                                                                                                                                        |
-| -------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| cell 注册表/生命周期 | `apps/plane/src/admin/cells.ts`                                     | `PUT/DELETE /api/v1/cells/:id/endpoint`（严格校验 host:port、IPv6 方括号、去重、1-8 个）；`PUT /api/v1/cells/:id/status`（ACTIVE/DRAINING） |
-| edge token 管理      | `apps/plane/src/admin/edge.ts`                                      | `POST/GET/DELETE /api/v1/edge/tokens`，hash-only 存储，明文仅签发时返回一次                                                                 |
-| route index          | `apps/plane/src/routes.ts`                                          | `GET /api/internal/edge/route-index`，edge token 鉴权（sha256 查库，无比较 oracle）；version 为内容 sha256 前 32 hex，不变可跳过            |
-| enrollment discovery | `GET /api/v1/enrollment-info`                                       | 返回签名公钥+keyId（设计稿未列出，实现时发现节点自举必需）                                                                                  |
-| cell-router          | `apps/cell-router/`                                                 | **Node 零依赖 `.mjs`**（非设计稿倾向的 Rust）——与 updater/git-runner 同构；10 个行为测试含原始 WebSocket 隧道                               |
-| compose/traefik      | `docker-compose.all-in-one.yml`                                     | wildcard 上游 `of-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷）          |
-| 节点安装             | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制                                                                       |
-| 管理侧 provisioning  | `scripts/enroll-node.sh`                                            | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境                                                                       |
-| console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告                                        |
+| 组件                 | 位置                                                                | 说明                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| cell 注册表/生命周期 | `apps/plane/src/admin/cells.ts`                                     | `PUT/DELETE /api/v1/cells/:id/endpoint`（严格校验 host:port、IPv6 方括号、去重、1-8 个）；`PUT /api/v1/cells/:id/status`（ACTIVE/DRAINING）                                                |
+| edge token 管理      | `apps/plane/src/admin/edge.ts`                                      | `POST/GET/DELETE /api/v1/edge/tokens`，hash-only 存储，明文仅签发时返回一次                                                                                                                |
+| route index          | `apps/plane/src/routes.ts`                                          | `GET /api/internal/edge/route-index`，edge token 鉴权（sha256 查库，无比较 oracle）；version 为内容 sha256 前 32 hex，不变可跳过；ETag 由每表计数器与数据库 epoch 组成，恢复后不会重复旧值 |
+| enrollment discovery | `GET /api/v1/enrollment-info`                                       | 返回签名公钥+keyId（设计稿未列出，实现时发现节点自举必需）                                                                                                                                 |
+| cell-router          | `apps/cell-router/`                                                 | **Node 零依赖 `.mjs`**（非设计稿倾向的 Rust）——与 updater/git-runner 同构；10 个行为测试含原始 WebSocket 隧道                                                                              |
+| compose/traefik      | `docker-compose.all-in-one.yml`                                     | wildcard 上游 `of-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷）                                                         |
+| 节点安装             | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制                                                                                                                      |
+| 管理侧 provisioning  | `scripts/enroll-node.sh`                                            | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境                                                                                                                      |
+| console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告                                                                                       |
 
 ### 12.2 实现期发现的关键约束（设计稿未预见）
 
