@@ -1005,6 +1005,8 @@
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
+      "runtime.logs.enrichedRecord": ["cells", "workers"],
+      "runtime.logs.fastDrain": ["cells", "workers"],
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
       "runtime-queue-delay": ["queues"]

@@ -2,7 +2,7 @@
 
 ## 2026-12-10 — 0.15.0: Durable Object restore fixes, app image builds and git push-to-deploy, and plane hardening
 
-0.15.0 moves the Runtime pin from OpenFlare `dbd8df0` to `40ceb3d`. The most important change is in Durable Object storage durability; operators running SQLite-backed Durable Objects should upgrade.
+0.15.0 moves the Runtime pin from OpenFlare `dbd8df0` to `e25f0eb`. The most important change is in Durable Object storage durability; operators running SQLite-backed Durable Objects should upgrade.
 
 ### Durable Objects (Runtime)
 
