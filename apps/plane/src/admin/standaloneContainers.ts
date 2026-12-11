@@ -650,7 +650,27 @@ export function mapContainerBuild(r: Row) {
   }
 }
 
-const mapDeployment = (r: Row, activeId: string | null, build?: Row | null) => ({
+/** Source-checkout provenance for one git-built deployment. The immutable
+ *  source job carries the commit message and author; a configuration-only
+ *  deployment inherits the commit but has no job of its own. */
+function mapDeploymentGit(r: Row) {
+  const owner = s(r.repo_owner)
+  const name = s(r.repo_name)
+  return {
+    provider: s(r.provider ?? 'github'),
+    repository: `${owner}/${name}`,
+    branch: s(r.branch),
+    commitSha: s(r.commit_sha),
+    commitMessage: r.commit_message == null ? null : s(r.commit_message),
+    authorLogin: r.commit_author_login == null ? null : s(r.commit_author_login),
+    actorLogin: r.actor_login == null ? null : s(r.actor_login),
+    sourceJobId: s(r.deployment_id),
+    rootDirectory: s(r.root_directory),
+    dockerfilePath: r.dockerfile_path == null ? null : s(r.dockerfile_path),
+  }
+}
+
+const mapDeployment = (r: Row, activeId: string | null, build?: Row | null, git?: Row | null) => ({
   deploymentId: s(r.deployment_id),
   cause: s(r.cause),
   createdBy: r.created_by == null ? null : s(r.created_by),
@@ -681,6 +701,7 @@ const mapDeployment = (r: Row, activeId: string | null, build?: Row | null) => (
   tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
   preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
   build: build ? mapContainerBuild(build) : null,
+  git: git ? mapDeploymentGit(git) : null,
 })
 
 const newExecId = () => 'cex_' + randomBytes(10).toString('hex')
@@ -2753,27 +2774,53 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       [row.container_id]
     )
     const active = row.active_deployment_id == null ? null : s(row.active_deployment_id)
+    // A git-built deployment points at the exact source job that handed off
+    // its context. Configuration-only deployments inherit `source_commit` but
+    // have no job; fall back to the newest job for that same commit so the
+    // message and author stay visible without claiming a new checkout.
+    const sourceJobs = await rows(
+      deps,
+      `select * from plane_git_deployments
+        where container_id=$1
+        order by created_at desc, deployment_id desc limit 200`,
+      [row.container_id]
+    )
+    const jobByDeployment = new Map(
+      sourceJobs
+        .filter((job) => job.container_deployment_id != null)
+        .map((job) => [s(job.container_deployment_id), job])
+    )
+    const jobByCommit = new Map<string, Row>()
+    for (const job of sourceJobs) {
+      const commit = s(job.commit_sha)
+      if (!jobByCommit.has(commit)) jobByCommit.set(commit, job)
+    }
     const deployments = list.map((d) => {
-      if (d.joined_build_id == null) return mapDeployment(d, active)
-      const build: Row = {
-        build_id: d.joined_build_id,
-        status: d.build_status,
-        strategy: d.build_strategy,
-        strategy_version: d.build_strategy_version,
-        strategy_preference: d.build_strategy_preference,
-        framework: d.build_framework,
-        template_id: d.build_template_id,
-        detection: d.build_detection,
-        build_overrides: d.build_overrides,
-        dockerfile_path: d.build_dockerfile_path,
-        target: d.build_target,
-        build_args: d.build_build_args,
-        source_kind: d.build_source_kind,
-        source_ref: d.build_source_ref,
-        source_commit: d.build_source_commit,
-        source_bytes: d.build_source_bytes,
-      }
-      return mapDeployment(d, active, build)
+      const git =
+        jobByDeployment.get(s(d.deployment_id)) ??
+        (d.source_commit == null ? undefined : jobByCommit.get(s(d.source_commit)))
+      const build: Row | null =
+        d.joined_build_id == null
+          ? null
+          : {
+              build_id: d.joined_build_id,
+              status: d.build_status,
+              strategy: d.build_strategy,
+              strategy_version: d.build_strategy_version,
+              strategy_preference: d.build_strategy_preference,
+              framework: d.build_framework,
+              template_id: d.build_template_id,
+              detection: d.build_detection,
+              build_overrides: d.build_overrides,
+              dockerfile_path: d.build_dockerfile_path,
+              target: d.build_target,
+              build_args: d.build_build_args,
+              source_kind: d.build_source_kind,
+              source_ref: d.build_source_ref,
+              source_commit: d.build_source_commit,
+              source_bytes: d.build_source_bytes,
+            }
+      return mapDeployment(d, active, build, git ?? null)
     })
     return c.json({ data: { deployments } })
   })

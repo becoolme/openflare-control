@@ -1009,6 +1009,23 @@ export const ContainerBuildStageLog = named(
   'One retained, already-redacted image-build stage capture.'
 )
 
+export const AppGitDeployment = named(
+  'AppGitDeployment',
+  z.looseObject({
+    provider: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    commitSha: z.string(),
+    commitMessage: z.string().nullable(),
+    authorLogin: z.string().nullable(),
+    actorLogin: z.string().nullable(),
+    sourceJobId: z.string(),
+    rootDirectory: z.string(),
+    dockerfilePath: z.string().nullable(),
+  }),
+  'Immutable GitHub source provenance for one git-built standalone app deployment.'
+)
+
 export const ContainerDeployment = named(
   'ContainerDeployment',
   z.looseObject({
@@ -1102,6 +1119,11 @@ export const ContainerDeploymentWithBuild = named(
     build: ContainerBuildSummary.nullable().describe(
       'Linked image build with strategy, framework, template id, detection evidence and overrides; null for image deployments.'
     ),
+    git: AppGitDeployment.nullable()
+      .optional()
+      .describe(
+        'Source-checkout provenance when the deployment image or its configuration came from a git build.'
+      ),
   })
 )
 
@@ -1421,6 +1443,8 @@ export const AppGitBinding = named(
     status: z.enum(['ACTIVE', 'DISABLED']),
     createdAt: timestamp,
     updatedAt: timestamp,
+    latestDeploymentId: z.string().nullable().optional(),
+    latestCommitSha: z.string().nullable().optional(),
   }),
   'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
 )

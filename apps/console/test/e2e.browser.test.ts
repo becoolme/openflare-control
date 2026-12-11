@@ -2335,14 +2335,19 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const first = versions[versions.length - 1]!.versionId // oldest
     // open the deployments tab and activate the older version
     const page = await openPage(`/workers/${wname}/deployments`)
-    await waitText(page, 'body', /activate/i)
+    // activation goes through the Review dialog: the operator sees the diff
+    // against the active version, then activates from there
     const row = page.locator('tr', { hasText: first }).first()
-    await row.getByRole('button', { name: 'Compare' }).click()
+    const review = row.getByRole('button', { name: 'Review' })
+    await review.waitFor()
+    await review.click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
     await diff.getByRole('rowheader', { name: 'bundleSha256' }).waitFor()
     await diff.getByRole('button', { name: 'Close' }).click()
     await diff.waitFor({ state: 'detached' })
-    await row.getByRole('button', { name: /activate/i }).click()
+    await review.click()
+    await diff.getByRole('button', { name: 'Activate this version' }).click()
+    await diff.waitFor({ state: 'detached' })
     // server-side truth: the active version pointer moved
     const deadline = Date.now() + 12_000
     let activeNow = ''

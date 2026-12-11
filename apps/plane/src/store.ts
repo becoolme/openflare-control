@@ -570,12 +570,34 @@ export class PlaneStore {
         truncated = true
         break
       }
+      // Per-cell walk over `plane_publications_cell_rev`: take the resolved
+      // rows past the newest `keepPerCell` revisions. The cell's latest
+      // publication and its latest APPLIED one are always retained — the
+      // latter rebuilds render inputs and the former is the state a cell
+      // pulls when it reconnects. Only PENDING rows are never eligible:
+      // every other status is resolved and superseded by anything past the
+      // keep window.
       const ids = await this.rows(
-        `select id from (
-           select id, ack_status, row_number() over (partition by cell_id order by revision desc) as rn
-           from plane_publications
-         ) ranked
-         where ack_status in ('APPLIED','REJECTED') and rn > $1 limit $2`,
+        `select candidate.id from plane_cells c
+           cross join lateral (
+             select p.id, p.revision
+               from plane_publications p
+              where p.cell_id = c.cell_id
+                and p.ack_status <> 'PENDING'
+              order by p.revision desc
+              offset $1 limit $2
+           ) candidate
+           cross join lateral (
+             select max(p.revision) as revision
+               from plane_publications p where p.cell_id = c.cell_id
+           ) latest
+           cross join lateral (
+             select max(p.revision) as revision
+               from plane_publications p
+              where p.cell_id = c.cell_id and p.ack_status = 'APPLIED'
+           ) latest_applied
+          where candidate.revision <> latest.revision
+            and (latest_applied.revision is null or candidate.revision <> latest_applied.revision)`,
         [opts.keepPerCell, opts.batchSize]
       )
       if (ids.length === 0) break

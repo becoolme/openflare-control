@@ -253,6 +253,56 @@ is itself digest-verified release-train content, so its embedded pin is
 trusted by transitivity from the initial installation. No step vouches for
 itself, and no network transport is ever the authenticator.
 
+### Supply-chain evidence
+
+A release publishes four independent kinds of evidence. They answer different
+questions and are not interchangeable:
+
+| Evidence          | Question it answers                                                   | Where it lives                                                                  |
+| ----------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| cosign signature  | Did the release workflow at this exact tag sign these bytes?          | `*.sigstore.json` assets and registry signatures                                |
+| SPDX SBOM         | What packages and files are inside this image?                        | `sboms/*.spdx.json` release assets and a BuildKit SBOM attestation on the image |
+| Build provenance  | Which repository, commit, workflow and inputs produced this artifact? | GitHub attestation store                                                        |
+| OpenSSF Scorecard | How does the repository's supply-chain posture look?                  | Code scanning and the public badge                                              |
+
+The workflow generates an SPDX SBOM for every release-train image and writes
+`sboms.manifest.txt` listing the set. Each SBOM and the manifest are keyless
+signed with the same exact-tag identity as the rest of the release evidence, so
+a replaced SBOM is detectable:
+
+```sh
+cosign verify-blob --bundle openflare-plane.spdx.json.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  openflare-plane.spdx.json
+```
+
+The image also carries a BuildKit SBOM and provenance attestation in the
+registry. The release assets carry a GitHub build-provenance attestation:
+
+```sh
+gh attestation verify image-digests.txt --repo becoolme/openflare-control
+gh attestation verify openflare-plane.spdx.json --repo becoolme/openflare-control
+```
+
+For an image:
+
+```sh
+gh attestation verify oci://ghcr.io/becoolme/openflare-plane:<tag> \
+  --repo becoolme/openflare-control
+```
+
+The practical chain is still the signed `image-digests.txt` record: it binds
+the tag to the exact image digests, and the installer/updater fail closed if a
+pulled image does not match. SBOM and provenance are additional evidence for
+operators, scanners and admission controllers; they do not replace the digest
+comparison.
+
+The Scorecard workflow runs on `main`, on branch-protection changes and weekly.
+It uploads SARIF to code scanning and publishes the public result; the README
+badge links to the viewer. A low score is an actionable finding, not an install
+blocker.
+
 ### Escape hatch and air-gap operation
 
 `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` disables signature verification

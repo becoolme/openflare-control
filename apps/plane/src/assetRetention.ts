@@ -27,8 +27,19 @@ function manifestReferenceRows(
   values: string[]
 } {
   const filter = includeTeamId !== undefined && includeDigest !== undefined
+  // Retained publications record their asset references at publish time, so
+  // the live set no longer costs one envelope expansion per row. Rows written
+  // before that index existed (`assets_indexed=false`) still fall back to the
+  // stored envelope; the publish path and the schema backfill both flip the
+  // flag, so this branch is empty on a current plane.
+  const bySideTable = filter ? 'where pa.team_id=$1 and pa.digest=$2' : ''
+  const byEnvelope = filter ? "and tenant->>'tenantId'=$1 and binding->>'manifestDigest'=$2" : ''
   return {
     text: `select distinct team_id, digest from (
+        select pa.team_id, pa.digest
+          from plane_publication_assets pa
+          ${bySideTable}
+        union all
         select tenant->>'tenantId' as team_id, binding->>'manifestDigest' as digest
           from plane_publications p,
                jsonb_array_elements(
@@ -43,7 +54,9 @@ function manifestReferenceRows(
                  case when jsonb_typeof(worker->'bindings')='array'
                    then worker->'bindings' else '[]'::jsonb end
                ) binding
-         where binding->>'type'='assets' and binding->>'manifestDigest' is not null
+         where not p.assets_indexed
+           and binding->>'type'='assets' and binding->>'manifestDigest' is not null
+           ${byEnvelope}
         union all
         select w.team_id as team_id, binding->>'resourceId' as digest
           from plane_workers w
