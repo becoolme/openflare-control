@@ -677,15 +677,14 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage(`/workers/${name}/deployments?team=${team}`, depCell)
-    const banner = page.getByText(/^Rollout rejected/)
+    const bannerBox = page.getByRole('status', { name: 'Rollout status' })
+    const banner = bannerBox.getByText(/^Rollout rejected/)
     await banner.waitFor()
-    const bannerBox = page.locator('div', { has: banner }).last()
-    expect(
-      await page
-        .getByText('tenant boot failed. The cell reported a rollout failure.', { exact: false })
-        .count()
-    ).toBe(1)
-    await page.getByText('ReferenceError: x is not defined').waitFor()
+    // the banner states the cell's reason exactly once, plus the tenant's own
+    // error and what to do next (the inline history may repeat the reason)
+    expect(await bannerBox.getByText('tenant boot failed', { exact: true }).count()).toBe(1)
+    await bannerBox.getByText('ReferenceError: x is not defined').waitFor()
+    await bannerBox.getByText(/^Review the cell-reported error/).waitFor()
     expect(await bannerBox.isVisible()).toBe(true)
 
     // REJECTED is terminal, so that banner does not poll. A rollout still in
@@ -725,7 +724,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const to = diff.getByLabel(/^To\b/)
     expect(await from.inputValue()).toBe(v3)
     expect(await to.inputValue()).toBe(v1)
-    const fieldRows = () => diff.locator('tbody th').allTextContents()
+    const fieldRows = () => diff.locator('tbody th .vd-key').allTextContents()
     await expect.poll(fieldRows).toContain('bundleSha256')
     await to.selectOption(v3)
     await diff.getByText('No configuration or bundle changes').waitFor()

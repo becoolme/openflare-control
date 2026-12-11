@@ -75,7 +75,7 @@ const rows = computed(() => diffVersions(props.versions, from.value, to.value))
 .vd-key {
   margin-top: 2px;
   font-size: 11px;
-  color: var(--muted, #6b7280);
+  color: var(--t3);
 }
 .vd-raw {
   margin-top: 4px;
@@ -85,7 +85,7 @@ const rows = computed(() => diffVersions(props.versions, from.value, to.value))
 .vd-raw summary {
   cursor: pointer;
   font-size: 12.5px;
-  color: var(--muted, #6b7280);
+  color: var(--t3);
 }
 .vd-raw-grid {
   display: grid;

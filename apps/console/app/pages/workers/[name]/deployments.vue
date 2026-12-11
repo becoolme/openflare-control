@@ -148,15 +148,18 @@ useVisiblePolling(
       <div style="flex: 1"></div>
       <span class="muted" style="font-size: 12px">activating a version republishes the cell snapshot</span>
     </div>
-    <div v-if="rolloutFailure" style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent)">
+    <div v-if="rolloutFailure" role="status" aria-label="Rollout status" style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent)">
       <div style="font-size: 13px">
         <strong>{{ rolloutFailure.title }}</strong>
         <span v-if="publicationsPending" class="muted" style="font-size: 11.5px; margin-left: 8px">refreshing…</span>
         <span class="muted"> — rev {{ stuckPub!.revision }} ({{ (stuckPub!.cause ?? '').toLowerCase() }})</span>
       </div>
       <div class="sm" style="margin-top: 4px">{{ rolloutFailure.detail }}</div>
+      <!-- the summary line carries ackReason when the cell sent one; keep the
+           first tenant's own error visible too so the operator sees the cause -->
+      <pre v-if="stuckPub!.ackReason && stuckPub!.ackTenantFailures?.[0]?.detail" class="mono" style="margin: 6px 0 0; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; color: var(--warn)">{{ stuckPub!.ackTenantFailures[0].detail }}</pre>
       <div class="muted sm" style="margin-top: 2px">{{ rolloutFailure.next }}</div>
-      <ul v-if="stuckPub!.ackTenantFailures.length > 1" class="sm" style="margin: 6px 0 0; padding-left: 18px">
+      <ul v-if="(stuckPub!.ackTenantFailures?.length ?? 0) > 1" class="sm" style="margin: 6px 0 0; padding-left: 18px">
         <li v-for="failure in stuckPub!.ackTenantFailures.slice(1, 6)" :key="failure.tenant + failure.code">
           {{ failure.tenant }}: {{ failure.code }}
         </li>
