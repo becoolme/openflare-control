@@ -32,6 +32,7 @@ import {
   renewAllCellPublicationsIfDue,
 } from './publicationRenewal.js'
 import { applySchema } from './applySchema.js'
+import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
@@ -263,6 +264,11 @@ if ((process.env.PLANE_MIGRATE_ON_BOOT ?? '1') !== '0') {
   await applySchema(pool)
   console.log('openflare-plane schema applied at boot')
 }
+// Every boot starts a fresh route-index epoch. A restore rewinds the persisted
+// counters (and epoch) to the dump values, so a unique epoch is the only way
+// to keep the route-index ETag from repeating a value that routers saw before
+// the restore. Existing routers refetch once after each plane start.
+await rotateRouteIndexEpoch(pool)
 const signing = resolvePlaneSigningKey()
 const store = createPlaneStore(pool)
 const retention = retentionFromEnv()

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
+import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -239,7 +240,7 @@ maybe('multi-server management e2e', () => {
     const first = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
     expect(first.status).toBe(200)
     const firstEtag = first.headers.get('etag')
-    expect(firstEtag).toMatch(/^"route-index-[0-9]+"$/)
+    expect(firstEtag).toMatch(/^"route-index-[^"]+"$/)
     const cells = first.body.data.cells
     expect(cells.find((r: any) => r.cellId === cell)?.endpoints).toEqual(['10.8.0.12:8080'])
     expect(cells.find((r: any) => r.cellId === cellB)?.endpoints).toEqual(['10.8.0.99:8080'])
@@ -300,5 +301,20 @@ maybe('multi-server management e2e', () => {
       'if-none-match': second.headers.get('etag') as string,
     })
     expect(revalidated.status).toBe(304)
+
+    // A restore rewinds the counters to the snapshot values. The next plane
+    // boot rotates the epoch; the same counters must then produce a new ETag
+    // so a router holding the pre-restore validator refetches instead of
+    // accepting a stale 304.
+    await rotateRouteIndexEpoch(pool)
+    const afterRestore = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    expect(afterRestore.status).toBe(200)
+    expect(afterRestore.headers.get('etag')).not.toBe(third.headers.get('etag'))
+    expect(afterRestore.body.data.version).toBe(third.body.data.version)
+    const stale = await call('GET', '/api/internal/edge/route-index', undefined, {
+      ...edgeAuth,
+      'if-none-match': third.headers.get('etag') as string,
+    })
+    expect(stale.status).toBe(200)
   })
 })

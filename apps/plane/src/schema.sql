@@ -4174,18 +4174,43 @@ create index if not exists plane_workers_cluster
 create index if not exists plane_hostnames_worker
   on plane_hostnames (worker_id);
 
+-- One counter row per route-input table. Statement-level writers to different
+-- tables (hostnames vs endpoints vs previews) bump different rows, so the
+-- route-index revision no longer funnels every concurrent multi-table write
+-- through one hot row. A single statement still bumps exactly one counter.
 create table if not exists plane_route_index_state (
-  id smallint primary key default 1 check (id = 1),
-  version bigint not null check (version >= 0)
+  source text primary key,
+  version bigint not null default 0 check (version >= 0)
 );
-insert into plane_route_index_state (id, version) values (1, 1)
+insert into plane_route_index_state (source, version) values
+  ('plane_cell_endpoints', 1),
+  ('plane_cells', 1),
+  ('plane_containers', 1),
+  ('plane_git_previews', 1),
+  ('plane_hostnames', 1),
+  ('plane_workers', 1)
+on conflict (source) do nothing;
+
+-- Restore-safe database epoch. A logical restore rewinds the counters above
+-- (and this row) to the values they had when the dump was taken, so a
+-- post-restore counter can climb back through a value that was already served
+-- with different content. The epoch is a random identifier that the plane
+-- rotates at every boot, so an ETag can never repeat across a restore even
+-- when every counter does.
+create table if not exists plane_route_index_epoch (
+  id smallint primary key default 1 check (id = 1),
+  epoch uuid not null default gen_random_uuid(),
+  rotated_at timestamptz not null default now()
+);
+insert into plane_route_index_epoch (id) values (1)
 on conflict (id) do nothing;
 
 create or replace function plane_route_index_touch() returns trigger
 language plpgsql as $$
 begin
-  insert into plane_route_index_state (id, version) values (1, 1)
-  on conflict (id) do update set version = plane_route_index_state.version + 1;
+  insert into plane_route_index_state (source, version) values (tg_table_name, 1)
+  on conflict (source) do update
+    set version = plane_route_index_state.version + 1;
   return null;
 end
 $$;
