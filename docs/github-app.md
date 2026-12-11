@@ -85,7 +85,12 @@ stored App's installations.
   account and status.
 - The `git-runner` no longer needs a mounted App key for new installations. On
   claim it asks the plane for a short-lived installation token, scoped to the
-  job's repository with `contents: read` and `statuses: write`.
+  job's repository with `contents: read` and `statuses: write`. The request
+  carries the job id and runner id; the plane refuses it with 403 and an audit
+  event unless that job is still claimed by the runner under a live lease for
+  the same installation and repository. A commit-status delivery, which is
+  often sent after its job has finished, asks with its own claimed delivery id
+  instead and is checked the same way against that delivery's lease.
 - Plane-side GitHub calls (detection preview, bind-time repository check, push
   compare, catalog and installation management) use the stored key directly.
 - A plane compromise now yields GitHub App access. The plane already holds the
