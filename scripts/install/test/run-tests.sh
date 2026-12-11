@@ -6906,6 +6906,77 @@ EOF
   assert_eq "$expected" "$out" 'compose resolution drifted from the env-file contract'
 }
 
+test_ofctl_compose_resolution_parity_with_updater() {
+  test_begin 'ofctl compose resolution matches the updater resolver for every overlay combination'
+  if ! command_exists node; then
+    test_fail 'node is required for fixture parity tests'
+    return 1
+  fi
+  # The Node side reads the same fixture env file through the updater's own
+  # resolver (apps/updater/lib/dockerCompose.mjs) and prints the same shape
+  # as the Bash side: one argv token per line, then the profiles line.
+  local parity_helper="$TEST_TMP/compose-parity.mjs"
+  cat >"$parity_helper" <<'EOF'
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+
+const [modulePath, repoDir, envFile] = process.argv.slice(2)
+const { composeArgs, composeOverlaysForEnv, composeProfilesForEnv } = await import(
+  pathToFileURL(modulePath).href
+)
+const envText = readFileSync(envFile, 'utf8')
+const argv = composeArgs(
+  repoDir,
+  'docker-compose.all-in-one.yml',
+  envFile,
+  composeOverlaysForEnv(envText)
+)
+for (const arg of argv) {
+  process.stdout.write(`${arg}\n`)
+}
+process.stdout.write(`profiles=${composeProfilesForEnv(envText).join(',')}\n`)
+EOF
+  local updater_module
+  updater_module="$(cd -- "$INSTALLER_ROOT/.." >/dev/null 2>&1 && pwd -P)/apps/updater/lib/dockerCompose.mjs"
+  # case|containers|standalone|gitdeploy|COMPOSE_PROFILES
+  local -a cases=(
+    'base|0|0|0|tls,update'
+    'containers|1|0|0|tls,update'
+    'containers-standalone|1|1|0|tls,update'
+    'standalone-alone|0|1|0|tls,update'
+    'gitdeploy|0|0|1|tls,update,gitdeploy'
+    'containers-listed|1|0|0|tls,containers,update'
+  )
+  local spec case_name containers standalone gitdeploy profiles root bash_out node_out
+  for spec in "${cases[@]}"; do
+    IFS='|' read -r case_name containers standalone gitdeploy profiles <<<"$spec"
+    root=$(test_ofctl_fixture_installation "ofctl-compose-parity-$case_name")
+    sed -e "s/^OPENFLARE_ENABLE_CONTAINERS=.*/OPENFLARE_ENABLE_CONTAINERS=$containers/" \
+      -e "s/^OPENFLARE_ENABLE_STANDALONE_CONTAINERS=.*/OPENFLARE_ENABLE_STANDALONE_CONTAINERS=$standalone/" \
+      -e "s/^OPENFLARE_ENABLE_GIT_DEPLOY=.*/OPENFLARE_ENABLE_GIT_DEPLOY=$gitdeploy/" \
+      -e "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=$profiles/" \
+      "$root/config/.env" >"$root/config/.env.next"
+    mv -f -- "$root/config/.env.next" "$root/config/.env"
+    chmod 600 "$root/config/.env"
+
+    bash_out=$(
+      OPENFLARE_CONFIG_ROOT="$root/config"
+      OPENFLARE_ENV_FILE="$root/config/.env"
+      installation_load_or_die
+      installation_resolve_overlays_or_die
+      installation_compose_argv
+      printf '%s\n' "${INSTALLATION_COMPOSE_ARGS[@]}"
+      printf 'profiles=%s\n' "$(installation_effective_profiles)"
+    )
+    if ! node_out=$(node "$parity_helper" "$updater_module" "$root/install" "$root/config/.env" 2>"$TEST_TMP/compose-parity-$case_name.err"); then
+      test_fail "updater resolver failed for $case_name: $(cat "$TEST_TMP/compose-parity-$case_name.err")"
+      return 1
+    fi
+    assert_eq "$bash_out" "$node_out" \
+      "compose resolution drifted between ofctl and the updater for $case_name" || return 1
+  done
+}
+
 test_ofctl_status_json_and_shim() {
   test_begin 'ofctl status is read-only and install.sh forwards to it'
   local root
@@ -7078,6 +7149,65 @@ test_ofctl_upgrade_delegates_to_updater() {
       OFCTL_POLL_INTERVAL=0
       ofctl_cmd_upgrade --to v1.2.4 --config-root "$2/config" --env-file "$2/config/.env"
     ' _ "$INSTALLER_ROOT" "$root"
+}
+
+test_ofctl_upgrade_concurrent_job_refusal() {
+  test_begin 'ofctl upgrade reports another running upgrade on a 409 and changes nothing'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade-concurrent)
+  # Run the command in a fresh process with errexit active, exactly like the
+  # installed CLI: the refused job start must abort the command instead of
+  # falling through to job polling.
+  local driver="$TEST_TMP/ofctl-upgrade-concurrent-driver.sh"
+  cat >"$driver" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+INSTALLER_ROOT=$1
+ROOT=$2
+CALLS=$3
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+  . "$INSTALLER_ROOT/install/lib/$module.sh"
+done
+installer_updater_exclusion_check() { return 0; }
+ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+ofctl_updater_request() {
+  printf '%s %s\n' "$1" "$2" >>"$CALLS"
+  case "$1 $2" in
+    'POST /v1/update')
+      printf '{"error":{"code":"JOB_ALREADY_RUNNING","message":"an update or edge-mode job is already active"}}'
+      return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+ofctl_cmd_upgrade --to v1.2.4 --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+EOF
+  local env_before="$TEST_TMP/ofctl-upgrade-concurrent.env.before"
+  local calls="$TEST_TMP/ofctl-upgrade-concurrent.calls"
+  local err="$TEST_TMP/ofctl-upgrade-concurrent.err"
+  cp -- "$root/config/.env" "$env_before"
+  : >"$calls"
+  local rc=0
+  bash "$driver" "$INSTALLER_ROOT" "$root" "$calls" >/dev/null 2>"$err" || rc=$?
+  assert_eq 69 "$rc" 'a concurrent upgrade refusal exits non-zero (unavailable)' || return 1
+  grep -Fq 'another upgrade is already running' "$err" || {
+    test_fail "the refusal did not say another upgrade is running: $(cat "$err")"
+    return 1
+  }
+  grep -Fq 'E_JOB_ALREADY_RUNNING' "$err" || {
+    test_fail "the refusal did not carry the JOB_ALREADY_RUNNING code: $(cat "$err")"
+    return 1
+  }
+  cmp -s "$env_before" "$root/config/.env" || {
+    test_fail 'the refused upgrade changed the env file'
+    return 1
+  }
+  assert_eq 'POST /v1/update' "$(cat "$calls")" \
+    'ofctl made further updater calls after the 409 refusal' || return 1
+  [[ ! -e $root/config/.install.lock ]] || {
+    test_fail 'the refused upgrade left the install lock behind'
+    return 1
+  }
 }
 
 test_ofctl_rollback_delegates_to_updater() {
@@ -8082,6 +8212,7 @@ main() {
   test_ofctl_version_and_shim_dispatch
   test_ofctl_config_file_replay
   test_ofctl_compose_resolution
+  test_ofctl_compose_resolution_parity_with_updater
   test_ofctl_status_json_and_shim
   test_ofctl_release_alignment_guard
   test_ofctl_foreign_stack_guard
@@ -8093,6 +8224,7 @@ main() {
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_upgrade_delegates_to_updater
+  test_ofctl_upgrade_concurrent_job_refusal
   test_ofctl_rollback_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
   test_acme_json_import_inputs
