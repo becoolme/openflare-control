@@ -769,6 +769,19 @@ can retry with a new deployment or delete the container.
 This is the same state machine as a later upload deployment, so create and
 deploy share one code path.
 
+`POST .../containers` also accepts a GitHub source (`source.github`, the same
+settings as connecting an existing app; see
+[app-git-sources.md](app-git-sources.md#93-initial-deployment-when-connecting-git)).
+The container is created `BUILDING` with a reserved first `BUILDING`
+deployment carrying the pending spec, an `ACTIVE` app binding is stored, and
+the first source job is queued for the exact branch-head commit — supplied as
+`commitSha` from the provider catalog, or resolved from the branch through
+the GitHub API at create time. The git-runner checkout then hands off to the
+same image build queue as a push, reusing the reserved deployment; the cell
+receives nothing until that build succeeds. A failed checkout or first build
+leaves the container `ERROR` with the binding still `ACTIVE`, so the next
+push retries it.
+
 ### 9.4 Build logs
 
 - `GET .../containers/{name}/deployments/{deploymentId}/logs` returns the stage
