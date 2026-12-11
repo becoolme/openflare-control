@@ -114,6 +114,13 @@ async function submitDelete() {
       :name="container.name"
     />
 
+    <AppGitPreviews
+      :key="`${apiPath}:previews`"
+      :api-path="apiPath"
+      :team-id="container.teamId"
+      :name="container.name"
+    />
+
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
       <div><div class="sec-t" style="font-size: 14px">Restart</div><div class="muted" style="font-size: 12.5px">Replace every replica with the current deployment.</div></div>
       <UiButton variant="secondary" :disabled="action.pending.value" @click="restart"><UiIcon name="redo" :size="13" />Restart</UiButton>
