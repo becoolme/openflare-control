@@ -146,6 +146,8 @@ export async function authorizeMemberRoute(
   }
   // Alert list: the route filters to the member's own teams.
   if (read && url.pathname === '/api/v1/metrics/alerts') return
+  // Observability reads fan out over the member's team grants in the handler.
+  if (read && url.pathname.startsWith('/api/v1/observability/')) return
   // User-defined alert rules: the routes authorize with full context — the
   // target team is in the body on create and in the row on mutation, so a
   // path-level check here could not see it. Members may attempt, the route

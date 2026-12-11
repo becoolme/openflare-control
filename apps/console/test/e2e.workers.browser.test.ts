@@ -840,19 +840,18 @@ describe.skipIf(!run)('workers browser e2e', () => {
     let seq = 0
     const t0 = Date.parse('2026-12-01T00:00:00.000Z')
     async function seedRun(at: number, outcome: string) {
-      await h.pool.query(
-        `insert into plane_logs(cell_id,worker_id,boot_id,seq,ts_ms,level,kind,message,outcome)
-         values ($1,$2,'b',$3,$4,$5,'cron',$6,$7)`,
-        [
-          cell,
+      h.seedLogs(cell, [
+        {
           workerId,
-          ++seq,
-          at + 500,
-          outcome === 'ok' ? 'info' : 'error',
-          `cron */5 * * * * scheduled ${new Date(at).toISOString()}`,
+          bootId: 'b',
+          seq: ++seq,
+          tsMs: at + 500,
+          level: outcome === 'ok' ? 'info' : 'error',
+          kind: 'cron',
+          message: `cron */5 * * * * scheduled ${new Date(at).toISOString()}`,
           outcome,
-        ]
-      )
+        },
+      ])
     }
     await seedRun(t0, 'ok')
     await seedRun(t0 + 300_000, 'exception')

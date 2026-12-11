@@ -43,6 +43,20 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     ],
   },
   {
+    heading: 'Observability',
+    items: [
+      { key: 'Logs', label: 'Logs', to: '/observability/logs' },
+      { key: 'Tail', label: 'Live tail', to: '/observability/tail' },
+      { key: 'Metrics', label: 'Metrics', to: '/observability/metrics' },
+      {
+        key: 'Analytics',
+        label: 'Analytics Engine',
+        to: '/observability/analytics',
+        requires: 'analyticsEngine',
+      },
+    ],
+  },
+  {
     heading: 'Storage & Databases',
     items: [
       { key: 'KV', label: 'KV', to: '/kv' },
@@ -52,7 +66,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { key: 'DurableObjects', label: 'Durable Objects', to: '/durable-objects' },
       { key: 'Hyperdrive', label: 'Hyperdrive', to: '/hyperdrive' },
       { key: 'Resources', label: 'Binding resources', to: '/binding-resources' },
-      { key: 'Metrics', label: 'Usage', to: '/usage' },
     ],
   },
 ]

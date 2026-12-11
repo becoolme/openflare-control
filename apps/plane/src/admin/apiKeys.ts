@@ -64,6 +64,7 @@ export const API_KEY_RESOURCES = [
   'containers',
   'browser-run',
   'notifications',
+  'observability',
 ] as const
 
 export const apiKeyScopeShape = z

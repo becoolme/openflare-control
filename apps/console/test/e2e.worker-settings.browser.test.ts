@@ -315,11 +315,9 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     ) => {
       for (let i = 0; i < n; i++) {
         seq++
-        await h.pool.query(
-          `insert into plane_logs (cell_id, worker_id, seq, ts_ms, level, kind, message, outcome)
-           values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [cell, workerId, seq, base + seq * 10, level, kind, message(i), outcome]
-        )
+        h.seedLogs(cell, [
+          { workerId, seq, tsMs: base + seq * 10, level, kind, message: message(i), outcome },
+        ])
       }
     }
     await insert(200, 'info', 'log', (i) => `filler ${i}`)
@@ -394,11 +392,9 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       // Refresh picks up a new row (live polling is off)
       await page.getByLabel('Live').uncheck()
       seq++
-      await h.pool.query(
-        `insert into plane_logs (cell_id, worker_id, seq, ts_ms, level, kind, message)
-         values ($1,$2,$3,$4,'warn','log','fresh row')`,
-        [cell, workerId, seq, Date.now()]
-      )
+      h.seedLogs(cell, [
+        { workerId, seq, tsMs: Date.now(), level: 'warn', kind: 'log', message: 'fresh row' },
+      ])
       expect(await messages()).not.toContain('fresh row')
       await page.getByRole('button', { name: 'Refresh', exact: true }).click()
       await expect.poll(async () => (await messages())[0]).toBe('fresh row')

@@ -38,6 +38,7 @@ import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
 import { registerCertificates } from './certificates.js'
 import { registerLogs } from './logs.js'
+import { registerObservability } from './observability.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
 import { registerServices } from './services/index.js'
@@ -206,6 +207,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTrafficRoutes(app, normalizedDeps)
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
+  registerObservability(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
   registerImageBuilds(app, normalizedDeps)
   registerGitDetectionPreview(app, normalizedDeps)
