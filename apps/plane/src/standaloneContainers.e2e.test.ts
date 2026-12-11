@@ -272,6 +272,159 @@ maybe('standalone containers e2e', () => {
     expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
   })
 
+  it('stops and starts a container, keeping volumes and the same deployment', async () => {
+    const desiredFor = async (cellId: string): Promise<any> => {
+      const res = await app.request(`/api/internal/clusters/${cellId}/of/desired`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(res.status).toBe(200)
+      return res.json()
+    }
+    const entryOf = (envelope: any, name: string) =>
+      envelope.payload.tenants
+        .find((t: any) => t.tenantId === team)
+        ?.standaloneContainers?.find((x: any) => x.name === name)
+
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"containerStoppedState":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20300,20310]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    const created = await call(
+      'POST',
+      base,
+      createBody('sleeper', {
+        autoDomain: true,
+        ports: [
+          { name: 'http', containerPort: 8080 },
+          { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+        ],
+        volumes: [{ name: 'data', mountPath: '/data', sizeGb: 5 }],
+      })
+    )
+    expect(created.status).toBe(201)
+    const containerId = created.body.data.container.containerId
+    const deploymentId = created.body.data.container.activeDeploymentId
+    expect(
+      (
+        await call('POST', `${base}/sleeper/public-ports`, {
+          portName: 'pg',
+          allowCidrs: ['10.0.0.0/8'],
+        })
+      ).status
+    ).toBe(201)
+
+    const running = entryOf(await desiredFor(cell), 'sleeper')
+    expect(running.deploymentId).toBe(deploymentId)
+    expect(running.stopped).toBeUndefined()
+    expect(running.publicTcp).toEqual([
+      { portName: 'pg', hostPort: 20300, allowCidrs: ['10.0.0.0/8'] },
+    ])
+    const volumeId = running.volumes[0].volumeId
+    expect(volumeId).toMatch(/^vol_/)
+    const deploymentsBefore = (
+      await call('GET', `${base}/sleeper/deployments`)
+    ).body.data.deployments.map((d: any) => d.deploymentId)
+    expect(deploymentsBefore).toEqual([deploymentId])
+
+    // Start requires the stopped state.
+    const earlyStart = await call('POST', `${base}/sleeper/start`)
+    expect(earlyStart.status).toBe(409)
+    expect(earlyStart.body.error?.code ?? earlyStart.body.code).toBe('OF_CONTAINER_NOT_STOPPED')
+
+    const stopped = await call('POST', `${base}/sleeper/stop`)
+    expect(stopped.status).toBe(200)
+    expect(stopped.body.data.container).toMatchObject({
+      containerId,
+      status: 'STOPPED',
+      activeDeploymentId: deploymentId,
+    })
+    expect(typeof stopped.body.data.revision).toBe('number')
+
+    // The same deployment stays in desired state, flagged stopped, with
+    // routes kept, no active public TCP, and volumes/history untouched.
+    const held = entryOf(await desiredFor(cell), 'sleeper')
+    expect(held).toMatchObject({ containerId, deploymentId, stopped: true })
+    expect(held.publicTcp).toBeUndefined()
+    expect(held.volumes).toEqual([{ volumeId, mountPath: '/data', readOnly: false }])
+    expect(held.routes.map((r: any) => r.hostname)).toContain('sleeper.apps.example.test')
+    expect(
+      (await call('GET', `${base}/sleeper/deployments`)).body.data.deployments.map(
+        (d: any) => d.deploymentId
+      )
+    ).toEqual(deploymentsBefore)
+    const volumeRows = await pool.query(
+      'select volume_id, deleted_at from plane_container_volumes where container_id=$1',
+      [containerId]
+    )
+    expect(volumeRows.rows).toEqual([{ volume_id: volumeId, deleted_at: null }])
+
+    const again = await call('POST', `${base}/sleeper/stop`)
+    expect(again.status).toBe(409)
+    expect(again.body.error?.code ?? again.body.code).toBe('OF_CONTAINER_ALREADY_STOPPED')
+    const restarted = await call('POST', `${base}/sleeper/restart`)
+    expect(restarted.status).toBe(409)
+    expect(restarted.body.error?.code ?? restarted.body.code).toBe('OF_CONTAINER_STOPPED')
+
+    const started = await call('POST', `${base}/sleeper/start`)
+    expect(started.status).toBe(200)
+    expect(started.body.data.container).toMatchObject({ status: 'ACTIVE' })
+    const restored = entryOf(await desiredFor(cell), 'sleeper')
+    expect(restored).toMatchObject({ containerId, deploymentId })
+    expect(restored.stopped).toBeUndefined()
+    expect(restored.publicTcp).toEqual([
+      { portName: 'pg', hostPort: 20300, allowCidrs: ['10.0.0.0/8'] },
+    ])
+    expect(restored.volumes).toEqual([{ volumeId, mountPath: '/data', readOnly: false }])
+    expect(
+      (await call('GET', `${base}/sleeper/deployments`)).body.data.deployments.map(
+        (d: any) => d.deploymentId
+      )
+    ).toEqual(deploymentsBefore)
+
+    const audit = await pool.query(
+      `select action from plane_audit_events
+        where team_id=$1 and resource_id=$2 and action in ('container.stop','container.start')
+        order by id`,
+      [team, containerId]
+    )
+    expect(audit.rows.map((r: any) => r.action)).toEqual(['container.stop', 'container.start'])
+
+    // A cell without the stopped-state capability refuses the stop, and
+    // the container stays ACTIVE there.
+    const bareBase = `/api/v1/cells/${bareCell}/teams/${team}/containers`
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [bareCell]
+    )
+    expect((await call('POST', bareBase, createBody('nostop'))).status).toBe(201)
+    const refused = await call('POST', `${bareBase}/nostop/stop`)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error?.code ?? refused.body.code).toBe(
+      'container_stopped_state_unsupported'
+    )
+    expect((await call('GET', `${bareBase}/nostop`)).body.data.container.status).toBe('ACTIVE')
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerStoppedState":true}'::jsonb where cell_id=$1`,
+      [bareCell]
+    )
+    expect((await call('POST', `${bareBase}/nostop/stop`)).status).toBe(200)
+    expect((await call('DELETE', `${bareBase}/nostop`)).status).toBe(200)
+
+    // Deleting from the stopped state works and removes the container.
+    expect((await call('POST', `${base}/sleeper/stop`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/sleeper`)).status).toBe(200)
+    expect((await call('GET', `${base}/sleeper`)).status).toBe(404)
+
+    // Restore the cells' original capabilities: later tests in this
+    // suite gate on the main cell having no tcp/stopped-state bits and
+    // allocate from their own public TCP pools.
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    await pool.query(`update plane_cells set capabilities='{}'::jsonb where cell_id=$1`, [bareCell])
+  })
+
   it('keeps non-active build deployments out of rollback and rendered desired state', async () => {
     const [shopRow] = (
       await pool.query(
@@ -986,6 +1139,24 @@ maybe('standalone containers e2e', () => {
     expect((await call('POST', `${base}/shop/restart`, undefined, `Bearer ${viewer}`)).status).toBe(
       403
     )
+    // Stop/start follow the same container write rule: a read-only key
+    // and a viewer are refused, a write key and an allowed deployer pass.
+    await pool.query(
+      `update plane_cells set capabilities = capabilities || '{"containerStoppedState":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    expect((await call('POST', `${base}/shop/stop`, undefined, `Bearer ${reader}`)).status).toBe(
+      403
+    )
+    expect((await call('POST', `${base}/shop/stop`, undefined, `Bearer ${writer}`)).status).toBe(
+      200
+    )
+    expect((await call('POST', `${base}/shop/start`, undefined, `Bearer ${viewer}`)).status).toBe(
+      403
+    )
+    expect((await call('POST', `${base}/shop/start`, undefined, `Bearer ${deployer}`)).status).toBe(
+      200
+    )
   })
 
   it('manages team registry credentials and projects them into render-inputs', async () => {
@@ -1277,10 +1448,11 @@ maybe('standalone containers e2e', () => {
     })
     expect(widened.status).toBe(200)
     expect(widened.body.data.publicPort.openToInternet).toBe(true)
+    const pgContainerId = (await call('GET', `${base}/pg`)).body.data.container.containerId
     const audit = await pool.query(
       `select action, details from plane_audit_events
-        where team_id=$1 and action like 'container.publicPort.%' order by id`,
-      [team]
+        where team_id=$1 and resource_id=$2 and action like 'container.publicPort.%' order by id`,
+      [team, pgContainerId]
     )
     expect(audit.rows.map((r) => r.action)).toEqual([
       'container.publicPort.expose',

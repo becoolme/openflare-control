@@ -938,8 +938,9 @@ mediated exec acknowledgements. The plane scans active migrations in
 `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default `5000`, bounded to one
 minute; `0` disables the periodic scan). Earlier saga states are not
 advanced by this reconciler: `planned`, `quiescing` and `moving-data`
-wait for their executor slices (the runtime stopped desired state and
-cell-executed staged restore), and `awaiting-cutover` advances only
+wait for their executor slices (the migration quiesce step and
+cell-executed staged restore; the runtime stopped desired state those
+steps need is implemented), and `awaiting-cutover` advances only
 through the operator confirm-cutover API call. See the migration runbook
 below.
 
@@ -997,8 +998,10 @@ re-driving after a plane crash resumes instead of duplicating work.
 - **Verification failures** on the target roll the migration back
   automatically (the `verifying` step records the failure and moves to
   `rolling-back` in the same transaction).
-- **Not yet installed:** the quiesce and data-move executors, which need
-  the runtime stopped desired state and cell-executed staged restore.
+- **Not yet installed:** the quiesce and data-move executors. The stopped
+  desired state (`stopped: true`, capability `containerStoppedState`)
+  and the standalone-container stop/start API are implemented; the
+  data-move step still needs cell-executed staged restore.
   Until they land, a migration cannot pass `moving-data`; roll it back
   from `planned`, `quiescing` or `moving-data` (the source is simply
   republished and confirmed serving) instead of moving data by hand. The

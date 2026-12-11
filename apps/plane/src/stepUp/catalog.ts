@@ -688,6 +688,13 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ],
     ['containers.restart', 'low', 'Restart a container service', [`POST ${CONTAINER}/restart`]],
     [
+      'containers.stop',
+      'medium',
+      'Stop a container service, retaining its volumes and deployment',
+      [`POST ${CONTAINER}/stop`],
+    ],
+    ['containers.start', 'low', 'Start a stopped container service', [`POST ${CONTAINER}/start`]],
+    [
       'containers.rollback',
       'medium',
       'Roll back a container service',

@@ -2499,7 +2499,7 @@ begin
     select 1 from pg_constraint where conname = 'plane_containers_status_check'
   ) then
     alter table plane_containers add constraint plane_containers_status_check
-      check (status in ('ACTIVE','BUILDING','ERROR','DELETED'));
+      check (status in ('ACTIVE','BUILDING','ERROR','DELETED','STOPPED'));
   end if;
   if not exists (
     select 1 from pg_constraint where conname = 'plane_container_deployments_status_check'
@@ -2548,6 +2548,30 @@ begin
   ) then
     alter table plane_container_deployments add constraint plane_container_deployments_spec_presence
       check (status='BUILDING' or spec is not null);
+  end if;
+end
+$$;
+-- `STOPPED` is a live, resource-owning container state (volumes and
+-- deployments retained, no replicas started). Replace the status
+-- constraint on an existing database in place.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_containers_status_check'
+       and conrelid = 'plane_containers'::regclass
+       and pg_get_constraintdef(oid) not like '%STOPPED%'
+  ) then
+    alter table plane_containers drop constraint plane_containers_status_check;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_containers_status_check'
+       and conrelid = 'plane_containers'::regclass
+  ) then
+    alter table plane_containers
+      add constraint plane_containers_status_check
+      check (status in ('ACTIVE','BUILDING','ERROR','DELETED','STOPPED'));
   end if;
 end
 $$;
@@ -3296,6 +3320,8 @@ end $$;
 -- Runner-reported public TCP exposure states (`listening` / `bind_failed` …),
 -- replaced on every status push like the rest of the runtime row.
 alter table plane_container_runtime add column if not exists public_tcp jsonb;
+-- Runner-confirmed stopped desired state from the latest status push.
+alter table plane_container_runtime add column if not exists stopped boolean not null default false;
 -- Containers created from a template (containers-templates-design §2).
 alter table plane_containers add column if not exists template_id text;
 alter table plane_containers add column if not exists template_major text;
