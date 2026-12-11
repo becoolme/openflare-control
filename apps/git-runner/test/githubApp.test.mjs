@@ -134,6 +134,111 @@ test('commit status API uses installation token and constrained status payload',
   })
 })
 
+test('app info reads the configured App slug with the App JWT', async () => {
+  const { privateKey, publicKey } = rsaFixture()
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new GitHubAppClient({
+    appId: '12345',
+    privateKey,
+    apiBaseUrl: 'https://github-api.test',
+    now: () => 1_700_000_000_000,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, { id: 12345, slug: 'openflare-test-app' })
+    },
+  })
+  assert.deepEqual(await client.appInfo(), { id: '12345', slug: 'openflare-test-app' })
+  assert.equal(calls[0]?.url, 'https://github-api.test/app')
+  const headers = /** @type {Record<string, string>} */ (calls[0]?.init.headers)
+  const jwt = headers.authorization.replace(/^Bearer /, '')
+  const [, payloadPart, signaturePart] = jwt.split('.')
+  assert.equal(decodeJwtPart(payloadPart).iss, '12345')
+  const verifier = createVerify('RSA-SHA256')
+  verifier.update(jwt.slice(0, jwt.lastIndexOf('.')))
+  verifier.end()
+  assert.equal(verifier.verify(publicKey, Buffer.from(signaturePart, 'base64url')), true)
+})
+
+test('app info rejects a response for another App or with an unsafe slug', async () => {
+  const { privateKey } = rsaFixture()
+  for (const payload of [
+    { id: 999, slug: 'openflare-test-app' },
+    { id: 12345, slug: '../escape' },
+    { id: 12345, slug: 'UPPER' },
+    { id: 12345 },
+  ]) {
+    const client = new GitHubAppClient({
+      appId: '12345',
+      privateKey,
+      apiBaseUrl: 'https://github-api.test',
+      fetchImpl: async () => jsonResponse(200, payload),
+    })
+    await assert.rejects(() => client.appInfo(), /Invalid GitHub App response/)
+  }
+})
+
+test('installation lookup confirms the App and reads the account from GitHub', async () => {
+  const { privateKey } = rsaFixture()
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new GitHubAppClient({
+    appId: '12345',
+    privateKey,
+    apiBaseUrl: 'https://github-api.test',
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, {
+        id: 98765,
+        app_id: 12345,
+        account: { login: 'openflare-org', type: 'Organization' },
+        suspended_at: null,
+      })
+    },
+  })
+  assert.deepEqual(await client.installation('98765'), {
+    installationId: '98765',
+    appId: '12345',
+    accountLogin: 'openflare-org',
+    accountType: 'Organization',
+    status: 'ACTIVE',
+  })
+  assert.equal(calls[0]?.url, 'https://github-api.test/app/installations/98765')
+})
+
+test('installation lookup rejects another App and accepts a suspended installation', async () => {
+  const { privateKey } = rsaFixture()
+  /** @param {unknown} payload */
+  const make = (payload) =>
+    new GitHubAppClient({
+      appId: '12345',
+      privateKey,
+      apiBaseUrl: 'https://github-api.test',
+      fetchImpl: async () => jsonResponse(200, payload),
+    })
+  await assert.rejects(
+    () =>
+      make({
+        id: 98765,
+        app_id: 999,
+        account: { login: 'openflare-org', type: 'Organization' },
+      }).installation('98765'),
+    /Invalid GitHub installation/
+  )
+  assert.equal(
+    (
+      await make({
+        id: 98765,
+        app_id: 12345,
+        account: { login: 'openflare-org', type: 'User' },
+        suspended_at: '2026-12-01T00:00:00Z',
+      }).installation('98765')
+    ).status,
+    'SUSPENDED'
+  )
+  await assert.rejects(() => make({}).installation('../escape'), /installation id is invalid/)
+})
+
 test('GitHub timeout also bounds a response body that never finishes', async () => {
   const { privateKey } = rsaFixture()
   const client = new GitHubAppClient({

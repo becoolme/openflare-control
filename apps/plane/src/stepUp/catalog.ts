@@ -386,6 +386,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   installation: [
     [
+      'git.install.start',
+      'high',
+      'Install the GitHub App and register an installation',
+      ['POST /api/v1/git-deploy/github-app/install'],
+    ],
+    [
       'installation.update.start',
       'critical',
       'Start an installation upgrade or rollback',

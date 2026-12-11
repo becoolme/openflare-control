@@ -13,6 +13,7 @@ const props = defineProps<{
   error: string | null
   errorCode?: string | null
   pending: boolean
+  installing?: boolean
   dialogOpen: boolean
   editing: boolean
   formError: string | null
@@ -47,6 +48,7 @@ function pickInstallation(
 
 const emit = defineEmits<{
   add: []
+  install: []
   edit: [installation: GitInstallationInfo]
   cancel: []
   save: []
@@ -77,7 +79,15 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
       <UiButton
         variant="primary"
         size="sm"
-        :disabled="loading || unavailable || pending"
+        :disabled="loading || unavailable || pending || installing"
+        @click="emit('install')"
+      >
+        {{ installing ? 'Opening GitHub…' : 'Install GitHub App' }}
+      </UiButton>
+      <UiButton
+        variant="secondary"
+        size="sm"
+        :disabled="loading || unavailable || pending || installing"
         @click="emit('add')"
       >
         Add installation

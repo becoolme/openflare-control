@@ -44,6 +44,10 @@ export interface AdminDeps {
   buildRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
+  /** Console GitHub App install flow. Undefined leaves the install button
+      unavailable; the manual registration and Find installations paths
+      remain. */
+  gitHubApp?: import('../githubAppInstall.js').GitHubAppInstallConfig
   /** GitHub API overrides for the clone-free detection preview. */
   gitDetection?: import('../gitDetectionPreview.js').GitDetectionPreviewDeps
   /** GitHub API overrides and credential hook for bind-time repository checks. */

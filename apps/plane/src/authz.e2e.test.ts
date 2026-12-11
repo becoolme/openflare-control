@@ -1081,6 +1081,15 @@ maybe('authorization negative matrix e2e', () => {
       }
     })
 
+    it('refuses every non-session principal on the console install flow', async () => {
+      const start = '/api/v1/git-deploy/github-app/install'
+      const callback = `/api/v1/git-deploy/github-app/callback?state=${'A'.repeat(43)}`
+      for (const auth of [viewerA, deployerA, workerToken, await key(['*'])]) {
+        expect((await call('POST', start, auth, {})).status).toBe(403)
+        expect((await call('GET', callback, auth)).status).toBe(403)
+      }
+    })
+
     it('API keys need containers:write; a write key is filtered by the first-team claim', async () => {
       for (const scopes of [['containers:read'], ['git-deploy:read'], ['workers:write']]) {
         const auth = await key(scopes)

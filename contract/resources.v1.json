@@ -395,6 +395,7 @@
         "GET /api/v1/git-deploy/available-installations",
         "GET /api/v1/git-deploy/connections",
         "GET /api/v1/git-deploy/connections/{connectionId}",
+        "GET /api/v1/git-deploy/github-app/callback",
         "GET /api/v1/git-deploy/installations",
         "GET /api/v1/git-deploy/installations/{installationId}",
         "GET /api/v1/git-deploy/installations/{installationId}/catalog",
@@ -404,6 +405,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",
         "POST /api/v1/git-deploy/connections",
+        "POST /api/v1/git-deploy/github-app/install",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
@@ -1025,7 +1027,8 @@
       "system-advisories": ["system-advisories"],
       "member-api-keys": ["member-api-keys"],
       "traffic-analytics": ["traffic-analytics"],
-      "observability-api": ["observability"]
+      "observability-api": ["observability"],
+      "github-app-install": ["git-deploy"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

@@ -277,7 +277,9 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
  * surface: the cell pull token (`/cells/:c/token`), edge-router tokens
  * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`),
  * plus imported TLS certificates, whose cell endpoint returns decrypted
- * private keys to the materializer.
+ * private keys to the materializer, and the console-driven GitHub App install
+ * flow, whose one-time state is bound to a console session that API keys do
+ * not have.
  * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
@@ -288,6 +290,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'api-tokens',
   'member-api-keys',
   'certificates',
+  'github-app',
 ])
 
 /** A parameter or wildcard position in a route template. Never compared

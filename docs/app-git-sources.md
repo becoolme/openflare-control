@@ -860,3 +860,51 @@ container before the image build pipeline itself is functional.
   watched shared files.
 - Commit provenance attestations and image signing can build on the immutable
   commit/context/digest chain; they are not part of phase 1.
+
+## 16. Installing the GitHub App from the console
+
+The console can start the installation instead of asking an operator to visit
+GitHub first and then type ids by hand.
+
+1. Set the App's **Setup URL** to
+   `https://<console-host>/api/v1/git-deploy/github-app/callback` and enable
+   **Redirect on update**. The path reaches the plane through the console
+   proxy, so the callback carries the operator's console session.
+2. Configure the App id (`GITHUB_APP_ID`; the one-click installer exports it
+   from `OPENFLARE_GITHUB_APP_ID`). Installation secret references default to
+   `file:/run/secrets/github_app_private_key` and
+   `file:/run/secrets/github_webhook_secret`, matching the one-click compose
+   mount. Override them with `GITHUB_APP_PRIVATE_KEY_FILE` and
+   `GITHUB_WEBHOOK_SECRET_FILE` when the deployment uses different paths.
+3. In **Settings → GitHub installations**, choose **Install GitHub App**. The
+   plane asks the trusted runner for the App's public slug (`GET /app`), stores
+   a one-time state nonce bound to the console session (10 minute TTL), and
+   redirects the browser to
+   `https://github.com/apps/<slug>/installations/new?state=<nonce>`.
+4. GitHub redirects back with `installation_id`, `setup_action` and `state`.
+   The callback consumes the nonce atomically. A missing, expired, replayed or
+   other-session nonce is rejected with
+   `400 OF_GITHUB_APP_SETUP_STATE_INVALID`.
+5. The runner reads `GET /app/installations/<id>` with the App JWT and reports
+   the real account and `app_id`. The plane refuses an installation of another
+   App (`409 OF_GITHUB_APP_MISMATCH`) and registers the row with the configured
+   credential references. Redirect query parameters are never trusted as
+   account data.
+
+`setup_action=update` (repository selection changed) refreshes the registered
+account and status. `setup_action=request` (an organization member requested
+the App but an owner has not approved it) redirects back with a
+`github=requested` notice and registers nothing.
+
+The App private key stays in the trusted runner; the plane receives only the
+slug and normalized installation fields through the HMAC-authenticated catalog.
+The state nonce proves that the callback belongs to an install the signed-in
+operator started. A user-to-server `GET /user/installations` check would add an
+independent proof that the operator controls the account; it is optional and
+requires App user-authorization credentials, so it is not part of this flow
+yet.
+
+**Add installation** and **Find installations** remain as the recovery paths
+for installations created outside the console, and for deployments that have
+not configured the install flow. For a single-owner deployment, set the App to
+**Only on this account** so GitHub does not offer it to unrelated accounts.

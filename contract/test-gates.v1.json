@@ -375,6 +375,12 @@
       "reason": "requires a real isolated Postgres database to exercise the commit-status outbox claim, backoff and coalescing semantics; the unit-only lane must not pretend this ran"
     },
     {
+      "file": "apps/plane/src/githubAppInstall.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database for the one-time setup-state consumption, installation upsert and credential-tuple invariant; the unit-only lane must not pretend this ran"
+    },
+    {
       "file": "apps/plane/src/gitConnections.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

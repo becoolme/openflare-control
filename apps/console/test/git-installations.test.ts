@@ -7,6 +7,7 @@ import Button from '~/components/ui/Button.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
 import {
   apiPutGitInstallation,
+  apiStartGitHubAppInstall,
   type GitInstallationInfo,
   type GitInstallationInput,
 } from '~/composables/useConsoleApi'
@@ -59,6 +60,7 @@ function mountManager(props: Record<string, unknown> = {}) {
       unavailable: false,
       error: null,
       pending: false,
+      installing: false,
       dialogOpen: false,
       editing: false,
       formError: null,
@@ -197,6 +199,25 @@ describe('apiPutGitInstallation', () => {
       code: 'OF_BAD_REQUEST',
     })
   })
+
+  it('starts the session-bound GitHub App install flow', async () => {
+    fetchMock.mockResolvedValue({
+      data: {
+        installUrl: 'https://github.com/apps/openflare/installations/new?state=abc',
+        expiresAt: '2026-12-11T14:10:00.000Z',
+      },
+    })
+    await expect(apiStartGitHubAppInstall()).resolves.toEqual({
+      installUrl: 'https://github.com/apps/openflare/installations/new?state=abc',
+      expiresAt: '2026-12-11T14:10:00.000Z',
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/git-deploy/github-app/install',
+      expect.objectContaining({ method: 'POST', body: {} })
+    )
+    const options = fetchMock.mock.calls[0]?.[1] as { headers: Headers }
+    expect(options.headers.get('x-openflare-console-request')).toBe('1')
+  })
 })
 
 describe('GitInstallations', () => {
@@ -214,8 +235,14 @@ describe('GitInstallations', () => {
     expect(wrapper.text()).not.toContain('secret-value')
   })
 
-  it('emits add, edit and status transitions without inventing endpoints', async () => {
+  it('emits install, add, edit and status transitions without inventing endpoints', async () => {
     const wrapper = mountManager()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Install GitHub App')!
+      .trigger('click')
+    expect(wrapper.emitted('install')).toHaveLength(1)
+
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Add installation')!

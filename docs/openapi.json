@@ -26755,6 +26755,33 @@
         "x-mcp": false
       }
     },
+    "/api/v1/git-deploy/github-app/install": {
+      "post": {
+        "operationId": "post_git_deploy_github_app_install",
+        "summary": "Create install",
+        "tags": [
+          "git-deploy"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": false
+      }
+    },
     "/api/v1/git-deploy/installations": {
       "get": {
         "operationId": "get_git_deploy_installations",

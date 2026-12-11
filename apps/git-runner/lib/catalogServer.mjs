@@ -32,6 +32,19 @@ export function createCatalogServer(github, runnerToken) {
         res.end(JSON.stringify(await github.listInstallations(page)))
         return
       }
+      if (url.searchParams.get('scope') === 'app') {
+        res.end(JSON.stringify(await github.appInfo()))
+        return
+      }
+      if (url.searchParams.get('scope') === 'installation') {
+        const installationId = url.searchParams.get('installationId') ?? ''
+        if (!/^[0-9]{1,39}$/.test(installationId)) {
+          res.writeHead(400).end('{}')
+          return
+        }
+        res.end(JSON.stringify(await github.installation(installationId)))
+        return
+      }
       if (url.searchParams.get('appId') !== github.appId) {
         res.writeHead(404).end('{}')
         return

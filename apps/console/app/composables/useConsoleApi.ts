@@ -962,6 +962,15 @@ export function apiGitInstallations() {
   return consoleApi<{ installations: GitInstallationInfo[] }>('/api/v1/git-deploy/installations')
 }
 
+/** Start the GitHub App install flow. The plane returns a GitHub URL carrying
+ *  a one-time state bound to this console session. */
+export function apiStartGitHubAppInstall() {
+  return consoleApi<{ installUrl: string; expiresAt: string }>(
+    '/api/v1/git-deploy/github-app/install',
+    { method: 'POST', body: {} }
+  )
+}
+
 export interface GitInstallationInput {
   appId: string
   accountLogin: string

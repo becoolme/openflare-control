@@ -1391,6 +1391,15 @@ GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret
 
 plane 用 App private key mint 短期 installation token。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。
 
+控制台可以在 **Settings → GitHub installations** 中直接开始安装：plane 通过
+`git-runner` 的受信 catalog 读取 App slug 和 installation，`OPENFLARE_GITHUB_APP_ID`
+会作为 `GITHUB_APP_ID` 传给 plane。请在该 App 的 **Setup URL** 中填写
+`https://<OPENFLARE_CONSOLE_HOST>/api/v1/git-deploy/github-app/callback`，并启用
+**Redirect on update**；安装完成后 GitHub 会带一次性 `state` 回到该地址，由 plane
+校验后自动登记 installation。单租户部署建议把 App 设为 **Only on this account**。
+未配置 `OPENFLARE_GITHUB_APP_ID` 时，控制台仍保留手动 **Add installation** 和
+**Find installations** 作为恢复路径。
+
 PAT/GitHub Actions 外部部署可以作为以后的 fallback，但不是 managed auto-deploy 的第一版主路径。
 
 ### 16.5 数据模型

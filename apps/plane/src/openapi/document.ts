@@ -44,6 +44,12 @@ export const OPENAPI_EXCLUSIONS: ReadonlyArray<{
     reason:
       'Cell-side imported-certificate material (including private keys) for the trusted tls-materializer.',
   },
+  {
+    method: 'GET',
+    path: '/api/v1/git-deploy/github-app/callback',
+    reason:
+      'Browser redirect endpoint for the GitHub App Setup URL, not an operator API; it answers with a 303 to the console.',
+  },
 ]
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const

@@ -780,6 +780,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/git-deploy/github-app/callback"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/git-deploy/installations"
     },
     {
@@ -1401,6 +1405,10 @@
     {
       "method": "POST",
       "path": "/api/v1/git-deploy/connections"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/git-deploy/github-app/install"
     },
     {
       "method": "POST",

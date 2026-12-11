@@ -634,6 +634,22 @@ create table if not exists plane_github_installations (
   )
 );
 
+-- One-time state nonces for the console-driven GitHub App install flow. The
+-- nonce is bound to the console session that started the install and is
+-- consumed atomically by the App Setup URL callback, so a forged or replayed
+-- callback has no live row. Only the SHA-256 of the nonce is stored.
+create table if not exists plane_github_install_states (
+  state_hash text primary key check (state_hash ~ '^[0-9a-f]{64}$'),
+  session_id_hash text not null check (session_id_hash ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  check (expires_at > created_at)
+);
+
+create index if not exists plane_github_install_states_expiry
+  on plane_github_install_states (expires_at);
+
 -- One active repository binding per worker. Repository owner/name comparisons
 -- are lowercased because GitHub names are case-insensitive; branches remain
 -- exact because git refs are case-sensitive. The composite worker FK keeps the

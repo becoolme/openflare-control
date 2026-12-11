@@ -5183,6 +5183,45 @@
     },
     {
       "schemaVersion": 1,
+      "id": "github-app-install",
+      "version": 1,
+      "owner": "git-deploy",
+      "operations": [
+        {
+          "id": "git-app.install.start",
+          "method": "POST",
+          "path": "/api/v1/git-deploy/github-app/install",
+          "source": "admin/githubAppInstall.ts#registerGitHubAppInstall",
+          "input": [],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/githubAppInstall.e2e.test.ts"
+          ],
+          "description": "Start the session-bound GitHub App installation. The handler requires a console session, fetches the App slug through the trusted runner catalog and stores a one-time state nonce bound to that session. The e2e suite drives the real HTTP route against Postgres with a stubbed runner catalog."
+        },
+        {
+          "id": "git-app.install.callback",
+          "method": "GET",
+          "path": "/api/v1/git-deploy/github-app/callback",
+          "source": "admin/githubAppInstall.ts#registerGitHubAppInstall",
+          "input": [],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/githubAppInstall.e2e.test.ts"
+          ],
+          "description": "GitHub App Setup URL callback. It is a browser redirect rather than a JSON API: it consumes the session-bound state nonce atomically, verifies the installation App through the trusted runner catalog and redirects to the console settings with the outcome. The e2e suite covers install, update, request, forged and replayed state."
+        }
+      ],
+      "file": "github-app-install.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "integrated-metrics",
       "version": 1,
       "owner": "metrics",
@@ -8924,6 +8963,36 @@
         "apps/plane/src/tlsMaterializer.test.ts"
       ],
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    },
+    {
+      "id": "git-app.install.start",
+      "method": "POST",
+      "path": "/api/v1/git-deploy/github-app/install",
+      "source": "admin/githubAppInstall.ts#registerGitHubAppInstall",
+      "input": [],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/githubAppInstall.e2e.test.ts"
+      ],
+      "description": "Start the session-bound GitHub App installation. The handler requires a console session, fetches the App slug through the trusted runner catalog and stores a one-time state nonce bound to that session. The e2e suite drives the real HTTP route against Postgres with a stubbed runner catalog."
+    },
+    {
+      "id": "git-app.install.callback",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/github-app/callback",
+      "source": "admin/githubAppInstall.ts#registerGitHubAppInstall",
+      "input": [],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/githubAppInstall.e2e.test.ts"
+      ],
+      "description": "GitHub App Setup URL callback. It is a browser redirect rather than a JSON API: it consumes the session-bound state nonce atomically, verifies the installation App through the trusted runner catalog and redirects to the console settings with the outcome. The e2e suite covers install, update, request, forged and replayed state."
     },
     {
       "id": "member-api-keys.self.list",
@@ -330648,6 +330717,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "81866010376b8c52dffaa7cf4358e654f21abee9ea619672d7f1de53f3c5b56f",
-  "planDigest": "8ea0e4934f15a5363812b8f546285c3cd6c238a311fa8e09c0a7b0f755e9bfc0"
+  "definitionsDigest": "d0c6301847ba93dedd30ad06bac443135d88e2b23fcc02f33d317284efd5dfd2",
+  "planDigest": "363a8dd505b5fda4b89ba4a8e4d3b447193c65dc15edf58746e7da06a97d37fc"
 }

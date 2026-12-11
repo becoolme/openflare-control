@@ -25,6 +25,12 @@ const installation = z.object({
   accountType: z.enum(['User', 'Organization']),
   status: z.enum(['ACTIVE', 'SUSPENDED']),
 })
+/** The configured App as reported by the trusted runner (`GET /app`). */
+export const gitHubAppInfo = z
+  .object({ id, slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/) })
+  .strict()
+/** One installation of the configured App, read from GitHub by the runner. */
+export const gitHubInstallationInfo = installation.strict()
 
 export const gitSourceInstallationsQuery = z.object({ page: pageNumber }).strict()
 export const gitSourceCatalogQuery = z
@@ -37,7 +43,12 @@ export const gitSourceCatalogQuery = z
 /** Team-scoped app GitHub source discovery, under the `containers` resource. */
 export const gitSourceDiscoveryScope = '/api/v1/cells/:cellId/teams/:teamId/containers/git-deploy'
 
-async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.ZodTypeAny) {
+async function fetchCatalog<S extends z.ZodTypeAny>(
+  deps: AdminDeps,
+  query: URLSearchParams,
+  schema: S,
+  notFound?: string
+): Promise<z.output<S>> {
   if (!deps.gitCatalogUrl || !deps.gitRunnerToken)
     throw new OfControlError(503, 'GitHub catalog is not configured')
   const bearer = createHmac('sha256', deps.gitRunnerToken)
@@ -52,6 +63,8 @@ async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.Z
       redirect: 'error',
     })
     if (result.status === 429) throw new OfControlError(429, 'GitHub catalog rate limit exceeded')
+    if (result.status === 404 && notFound)
+      throw new OfControlError(404, notFound, 'OF_GITHUB_INSTALLATION_NOT_FOUND')
     if ([403, 404, 422].includes(result.status))
       throw new OfControlError(422, 'GitHub App cannot access this installation or repository')
     if (!result.ok) throw new OfControlError(503, 'GitHub catalog unavailable')
@@ -62,6 +75,24 @@ async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.Z
     if (error instanceof OfControlError) throw error
     throw new OfControlError(503, 'GitHub catalog unavailable')
   }
+}
+
+/** The configured App (id and public slug), read through the trusted runner. */
+export async function fetchGitHubAppInfo(deps: AdminDeps): Promise<z.output<typeof gitHubAppInfo>> {
+  return fetchCatalog(deps, new URLSearchParams({ scope: 'app' }), gitHubAppInfo)
+}
+
+/** One installation of the configured App, read from GitHub by the runner. */
+export async function fetchGitHubInstallationInfo(
+  deps: AdminDeps,
+  installationId: string
+): Promise<z.output<typeof gitHubInstallationInfo>> {
+  return fetchCatalog(
+    deps,
+    new URLSearchParams({ scope: 'installation', installationId }),
+    gitHubInstallationInfo,
+    'GitHub installation not found'
+  )
 }
 
 /**

@@ -63,6 +63,8 @@ export interface AppDeps {
   buildRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
+  /** Console GitHub App install flow configuration. */
+  gitHubApp?: import('./githubAppInstall.js').GitHubAppInstallConfig
   /** GitHub API overrides for the clone-free detection preview. */
   gitDetection?: import('./gitDetectionPreview.js').GitDetectionPreviewDeps
   /** GitHub API overrides and credential hook for bind-time repository checks. */

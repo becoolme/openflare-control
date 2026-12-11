@@ -3,6 +3,7 @@ import {
   ConsoleApiError,
   apiGitInstallations,
   apiPutGitInstallation,
+  apiStartGitHubAppInstall,
   apiStartUpdate,
   apiSwitchEdgeMode,
   apiSwitchScaleZero,
@@ -59,6 +60,7 @@ const gitInstallationEditing = ref(false)
 const gitInstallationFormError = ref<string | null>(null)
 const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationAction = useAction()
+const gitInstallStarting = ref(false)
 const gitInstallationForm = reactive<GitInstallationDraft>({
   installationId: '',
   appId: '',
@@ -100,6 +102,44 @@ async function refreshGitInstallations() {
   } finally {
     gitInstallationsLoading.value = false
   }
+}
+
+async function startGitHubAppInstall() {
+  if (gitInstallStarting.value) return
+  gitInstallStarting.value = true
+  gitInstallationsActionError.value = null
+  try {
+    const { installUrl } = await apiStartGitHubAppInstall()
+    window.location.assign(installUrl)
+  } catch (error) {
+    gitInstallationsActionError.value =
+      error instanceof ConsoleApiError && error.code
+        ? { message: error.message, code: error.code }
+        : { message: error instanceof Error ? error.message : String(error) }
+    gitInstallStarting.value = false
+  }
+}
+
+/** The App's Setup URL redirects back to /settings with the callback result.
+ *  Refresh the list and acknowledge it once, then drop the query so a reload
+ *  does not repeat the message. */
+async function acknowledgeGitHubAppSetup() {
+  const params = new URLSearchParams(window.location.search)
+  const outcome = params.get('github')
+  if (!outcome) return
+  if (outcome === 'installed') toasts.ok('GitHub App installed and registered')
+  else if (outcome === 'updated') toasts.ok('GitHub App installation updated')
+  else if (outcome === 'requested')
+    toasts.ok('Installation requested; an organization owner must approve it')
+  await refreshGitInstallations()
+  params.delete('github')
+  params.delete('installation_id')
+  const search = params.toString()
+  window.history.replaceState(
+    null,
+    '',
+    `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`
+  )
 }
 
 function openGitInstallationAdd() {
@@ -552,7 +592,8 @@ function reloadConsole() {
 }
 
 onMounted(async () => {
-  void refreshGitInstallations()
+  if (new URLSearchParams(window.location.search).has('github')) void acknowledgeGitHubAppSetup()
+  else void refreshGitInstallations()
   void refreshAdvisories()
   await refreshStatus()
   useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
@@ -828,11 +869,13 @@ onBeforeUnmount(() => {
       :error="gitInstallationsDisplayError"
       :error-code="gitInstallationsActionError?.code ?? null"
       :pending="gitInstallationAction.pending.value"
+      :installing="gitInstallStarting"
       :dialog-open="gitInstallationDialogOpen"
       :editing="gitInstallationEditing"
       :form-error="gitInstallationFormDisplayError"
       :form-error-code="gitInstallationFormActionError?.code ?? null"
       @add="openGitInstallationAdd"
+      @install="startGitHubAppInstall"
       @edit="openGitInstallationEdit"
       @cancel="closeGitInstallationDialog"
       @save="saveGitInstallation"

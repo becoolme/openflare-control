@@ -206,6 +206,96 @@ export class GitHubAppClient {
     }
   }
 
+  /**
+   * The configured App as GitHub reports it. The console install URL needs the
+   * public slug; the plane never receives the App private key.
+   *
+   * @returns {Promise<{ id: string, slug: string }>}
+   */
+  async appInfo() {
+    const jwt = createGitHubAppJwt({
+      appId: this.appId,
+      privateKey: this.privateKey,
+      now: this.now,
+    })
+    const payload = await this.requestJson('/app', {
+      method: 'GET',
+      token: jwt,
+      failureCode: 'GITHUB_CATALOG_FAILED',
+      step: 'github-catalog',
+    })
+    const app = /** @type {{ id?: unknown, slug?: unknown }} */ (payload)
+    if (
+      typeof app.id !== 'number' ||
+      !Number.isSafeInteger(app.id) ||
+      app.id <= 0 ||
+      String(app.id) !== this.appId ||
+      typeof app.slug !== 'string' ||
+      !/^[a-z0-9][a-z0-9-]{0,99}$/.test(app.slug)
+    ) {
+      throw new GitHubApiError('GITHUB_CATALOG_FAILED', 502, 'Invalid GitHub App response', {
+        step: 'github-catalog',
+      })
+    }
+    return { id: this.appId, slug: app.slug }
+  }
+
+  /**
+   * One installation of the configured App. The setup callback uses this to
+   * confirm the installation belongs to this App and to read the account from
+   * GitHub instead of trusting callback query parameters.
+   *
+   * @param {string} installationId
+   * @returns {Promise<{ installationId: string, appId: string, accountLogin: string, accountType: string, status: 'ACTIVE' | 'SUSPENDED' }>}
+   */
+  async installation(installationId) {
+    if (!/^[0-9]{1,39}$/.test(installationId)) {
+      throw new GitHubApiError('GITHUB_CATALOG_FAILED', 0, 'GitHub installation id is invalid', {
+        step: 'github-catalog',
+      })
+    }
+    const jwt = createGitHubAppJwt({
+      appId: this.appId,
+      privateKey: this.privateKey,
+      now: this.now,
+    })
+    const payload = await this.requestJson(
+      `/app/installations/${encodeURIComponent(installationId)}`,
+      {
+        method: 'GET',
+        token: jwt,
+        failureCode: 'GITHUB_CATALOG_FAILED',
+        step: 'github-catalog',
+      }
+    )
+    const row =
+      /** @type {{ id?: unknown, app_id?: unknown, account?: { login?: unknown, type?: unknown }, suspended_at?: unknown }} */ (
+        payload
+      )
+    const accountType = row.account?.type
+    const accountLogin = row.account?.login
+    if (
+      typeof row.id !== 'number' ||
+      !Number.isSafeInteger(row.id) ||
+      row.id <= 0 ||
+      String(row.id) !== installationId ||
+      String(row.app_id) !== this.appId ||
+      !['User', 'Organization'].includes(String(accountType)) ||
+      !isValidGitHubOwner(String(accountLogin))
+    ) {
+      throw new GitHubApiError('GITHUB_CATALOG_FAILED', 502, 'Invalid GitHub installation', {
+        step: 'github-catalog',
+      })
+    }
+    return {
+      installationId,
+      appId: this.appId,
+      accountLogin: String(accountLogin),
+      accountType: String(accountType),
+      status: row.suspended_at ? 'SUSPENDED' : 'ACTIVE',
+    }
+  }
+
   /** @param {number} page */
   async listInstallations(page) {
     const jwt = createGitHubAppJwt({

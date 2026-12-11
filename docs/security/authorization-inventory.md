@@ -502,6 +502,34 @@ claim), `gitCatalog.test.ts` (claim filter, pagination, secret stripping, and
 no runner call for a foreign installation) and `gitDetectionPreview.test.ts`
 (the preview's claim rule, with no GitHub call for a foreign installation).
 
+## Console GitHub App install flow
+
+`POST /api/v1/git-deploy/github-app/install` and the App Setup URL callback
+`GET /api/v1/git-deploy/github-app/callback` are operator-global management
+routes. They are not on any API-key or member allow-list, so an API key, member
+credential or worker token gets 403 before the handler. Both additionally need
+a console session (`OF_GITHUB_APP_INSTALL_SESSION_REQUIRED`): the master bearer
+token is not enough because the setup state is bound to the session that
+started the install.
+
+The start call stores only the SHA-256 of a 32-byte nonce, bound to the
+session's `id_hash` with a 10 minute expiry. The callback consumes it with a
+single `UPDATE ... WHERE used_at IS NULL AND expires_at > now()` predicate, so
+a forged, expired, replayed or other-session state gets
+`400 OF_GITHUB_APP_SETUP_STATE_INVALID` before any GitHub call. The callback
+then reads the installation through the trusted runner catalog (App JWT stays
+in the runner), refuses an installation whose `app_id` is not the configured
+App (`409 OF_GITHUB_APP_MISMATCH`), and registers the account fields reported
+by GitHub, never the redirect query parameters. `setup_action=request`
+registers nothing. Responses carry no secret reference values beyond the
+installation's normal public DTO.
+
+Pinned by `githubAppInstall.e2e.test.ts` (start, install/update/request,
+session binding, forged/replayed state, another App, missing and suspended
+installations, non-session refusal) and the runner's
+`githubApp.test.mjs`/`catalogServer.test.mjs` (App slug and installation
+normalization).
+
 ## Standalone app GitHub source settings
 
 `GET`, `PUT` and `DELETE

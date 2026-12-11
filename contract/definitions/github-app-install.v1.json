@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "github-app-install",
+  "version": 1,
+  "owner": "git-deploy",
+  "operations": [
+    {
+      "id": "git-app.install.start",
+      "method": "POST",
+      "path": "/api/v1/git-deploy/github-app/install",
+      "source": "admin/githubAppInstall.ts#registerGitHubAppInstall",
+      "input": [],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/githubAppInstall.e2e.test.ts"],
+      "description": "Start the session-bound GitHub App installation. The handler requires a console session, fetches the App slug through the trusted runner catalog and stores a one-time state nonce bound to that session. The e2e suite drives the real HTTP route against Postgres with a stubbed runner catalog."
+    },
+    {
+      "id": "git-app.install.callback",
+      "method": "GET",
+      "path": "/api/v1/git-deploy/github-app/callback",
+      "source": "admin/githubAppInstall.ts#registerGitHubAppInstall",
+      "input": [],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/githubAppInstall.e2e.test.ts"],
+      "description": "GitHub App Setup URL callback. It is a browser redirect rather than a JSON API: it consumes the session-bound state nonce atomically, verifies the installation App through the trusted runner catalog and redirects to the console settings with the outcome. The e2e suite covers install, update, request, forged and replayed state."
+    }
+  ]
+}

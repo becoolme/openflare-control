@@ -35,6 +35,7 @@ import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
+import { githubAppInstallConfigFromEnv } from './githubAppInstall.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
@@ -568,6 +569,7 @@ const app = createApp({
   gitRunnerToken,
   buildRunnerToken,
   gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
+  gitHubApp: githubAppInstallConfigFromEnv(process.env),
   gitRunnerLeaseMs,
   signing,
   // Worker secrets get an independent at-rest key: rotating

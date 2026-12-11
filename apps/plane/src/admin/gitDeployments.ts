@@ -12,6 +12,7 @@ import { containerName } from '../containerSpec.js'
 import { readDeploymentCommitStatuses, registerGitCommitStatuses } from './gitCommitStatuses.js'
 import { gitWorkerScope, registerGitBuildEnvironment } from './gitBuildEnvironment.js'
 import { registerGitCatalog, registerGitSourceDiscovery } from './gitCatalog.js'
+import { registerGitHubAppInstall } from './githubAppInstall.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
@@ -727,6 +728,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
 
   registerGitCatalog(app, deps)
   registerGitSourceDiscovery(app, deps)
+  registerGitHubAppInstall(app, deps)
   registerGitConnections(app, deps)
 
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
