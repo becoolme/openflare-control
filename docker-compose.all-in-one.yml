@@ -135,6 +135,17 @@ services:
       # still tolerated; the installer always writes the file path when the
       # gitdeploy profile is enabled, after which plane accepts only this token.
       PLANE_GIT_RUNNER_TOKEN_FILE: ${PLANE_GIT_RUNNER_TOKEN_FILE:-}
+      # Image builds (docs/image-build-pipeline.md §17): builds stay off
+      # unless the operator sets PLANE_IMAGE_BUILDS=1 together with the
+      # `builds` profile. The runner token file path is empty while builds
+      # are disabled (the mounted placeholder stays unread), exactly like
+      # the git-runner token above; enabling builds points it at the
+      # installer-managed secret file. PLANE_BUILD_REGISTRY_HOST is the
+      # first-party registry hostname the credential issuer (plane) and the
+      # registry auth shim share; empty keeps both in their disabled state.
+      PLANE_BUILD_RUNNER_TOKEN_FILE: ${PLANE_BUILD_RUNNER_TOKEN_FILE:-}
+      PLANE_IMAGE_BUILDS: ${PLANE_IMAGE_BUILDS:-0}
+      PLANE_BUILD_REGISTRY_HOST: ${PLANE_BUILD_REGISTRY_HOST:-}
       PLANE_GIT_CATALOG_URL: http://git-runner:8791/catalog
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'
@@ -148,6 +159,7 @@ services:
       - github_webhook_secret
       - github_app_private_key
       - git_runner_token
+      - build_runner_token
       - plane_backup_token
       - console_auth_password
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
@@ -168,8 +180,10 @@ services:
       # 409 OF_BACKUP_FILE_MISSING.
       - 'backup-data:/backups-ro:ro'
     # C1: DB access on `backend`; Traefik/remote-cell access on `default`.
-    # `gitdeploy` is the narrow runner<->plane control network.
-    networks: ['default', 'backend', 'gitdeploy']
+    # `gitdeploy` is the narrow runner<->plane control network; `builds`
+    # carries plane<->build-runner<->registry-shim traffic (profile-gated
+    # services; the network itself is inert while the profile is off).
+    networks: ['default', 'backend', 'gitdeploy', 'builds']
     healthcheck:
       # node:slim has no curl — use the runtime itself.
       test:
@@ -317,6 +331,134 @@ services:
           cpus: '1.0'
           memory: 512M
           pids: 256
+
+  # First-party build registry upstream (profile `builds`, explicitly
+  # enabled in .env). This is the digest-pinned OCI Distribution registry
+  # picked in docs/image-build-pipeline.md §7.1/§20. It publishes no port
+  # and joins only the internal `builds-registry` network, so the auth
+  # shim below is the sole path to it: clients authenticate to the shim,
+  # which enforces the per-team `<teamId>/` ACL and storage quota and
+  # proxies here without forwarding client credentials. Blobs live on the
+  # dedicated build-registry-data volume, separate from plane bundles and
+  # assets (§7.5).
+  build-registry-upstream:
+    profiles: ['builds']
+    image: distribution/distribution:3.0.0@sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2
+    restart: unless-stopped
+    volumes: ['build-registry-data:/var/lib/registry']
+    networks: ['builds-registry']
+    # No healthcheck, deliberately: the Distribution image is scratch-based
+    # (the registry binary is the only executable inside), so no probe
+    # command could run — the same documented skip as worker-dns. The auth
+    # shim's /healthz probes this upstream over HTTP instead, and the shim
+    # is what build-runner waits on.
+
+  # Build-registry auth shim (profile `builds`). Runs from the plane image
+  # like tls-materializer: a small first-party entrypoint
+  # (apps/plane/src/buildRegistryProxy.ts) that serves the Distribution
+  # token flow, enforces `<teamId>/` repository ACL plus the per-team
+  # storage quota, terminates TLS when cert/key material is configured,
+  # and proxies to build-registry-upstream. It mounts the registry volume
+  # read-only for the quota scan and never writes registry storage.
+  # Required settings are documented in docs/operations.md ("First-party
+  # build registry"); with the placeholder TLS/credential secret files it
+  # fails closed at startup instead of serving an unauthenticated registry.
+  build-registry:
+    profiles: ['builds']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.15.0}
+    restart: unless-stopped
+    entrypoint: ['node', '/app/dist/buildRegistryProxy.js']
+    depends_on:
+      build-registry-upstream:
+        condition: service_started
+    environment:
+      BUILD_REGISTRY_UPSTREAM_URL: http://build-registry-upstream:5000
+      BUILD_REGISTRY_CREDENTIAL_SECRET_FILE: /run/secrets/build_registry_credential_secret
+      BUILD_REGISTRY_HOSTNAME: ${PLANE_BUILD_REGISTRY_HOST:-}
+      BUILD_REGISTRY_STORAGE_DIR: /var/lib/registry
+      # Per-team referenced-bytes quota (§13.1 default image storage). 0
+      # disables the registry-side check; the plane-side quota still applies.
+      BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES: ${BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES:-10737418240}
+      BUILD_REGISTRY_TLS_CERT_FILE: /run/secrets/build_registry_tls_cert
+      BUILD_REGISTRY_TLS_KEY_FILE: /run/secrets/build_registry_tls_key
+      BUILD_REGISTRY_ALLOW_INSECURE_HTTP: ${BUILD_REGISTRY_ALLOW_INSECURE_HTTP:-0}
+      BUILD_REGISTRY_LISTEN_PORT: '5000'
+    secrets:
+      - build_registry_credential_secret
+      - build_registry_tls_cert
+      - build_registry_tls_key
+    # Loopback by default (trusted-network dev mode, like plane/console).
+    # Set BUILD_REGISTRY_BIND to the host address remote cells pull from
+    # (firewall it; TLS material above is still required).
+    ports: ['${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}:5000']
+    volumes: ['build-registry-data:/var/lib/registry:ro']
+    networks:
+      builds:
+        # In-network resolution for the public registry hostname, so the
+        # runner and plane reach the shim by the same name cells use.
+        aliases: ['${PLANE_BUILD_REGISTRY_HOST:-build-registry}']
+      builds-registry: {}
+    healthcheck:
+      # /healthz answers 200 only when the shim can reach the upstream
+      # registry, so this probe covers both processes.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  # Pull-model image build executor (profile `builds`). Claims builds from
+  # the plane queue, runs them in hardened rootless BuildKit containers via
+  # the host container engine, and pushes to the first-party registry
+  # through the auth shim. It holds only the dedicated build-runner token;
+  # build containers never see it, the Docker socket, or per-push registry
+  # credentials (§5.1).
+  build-runner:
+    profiles: ['builds']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-build-runner:${OPENFLARE_IMAGE_TAG:-v0.15.0}
+    restart: unless-stopped
+    # On SIGTERM the runner releases its in-flight build back to the queue
+    # after BUILD_RUNNER_SHUTDOWN_GRACE_MS (default 30 s). The stop timeout
+    # must exceed that grace plus the release request, otherwise Docker's
+    # default 10 s SIGKILL skips the release and the build waits for lease
+    # expiry. Raise this together with BUILD_RUNNER_SHUTDOWN_GRACE_MS.
+    stop_grace_period: 45s
+    depends_on:
+      plane:
+        condition: service_healthy
+      build-registry:
+        condition: service_healthy
+    environment:
+      BUILD_RUNNER_TOKEN_FILE: /run/secrets/build_runner_token
+      BUILD_RUNNER_PLANE_URL: http://plane:8787
+      BUILD_RUNNER_ID: ${BUILD_RUNNER_ID:-all-in-one-builds}
+      # Same absolute paths inside and outside the container: cache-mode
+      # BuildKit workers bind-mount their state directory, and paths in
+      # that bind are interpreted by the host daemon.
+      BUILD_RUNNER_WORKSPACE_ROOT: /var/lib/openflare-buildrunner/workspace
+      BUILD_CACHE_ROOT: /var/lib/openflare-buildrunner/cache
+      BUILD_CACHE_MODE: ${BUILD_CACHE_MODE:-off}
+      BUILD_RUNNER_SHUTDOWN_GRACE_MS: ${BUILD_RUNNER_SHUTDOWN_GRACE_MS:-30000}
+    secrets:
+      - build_runner_token
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-buildrunner/workspace}:/var/lib/openflare-buildrunner/workspace
+      - ${OPENFLARE_BUILD_RUNNER_CACHE_SOURCE:-/var/lib/openflare-buildrunner/cache}:/var/lib/openflare-buildrunner/cache
+    # The runner supervisor itself is unprivileged (node user); it reaches
+    # the host engine through the socket group granted here, never as root.
+    group_add: ['${OF_DOCKER_SOCKET_GID:-999}']
+    networks: ['builds']
+    healthcheck:
+      test: ['CMD-SHELL', 'grep -aq server.mjs /proc/1/cmdline || exit 1']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
 
   # Optional in-panel update agent (profile `update`, explicitly enabled in
   # .env). This service is independent of gitdeploy and is the other
@@ -1057,6 +1199,22 @@ secrets:
   # gitdeploy rewrites the source to the installer-managed non-empty file.
   git_runner_token:
     file: ${OPENFLARE_GIT_RUNNER_TOKEN_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
+  # Builds-profile material (profile `builds` only). Same placeholder
+  # strategy as the gitdeploy secrets above: disabled installs mount the
+  # checked-in zero-byte file and every consumer fails closed on it (the
+  # plane only reads the runner token once its `_FILE` env points at it,
+  # the shim refuses to start on an empty credential secret or TLS file).
+  # Enabling builds rewrites these sources to installer-managed files
+  # under OPENFLARE_CONFIG_ROOT/secrets; the values never pass through
+  # environment interpolation or the rendered compose model.
+  build_runner_token:
+    file: ${OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE:-./scripts/install/builds-disabled-empty-secret}
+  build_registry_credential_secret:
+    file: ${OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE:-./scripts/install/builds-disabled-empty-secret}
+  build_registry_tls_cert:
+    file: ${OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE:-./scripts/install/builds-disabled-empty-secret}
+  build_registry_tls_key:
+    file: ${OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE:-./scripts/install/builds-disabled-empty-secret}
 
 volumes:
   plane-db:
@@ -1077,6 +1235,7 @@ volumes:
   traefik-acme:
   updater-state:
   backup-data:
+  build-registry-data:
   edge-secrets:
 
 networks:
@@ -1092,6 +1251,15 @@ networks:
   # must reach GitHub and the post-deploy HTTPS probe target; no host port is
   # published and tenant/cell containers do not join it.
   gitdeploy:
+  # Plane<->build-runner<->registry-shim network (builds profile). Not
+  # internal: build containers get their own runner-created bridges, and
+  # the shim publishes its loopback/host port from here. Tenant/cell
+  # containers do not join it; cells pull over the registry hostname.
+  builds:
+  # Shim<->upstream registry network. Internal and two-member only, so the
+  # auth shim is the sole path to the registry storage.
+  builds-registry:
+    internal: true
   default:
     ipam:
       config:

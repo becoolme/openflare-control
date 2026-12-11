@@ -32,6 +32,12 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   'of-container-runner',
   'of-container-gateway',
   'of-tcp-ingress',
+  // Present only with the builds profile: the registry auth shim rides the
+  // plane image and the runner is its own train image. The Distribution
+  // upstream is a third-party image and stays deliberately absent, like
+  // postgres/traefik above.
+  'build-registry',
+  'build-runner',
 ])
 
 // Opt-in overlays layered over the base compose file. The env file is the
@@ -145,6 +151,7 @@ export function profilesForExistingServices(existingServices) {
   if (existing.has('of-sql-follower')) profiles.push('failover')
   if (existing.has('git-runner')) profiles.push('gitdeploy')
   if (existing.has('of-container-agent')) profiles.push('containers')
+  if (existing.has('build-registry') || existing.has('build-runner')) profiles.push('builds')
   return [...new Set(profiles)]
 }
 
