@@ -135,12 +135,11 @@ export async function checkQuotaThresholds(
          from plane_teams t join plane_team_quotas q using (team_id)
      )
      select q.team_id, q.requests_month::text, q.cpu_ms_month::text,
-       (select sum((e->>'requests')::numeric)::text
-          from plane_meter_batches b
-          cross join lateral jsonb_array_elements(b.payload->'entries') e
-         where b.window_start >= q.since and b.window_start <= $2
-           and split_part(e->>'workerId', ':', 1) = q.team_id
-           and strpos(e->>'workerId', ':') > 1) as requests,
+       (select sum(r.requests)::text
+          from plane_meter_usage_rollups r
+         where r.team_id = q.team_id
+           and r.bucket_start >= date_trunc('minute', q.since at time zone 'UTC') at time zone 'UTC'
+           and r.bucket_start <= $2) as requests,
        (select round(sum(a.cpu_ms))::text
           from plane_team_cpu_usage a
          where a.team_id = q.team_id and a.sampled_at >= q.since and a.sampled_at <= $2) as cpu_ms

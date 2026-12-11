@@ -33,6 +33,7 @@ import {
   gitDeploymentTargetKey,
   lockGitDeploymentQueue,
   lockWorkerDeploymentQueue,
+  markAppContainerErrorIfIdle,
   notifyDeploymentOutcome,
   type GitDeploymentExecutionOptions,
 } from './gitDeploymentPersistence.js'
@@ -313,6 +314,9 @@ export async function transitionGitDeployment(
       logRef: input.logRef ?? null,
       metadata,
     })
+    if (targetType === 'app' && terminal) {
+      await markAppContainerErrorIfIdle(client, text(row.container_id))
+    }
     return mapGitDeployment(updated.rows[0] as SqlRow)
   })
 }
@@ -522,6 +526,9 @@ export async function failGitDeployment(
       logRef: input.logRef ?? null,
       metadata: { ...metadata, errorCode: input.errorCode },
     })
+    if (String(row.target_type ?? 'worker') === 'app') {
+      await markAppContainerErrorIfIdle(client, text(row.container_id))
+    }
     return mapGitDeployment(updated.rows[0] as SqlRow)
   })
 }
@@ -581,6 +588,9 @@ export async function cancelGitDeployment(
         step: 'cancel',
         message: 'canceled by operator',
       })
+      if (String(row.target_type ?? 'worker') === 'app') {
+        await markAppContainerErrorIfIdle(client, text(row.container_id))
+      }
       return {
         outcome: 'CANCELED',
         job: mapGitDeployment(updated.rows[0] as SqlRow),

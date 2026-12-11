@@ -188,6 +188,54 @@ export async function lockWorkerDeploymentQueue(
   await lockGitDeploymentQueue(client, { type: 'worker', id: workerId })
 }
 
+/**
+ * First-build state for app source jobs: a container created from GitHub has
+ * no active deployment while its first checkout/build runs. When the last
+ * pending source job or image build reaches a terminal outcome without
+ * activating anything, the container becomes ERROR (never rendered to the
+ * cell); the binding stays ACTIVE so a later push can retry it. While any
+ * newer job or build is still pending — or an active deployment exists —
+ * the status is left alone.
+ */
+export async function markAppContainerErrorIfIdle(
+  client: PoolClient,
+  containerId: string
+): Promise<void> {
+  await client.query(
+    `update plane_containers c
+        set status='ERROR', updated_at=now()
+      where c.container_id=$1 and c.status='BUILDING' and c.active_deployment_id is null
+        and not exists (
+          select 1 from plane_git_deployments pending
+           where pending.target_type='app' and pending.container_id=c.container_id
+             and pending.status in ('QUEUED','CLONING','BUILDING','PACKING','UPLOADING')
+        )
+        and not exists (
+          select 1 from plane_image_builds pending_build
+           where pending_build.container_id=c.container_id
+             and pending_build.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+        )`,
+    [containerId]
+  )
+}
+
+/**
+ * The retry counterpart of {@link markAppContainerErrorIfIdle}: enqueueing a
+ * new source job for a never-activated container moves it back from ERROR to
+ * BUILDING while the retry is pending.
+ */
+export async function markAppContainerBuildingForSourceJob(
+  client: PoolClient,
+  containerId: string
+): Promise<void> {
+  await client.query(
+    `update plane_containers
+        set status='BUILDING', updated_at=now()
+      where container_id=$1 and status='ERROR' and active_deployment_id is null`,
+    [containerId]
+  )
+}
+
 export const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
   'CLONING',
   'BUILDING',
@@ -361,6 +409,7 @@ export async function expireGitDeploymentLeasesWithClient(
           attemptCount,
         },
       })
+      if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
       result.canceledDeploymentIds.push(deploymentId)
       continue
     }
@@ -384,6 +433,7 @@ export async function expireGitDeploymentLeasesWithClient(
           attemptCount,
         },
       })
+      if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
       result.failedDeploymentIds.push(deploymentId)
       continue
     }
@@ -437,6 +487,7 @@ export async function expireGitDeploymentLeasesWithClient(
         reason,
       },
     })
+    if (target.type === 'app') await markAppContainerErrorIfIdle(client, target.id)
     result.failedDeploymentIds.push(deploymentId)
   }
   return result
