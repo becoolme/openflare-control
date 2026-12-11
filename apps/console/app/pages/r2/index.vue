@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 definePageMeta({
   nav: 'R2',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'r2' }],
 })
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
@@ -240,31 +243,31 @@ function syncPublicAccess(updated: R2BucketInfo) {
 <template><div class="wrap pg-r2-list" style="display: flex; flex-direction: column; gap: 20px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Storage &amp; Databases</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">R2 buckets</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">S3-compatible object storage bound with <span class="mono" style="color: var(--t2)">[[r2_buckets]]</span>.</p>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.storage') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('r2.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('r2.subtitle') }}</p>
       </div>
-      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />Create bucket</UiButton>
+      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('r2.create') }}</UiButton>
     </div>
 
     <section class="card" style="padding: 0">
       <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
         <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
           <UiIcon name="search" />
-          <input v-model="query" type="search" placeholder="Filter…" aria-label="Filter" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+          <input v-model="query" type="search" :placeholder="t('r2.filterPlaceholder')" :aria-label="t('r2.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
         <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Bucket</th><th>Backend</th><th>Team</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="4" />
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="4" class="muted" style="padding: 18px">No R2 buckets — create one above.</td></tr>
+          <tr v-else-if="filtered.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('r2.empty') }}</td></tr>
           <UiLinkRow v-for="b in filtered" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
-            <td><div class="nm"><NuxtLink :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`">{{ b.bucket_name }}</NuxtLink></div><div class="sm">{{ b.bucket_id }}</div><div v-if="b.shared_storage === false" class="sm">Legacy bucket. Name-based Worker bindings use separate storage.</div></td>
-            <td><span>{{ b.backend?.type === 's3' ? 'Amazon S3' : b.backend ? 'Cloudflare R2' : 'Cell default' }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString() : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
+            <td><div class="nm"><NuxtLink :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`">{{ b.bucket_name }}</NuxtLink></div><div class="sm">{{ b.bucket_id }}</div><div v-if="b.shared_storage === false" class="sm">{{ t('r2.legacy') }}</div></td>
+            <td><span>{{ b.backend?.type === 's3' ? 'Amazon S3' : b.backend ? 'Cloudflare R2' : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString() : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
             <td><span class="wk">{{ b.team_id }}</span></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, b)" /></td>
           </UiLinkRow>
@@ -272,12 +275,12 @@ function syncPublicAccess(updated: R2BucketInfo) {
       </table>
     </section>
 
-    <UiDialog :open="createOpen" label="Create bucket" width="min(420px, 100%)" @close="createOpen = false">
-      <template #title>Create bucket</template>
+    <UiDialog :open="createOpen" :label="t('r2.createTitle')" width="min(420px, 100%)" @close="createOpen = false">
+      <template #title>{{ t('r2.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>Bucket name <input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></label>
+            <label>{{ t('r2.bucketName') }} <input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></label>
 
-            <label>Backend <UiSelect v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
+            <label>{{ t('r2.backend') }} <UiSelect v-model="backendType" :aria-label="t('r2.backend')"><option value="default">{{ t('r2.cellDefault') }}</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
             <template v-if="backendType!=='default'">
               <div class="dlg-row">
                 <label class="dlg-field">Remote bucket <input v-model.trim="remote.bucket" class="inp" required></label>
@@ -298,18 +301,18 @@ function syncPublicAccess(updated: R2BucketInfo) {
             </template>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value || testing">Create</UiButton>
+              <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value || testing">{{ t('common.create') }}</UiButton>
             </div>
           </form>
     </UiDialog>
     <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }} {{ rowMenu.item?.bucket_name }}?</template>
+      <template #title>{{ rowMenu.item?.backend ? t('r2.detachTitle', { name: rowMenu.item?.bucket_name ?? '' }) : t('r2.deleteTitle', { name: rowMenu.item?.bucket_name ?? '' }) }}</template>
       <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ rowMenu.item?.backend ? 'Detach this bucket and keep the remote objects.' : 'Delete this bucket?' }}</p>
+            <p class="muted" style="font-size: 13px; margin: 0">{{ rowMenu.item?.backend ? t('r2.detachBody') : t('r2.deleteBody') }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }}</UiButton>
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? 'Detach' : t('common.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>

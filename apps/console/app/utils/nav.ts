@@ -16,6 +16,8 @@ export interface NavItem {
 
 export interface NavGroup {
   heading?: string
+  /** Catalog key for the translated group heading. */
+  headingKey?: 'nav.group.compute' | 'nav.group.storage'
   items: NavItem[]
 }
 
@@ -35,6 +37,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
   {
     heading: 'Compute',
+    headingKey: 'nav.group.compute',
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
       { key: 'Apps', label: 'Apps', to: '/apps', requires: 'standaloneContainers' },
@@ -58,6 +61,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
   {
     heading: 'Storage & Databases',
+    headingKey: 'nav.group.storage',
     items: [
       { key: 'KV', label: 'KV', to: '/kv' },
       { key: 'D1', label: 'D1 SQL', to: '/d1' },

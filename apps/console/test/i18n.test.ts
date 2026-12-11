@@ -1,0 +1,116 @@
+import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
+import { en } from '~/locales/en'
+import { zhCN } from '~/locales/zh-CN'
+import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
+import {
+  LOCALE_STORAGE_KEY,
+  detectLocale,
+  resolveLocale,
+  translate,
+  useI18n,
+} from '~/composables/useI18n'
+
+const navKey = (key: string) =>
+  `nav.${key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`
+
+describe('console locale catalogs', () => {
+  it('keeps en and zh-CN on exactly the same keys', () => {
+    expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort())
+  })
+
+  it('has no empty messages', () => {
+    for (const catalog of [en, zhCN]) {
+      for (const [key, value] of Object.entries(catalog)) {
+        expect(value.trim(), key).not.toBe('')
+      }
+    }
+  })
+
+  it('uses the same interpolation placeholders in both locales', () => {
+    const placeholders = (value: string) =>
+      [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
+    for (const key of Object.keys(en) as (keyof typeof en)[]) {
+      expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]))
+    }
+  })
+
+  it('resolves every navigation label and group heading', () => {
+    const items = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
+    for (const locale of ['en', 'zh-CN'] as const) {
+      for (const item of items) {
+        expect(translate(locale, navKey(item.key)), navKey(item.key)).not.toBe(navKey(item.key))
+      }
+      for (const group of NAV_GROUPS) {
+        if (group.headingKey)
+          expect(translate(locale, group.headingKey), group.headingKey).not.toBe(group.headingKey)
+      }
+      expect(translate(locale, 'nav.general')).not.toBe('nav.general')
+    }
+  })
+})
+
+describe('locale resolution', () => {
+  it('defaults to English and follows a Chinese browser language', () => {
+    expect(resolveLocale(undefined)).toBe('en')
+    expect(resolveLocale([])).toBe('en')
+    expect(resolveLocale(['en-US', 'de'])).toBe('en')
+    expect(resolveLocale(['zh-CN'])).toBe('zh-CN')
+    expect(resolveLocale(['en-US', 'zh-Hant-TW'])).toBe('zh-CN')
+  })
+
+  it('prefers a saved choice over the browser language', () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'en')
+    expect(detectLocale()).toBe('en')
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN')
+    expect(detectLocale()).toBe('zh-CN')
+    localStorage.removeItem(LOCALE_STORAGE_KEY)
+  })
+})
+
+describe('translate and useI18n', () => {
+  beforeEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  afterEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  it('interpolates parameters and falls back to the key', () => {
+    expect(translate('en', 'workers.emptyCell', { cell: 'cell-a' })).toBe(
+      'No workers on cell-a — create one above.'
+    )
+    expect(translate('zh-CN', 'workers.emptyCell', { cell: 'cell-a' })).toBe(
+      'cell-a 上没有 Worker — 可在上方创建。'
+    )
+    expect(translate('en', 'missing.key')).toBe('missing.key')
+  })
+
+  it('persists the choice, updates <html lang> and exposes a reactive locale', () => {
+    const { locale, setLocale, t } = useI18n()
+    setLocale('zh-CN')
+    expect(locale.value).toBe('zh-CN')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
+    expect(t('signIn.title')).toBe('登录')
+    setLocale('en')
+    expect(document.documentElement.lang).toBe('en')
+  })
+
+  it('switches locale from the shared language picker', async () => {
+    const wrapper = mount(LanguageSwitcher)
+    const select = wrapper.get('select')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'English',
+      'Simplified Chinese',
+    ])
+    await select.setValue('zh-CN')
+    expect(useI18n().locale.value).toBe('zh-CN')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'English',
+      '简体中文',
+    ])
+  })
+})

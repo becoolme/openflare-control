@@ -16,6 +16,7 @@ import {
   type UpdateStatus,
 } from '~/composables/useConsoleApi'
 import { useToasts } from '~/composables/useToast'
+import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import {
   type GitInstallationDraft,
@@ -30,6 +31,7 @@ definePageMeta({
 })
 
 const status = ref<UpdateStatus | null>(null)
+const { t } = useI18n()
 const job = ref<UpdateJob | null>(null)
 const loading = ref(true)
 const checking = ref(false)
@@ -571,13 +573,13 @@ onBeforeUnmount(() => {
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
         <div class="gl" style="margin-bottom: 6px">Platform</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Settings</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('settings.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Platform updates, team access, sign-in sessions and GitHub deployments.
+          {{ t('settings.subtitle') }}
         </p>
       </div>
       <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
-        <UiIcon name="redo" />{{ checking ? 'Checking…' : 'Check for updates' }}
+        <UiIcon name="redo" />{{ checking ? t('common.checking') : t('settings.checkUpdates') }}
       </UiButton>
     </div>
 
@@ -595,48 +597,48 @@ onBeforeUnmount(() => {
     </UiBanner>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Current release">
+      <UiMetricCard :label="t('settings.metric.currentRelease')">
         <template #value><span class="mono">{{ currentVersion }}</span></template>
-        <UiMetricFoot>{{ status?.currentVersionSource ?? 'unavailable' }}</UiMetricFoot>
+        <UiMetricFoot>{{ status?.currentVersionSource ?? t('common.unavailable') }}</UiMetricFoot>
       </UiMetricCard>
-      <UiMetricCard label="Latest stable">
+      <UiMetricCard :label="t('settings.metric.latestStable')">
         <template #value><span class="mono">{{ latestVersion ?? '—' }}</span></template>
-        <UiMetricFoot>{{ status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : 'not checked yet' }}</UiMetricFoot>
+        <UiMetricFoot>{{ status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : t('settings.notChecked') }}</UiMetricFoot>
       </UiMetricCard>
-      <UiMetricCard label="Update state">
+      <UiMetricCard :label="t('settings.metric.updateState')">
         <template #value>
           <span style="display: inline-flex; align-items: center; gap: 7px">
             <UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge>
             <UiIcon v-if="jobActive" name="spin" :size="12" class="job-spin" />
           </span>
         </template>
-        <UiMetricFoot>single release train · no latest tag</UiMetricFoot>
+        <UiMetricFoot>{{ t('settings.singleTrain') }}</UiMetricFoot>
       </UiMetricCard>
-      <UiMetricCard label="Registry">
+      <UiMetricCard :label="t('settings.metric.registry')">
         <template #value><span class="mono" style="font-size: 13px">{{ status?.registry ?? '—' }}</span></template>
-        <UiMetricFoot>{{ status?.mode ?? 'updater unavailable' }}</UiMetricFoot>
+        <UiMetricFoot>{{ status?.mode ?? t('settings.updaterUnavailable') }}</UiMetricFoot>
       </UiMetricCard>
     </div>
 
     <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
       <div class="ch-h">
-        <span class="t">Platform update</span>
-        <span class="muted" style="font-size: 12.5px">plane + console + cell images move together</span>
+        <span class="t">{{ t('settings.platformUpdate') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.platformUpdateHint') }}</span>
       </div>
 
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
         <div style="display: flex; flex-direction: column; gap: 4px">
           <div style="font-size: 14px; font-weight: 600">
             <template v-if="updateAvailable && latestVersion">{{ currentVersion }} → {{ latestVersion }}</template>
-            <template v-else-if="jobActive">Update to {{ job?.targetVersion }} in progress</template>
-            <template v-else>No supported update is currently offered</template>
+            <template v-else-if="jobActive">{{ t('settings.updateInProgress', { version: job?.targetVersion ?? '' }) }}</template>
+            <template v-else>{{ t('settings.noUpdate') }}</template>
           </div>
           <div class="muted" style="font-size: 12.5px">
-            The updater verifies that the target tag exists for every published OpenFlare image before offering it.
+            {{ t('settings.updateNote') }}
           </div>
         </div>
         <UiButton v-if="updateAvailable" variant="primary" :disabled="!canUpgrade" @click="openConfirm">
-          <UiIcon name="arrup" />Upgrade to {{ latestVersion }}
+          <UiIcon name="arrup" />{{ t('settings.upgradeTo', { version: latestVersion ?? '' }) }}
         </UiButton>
       </div>
 
@@ -724,8 +726,8 @@ onBeforeUnmount(() => {
 
     <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
       <div class="ch-h">
-        <span class="t">Cloudflare edge proxy</span>
-        <span class="muted" style="font-size: 12.5px">who terminates TLS for worker domains</span>
+        <span class="t">{{ t('settings.edgeProxy') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeProxyHint') }}</span>
       </div>
 
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
@@ -769,8 +771,8 @@ onBeforeUnmount(() => {
 
     <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
       <div class="ch-h">
-        <span class="t">Tenant scale-to-zero</span>
-        <span class="muted" style="font-size: 12.5px">local all-in-one cell runtime policy</span>
+        <span class="t">{{ t('settings.scaleToZero') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.scaleToZeroHint') }}</span>
       </div>
 
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
@@ -838,32 +840,32 @@ onBeforeUnmount(() => {
     />
 
     <Teleport to="body">
-      <UiDialog :open="successOpen && platformJob" label="Update complete" width="440px" alert @close="dismissSuccess">
+      <UiDialog :open="successOpen && platformJob" :label="t('settings.updateComplete')" width="440px" alert @close="dismissSuccess">
       <div style="padding: 20px 18px 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
             <span class="success-badge"><UiIcon name="check" :size="26" /></span>
-            <div style="font-weight: 700; font-size: 17px">Update complete</div>
+            <div style="font-weight: 700; font-size: 17px">{{ t('settings.updateComplete') }}</div>
             <div class="muted" style="font-size: 13.5px">
-              The platform is now running <span class="mono" style="font-weight: 600">{{ platformJob!.targetVersion }}</span>.
+              {{ t('settings.updateCompleteBody', { version: platformJob!.targetVersion }) }}
             </div>
           </div>
           <div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px">
             <p class="muted" style="font-size: 13px; margin: 0; text-align: center">
-              The console container was recreated during the upgrade — reload to pick up the latest interface.
+              {{ t('settings.reloadNote') }}
             </p>
             <div style="display: flex; justify-content: center; gap: 8px">
-              <UiButton variant="secondary" type="button" @click="dismissSuccess">Later</UiButton>
-              <UiButton variant="primary" type="button" @click="reloadConsole">Reload console</UiButton>
+              <UiButton variant="secondary" type="button" @click="dismissSuccess">{{ t('common.later') }}</UiButton>
+              <UiButton variant="primary" type="button" @click="reloadConsole">{{ t('settings.reloadConsole') }}</UiButton>
             </div>
           </div>
     </UiDialog>
 
-      <UiDialog :open="confirmOpen" label="Upgrade platform" width="470px" alert @close="confirmOpen = false">
+      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert @close="confirmOpen = false">
       <div class="dlg-h">
-            Upgrade platform to {{ latestVersion }}?
+            {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
           </div>
           <form class="dlg-body" @submit.prevent="submitUpdate">
             <p class="muted" style="font-size: 13px; margin: 0">
-              This updates the whole OpenFlare release train on this Docker host. The updater first creates a Postgres backup in its state volume, then pulls the new images and recreates the deployment. The console may disconnect briefly while it is recreated.
+              {{ t('settings.upgradeBody') }}
             </p>
             <div v-if="upgradeReleaseNotes.length" class="update-notes">
               <div class="update-notes-label">Included in this upgrade</div>
@@ -881,7 +883,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <label>
-              <span class="muted">Type <span class="mono">{{ latestVersion }}</span> to confirm</span>
+              <span class="muted">{{ t('settings.typeToConfirm', { version: latestVersion ?? '' }) }}</span>
               <input
                 v-model="confirmText"
                 :placeholder="latestVersion ?? ''"
@@ -889,9 +891,9 @@ onBeforeUnmount(() => {
               />
             </label>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
-                {{ starting ? 'Starting…' : 'Start upgrade' }}
+                {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
               </UiButton>
             </div>
           </form>

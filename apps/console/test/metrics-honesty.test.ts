@@ -11,7 +11,7 @@ describe('metrics failure honesty', () => {
     expect(src).toContain('error: metricsError')
     expect(src).toContain('metricsUnavailable')
     expect(src).not.toContain("metrics?.source ?? 'logs'")
-    expect(src).toContain('metrics unavailable')
+    expect(src).toContain("t('common.metricsUnavailable')")
   })
 
   it('worker detail gates zero-valued metric cards on endpoint success', () => {
@@ -19,6 +19,6 @@ describe('metrics failure honesty', () => {
     expect(src).toContain('error: metricsError')
     expect(src).toContain('metricsUnavailable')
     expect(src).toContain('<UiNum v-else :value="workerMetrics?.requests ?? 0" />')
-    expect(src).toContain('metrics unavailable')
+    expect(src).toContain("t('common.metricsUnavailable')")
   })
 })
