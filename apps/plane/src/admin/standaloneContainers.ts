@@ -16,7 +16,13 @@ import {
   type AppBuildStrategyPreference,
 } from 'openflare-app-build'
 import { imageBuildStrategyVersionForPreference } from '../imageBuilds.js'
-import { appBuildOverridesSchema, appBuildStrategyPreferenceSchema } from '../appBuildSchemas.js'
+import {
+  appBuildOverridesSchema,
+  appBuildStrategyPreferenceSchema,
+  containerBuildArgs,
+  containerDockerfilePath,
+} from '../appBuildSchemas.js'
+export { containerBuildArgs, containerDockerfilePath }
 import { recordAudit, type AuditActor } from '../audit.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -157,6 +163,22 @@ import {
   projectLockKey,
 } from './projects.js'
 import { readBuildEnvironment, secretBuildVariableNames } from '../gitBuildEnvironment.js'
+import {
+  mapGitDeployment,
+  mapGitRepositoryBinding,
+  normalizeRootDirectory,
+} from '../gitDeploymentModel.js'
+import { enqueueGitTargetDeployment } from '../gitWebhookIntake.js'
+import {
+  assertGitHubInstallationOwned,
+  assertRepositoryInInstallationAccount,
+  containerGitHubSourceInput,
+  insertAppGitBinding,
+  loadActiveGitHubInstallation,
+  newAppGitBindingId,
+  repositoryOf,
+} from './appGitBinding.js'
+import { verifyGitHubBindingRepository } from './githubBindingCheck.js'
 
 type Db = AdminDeps | PoolClient
 
@@ -259,32 +281,6 @@ export const composeDeployInput = z
   .strict()
 export type ComposeDeployInput = z.infer<typeof composeDeployInput>
 
-export const containerDockerfilePath = z
-  .string()
-  .min(1)
-  .max(256)
-  .refine(
-    (value) =>
-      !value.includes('\u0000') &&
-      !value.startsWith('/') &&
-      !/^[A-Za-z]:/.test(value) &&
-      !value.split('/').includes('..'),
-    'dockerfile must be a relative path inside the build context'
-  )
-
-const buildArgName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
-const buildArgValue = z
-  .string()
-  .refine((value) => Buffer.byteLength(value) <= 4096, 'build argument value too large')
-  .refine((value) => !value.includes('\u0000'), 'NUL in build argument value')
-export const containerBuildArgs = z
-  .record(buildArgName, buildArgValue)
-  .refine((value) => Object.keys(value).length <= 32, 'too many build arguments')
-  .refine(
-    (value) => Buffer.byteLength(JSON.stringify(value)) <= 65_536,
-    'build arguments too large'
-  )
-
 export const containerUploadBuildSourceInput = z
   .object({
     upload: z.string().min(1).max(128),
@@ -322,7 +318,27 @@ export const createContainerFromUploadInput = createContainerInput
   .strict()
 export type CreateContainerFromUploadInput = z.infer<typeof createContainerFromUploadInput>
 
-export const containerCreateInput = z.union([createContainerInput, createContainerFromUploadInput])
+/** Create one container from a GitHub repository instead of an image or an
+ * upload (app git sources §9.3). The `github` object carries the same source
+ * settings as connecting an existing app, plus an optional exact branch-head
+ * `commitSha`; `image` and the image credential are rejected by the strict
+ * schema, exactly as on the upload branch. */
+export const containerGitHubBuildSourceInput = z
+  .object({ github: containerGitHubSourceInput })
+  .strict()
+export type ContainerGitHubBuildSourceInput = z.infer<typeof containerGitHubBuildSourceInput>
+
+export const createContainerFromGitHubInput = createContainerInput
+  .omit({ image: true, imageCredentialRef: true })
+  .extend({ source: containerGitHubBuildSourceInput })
+  .strict()
+export type CreateContainerFromGitHubInput = z.infer<typeof createContainerFromGitHubInput>
+
+export const containerCreateInput = z.union([
+  createContainerInput,
+  createContainerFromUploadInput,
+  createContainerFromGitHubInput,
+])
 export type ContainerCreateInput = z.infer<typeof containerCreateInput>
 
 export const updatePublicPortInput = z
@@ -1314,22 +1330,50 @@ export async function enqueueContainerBuildWithClient(
     }
   }
 
-  const deploymentId = newDeploymentId()
+  // A container created from GitHub reserved its first BUILDING deployment
+  // (carrying the pending spec) at create time, before any context existed.
+  // The handoff that delivers the first context reuses that row — stamping
+  // the github source, context digest and exact commit onto it — instead of
+  // inserting a second pending deployment with no spec of its own.
+  let deploymentId = newDeploymentId()
+  let reusedReservedDeployment = false
+  if (input.sourceKind === 'github' && row.active_deployment_id == null && pendingSpec != null) {
+    const [reserved] = await rows(
+      client,
+      `select deployment_id from plane_container_deployments
+        where container_id=$1 and status='BUILDING' and build_id is null and spec is not null
+        order by created_at desc, deployment_id desc
+        limit 1`,
+      [containerId]
+    )
+    if (reserved) {
+      deploymentId = s(reserved.deployment_id)
+      reusedReservedDeployment = true
+      await client.query(
+        `update plane_container_deployments
+            set source='github', source_ref=$2, source_commit=$3
+          where deployment_id=$1`,
+        [deploymentId, s(upload.sha256), input.sourceCommit]
+      )
+    }
+  }
   const buildId = newBuildId()
-  await client.query(
-    `insert into plane_container_deployments
-         (deployment_id, container_id, spec, cause, created_by, status, source, source_ref, source_commit)
-       values ($1,$2,$3::jsonb,'DEPLOY',$4,'BUILDING',$5,$6,$7)`,
-    [
-      deploymentId,
-      containerId,
-      pendingSpec,
-      input.createdBy,
-      input.sourceKind,
-      s(upload.sha256),
-      input.sourceCommit,
-    ]
-  )
+  if (!reusedReservedDeployment) {
+    await client.query(
+      `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref, source_commit)
+         values ($1,$2,$3::jsonb,'DEPLOY',$4,'BUILDING',$5,$6,$7)`,
+      [
+        deploymentId,
+        containerId,
+        pendingSpec,
+        input.createdBy,
+        input.sourceKind,
+        s(upload.sha256),
+        input.sourceCommit,
+      ]
+    )
+  }
   const buildRows = await client.query(
     `insert into plane_image_builds
          (build_id, team_id, cell_id, container_id, deployment_id,
@@ -1918,6 +1962,248 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     }
   }
 
+  /**
+   * Create a container from a GitHub repository (app git sources §9.3). The
+   * container row, its volumes/secrets/hostnames, the ACTIVE app binding and
+   * the first QUEUED source job commit in one transaction, so a rejected
+   * source, a binding conflict or an invalid domain leaves nothing behind.
+   * The first job is the exact branch-head commit (supplied from the provider
+   * catalog, or resolved through the GitHub API here); the git-runner then
+   * checks it out, packs it and hands it off to the image build queue exactly
+   * like a webhook push, and the container stays BUILDING — unrendered —
+   * until that build activates. A source job or image build failure before
+   * the first activation leaves the container ERROR with the binding ACTIVE,
+   * so the next push retries it.
+   */
+  async function createStandaloneContainerFromGitHub(
+    c: Context,
+    cell: string,
+    team: string,
+    body: CreateContainerFromGitHubInput
+  ) {
+    const github = body.source.github
+    const repository = repositoryOf(github.repository)
+    if (deps.imageBuilds?.enabled !== true) {
+      throw new OfControlError(
+        409,
+        'Image builds are disabled on this control plane',
+        'OF_IMAGE_BUILDS_DISABLED'
+      )
+    }
+    const overrides = normalizeBuildOverrides(
+      (github.overrides ?? null) as AppBuildOverrides | null
+    )
+    const root = normalizeRootDirectory(github.rootDirectory)
+    const dockerfilePath = github.dockerfilePath ?? `${root === '.' ? '' : `${root}/`}Dockerfile`
+
+    const { source: _source, ...create } = body
+    const spec = specFromCreate(
+      { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
+      CONTAINER_PENDING_BUILD_IMAGE
+    )
+    const secrets = body.secrets ?? []
+    const secretNames = secrets.map((secret) => secret.name)
+    if (new Set(secretNames).size !== secretNames.length)
+      throw new OfControlError(400, 'Invalid request: duplicate secret')
+    assertContainerSpec(spec, secretNames)
+    const portNames = httpPortNames(spec)
+    const domains = (body.domains ?? []).map((domain) => {
+      if (!portNames.has(domain.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: domains.portName '${domain.portName}' must name an http port`
+        )
+      return { hostname: customHost(domain.hostname), portName: domain.portName }
+    })
+    const autoDomainPort = spec.ports.find((port) => port.protocol === 'http')?.name
+    let managed: { hostname: string; portName: string } | null = null
+    if (body.autoDomain === true) {
+      if (!autoDomainPort)
+        throw new OfControlError(400, 'Invalid request: autoDomain requires an http port')
+      const hostname = defaultHostnameFor(deps, body.name)
+      if (!hostname)
+        throw new OfControlError(
+          400,
+          'autoDomain requires a configured default domain and a non-reserved name'
+        )
+      managed = { hostname, portName: autoDomainPort }
+    }
+
+    // Ask GitHub about the repository and branch before opening the
+    // transaction, mirroring the app binding route: the local installation
+    // and ownership checks run first so GitHub is never asked about an
+    // installation this team cannot use, and the branch-head resolution
+    // rides on the same verified round trip.
+    const installation = await loadActiveGitHubInstallation(deps, github.installationId)
+    await assertGitHubInstallationOwned(deps, team, installation)
+    assertRepositoryInInstallationAccount(repository.owner, installation)
+    const branchHead = await verifyGitHubBindingRepository(deps, {
+      installationId: github.installationId,
+      appId: s(installation.app_id),
+      privateKeySecretRef: s(installation.private_key_secret_ref),
+      owner: repository.owner,
+      name: repository.name,
+      branch: github.branch,
+    })
+    const commitSha = github.commitSha ?? branchHead
+    if (!commitSha) {
+      throw new OfControlError(
+        502,
+        'GitHub branch head could not be resolved for this repository',
+        'OF_GITHUB_API_UNAVAILABLE'
+      )
+    }
+
+    const containerId = newContainerId()
+    const project = body.project ?? body.name
+    const environment = body.environment ?? DEFAULT_ENVIRONMENT
+    const client = await deps.pool.connect()
+    let binding: Row
+    let reservedDeploymentRow: Row
+    let sourceJobId: string
+    try {
+      await client.query('begin')
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        projectLockKey(team),
+      ])
+      await containerLock(team, cell, body.name)(client)
+      // Serialize the first-use claim of an installation across teams, then
+      // repeat the ownership checks under the lock (the binding route does
+      // the same, so a concurrent claim cannot slip between the pre-checks
+      // above and the insert below).
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-git-installation:${github.installationId}`,
+      ])
+      const lockedInstallation = await loadActiveGitHubInstallation(
+        client,
+        github.installationId,
+        true
+      )
+      await assertGitHubInstallationOwned(client, team, lockedInstallation)
+      assertRepositoryInInstallationAccount(repository.owner, lockedInstallation)
+
+      await insertContainerForBuild(client, deps, team, cell, body.name, {
+        containerId,
+        spec,
+        secrets,
+        project,
+        environment,
+        template: null,
+        domains,
+        managed,
+      })
+      // Reserve the first BUILDING deployment with the pending spec, exactly
+      // as create-from-upload does inside its enqueue transaction. No image
+      // build can point at it yet — the checkout handoff reuses this row and
+      // stamps the github source and exact commit onto it — but the spec is
+      // durable from the start, so a handoff build always has a base spec to
+      // activate and the failure state is visible before any context exists.
+      const reservedDeploymentId = newDeploymentId()
+      const [reservedDeployment] = await rows(
+        client,
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source)
+         values ($1,$2,$3::jsonb,'DEPLOY',$4,'BUILDING','github')
+         returning *`,
+        [reservedDeploymentId, containerId, JSON.stringify(spec), actorOf(c)]
+      )
+      reservedDeploymentRow = reservedDeployment!
+      binding = await insertAppGitBinding(client, {
+        bindingId: newAppGitBindingId(),
+        installationId: github.installationId,
+        team,
+        cell,
+        containerId,
+        containerName: body.name,
+        repository,
+        branch: github.branch,
+        rootDirectory: root,
+        watchPaths: github.watchPaths,
+        strategy: github.strategy,
+        dockerfilePath,
+        buildTarget: github.buildTarget ?? null,
+        buildArgs: github.buildArgs,
+        overrides,
+      })
+      const queued = await enqueueGitTargetDeployment(client, {
+        binding,
+        targetType: 'app',
+        targetId: containerId,
+        targetName: body.name,
+        branch: github.branch,
+        deliveryId: `container-create:${containerId}`,
+        ref: `refs/heads/${github.branch}`,
+        commitSha,
+        metadata: { trigger: 'CONTAINER_CREATE' },
+        buildEnvironment: null,
+      })
+      sourceJobId = queued.deploymentId
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.git.bind',
+        targetKind: 'container',
+        targetId: containerId,
+        detail: {
+          containerName: body.name,
+          provider: 'github',
+          installationId: github.installationId,
+          repository: `${repository.owner}/${repository.name}`,
+          branch: github.branch,
+          rootDirectory: root,
+          strategy: github.strategy,
+          watchPathCount: github.watchPaths.length,
+          initialCommitSha: commitSha,
+          sourceJobId,
+        },
+      })
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.create',
+        targetKind: 'container',
+        targetId: containerId,
+        detail: {
+          name: body.name,
+          project,
+          environment,
+          deploymentId: s(reservedDeploymentRow.deployment_id),
+          source: 'github',
+          installationId: github.installationId,
+          repository: `${repository.owner}/${repository.name}`,
+          branch: github.branch,
+          rootDirectory: root,
+          commitSha,
+          bindingId: s(binding.binding_id),
+          sourceJobId,
+          secrets: secretNames,
+          domains: [
+            ...(managed ? [managed.hostname] : []),
+            ...domains.map((domain) => domain.hostname),
+          ],
+        },
+      })
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
+    const [job] = await rows(deps, 'select * from plane_git_deployments where deployment_id=$1', [
+      sourceJobId!,
+    ])
+    return {
+      container,
+      deployment: mapDeployment(reservedDeploymentRow!, container.activeDeploymentId),
+      // No `build` member yet: the image build is enqueued at handoff and is
+      // then readable from the deployment. Omitting it keeps the create
+      // response compatible with the upload branch's optional build.
+      binding: mapGitRepositoryBinding(binding!),
+      job: job ? mapGitDeployment(job) : null,
+      revision: null,
+    }
+  }
+
   app.post(base, async (c) => {
     const { cellId: cell, teamId: team } = c.req.param()
     const raw = await readJson(c)
@@ -1936,7 +2222,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       )
     }
     const body = parse(containerCreateInput, raw)
-    if ('source' in body)
+    const isGitHubCreate = (value: ContainerCreateInput): value is CreateContainerFromGitHubInput =>
+      'source' in value && 'github' in value.source
+    const isUploadCreate = (value: ContainerCreateInput): value is CreateContainerFromUploadInput =>
+      'source' in value && 'upload' in value.source
+    if (isGitHubCreate(body))
+      return c.json({ data: await createStandaloneContainerFromGitHub(c, cell, team, body) }, 201)
+    if (isUploadCreate(body))
       return c.json({ data: await createStandaloneContainerFromUpload(c, cell, team, body) }, 201)
     return c.json({ data: await createStandaloneContainer(c, cell, team, body) }, 201)
   })

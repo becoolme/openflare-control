@@ -33,10 +33,14 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-export const allowGitHubBinding: GitHubBindingHandler = (call) =>
-  call.url.endsWith('/access_tokens')
-    ? jsonResponse({ token: 'installation-token' })
-    : jsonResponse({})
+export const allowGitHubBinding: GitHubBindingHandler = (call) => {
+  if (call.url.endsWith('/access_tokens')) return jsonResponse({ token: 'installation-token' })
+  // A branch payload carries its head commit, like the real GitHub API, so
+  // create-from-GitHub can resolve the exact first commit through it.
+  if (call.url.includes('/branches/'))
+    return jsonResponse({ commit: { sha: '0123456789abcdef0123456789abcdef01234567' } })
+  return jsonResponse({})
+}
 
 export interface GitHubBindingTestDeps {
   deps: GitHubBindingDeps

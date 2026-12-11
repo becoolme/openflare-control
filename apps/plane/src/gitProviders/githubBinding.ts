@@ -63,7 +63,7 @@ async function requestBindingPath(
   token: string,
   kind: 'repository' | 'branch',
   options: CompareHttpOptions
-): Promise<void> {
+): Promise<unknown> {
   const result = await requestJsonWithStatus(
     url,
     {
@@ -80,17 +80,30 @@ async function requestBindingPath(
   if (result.status < 200 || result.status >= 300) {
     throw responseError(result.status, kind)
   }
+  return result.body
+}
+
+/** The exact commit SHA a GitHub branch payload reports, or null when the
+ * payload does not carry a well-formed one. */
+function branchHeadSha(body: unknown): string | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null
+  const commit = (body as { commit?: unknown }).commit
+  if (commit === null || typeof commit !== 'object' || Array.isArray(commit)) return null
+  const sha = (commit as { sha?: unknown }).sha
+  return typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha) ? sha : null
 }
 
 /**
  * Confirm the installation can reach the repository and that the branch exists.
  * The repository and branch are queried separately so a missing branch is not
- * reported as a missing repository.
+ * reported as a missing repository. Returns the branch head commit SHA when
+ * the branch payload carries one (create-from-GitHub enqueues that exact
+ * commit), or null when it does not.
  */
 export async function assertGitHubRepositoryBinding(
   input: GitHubBindingInput,
   options: CompareHttpOptions = {}
-): Promise<void> {
+): Promise<string | null> {
   const token = await fetchGitHubInstallationToken(input, options)
   if (!token) {
     throw new OfControlError(
@@ -104,10 +117,11 @@ export async function assertGitHubRepositoryBinding(
   const name = encodeURIComponent(input.name)
   const repository = `${base}/repos/${owner}/${name}`
   await requestBindingPath(repository, token, 'repository', options)
-  await requestBindingPath(
+  const branchBody = await requestBindingPath(
     `${repository}/branches/${encodeURIComponent(input.branch)}`,
     token,
     'branch',
     options
   )
+  return branchHeadSha(branchBody)
 }

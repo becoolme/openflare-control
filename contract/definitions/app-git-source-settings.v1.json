@@ -31,7 +31,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod schema appGitBindingInput in apps/plane/src/admin/appGitSources.ts is imported by both the handler and the OpenAPI registry. It reuses containerDockerfilePath and containerBuildArgs from admin/standaloneContainers.ts and appBuildOverridesSchema/appBuildStrategyPreferenceSchema from appBuildSchemas.ts. apps/plane/src/appGitSources.e2e.test.ts covers the connect round-trip, unknown keys, repository shape, Dockerfile path, build-arg bounds and override validation through the real HTTP route."
+      "evidence": "Production strict zod schema appGitBindingInput in apps/plane/src/admin/appGitBinding.ts (re-exported from admin/appGitSources.ts) is imported by both the handler and the OpenAPI registry. It reuses containerDockerfilePath and containerBuildArgs from appBuildSchemas.ts. apps/plane/src/appGitSources.e2e.test.ts covers the connect round-trip, unknown keys, repository shape, Dockerfile path, build-arg bounds and override validation through the real HTTP route."
     }
   ],
   "responseCoverage": [

@@ -15,6 +15,8 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sampleImageBuildQueue } from './metrics/imageBuilds.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+import { processGitWebhook } from './gitDeployments.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
 import { sweepStuckJobs } from './jobSweeper.js'
 import { jsonbTextByteLength } from './jsonbText.js'
@@ -30,6 +32,49 @@ const READ_USER = 'build-read-user'
 const READ_PASSWORD = 'build-read-password-812f4a1e-secret'
 const REGISTRY = 'registry.example.test'
 const IMAGE_DIGEST = 'sha256:' + 'd'.repeat(64)
+const GIT_RUNNER_ID = 'git-runner-one'
+const HEAD_SHA = '0123456789abcdef0123456789abcdef01234567'
+const HEAD_SHA_2 = '89abcdef0123456789abcdef0123456789abcdef'
+const SUPPLIED_SHA = 'fedcba9876543210fedcba9876543210fedcba98'
+const GITHUB_INSTALLATION_ID = String(8_500_000_000 + randomBytes(2).readUInt16BE(0))
+
+function octal(value: number, width: number): string {
+  return value.toString(8).padStart(width - 1, '0') + '\0'
+}
+
+function tarBlock(name: string, content: string): Buffer {
+  const bytes = Buffer.from(content)
+  const block = Buffer.alloc(512)
+  block.write(name, 0, 100, 'utf8')
+  block.write(octal(0o644, 8), 100, 'ascii')
+  block.write(octal(0, 8), 108, 'ascii')
+  block.write(octal(0, 8), 116, 'ascii')
+  block.write(octal(bytes.byteLength, 12), 124, 'ascii')
+  block.write(octal(0, 12), 136, 'ascii')
+  block.write('        ', 148, 'ascii')
+  block.write('0', 156, 'ascii')
+  block.write('ustar\0', 257, 'ascii')
+  block.write('00', 263, 'ascii')
+  let sum = 0
+  for (const byte of block) sum += byte
+  block.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'ascii')
+  return block
+}
+
+function tarGz(files: Record<string, string>): Buffer {
+  const blocks: Buffer[] = []
+  for (const [name, content] of Object.entries(files)) {
+    const bytes = Buffer.from(content)
+    blocks.push(tarBlock(name, content))
+    if (bytes.byteLength > 0) {
+      const padded = Buffer.alloc(Math.ceil(bytes.byteLength / 512) * 512)
+      bytes.copy(padded)
+      blocks.push(padded)
+    }
+  }
+  blocks.push(Buffer.alloc(1024))
+  return gzipSync(Buffer.concat(blocks))
+}
 
 class NoBundles implements BundleStore {
   async put() {
@@ -49,6 +94,7 @@ maybe('internal image-build runner queue e2e', () => {
   let noProviderApp: ReturnType<typeof createApp>
   let disabledApp: ReturnType<typeof createApp>
   const objectStore = new MemoryContainerUploadStore()
+  const githubBinding = createGitHubBindingTestDeps()
   const movedManifestNames = new Set<string>()
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `bld-${suffix}`
@@ -75,6 +121,7 @@ maybe('internal image-build runner queue e2e', () => {
       bundleStore: new NoBundles(),
       adminToken: ADMIN_TOKEN,
       gitRunnerToken: GIT_RUNNER_TOKEN,
+      gitBinding: githubBinding.deps,
       buildRunnerToken: options.buildRunnerToken ?? BUILD_RUNNER_TOKEN,
       signing: resolvePlaneSigningKey('image-build-signing-secret-0000000001'),
       secrets: createSecretsCipher('image-build-secrets-key-000000000000001'),
@@ -194,6 +241,132 @@ maybe('internal image-build runner queue e2e', () => {
     expect(created.status).toBe(201)
     if (created.body.data.container) createdContainers.push(created.body.data.container.containerId)
     return { ...context, created }
+  }
+
+  async function gitRunnerCall(
+    method: string,
+    path: string,
+    body?: unknown,
+    target: ReturnType<typeof createApp> = app
+  ): Promise<any> {
+    const res = await target.request(path, {
+      method,
+      headers: {
+        authorization: `Bearer ${GIT_RUNNER_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function createFromGitHub(
+    name: string,
+    github: Record<string, unknown> = {},
+    body: Record<string, unknown> = {},
+    target: ReturnType<typeof createApp> = app
+  ) {
+    const res = await call(
+      target,
+      'POST',
+      base,
+      {
+        name,
+        source: {
+          github: {
+            installationId: GITHUB_INSTALLATION_ID,
+            repository: 'acme/app-repo',
+            branch: 'main',
+            ...github,
+          },
+        },
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instance: 'basic',
+        ...body,
+      },
+      undefined
+    )
+    if (res.body?.data?.container?.containerId)
+      createdContainers.push(res.body.data.container.containerId)
+    return res
+  }
+
+  /**
+   * Claim one expected source job through the real git-runner claim endpoint.
+   * Earlier suites share this database and may leave queued residue jobs, so
+   * a claimed foreign job is failed terminally and the scan continues.
+   */
+  async function claimGitJob(expectedId: string): Promise<any> {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const res = await gitRunnerCall('POST', '/api/internal/git-deploy/jobs/claim', {
+        runnerId: GIT_RUNNER_ID,
+      })
+      expect(res.status).toBe(200)
+      const job = res.body.data.job
+      if (!job) break
+      if (job.deploymentId === expectedId) return job
+      const failed = await gitRunnerCall(
+        'POST',
+        `/api/internal/git-deploy/jobs/${job.deploymentId}/fail`,
+        {
+          runnerId: GIT_RUNNER_ID,
+          errorCode: 'TEST_RESIDUE_SKIPPED',
+          errorMessage: 'skipped residue job from another suite',
+        }
+      )
+      expect(failed.status).toBe(200)
+    }
+    throw new Error(`source job ${expectedId} was not claimed`)
+  }
+
+  /** Fake git-runner: claim, pack the tree, hand off to the image build queue. */
+  async function runGitCheckout(name: string, jobId: string, commitSha: string) {
+    const job = await claimGitJob(jobId)
+    expect(job).toMatchObject({
+      deploymentId: jobId,
+      commitSha,
+      targetType: 'app',
+      target: { type: 'app', name },
+      status: 'CLONING',
+    })
+    const packing = await gitRunnerCall('POST', `/api/internal/git-deploy/jobs/${jobId}/state`, {
+      runnerId: GIT_RUNNER_ID,
+      state: 'PACKING',
+    })
+    expect(packing.status).toBe(200)
+    const body = tarGz({ Dockerfile: 'FROM scratch\n', 'src/index.ts': 'export const v = 1\n' })
+    const storedRes = await app.request(
+      `/api/internal/git-deploy/build-contexts/${team}/${cell}/${name}`,
+      {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${GIT_RUNNER_TOKEN}`,
+          'content-type': 'application/gzip',
+          'x-git-runner-id': GIT_RUNNER_ID,
+          'x-git-deployment-id': jobId,
+        },
+        body: body as unknown as BodyInit,
+      }
+    )
+    const stored = { status: storedRes.status, body: await storedRes.json() }
+    expect(stored.status).toBe(201)
+    const uploading = await gitRunnerCall('POST', `/api/internal/git-deploy/jobs/${jobId}/state`, {
+      runnerId: GIT_RUNNER_ID,
+      state: 'UPLOADING',
+    })
+    expect(uploading.status).toBe(200)
+    const handed = await gitRunnerCall('POST', '/api/internal/git-deploy/build-contexts/handoff', {
+      jobId,
+      teamId: team,
+      cellId: cell,
+      name,
+      uploadId: stored.body.data.uploadId,
+      commitSha,
+      runnerId: GIT_RUNNER_ID,
+    })
+    expect(handed.status).toBe(202)
+    return { handed, stored }
   }
 
   async function enqueueBuildForContainer(name: string, source: Record<string, unknown> = {}) {
@@ -343,6 +516,13 @@ maybe('internal image-build runner queue e2e', () => {
     expect(
       (await call(app, 'POST', '/api/v1/teams', { teamId: otherTeam, name: 'builds-b' })).status
     ).toBe(201)
+    await pool.query(
+      `insert into plane_github_installations
+         (installation_id, app_id, account_login, account_type, private_key_secret_ref, webhook_secret_ref)
+       values ($1,'123456','acme','Organization','env-file:GITHUB_APP_PRIVATE_KEY_FILE','env-file:GITHUB_WEBHOOK_SECRET_FILE')
+       on conflict (installation_id) do nothing`,
+      [GITHUB_INSTALLATION_ID]
+    )
     for (const [channelId, channelTeam] of [
       [teamNotifyChannel, team],
       [otherTeamNotifyChannel, otherTeam],
@@ -362,6 +542,7 @@ maybe('internal image-build runner queue e2e', () => {
   })
 
   afterEach(async () => {
+    githubBinding.setHandler()
     movedManifestNames.clear()
     for (const containerId of createdContainers.splice(0)) {
       await pool.query('delete from plane_containers where container_id=$1', [containerId])
@@ -1059,6 +1240,346 @@ maybe('internal image-build runner queue e2e', () => {
     expect(stored.rows[0].deleted_at).not.toBeNull()
     const missing = await call(app, 'GET', `${base}/${name}`)
     expect(missing.status).toBe(404)
+  })
+
+  it('creates a container from GitHub and activates it after the checkout handoff and fake build', async () => {
+    const name = 'create-from-github'
+    const before = await publicationStats()
+    const created = await createFromGitHub(
+      name,
+      {},
+      {
+        env: [{ name: 'MODE', value: 'production' }],
+        domains: [{ hostname: `${name}.example.test`, portName: 'http' }],
+      }
+    )
+    expect(created.status).toBe(201)
+    const container = created.body.data.container
+    expect(container).toMatchObject({
+      name,
+      status: 'BUILDING',
+      activeDeploymentId: null,
+      spec: null,
+    })
+    expect(container.hostnames.map((host: any) => host.hostname)).toEqual([`${name}.example.test`])
+    // The first deployment is reserved BUILDING at create time; no image
+    // build exists until the checkout hands off.
+    expect(created.body.data.deployment).toMatchObject({
+      status: 'BUILDING',
+      source: 'github',
+      sourceRef: null,
+      sourceCommit: null,
+      buildId: null,
+      active: false,
+    })
+    expect(created.body.data.deployment.deploymentId).toMatch(/^dep_/)
+    expect(created.body.data.build).toBeUndefined()
+    expect(created.body.data.revision).toBeNull()
+    expect(created.body.data.binding).toMatchObject({
+      provider: 'github',
+      installationId: GITHUB_INSTALLATION_ID,
+      targetType: 'app',
+      target: { type: 'app', id: container.containerId, name },
+      repository: 'acme/app-repo',
+      branch: 'main',
+      rootDirectory: '.',
+      strategy: 'auto',
+      dockerfilePath: 'Dockerfile',
+      status: 'ACTIVE',
+    })
+    // The first source job carries the branch head resolved through GitHub.
+    expect(created.body.data.job).toMatchObject({
+      status: 'QUEUED',
+      commitSha: HEAD_SHA,
+      branch: 'main',
+      ref: 'refs/heads/main',
+      repository: 'acme/app-repo',
+      targetType: 'app',
+      target: { type: 'app', name },
+      imageBuildId: null,
+      containerDeploymentId: null,
+    })
+    const jobId = created.body.data.job.deploymentId as string
+    expect(jobId).toMatch(/^gd[a-z0-9]+$/)
+    expect(await publicationStats()).toEqual(before)
+
+    const storedJob = await pool.query(
+      'select status, delivery_id, commit_sha, dockerfile_path from plane_git_deployments where deployment_id=$1',
+      [jobId]
+    )
+    expect(storedJob.rows[0]).toMatchObject({
+      status: 'QUEUED',
+      delivery_id: `container-create:${container.containerId}`,
+      commit_sha: HEAD_SHA,
+      dockerfile_path: 'Dockerfile',
+    })
+    const audits = await pool.query(
+      `select action, details from plane_audit_events
+        where resource_id=$1 and action in ('container.create','container.git.bind')
+        order by id asc`,
+      [container.containerId]
+    )
+    expect(audits.rows.map((row: any) => row.action)).toEqual([
+      'container.git.bind',
+      'container.create',
+    ])
+    expect(audits.rows[0].details).toMatchObject({
+      repository: 'acme/app-repo',
+      branch: 'main',
+      initialCommitSha: HEAD_SHA,
+      sourceJobId: jobId,
+    })
+    expect(audits.rows[1].details).toMatchObject({
+      name,
+      source: 'github',
+      deploymentId: created.body.data.deployment.deploymentId,
+      repository: 'acme/app-repo',
+      branch: 'main',
+      commitSha: HEAD_SHA,
+      sourceJobId: jobId,
+    })
+
+    // Fake git-runner: claim, pack, hand off. The container stays BUILDING
+    // with no active deployment until the image build completes.
+    const { handed } = await runGitCheckout(name, jobId, HEAD_SHA)
+    expect(handed.body.data).toMatchObject({
+      status: 'QUEUED',
+      sourceKind: 'github',
+      sourceCommit: HEAD_SHA,
+      dockerfilePath: 'Dockerfile',
+      // The handoff reuses the reserved first deployment.
+      deploymentId: created.body.data.deployment.deploymentId,
+    })
+    const stillBuilding = await call(app, 'GET', `${base}/${name}`)
+    expect(stillBuilding.body.data.container).toMatchObject({
+      status: 'BUILDING',
+      activeDeploymentId: null,
+    })
+    expect(await publicationStats()).toEqual(before)
+    const handedOff = await pool.query(
+      'select status, image_build_id from plane_git_deployments where deployment_id=$1',
+      [jobId]
+    )
+    expect(handedOff.rows[0]).toMatchObject({ status: 'HANDED_OFF' })
+    expect(handedOff.rows[0].image_build_id).toBe(handed.body.data.buildId)
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const buildJob = claimed.body.data.job
+    expect(buildJob.buildId).toBe(handed.body.data.buildId)
+    expect(buildJob.containerName).toBe(name)
+    const completed = await complete(buildJob, name)
+    expect(completed.status).toBe(200)
+
+    const view = await call(app, 'GET', `${base}/${name}`)
+    expect(view.body.data.container).toMatchObject({
+      name,
+      status: 'ACTIVE',
+      activeDeploymentId: handed.body.data.deploymentId,
+      spec: {
+        imageDigest: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+        env: [{ name: 'MODE', value: 'production' }],
+      },
+    })
+    const published = await latestStandaloneContainer(name)
+    expect(published.container).toMatchObject({
+      name,
+      image: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+    })
+    const deployments = await call(app, 'GET', `${base}/${name}/deployments`)
+    expect(deployments.body.data.deployments[0]).toMatchObject({
+      deploymentId: handed.body.data.deploymentId,
+      status: 'ACTIVE',
+      source: 'github',
+      sourceCommit: HEAD_SHA,
+      buildId: handed.body.data.buildId,
+    })
+  })
+
+  it('enqueues the supplied commitSha instead of the resolved branch head', async () => {
+    const json = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return json({ token: 'installation-token' })
+      if (call.url.includes('/branches/')) return json({ commit: { sha: HEAD_SHA_2 } })
+      return json({})
+    })
+    const created = await createFromGitHub('create-from-github-sha', {
+      commitSha: SUPPLIED_SHA,
+      rootDirectory: 'apps/web',
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.job).toMatchObject({
+      commitSha: SUPPLIED_SHA,
+      status: 'QUEUED',
+    })
+    expect(created.body.data.binding).toMatchObject({
+      rootDirectory: 'apps/web',
+      dockerfilePath: 'apps/web/Dockerfile',
+    })
+    const storedJob = await pool.query(
+      'select commit_sha from plane_git_deployments where deployment_id=$1',
+      [created.body.data.job.deploymentId]
+    )
+    expect(storedJob.rows[0].commit_sha).toBe(SUPPLIED_SHA)
+  })
+
+  it('leaves a failed first checkout ERROR with an ACTIVE binding, and a later push retries it', async () => {
+    const name = 'create-from-github-retry'
+    const before = await publicationStats()
+    const created = await createFromGitHub(name)
+    expect(created.status).toBe(201)
+    const firstJobId = created.body.data.job.deploymentId as string
+
+    const claimedJob = await claimGitJob(firstJobId)
+    expect(claimedJob.commitSha).toBe(HEAD_SHA)
+    const failed = await gitRunnerCall('POST', `/api/internal/git-deploy/jobs/${firstJobId}/fail`, {
+      runnerId: GIT_RUNNER_ID,
+      errorCode: 'GIT_CLONE_FAILED',
+      errorMessage: 'clone failed',
+    })
+    expect(failed.status).toBe(200)
+    expect(failed.body.data.job).toMatchObject({ status: 'FAILED', errorCode: 'GIT_CLONE_FAILED' })
+
+    const failedView = await call(app, 'GET', `${base}/${name}`)
+    expect(failedView.body.data.container).toMatchObject({
+      status: 'ERROR',
+      activeDeploymentId: null,
+      spec: null,
+    })
+    expect(await publicationStats()).toEqual(before)
+    expect((await latestStandaloneContainer(name)).container).toBeUndefined()
+    // The binding stays ACTIVE, so the next push is the retry path.
+    const binding = await call(app, 'GET', `${base}/${name}/git-deploy/binding`)
+    expect(binding.status).toBe(200)
+    expect(binding.body.data.binding).toMatchObject({ status: 'ACTIVE', branch: 'main' })
+
+    const pushed = await processGitWebhook(pool, {
+      provider: 'github',
+      deliveryId: `test-push-${name}-${Date.now()}`,
+      eventType: 'push',
+      installationId: GITHUB_INSTALLATION_ID,
+      connectionId: null,
+      repositoryOwner: 'acme',
+      repositoryName: 'app-repo',
+      ref: 'refs/heads/main',
+      branch: 'main',
+      commitSha: HEAD_SHA_2,
+      commitMessage: 'retry commit',
+      commitAuthorLogin: 'octocat',
+      actorLogin: 'octocat',
+    })
+    expect(pushed.outcome).toBe('ENQUEUED')
+    expect(pushed.deploymentId).not.toBe(firstJobId)
+    const retryingView = await call(app, 'GET', `${base}/${name}`)
+    expect(retryingView.body.data.container).toMatchObject({
+      status: 'BUILDING',
+      activeDeploymentId: null,
+    })
+
+    const { handed } = await runGitCheckout(name, pushed.deploymentId!, HEAD_SHA_2)
+    expect(handed.body.data).toMatchObject({ sourceKind: 'github', sourceCommit: HEAD_SHA_2 })
+    const claimed = await claim()
+    const buildJob = claimed.body.data.job
+    expect(buildJob.buildId).toBe(handed.body.data.buildId)
+    const completed = await complete(buildJob, name)
+    expect(completed.status).toBe(200)
+    const active = await call(app, 'GET', `${base}/${name}`)
+    expect(active.body.data.container).toMatchObject({
+      status: 'ACTIVE',
+      activeDeploymentId: handed.body.data.deploymentId,
+    })
+    const deployments = await call(app, 'GET', `${base}/${name}/deployments`)
+    expect(deployments.body.data.deployments[0]).toMatchObject({
+      status: 'ACTIVE',
+      source: 'github',
+      sourceCommit: HEAD_SHA_2,
+    })
+  })
+
+  it('refuses create-from-GitHub before writing anything for bad sources', async () => {
+    const storedCount = async (name: string) =>
+      (
+        await pool.query(
+          `select count(*)::int as n from plane_containers
+            where team_id=$1 and cluster_id=$2 and name=$3`,
+          [team, cell, name]
+        )
+      ).rows[0].n as number
+    const bindingCount = async (name: string) =>
+      (
+        await pool.query(
+          'select count(*)::int as n from plane_git_repositories where container_name=$1 and team_id=$2',
+          [name, team]
+        )
+      ).rows[0].n as number
+
+    const unknown = await createFromGitHub('gh-refuse-unknown', {
+      installationId: '999999999',
+    })
+    expect(unknown.status).toBe(404)
+    expect(unknown.body.error.code).toBe('OF_GITHUB_INSTALLATION_NOT_FOUND')
+    expect(await storedCount('gh-refuse-unknown')).toBe(0)
+
+    const outside = await createFromGitHub('gh-refuse-outside', {
+      repository: 'someone-else/app-repo',
+    })
+    expect(outside.status).toBe(403)
+    expect(outside.body.error.code).toBe('OF_GIT_REPOSITORY_NOT_OWNED')
+    expect(await storedCount('gh-refuse-outside')).toBe(0)
+
+    // Domain validation runs before GitHub is asked anything.
+    const callsBefore = githubBinding.calls.length
+    const badDomain = await createFromGitHub(
+      'gh-refuse-domain',
+      {},
+      { domains: [{ hostname: 'gh-refuse-domain.example.test', portName: 'missing' }] }
+    )
+    expect(badDomain.status).toBe(400)
+    expect(githubBinding.calls.length).toBe(callsBefore)
+    expect(await storedCount('gh-refuse-domain')).toBe(0)
+
+    // Image and GitHub source are mutually exclusive.
+    const both = await call(app, 'POST', base, {
+      name: 'gh-refuse-both',
+      image: 'ghcr.io/acme/api:1.2.3',
+      source: {
+        github: {
+          installationId: GITHUB_INSTALLATION_ID,
+          repository: 'acme/app-repo',
+          branch: 'main',
+        },
+      },
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(both.status).toBe(400)
+    expect(await storedCount('gh-refuse-both')).toBe(0)
+
+    // A missing branch is refused by the GitHub check before any row exists.
+    const json = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return json({ token: 'installation-token' })
+      if (call.url.includes('/branches/')) return json({}, 404)
+      return json({})
+    })
+    const missingBranch = await createFromGitHub('gh-refuse-branch', { branch: 'missing' })
+    expect(missingBranch.status).toBe(404)
+    expect(missingBranch.body.error.code).toBe('OF_GIT_BRANCH_NOT_FOUND')
+    expect(await storedCount('gh-refuse-branch')).toBe(0)
+    expect(await bindingCount('gh-refuse-branch')).toBe(0)
+
+    const disabled = await createFromGitHub('gh-refuse-disabled', {}, {}, disabledApp)
+    expect(disabled.status).toBe(409)
+    expect(disabled.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
+    expect(await storedCount('gh-refuse-disabled')).toBe(0)
   })
 
   it('uses the injected manifest verifier and does not call it for an exact successful retry', async () => {

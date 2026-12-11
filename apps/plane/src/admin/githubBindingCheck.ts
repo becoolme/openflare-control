@@ -28,12 +28,13 @@ export function githubCredentialsUnavailable(): OfControlError {
 
 /**
  * Ask GitHub whether the installation can reach the repository and whether the
- * branch exists.
+ * branch exists. Returns the branch head commit SHA when GitHub reports one,
+ * or null otherwise; create-from-GitHub uses it as the exact first commit.
  */
 export async function verifyGitHubBindingRepository(
   deps: AdminDeps,
   input: GitHubBindingCheckInput
-): Promise<void> {
+): Promise<string | null> {
   let privateKey: string
   try {
     privateKey = (deps.gitBinding?.readSecretReference ?? readSecretReference)(
@@ -42,7 +43,7 @@ export async function verifyGitHubBindingRepository(
   } catch {
     throw githubCredentialsUnavailable()
   }
-  await assertGitHubRepositoryBinding(
+  return assertGitHubRepositoryBinding(
     {
       appId: input.appId,
       privateKey,
