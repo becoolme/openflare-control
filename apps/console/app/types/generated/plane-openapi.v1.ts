@@ -106,7 +106,12 @@ export type AppGitBinding = {
 export type AppGitSourceJob = {
   deploymentId: string
   bindingId: string | null
-  provider: string
+  provider: 'github'
+  deliveryId: string
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
   targetType: 'app'
   target: {
     type: 'app'
@@ -115,8 +120,8 @@ export type AppGitSourceJob = {
   }
   workerId: null
   workerName: null
-  containerId: string
-  containerName: string
+  containerId: string | null
+  containerName: string | null
   repositoryOwner: string
   repositoryName: string
   repository: string
@@ -641,6 +646,83 @@ export type ContainerExecSummary = {
   createdAt: string | null
   startedAt: string | null
   finishedAt: string | null
+}
+
+export type ContainerGitHubCreateInput = {
+  name: string
+  project?: string
+  environment?: string
+  command?: Array<string> | null
+  args?: Array<string> | null
+  env?: Array<{
+    name: string
+    value: string
+  }>
+  ports: Array<{
+    name: string
+    containerPort: number
+    protocol?: 'http' | 'tcp'
+  }>
+  instance:
+    | string
+    | {
+        vcpuMicros: number
+        memoryMib: number
+        diskMb: number
+      }
+  replicas?: number
+  healthCheck?: {
+    kind: 'http' | 'tcp'
+    portName: string
+    path?: string
+    intervalSecs?: number
+    timeoutSecs?: number
+    retries?: number
+    startPeriodSecs?: number
+  } | null
+  volumes?: Array<{
+    name: string
+    mountPath: string
+    sizeGb: number
+    readOnly?: boolean
+  }>
+  restartPolicy?: 'always' | 'onFailure'
+  readonlyRootfs?: boolean
+  secrets?: Array<{
+    name: string
+    value: string
+    asFile?: boolean
+  }>
+  domains?: Array<{
+    hostname: string
+    portName: string
+  }>
+  autoDomain?: boolean
+  source: {
+    github: {
+      installationId: string
+      repository: string
+      branch: string
+      rootDirectory?: string
+      watchPaths?: Array<string>
+      strategy?: 'auto' | 'dockerfile' | 'generated'
+      dockerfilePath?: string
+      buildTarget?: string
+      buildArgs?: {
+        [key: string]: string
+      }
+      overrides?: {
+        framework?: string | null
+        install?: string | null
+        build?: string | null
+        start?: string | null
+        outputDir?: string | null
+        port?: number | null
+        runtimeVersion?: string | null
+      }
+      commitSha?: string
+    }
+  }
 }
 
 export type ContainerInput = {

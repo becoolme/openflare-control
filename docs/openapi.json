@@ -11564,8 +11564,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers",
-        "summary": "Create a standalone container (from an image, an upload or a template)",
-        "description": "Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. A failed first build leaves the container `ERROR` and deletable, and a later deployment can retry the build.",
+        "summary": "Create a standalone container (from an image, an upload, a GitHub repository or a template)",
+        "description": "Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. A GitHub source (`source.github`, the same settings as connecting an existing app) creates the container in `BUILDING` state with a reserved first `BUILDING` deployment, stores an ACTIVE app binding and enqueues the first source job for the exact branch-head commit (supplied as `commitSha`, or resolved from the branch at create time); `build` is absent until the checkout hands off to the image build queue, and the cell receives nothing until that first build succeeds. A failed first build leaves the container `ERROR` and deletable, and a later deployment (or, for GitHub, the next push) can retry the build.",
         "tags": [
           "cells",
           "teams",
@@ -11673,6 +11673,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ContainerSourceInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ContainerGitHubCreateInput"
                   }
                 ]
               }
@@ -11698,6 +11701,19 @@
                         },
                         "build": {
                           "$ref": "#/components/schemas/ContainerBuild"
+                        },
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        },
+                        "job": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/AppGitSourceJob"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
                         "revision": {
                           "anyOf": [
@@ -32223,6 +32239,28 @@
             ]
           },
           "provider": {
+            "type": "string",
+            "const": "github"
+          },
+          "deliveryId": {
+            "type": "string"
+          },
+          "installationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
             "type": "string"
           },
           "targetType": {
@@ -32256,10 +32294,16 @@
             "type": "null"
           },
           "containerId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "containerName": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "repositoryOwner": {
             "type": "string"
@@ -32400,7 +32444,7 @@
           },
           "attemptCount": {
             "type": "integer",
-            "minimum": -9007199254740991,
+            "minimum": 0,
             "maximum": 9007199254740991
           },
           "supersededByDeploymentId": {
@@ -32444,6 +32488,11 @@
           "deploymentId",
           "bindingId",
           "provider",
+          "deliveryId",
+          "installationId",
+          "connectionId",
+          "teamId",
+          "cellId",
           "targetType",
           "target",
           "workerId",
@@ -32482,7 +32531,7 @@
           "finishedAt",
           "updatedAt"
         ],
-        "description": "One Git source checkout job for a standalone app. Redeploy copies the current binding settings onto an immutable job snapshot."
+        "description": "One app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed. Redeploy copies the current binding settings onto an immutable job snapshot."
       },
       "AppPreviewSettings": {
         "type": "object",
@@ -34927,6 +34976,418 @@
           "finishedAt"
         ],
         "description": "A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output."
+      },
+      "ContainerGitHubCreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "project": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "environment": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "args": {
+            "anyOf": [
+              {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "env": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "ports": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                },
+                "containerPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "http",
+                    "tcp"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "containerPort"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "vcpuMicros": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "memoryMib": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "diskMb": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "vcpuMicros",
+                  "memoryMib",
+                  "diskMb"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "replicas": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "healthCheck": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "http",
+                      "tcp"
+                    ]
+                  },
+                  "portName": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "pattern": "^\\/[\\x21-\\x7e]*$"
+                  },
+                  "intervalSecs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300
+                  },
+                  "timeoutSecs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60
+                  },
+                  "retries": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  },
+                  "startPeriodSecs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 600
+                  }
+                },
+                "required": [
+                  "kind",
+                  "portName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volumes": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                },
+                "mountPath": {
+                  "type": "string"
+                },
+                "sizeGb": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "readOnly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "mountPath",
+                "sizeGb"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "restartPolicy": {
+            "type": "string",
+            "enum": [
+              "always",
+              "onFailure"
+            ]
+          },
+          "readonlyRootfs": {
+            "type": "boolean"
+          },
+          "secrets": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "asFile": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "domains": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "hostname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253
+                },
+                "portName": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              "required": [
+                "hostname",
+                "portName"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "autoDomain": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "github": {
+                "type": "object",
+                "properties": {
+                  "installationId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  },
+                  "repository": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 140
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "rootDirectory": {
+                    "default": ".",
+                    "type": "string"
+                  },
+                  "watchPaths": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "strategy": {
+                    "default": "auto",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "dockerfile",
+                      "generated"
+                    ]
+                  },
+                  "dockerfilePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "buildTarget": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "buildArgs": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "overrides": {
+                    "type": "object",
+                    "properties": {
+                      "framework": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "install": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "build": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "start": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "outputDir": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "port": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "runtimeVersion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "commitSha": {
+                    "type": "string",
+                    "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+                  }
+                },
+                "required": [
+                  "installationId",
+                  "repository",
+                  "branch"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "github"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "ports",
+          "instance",
+          "source"
+        ],
+        "additionalProperties": false
       },
       "ContainerInput": {
         "type": "object",

@@ -21,10 +21,12 @@ import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  createContainerFromGitHubInput,
   createContainerFromUploadInput,
   exposePublicPortInput,
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
+import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import {
   confirmContainerMigrationCutoverInput,
@@ -121,6 +123,7 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
 named('ContainerSourceInput', createContainerFromUploadInput)
+named('ContainerGitHubCreateInput', createContainerFromGitHubInput)
 named('ContainerPatch', patchContainerInput)
 named('ContainerExecInput', containerExecInput)
 
@@ -1420,7 +1423,12 @@ export const AppGitSourceJob = named(
   z.looseObject({
     deploymentId: z.string(),
     bindingId: z.string().nullable(),
-    provider: z.string(),
+    provider: z.literal('github'),
+    deliveryId: z.string(),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
     targetType: z.literal('app'),
     target: z.looseObject({
       type: z.literal('app'),
@@ -1429,8 +1437,8 @@ export const AppGitSourceJob = named(
     }),
     workerId: z.null(),
     workerName: z.null(),
-    containerId: z.string(),
-    containerName: z.string(),
+    containerId: z.string().nullable(),
+    containerName: z.string().nullable(),
     repositoryOwner: z.string(),
     repositoryName: z.string(),
     repository: z.string(),
@@ -1451,25 +1459,11 @@ export const AppGitSourceJob = named(
     overrides: z.looseObject({}),
     imageBuildId: z.string().nullable(),
     containerDeploymentId: z.string().nullable(),
-    status: z.enum([
-      'QUEUED',
-      'CLONING',
-      'BUILDING',
-      'PACKING',
-      'UPLOADING',
-      'DEPLOYING',
-      'VERIFYING',
-      'HANDED_OFF',
-      'SUCCEEDED',
-      'FAILED',
-      'SUPERSEDED',
-      'CANCELED',
-      'SKIPPED',
-    ]),
+    status: z.enum(GIT_DEPLOYMENT_STATUSES),
     errorCode: z.string().nullable(),
     errorMessage: z.string().nullable(),
     metadata: z.looseObject({}),
-    attemptCount: z.number().int(),
+    attemptCount: z.number().int().nonnegative(),
     supersededByDeploymentId: z.string().nullable(),
     supersedeRequestedAt: timestamp,
     createdAt: timestamp,
@@ -1477,7 +1471,7 @@ export const AppGitSourceJob = named(
     finishedAt: timestamp,
     updatedAt: timestamp,
   }),
-  'One Git source checkout job for a standalone app. Redeploy copies the current binding settings onto an immutable job snapshot.'
+  'One app source job: the git-runner checkout that hands its packed context off to the image build queue. HANDED_OFF means the image build was enqueued, not that the app deployed. Redeploy copies the current binding settings onto an immutable job snapshot.'
 )
 
 export const Preview = named(
@@ -2829,18 +2823,40 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`POST ${C}`]: {
-    summary: 'Create a standalone container (from an image, an upload or a template)',
+    summary:
+      'Create a standalone container (from an image, an upload, a GitHub repository or a template)',
     description:
       'Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. ' +
       'An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ' +
       'ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. ' +
-      'A failed first build leaves the container `ERROR` and deletable, and a later deployment can retry the build.',
-    body: z.union([createContainerInput, createFromTemplateInput, createContainerFromUploadInput]),
+      'A GitHub source (`source.github`, the same settings as connecting an existing app) creates the container in `BUILDING` state ' +
+      'with a reserved first `BUILDING` deployment, stores an ACTIVE app binding and enqueues the first source job for the exact ' +
+      'branch-head commit (supplied as `commitSha`, or resolved from the branch at create time); `build` is absent until the checkout ' +
+      'hands off to the image build queue, and the cell receives nothing until that first build succeeds. ' +
+      'A failed first build leaves the container `ERROR` and deletable, and a later deployment (or, for GitHub, the next push) can retry the build.',
+    body: z.union([
+      createContainerInput,
+      createFromTemplateInput,
+      createContainerFromUploadInput,
+      createContainerFromGitHubInput,
+    ]),
     status: 201,
     response: z.looseObject({
       container: Container,
-      deployment: ContainerDeployment,
-      build: ContainerBuild.optional(),
+      deployment: ContainerDeployment.describe(
+        'For upload and GitHub creates, the reserved first BUILDING deployment (GitHub stamps its source and commit at handoff).'
+      ),
+      build: ContainerBuild.optional().describe(
+        'The queued first image build for upload creates. Absent for a GitHub create until the source-job handoff enqueues one; read it back from the deployment.'
+      ),
+      binding: AppGitBinding.optional().describe(
+        'GitHub creates only: the ACTIVE app source binding created with the container.'
+      ),
+      job: AppGitSourceJob.nullable()
+        .optional()
+        .describe(
+          'GitHub creates only: the first QUEUED source job, for the exact branch-head commit the git-runner will check out.'
+        ),
       revision,
       generatedSecrets: z
         .array(z.looseObject({ name: z.string(), value: z.string() }))

@@ -32,6 +32,8 @@ import {
   deploymentForUpdate,
   gitDeploymentTargetKey,
   lockGitDeploymentQueue,
+  markAppContainerBuildingForSourceJob,
+  markAppContainerErrorIfIdle,
   notifyDeploymentOutcome,
   requestAppSupersede,
   type GitDeploymentExecutionOptions,
@@ -314,6 +316,9 @@ export async function transitionGitDeployment(
       logRef: input.logRef ?? null,
       metadata,
     })
+    if (targetType === 'app' && terminal) {
+      await markAppContainerErrorIfIdle(client, text(row.container_id))
+    }
     return mapGitDeployment(updated.rows[0] as SqlRow)
   })
 }
@@ -523,6 +528,9 @@ export async function failGitDeployment(
       logRef: input.logRef ?? null,
       metadata: { ...metadata, errorCode: input.errorCode },
     })
+    if (String(row.target_type ?? 'worker') === 'app') {
+      await markAppContainerErrorIfIdle(client, text(row.container_id))
+    }
     return mapGitDeployment(updated.rows[0] as SqlRow)
   })
 }
@@ -582,6 +590,9 @@ export async function cancelGitDeployment(
         step: 'cancel',
         message: 'canceled by operator',
       })
+      if (String(row.target_type ?? 'worker') === 'app') {
+        await markAppContainerErrorIfIdle(client, text(row.container_id))
+      }
       return {
         outcome: 'CANCELED',
         job: mapGitDeployment(updated.rows[0] as SqlRow),
@@ -811,6 +822,9 @@ async function redeployGitTarget(
         deploymentId,
         'supersede requested by an operator redeploy'
       )
+      // Same as webhook enqueue: a never-activated app parked in ERROR shows
+      // BUILDING again while the redeploy is pending.
+      await markAppContainerBuildingForSourceJob(client, target.id)
     }
     await insertDeploymentEvent(client, deploymentId, {
       state: 'QUEUED',

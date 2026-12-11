@@ -681,6 +681,33 @@ maybe('app GitHub source settings', () => {
     expect(jobs.rows.filter((job) => job.status === 'QUEUED')).toHaveLength(1)
   })
 
+  it('moves a never-activated app parked in ERROR back to BUILDING on redeploy', async () => {
+    const created = await connect(body())
+    expect(created.status).toBe(201)
+    await seedSourceJob('c'.repeat(40), { status: 'FAILED', ageSeconds: 60 })
+    const before = await pool.query('select status from plane_containers where container_id=$1', [
+      fixture.containerId,
+    ])
+    await pool.query(
+      `update plane_containers set status='ERROR', active_deployment_id=null
+        where container_id=$1`,
+      [fixture.containerId]
+    )
+    try {
+      const result = await redeploy()
+      expect(result.status).toBe(201)
+      const after = await pool.query('select status from plane_containers where container_id=$1', [
+        fixture.containerId,
+      ])
+      expect(after.rows[0].status).toBe('BUILDING')
+    } finally {
+      await pool.query('update plane_containers set status=$2 where container_id=$1', [
+        fixture.containerId,
+        before.rows[0].status,
+      ])
+    }
+  })
+
   it('asks an executing app checkout to stop at its handoff fence', async () => {
     await connect(body())
     const executingId = await seedSourceJob('c'.repeat(40), { status: 'CLONING', ageSeconds: 10 })
