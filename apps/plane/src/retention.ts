@@ -16,6 +16,7 @@ import type { Pool } from 'pg'
 import type { OfControlStore } from 'openflare-control'
 import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
+import { backfillPublicationAssets } from './publicationAssetBackfill.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
@@ -532,6 +533,12 @@ export async function pruneRetention(
       batched
     )
   )
+  // Finish indexing pre-upgrade publications before asset retention reads the
+  // side table, so fewer rows take its envelope fallback.
+  const assetBackfill = await backfillPublicationAssets(pool, {
+    budgetMs: cfg.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS,
+  })
+  if (!assetBackfill.done) truncatedTables.push('plane_publication_assets')
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
     : { manifestsDeleted: 0, objectsDeleted: 0 }
