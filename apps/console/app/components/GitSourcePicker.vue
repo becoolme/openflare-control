@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import type { GitBranchTip, GitCatalogRepository, GitSource } from '~/composables/useConsoleApi'
 
-const props = defineProps<{ installationId: string }>()
+const props = defineProps<{
+  installationId: string
+  /** Catalog endpoint override. Omit the query string; pagination is appended here. */
+  catalogBase?: string
+}>()
 const emit = defineEmits<{ select: [source: GitSource | null] }>()
 const repositories = ref<GitCatalogRepository[]>([])
 const branches = ref<GitBranchTip[]>([])
@@ -16,17 +20,23 @@ const selectedRepo = computed(() =>
 )
 let generation = 0
 
+function catalogEndpoint(): string {
+  if (props.catalogBase) return props.catalogBase
+  return '/api/v1/git-deploy/installations/' + encodeURIComponent(props.installationId) + '/catalog'
+}
+
+function catalogUrl(page: number): string {
+  const base = catalogEndpoint()
+  return `${base}${base.includes('?') ? '&' : '?'}page=${page}`
+}
+
 async function load(kind: 'repositories' | 'branches', page: number) {
   if (!props.installationId) return
   const token = ++generation
   loading.value = true
   error.value = ''
   try {
-    const base =
-      '/api/v1/git-deploy/installations/' +
-      encodeURIComponent(props.installationId) +
-      '/catalog?page=' +
-      page
+    const base = catalogUrl(page)
     if (kind === 'repositories') {
       const result = await consoleApi<{
         repositories: GitCatalogRepository[]

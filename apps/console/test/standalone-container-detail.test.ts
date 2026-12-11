@@ -570,6 +570,36 @@ describe('standalone container deployments', () => {
     )
   })
 
+  it('polls a buildless GitHub reservation until the build handoff appears', async () => {
+    let handedOff = false
+    const build = buildSummary()
+    const githubDeployment = () =>
+      uploadDeployment({
+        source: 'github',
+        sourceRef: null,
+        sourceCommit: 'a'.repeat(40),
+        buildId: handedOff ? build.buildId : null,
+        build: handedOff ? build : null,
+      })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [githubDeployment()] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    expect(w.find('[data-build-logs-for="dep_build"]').exists()).toBe(false)
+    expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(2)
+    handedOff = true
+    await vi.advanceTimersByTimeAsync(2500)
+    await flushPromises()
+    expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(3)
+    expect(w.find('[data-build-logs-for="dep_build"]').exists()).toBe(true)
+    w.unmount()
+  })
+
   it('polls while a build is running and stops when it reaches a terminal state', async () => {
     let phase: 'BUILDING' | 'ACTIVE' = 'BUILDING'
     api.mockImplementation(async (path: string) => {
