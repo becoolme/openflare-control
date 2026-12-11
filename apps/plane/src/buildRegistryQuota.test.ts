@@ -6,6 +6,7 @@ import {
   checkTeamStorageQuota,
   declaredBlobsFromManifest,
   teamStorageUsage,
+  teamUploadAllowance,
 } from './buildRegistryQuota.js'
 
 const digest = (ch: string): string => `sha256:${ch.repeat(64)}`
@@ -147,5 +148,65 @@ describe('team storage quota', () => {
       declared: [{ digest: digest('a'), size: 1_000_000 }],
     })
     expect(decision.allowed).toBe(true)
+  })
+})
+
+describe('team upload allowance', () => {
+  const startUpload = (storageDir: string, team: string, repo: string, bytes: number) => {
+    const dir = join(
+      storageDir,
+      'docker',
+      'registry',
+      'v2',
+      'repositories',
+      team,
+      repo,
+      '_uploads',
+      `upload-${bytes}`
+    )
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'data'), Buffer.alloc(bytes))
+    writeFileSync(join(dir, 'startedat'), '2026-01-01T00:00:00Z')
+  }
+
+  it('counts in-progress uploads against the remaining quota', () => {
+    const storage = storageFixture()
+    linkBlob(storage, 'team-a', 'api', digest('a'), 100)
+    startUpload(storage, 'team-a', 'api', 40)
+    startUpload(storage, 'team-b', 'api', 500)
+    expect(teamStorageUsage(storage, 'team-a').uploadBytes).toBe(40)
+    expect(teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 200 })).toEqual(
+      { allowed: true, remainingBytes: 60, usageBytes: 140, quotaBytes: 200 }
+    )
+  })
+
+  it('lets a team exactly at its quota finish but not grow', () => {
+    const storage = storageFixture()
+    linkBlob(storage, 'team-a', 'api', digest('a'), 100)
+    startUpload(storage, 'team-a', 'web', 100)
+    expect(teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 200 })).toEqual(
+      { allowed: true, remainingBytes: 0, usageBytes: 200, quotaBytes: 200 }
+    )
+  })
+
+  it('refuses uploads once the team is over its quota', () => {
+    const storage = storageFixture()
+    linkBlob(storage, 'team-a', 'api', digest('a'), 100)
+    startUpload(storage, 'team-a', 'web', 101)
+    const allowance = teamUploadAllowance({
+      storageDir: storage,
+      teamId: 'team-a',
+      quotaBytes: 200,
+    })
+    expect(allowance.allowed).toBe(false)
+    expect(allowance.remainingBytes).toBe(0)
+  })
+
+  it('treats a zero quota as disabled', () => {
+    const storage = storageFixture()
+    startUpload(storage, 'team-a', 'api', 1_000)
+    const allowance = teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 0 })
+    expect(allowance.allowed).toBe(true)
+    expect(allowance.remainingBytes).toBe(Number.POSITIVE_INFINITY)
   })
 })

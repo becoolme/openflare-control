@@ -574,8 +574,18 @@ narrow allowlist for the first-party registry hostname only. The allowlist:
   not already linked must fit `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`
   (default 10 GiB, the §13.1 `image_storage_bytes` default; `0` disables the
   registry-side check). An over-quota push is refused with `507` before the
-  upstream stores the manifest. Two concurrent pushes can both pass the
-  pre-check, which is why the plane re-checks before activation (§13.3).
+  upstream stores the manifest. Blob uploads are bounded too, because the
+  registry links a blob into the repository as soon as its upload commits:
+  an upload request is refused with `507` when the team's linked bytes plus
+  its in-progress upload bytes already exceed the quota, and a request body
+  is cut off once it streams past the remaining quota. Two concurrent pushes
+  can both pass the pre-check, which is why the plane re-checks before
+  activation (§13.3).
+- The shim refuses form-encoded request bodies (Distribution would read
+  `mount`/`from` from them) and repeated `mount`/`from`/`digest` query
+  parameters, and parses repository routes with the same anchored shape as
+  the upstream router so the ACL and quota see the repository upstream acts
+  on.
 - The plane never stores image layers; it stores only digests and manifest
   metadata.
 

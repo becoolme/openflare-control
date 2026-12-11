@@ -242,9 +242,17 @@ maybe('build registry against a real Distribution registry', () => {
   }, 60_000)
 
   it('enforces the storage quota against real registry storage', async () => {
-    const layerData = Buffer.alloc(100, 3)
-    const layerDigest = await pushBlob('team-a/api', layerData)
-    const body = manifestBody(`sha256:${'a'.repeat(64)}`, 0, layerDigest, layerData.length)
+    // The first push already linked its config, layer and the manifest blob
+    // itself, which puts team-a past its 150-byte cap. Further uploads are
+    // refused before they reach registry storage ...
+    const started = await fetch(`${shimBase}/v2/team-a/api/blobs/uploads/`, {
+      method: 'POST',
+      headers: { authorization: basic(pushA) },
+    })
+    expect(started.status).toBe(507)
+
+    // ... and so is a manifest commit declaring new bytes.
+    const body = manifestBody(`sha256:${'a'.repeat(64)}`, 10, `sha256:${'b'.repeat(64)}`, 100)
     const res = await putManifest('team-a/api', 'v2', body, pushA)
     expect(res.status).toBe(507)
 

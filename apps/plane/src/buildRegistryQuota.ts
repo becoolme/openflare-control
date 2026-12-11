@@ -16,12 +16,14 @@
  * free. The check is best-effort against concurrent pushes — two racing
  * manifest PUTs can both pass — which is why the plane re-checks the quota
  * before activation (team image storage quota). A single push can never
- * exceed the quota through this path. Unreferenced blobs from failed
+ * exceed the quota through this path. Blob uploads, which Distribution links
+ * into the repository as soon as they complete, are bounded separately by
+ * `teamUploadAllowance` before they reach storage. Unreferenced blobs from failed
  * pushes are reclaimed by the registry's own GC, not by this accounting,
  * which only counts blobs a manifest actually references.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { isBuildRegistryTeamId } from './buildRegistryCredentials.js'
 
 /** Platform-default per-team image storage quota (§13.1). 0 disables the registry-side check. */
@@ -88,8 +90,21 @@ function blobsRoot(storageDir: string): string {
  * equivalent) and contains `sha256:<digest>`. Any other layout is ignored.
  */
 export function teamLinkedDigests(storageDir: string, teamId: string): Set<string> {
+  return walkTeamStorage(storageDir, teamId).digests
+}
+
+/**
+ * One bounded pass over a team's repositories: the digests its link files
+ * reference, plus the bytes of in-progress uploads
+ * (`<repo>/_uploads/<uuid>/data`) that are not linked to anything yet.
+ */
+function walkTeamStorage(
+  storageDir: string,
+  teamId: string
+): { digests: Set<string>; uploadBytes: number } {
   const digests = new Set<string>()
-  if (!isBuildRegistryTeamId(teamId)) return digests
+  let uploadBytes = 0
+  if (!isBuildRegistryTeamId(teamId)) return { digests, uploadBytes }
   const teamRoot = join(repositoriesRoot(storageDir), teamId)
   let budget = MAX_WALK_ENTRIES
   const walk = (dir: string): void => {
@@ -114,11 +129,19 @@ export function teamLinkedDigests(storageDir: string, teamId: string): Set<strin
         }
         continue
       }
+      if (entry === 'data' && basename(dirname(dir)) === '_uploads') {
+        try {
+          uploadBytes += statSync(path).size
+        } catch {
+          // ignore: an upload committed or purged mid-walk only narrows this usage pass
+        }
+        continue
+      }
       walk(path)
     }
   }
   walk(teamRoot)
-  return digests
+  return { digests, uploadBytes }
 }
 
 function blobSizeBytes(storageDir: string, digest: string): number {
@@ -134,16 +157,62 @@ function blobSizeBytes(storageDir: string, digest: string): number {
 }
 
 export interface TeamStorageUsage {
+  /** Bytes of blobs the team references through repository links. */
   bytes: number
   digests: Set<string>
+  /** Bytes already written to the team's in-progress (uncommitted) uploads. */
+  uploadBytes: number
 }
 
 /** Current bytes the team references through repository links. */
 export function teamStorageUsage(storageDir: string, teamId: string): TeamStorageUsage {
-  const digests = teamLinkedDigests(storageDir, teamId)
+  const { digests, uploadBytes } = walkTeamStorage(storageDir, teamId)
   let bytes = 0
   for (const digest of digests) bytes += blobSizeBytes(storageDir, digest)
-  return { bytes, digests }
+  return { bytes, digests, uploadBytes }
+}
+
+export interface TeamUploadAllowance {
+  allowed: boolean
+  /** Bytes one more upload request may still stream; Infinity when the check is disabled. */
+  remainingBytes: number
+  /** Linked bytes plus in-progress upload bytes. */
+  usageBytes: number
+  quotaBytes: number
+}
+
+/**
+ * Bound blob uploads before they reach storage. Distribution links a blob
+ * into the repository as soon as its upload completes, so without this a
+ * push credential could fill the shared registry volume with layers that no
+ * manifest ever commits. Like the manifest check this is best-effort
+ * against concurrent uploads; it bounds a single request to the team's
+ * remaining quota.
+ */
+export function teamUploadAllowance(input: {
+  storageDir: string
+  teamId: string
+  quotaBytes: number
+}): TeamUploadAllowance {
+  if (input.quotaBytes <= 0) {
+    return {
+      allowed: true,
+      remainingBytes: Number.POSITIVE_INFINITY,
+      usageBytes: 0,
+      quotaBytes: input.quotaBytes,
+    }
+  }
+  const usage = teamStorageUsage(input.storageDir, input.teamId)
+  const usageBytes = usage.bytes + usage.uploadBytes
+  const remainingBytes = Math.max(0, input.quotaBytes - usageBytes)
+  // A team exactly at its quota may still finish an upload whose bytes are
+  // already stored (the final zero-length PUT); any new body byte is refused.
+  return {
+    allowed: usageBytes <= input.quotaBytes,
+    remainingBytes,
+    usageBytes,
+    quotaBytes: input.quotaBytes,
+  }
 }
 
 export interface TeamQuotaDecision {

@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -82,9 +82,14 @@ function createStubUpstream(storageDir: string) {
       })
       res.end(payload)
     }
-    const readBody = async (): Promise<Buffer> => {
+    const readBody = async (): Promise<Buffer | null> => {
       const chunks: Buffer[] = []
-      for await (const chunk of req) chunks.push(chunk as Buffer)
+      try {
+        for await (const chunk of req) chunks.push(chunk as Buffer)
+      } catch {
+        // ignore: the shim cut this request off (upload quota); nothing to store
+        return null
+      }
       return Buffer.concat(chunks)
     }
 
@@ -112,7 +117,12 @@ function createStubUpstream(storageDir: string) {
     }
     if (resource === 'blobs' && req.method === 'PUT' && rest?.startsWith('uploads/')) {
       const digest = url.searchParams.get('digest') ?? ''
-      storeBlob(digest, await readBody())
+      const body = await readBody()
+      if (body === null) return
+      storeBlob(digest, body)
+      // Like Distribution, a committed upload is linked into the repository
+      // immediately, before any manifest references it.
+      link(repository, digest)
       json(201, {}, { 'docker-content-digest': digest })
       return
     }
@@ -128,6 +138,7 @@ function createStubUpstream(storageDir: string) {
     }
     if (resource === 'manifests' && req.method === 'PUT' && rest) {
       const body = await readBody()
+      if (body === null) return
       const parsed = JSON.parse(body.toString('utf8')) as {
         config?: { digest?: string }
         layers?: { digest?: string }[]
@@ -378,18 +389,105 @@ describe('build registry auth shim', () => {
   })
 
   it('enforces the per-team storage quota at manifest commit', async () => {
-    const layerData = Buffer.alloc(100, 3)
+    // 74 bytes are already linked; this 70-byte layer still fits the upload
+    // allowance, but the manifest also declares an unlinked 10-byte config.
+    const layerData = Buffer.alloc(70, 3)
     const layerDigest = await pushBlob('team-a/api', layerData, pushA)
     const manifest = {
       schemaVersion: 2,
       mediaType: 'application/vnd.oci.image.manifest.v1+json',
-      config: { digest: `sha256:${'a'.repeat(64)}`, size: 0 },
+      config: { digest: `sha256:${'a'.repeat(64)}`, size: 10 },
       layers: [{ digest: layerDigest, size: layerData.length }],
     }
     const res = await pushManifest('team-a/api', 'v2', manifest, pushA)
     expect(res.status).toBe(507)
     const body = (await res.json()) as { errors: { message: string }[] }
     expect(body.errors[0]?.message).toContain('storage quota exceeded for team team-a')
+  })
+
+  it('refuses blob uploads larger than the remaining team quota before they reach storage', async () => {
+    const before = upstream.state.requests.length
+    const res = await fetch(
+      `${shimBase}/v2/team-a/api/blobs/uploads/upload-1?digest=${encodeURIComponent(`sha256:${'e'.repeat(64)}`)}`,
+      {
+        method: 'PUT',
+        body: new Uint8Array(Buffer.alloc(50, 4)),
+        headers: { authorization: basic(pushA) },
+      }
+    )
+    expect(res.status).toBe(507)
+    expect(upstream.state.requests.length).toBe(before)
+  })
+
+  it('cuts off streamed blob uploads at the remaining team quota', async () => {
+    const status = await new Promise<number>((resolve, reject) => {
+      const shim = new URL(shimBase)
+      const req = request(
+        {
+          hostname: shim.hostname,
+          port: shim.port,
+          method: 'PATCH',
+          path: '/v2/team-a/api/blobs/uploads/upload-1',
+          headers: { authorization: basic(pushA), 'transfer-encoding': 'chunked' },
+        },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        }
+      )
+      req.on('error', (error) => {
+        // ignore: the shim closes the connection after refusing the upload
+        void error
+      })
+      req.on('close', () => reject(new Error('connection closed without a response')))
+      // No content-length: only the streaming limiter can stop this body.
+      req.write(Buffer.alloc(50, 5))
+    })
+    expect(status).toBe(507)
+  })
+
+  it('parses the repository exactly as the upstream router does', async () => {
+    // `tags` is a legal repository component: this commits a manifest to
+    // team-a/api/tags, so it must go through the manifest quota check.
+    const confused = await fetch(`${shimBase}/v2/team-a/api/tags/manifests/v1`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        schemaVersion: 2,
+        mediaType: 'application/vnd.oci.image.manifest.v1+json',
+        config: { digest: `sha256:${'f'.repeat(64)}`, size: 1000 },
+        layers: [],
+      }),
+      headers: {
+        authorization: basic(pushA),
+        'content-type': 'application/vnd.oci.image.manifest.v1+json',
+      },
+    })
+    expect(confused.status).toBe(507)
+    const bare = await fetch(`${shimBase}/v2/team-a/api/blobs`, {
+      headers: { authorization: basic(pullA) },
+    })
+    expect(bare.status).toBe(404)
+  })
+
+  it('refuses form-encoded bodies that would smuggle mount parameters', async () => {
+    const res = await fetch(`${shimBase}/v2/team-a/api/blobs/uploads/`, {
+      method: 'POST',
+      body: `mount=sha256:${'d'.repeat(64)}&from=team-b/api`,
+      headers: {
+        authorization: basic(pushA),
+        'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
+      },
+    })
+    expect(res.status).toBe(415)
+  })
+
+  it('refuses repeated mount query parameters', async () => {
+    const digest = `sha256:${'d'.repeat(64)}`
+    const res = await fetch(
+      `${shimBase}/v2/team-a/api/blobs/uploads/?mount=${digest}&from=team-a/web&from=team-b/api`,
+      { method: 'POST', headers: { authorization: basic(pushA) } }
+    )
+    expect(res.status).toBe(400)
   })
 
   it('never forwards client authorization upstream', () => {

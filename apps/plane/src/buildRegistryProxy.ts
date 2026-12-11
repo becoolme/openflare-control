@@ -25,6 +25,7 @@ import { createServer as createHttpsServer, request as httpsRequest } from 'node
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
 import type { SecureContextOptions } from 'node:tls'
 import { readFileSync, realpathSync } from 'node:fs'
+import { Transform } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import {
   buildRegistryPurposeAllowsAction,
@@ -36,6 +37,7 @@ import {
   DEFAULT_BUILD_REGISTRY_TEAM_QUOTA_BYTES,
   checkTeamStorageQuota,
   declaredBlobsFromManifest,
+  teamUploadAllowance,
 } from './buildRegistryQuota.js'
 import {
   BUILD_REGISTRY_DEFAULT_SERVICE,
@@ -210,7 +212,75 @@ interface Authenticated {
   claims: BuildRegistryTokenClaims | null
 }
 
-const REPOSITORY_ROUTE = /^\/v2\/(.+?)\/(blobs|manifests|tags|referrers)(?:\/|$)/
+/**
+ * Distribution's repository routes, anchored at both ends. The repository
+ * name is greedy and every route tail is fixed, so the name parsed here is
+ * exactly the one the upstream router resolves — `blobs`, `manifests`,
+ * `tags` and `referrers` are legal repository components, and an unanchored
+ * match would let `/v2/team/x/tags/manifests/v1` pass the ACL and quota
+ * checks as a `tags` request on `team/x` while upstream commits a manifest
+ * to `team/x/tags`.
+ */
+const REPOSITORY_ROUTE =
+  /^\/v2\/(.+)\/(manifests\/[^/]+|blobs\/uploads\/[^/]*|blobs\/[^/]+|tags\/list|referrers\/[^/]+)$/
+
+interface RepositoryRoute {
+  repository: string
+  resource: 'manifests' | 'blobs' | 'tags' | 'referrers'
+  upload: boolean
+}
+
+function parseRepositoryRoute(pathname: string): RepositoryRoute | null {
+  const match = REPOSITORY_ROUTE.exec(pathname)
+  if (!match) return null
+  const tail = match[2] as string
+  return {
+    repository: match[1] as string,
+    resource: tail.slice(0, tail.indexOf('/')) as RepositoryRoute['resource'],
+    upload: tail.startsWith('blobs/uploads/'),
+  }
+}
+
+/** Query parameters Distribution reads for upload and mount semantics. */
+const SINGLE_VALUED_UPLOAD_PARAMS = ['mount', 'from', 'digest'] as const
+
+/**
+ * Distribution reads `mount`/`from`/`digest` with Go's `Request.FormValue`,
+ * which also parses form-encoded request bodies (and lets body values win
+ * over the query). The OCI distribution API never sends form bodies, so the
+ * shim refuses them outright rather than trying to mirror Go's parsing.
+ */
+function isFormContentType(req: IncomingMessage): boolean {
+  const raw = req.headers['content-type']
+  if (typeof raw !== 'string') return false
+  const mediaType = raw.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  return mediaType === 'application/x-www-form-urlencoded' || mediaType === 'multipart/form-data'
+}
+
+/**
+ * Request headers never forwarded upstream: credentials (the shim already
+ * authenticated the caller), hop-by-hop headers, and forwarding headers a
+ * client could use to steer how upstream builds `Location`.
+ */
+const STRIPPED_REQUEST_HEADERS = new Set([
+  'host',
+  'authorization',
+  'content-length',
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'proxy-authorization',
+  'upgrade',
+  'te',
+  'forwarded',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'x-forwarded-port',
+  'x-real-ip',
+])
+
+class UploadQuotaExceeded extends Error {}
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const payload = Buffer.from(JSON.stringify(body), 'utf8')
@@ -373,13 +443,14 @@ export function createBuildRegistryServer(
     req: IncomingMessage,
     res: ServerResponse,
     url: URL,
-    bufferedBody: Buffer | null
+    bufferedBody: Buffer | null,
+    uploadLimitBytes: number = Number.POSITIVE_INFINITY
   ): void => {
     const target = upstreamTarget(url)
+    let quotaAborted = false
     const headers: Record<string, string | string[] | undefined> = {}
     for (const [name, value] of Object.entries(req.headers)) {
-      const lower = name.toLowerCase()
-      if (lower === 'host' || lower === 'authorization' || lower === 'content-length') continue
+      if (STRIPPED_REQUEST_HEADERS.has(name.toLowerCase())) continue
       headers[name] = value
     }
     headers.host = target.host
@@ -411,6 +482,7 @@ export function createBuildRegistryServer(
       }
     )
     upstreamReq.on('error', () => {
+      if (quotaAborted) return
       if (!res.headersSent) {
         sendOciError(res, 502, 'UNSUPPORTED', 'build registry upstream is unreachable')
       } else {
@@ -420,6 +492,38 @@ export function createBuildRegistryServer(
     req.on('error', () => upstreamReq.destroy())
     if (bufferedBody !== null) {
       upstreamReq.end(bufferedBody)
+    } else if (Number.isFinite(uploadLimitBytes)) {
+      // Count streamed upload bytes and cut the request off at the team's
+      // remaining quota instead of letting it fill the shared volume.
+      let streamed = 0
+      const limiter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          streamed += chunk.length
+          if (streamed > uploadLimitBytes) {
+            callback(new UploadQuotaExceeded())
+            return
+          }
+          callback(null, chunk)
+        },
+      })
+      limiter.on('error', () => {
+        quotaAborted = true
+        req.unpipe(limiter)
+        upstreamReq.destroy()
+        if (!res.headersSent) {
+          res.on('finish', () => req.destroy())
+          sendOciError(
+            res,
+            507,
+            'DENIED',
+            'upload exceeds the remaining storage quota for this team',
+            { connection: 'close' }
+          )
+        } else {
+          res.destroy()
+        }
+      })
+      req.pipe(limiter).pipe(upstreamReq)
     } else {
       req.pipe(upstreamReq)
     }
@@ -503,9 +607,9 @@ export function createBuildRegistryServer(
     // Catalog listing would enumerate every team's repositories; no
     // credential purpose grants it.
     const isCatalog = url.pathname === '/v2/_catalog' || url.pathname.startsWith('/v2/_catalog/')
-    const route = REPOSITORY_ROUTE.exec(url.pathname)
-    const repository = route?.[1] ?? null
-    const resource = route?.[2] ?? null
+    const route = parseRepositoryRoute(url.pathname)
+    const repository = route?.repository ?? null
+    const resource = route?.resource ?? null
 
     const auth = authenticate(req)
     if (!auth) {
@@ -550,6 +654,15 @@ export function createBuildRegistryServer(
         return
       }
 
+      if (isFormContentType(req)) {
+        sendOciError(res, 415, 'UNSUPPORTED', 'form-encoded registry requests are not supported')
+        return
+      }
+      if (SINGLE_VALUED_UPLOAD_PARAMS.some((name) => url.searchParams.getAll(name).length > 1)) {
+        sendOciError(res, 400, 'UNSUPPORTED', 'repeated upload query parameter')
+        return
+      }
+
       // Cross-repository blob mounts (`?mount=&from=`) copy blob references
       // without an upload; the source repository must belong to the same
       // team as the credential, never another team's.
@@ -586,6 +699,37 @@ export function createBuildRegistryServer(
           return
         }
         proxy(req, res, url, body)
+        return
+      }
+
+      // Blob upload bytes land in storage (and get linked to the repository)
+      // before any manifest names them; bound them by the team's remaining
+      // quota up front and while they stream.
+      if (
+        route?.upload &&
+        (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT')
+      ) {
+        const allowance = teamUploadAllowance({
+          storageDir: config.storageDir,
+          teamId: auth.principal.teamId,
+          quotaBytes: config.teamStorageQuotaBytes,
+        })
+        const declaredLength = Number(req.headers['content-length'] ?? 0)
+        if (
+          !allowance.allowed ||
+          (Number.isFinite(declaredLength) && declaredLength > allowance.remainingBytes)
+        ) {
+          sendOciError(
+            res,
+            507,
+            'DENIED',
+            `storage quota exceeded for team ${auth.principal.teamId}: ` +
+              `${allowance.usageBytes} bytes used of ${allowance.quotaBytes} bytes`,
+            { connection: 'close' }
+          )
+          return
+        }
+        proxy(req, res, url, null, allowance.remainingBytes)
         return
       }
     }
