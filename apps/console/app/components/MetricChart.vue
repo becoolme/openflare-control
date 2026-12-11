@@ -32,6 +32,7 @@ const COLORS = [
   'var(--vio, #8b5cf6)',
   'var(--ok, #2f9e44)',
   'var(--warn, #d9822b)',
+  'var(--sky)',
 ]
 const fmt = (v: number) => (props.format ? props.format(v) : v.toLocaleString())
 

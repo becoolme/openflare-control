@@ -23,6 +23,7 @@ import { verifyD1Metrics } from './verify-d1-metrics.mjs'
 import { verifyD1TimeTravelMigrations } from './verify-d1-time-travel-migrations.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
 import { verifyR2 } from './verify-r2.mjs'
+import { verifyR2Public } from './verify-r2-public.mjs'
 import { verifyInvocationMetrics } from './verify-invocation-metrics.mjs'
 import { verifyWorkerLogs } from './verify-logs.mjs'
 import { verifyEnrollNode } from './verify-enroll-node.mjs'
@@ -702,6 +703,7 @@ await verifyR2({
   team,
   name: 'r2-' + suffix,
 })
+await verifyR2Public({ api, waitFor, ingress, cell: CELL, team, name: 'pub-' + suffix })
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 await verifyCronRun({ api, waitFor, ingress, cell: CELL, team, name: 'cr-' + suffix })
 // Vectorize restarts of-provider for its persistence proof; keep it last so

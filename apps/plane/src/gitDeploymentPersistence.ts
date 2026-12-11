@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
-import { enqueueDeploymentCommitStatus } from './gitCommitStatuses.js'
+import { enqueueDeploymentCommitStatus, isAppPreviewDeployment } from './gitCommitStatuses.js'
 import { enqueueNotification } from './notifications/outbox.js'
 import {
   GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
@@ -579,10 +579,10 @@ export async function insertDeploymentEvent(
     [deploymentId]
   )
   const row = current.rows[0] as SqlRow | undefined
-  // App checkouts hand off to an image build rather than deploying directly;
-  // until image-build completion reports statuses, do not publish a misleading
-  // worker-style deploy status for that checkout lifecycle.
-  if (row && gitTargetTypeValue(row.target_type) === 'worker') {
+  // Worker deployments publish their own lifecycle. App checkouts hand off to
+  // an image build, so only app pull request previews report checkout progress;
+  // production app statuses keep waiting for their own context.
+  if (row && (gitTargetTypeValue(row.target_type) === 'worker' || isAppPreviewDeployment(row))) {
     await enqueueDeploymentCommitStatus(client, row)
   }
 }

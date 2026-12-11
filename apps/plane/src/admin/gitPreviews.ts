@@ -159,6 +159,7 @@ function previewDepsOf(deps: AdminDeps): PreviewDeps {
   return {
     ...(previewDomain ? { previewDomain } : {}),
     ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
+    ...(deps.consolePublicOrigin ? { consoleBaseUrl: deps.consolePublicOrigin } : {}),
     secrets: deps.secrets,
   }
 }

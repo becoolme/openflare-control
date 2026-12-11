@@ -612,10 +612,19 @@ const app = createApp({
 })
 
 if (!imageBuilds.enabled) {
-  const canceled = await cancelQueuedImageBuilds(pool, { metrics })
-  if (canceled.canceledBuildIds.length > 0) {
-    structuredLog('image builds disabled; canceled queued builds', {
-      canceled: canceled.canceledBuildIds.length,
+  // Best-effort housekeeping: a row this sweep cannot make terminal must not
+  // keep the whole control plane from booting. The builds stay queued (and
+  // unclaimable while builds are disabled) until the next boot retries them.
+  try {
+    const canceled = await cancelQueuedImageBuilds(pool, { metrics })
+    if (canceled.canceledBuildIds.length > 0) {
+      structuredLog('image builds disabled; canceled queued builds', {
+        canceled: canceled.canceledBuildIds.length,
+      })
+    }
+  } catch (err) {
+    logPlaneEvent('error', 'image builds disabled; canceling queued builds failed', {
+      details: { error: err instanceof Error ? err.message : String(err) },
     })
   }
 }

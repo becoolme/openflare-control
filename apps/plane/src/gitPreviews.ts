@@ -34,7 +34,13 @@ import {
   type GitWebhookPreviewHandler,
 } from './gitDeployments.js'
 import { enqueueGitTargetDeployment } from './gitWebhookIntake.js'
-import { enqueueGitCommitStatus, previewCommitStatus } from './gitCommitStatuses.js'
+import {
+  GIT_APP_PREVIEW_CONTEXT,
+  appPreviewCommitStatus,
+  appPreviewConsoleUrl,
+  enqueueGitCommitStatus,
+  previewCommitStatus,
+} from './gitCommitStatuses.js'
 import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
@@ -514,6 +520,7 @@ async function upsertAppPreview(
     ).rows[0] as SqlRow
   }
 
+  const consoleUrl = appPreviewConsoleUrl(deps.consoleBaseUrl, baseContainerName)
   const setStatus = async (status: PreviewStatus, reason: string | null) => {
     await client.query(
       `update plane_git_previews
@@ -531,6 +538,23 @@ async function upsertAppPreview(
         pr.approveSha ?? null,
       ]
     )
+    if (status === 'AWAITING_APPROVAL' || status === 'QUOTA_BLOCKED' || status === 'BLOCKED') {
+      const mapping = appPreviewCommitStatus(status, reason)
+      await enqueueGitCommitStatus(client, {
+        provider: text(binding.provider) || pr.provider,
+        repoOwner: text(binding.repo_owner),
+        repoName: text(binding.repo_name),
+        commitSha: pr.headSha,
+        context: GIT_APP_PREVIEW_CONTEXT,
+        state: mapping.state,
+        description: mapping.description,
+        targetUrl: consoleUrl,
+        previewId,
+        teamId: text(binding.team_id),
+        installationId: nullableText(binding.installation_id),
+        connectionId: nullableText(binding.connection_id),
+      })
+    }
   }
 
   // Fork gating: only an exact, approved head SHA ever builds.
@@ -619,7 +643,14 @@ async function upsertAppPreview(
     actorLogin: pr.actorLogin,
     metadata: {
       trigger: 'PULL_REQUEST',
-      preview: { previewId, prNumber: pr.number, hostname, url, targetType: 'app' },
+      preview: {
+        previewId,
+        prNumber: pr.number,
+        hostname,
+        url,
+        targetType: 'app',
+        ...(consoleUrl ? { consoleUrl } : {}),
+      },
     },
     buildEnvironment: null,
     supersedeMessage: 'superseded by a newer pull request commit',
