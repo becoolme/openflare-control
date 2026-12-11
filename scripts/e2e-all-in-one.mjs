@@ -171,8 +171,8 @@ const keyProbe = [
   "const {createPrivateKey}=require('node:crypto')",
   "const path=process.env.GITHUB_APP_PRIVATE_KEY_FILE||'/run/secrets/github_app_private_key'",
   "const value=fs.readFileSync(path,'utf8')",
-  'if(process.env.GITHUB_APP_PRIVATE_KEY_FILE){createPrivateKey(value)}',
-  "else if(value.length!==0){throw new Error('disabled placeholder must be empty')}",
+  // One statement: joining an if and its else with ';' is a syntax error.
+  "if(process.env.GITHUB_APP_PRIVATE_KEY_FILE){createPrivateKey(value)}else if(value.length!==0){throw new Error('disabled placeholder must be empty')}",
 ].join(';')
 execFileSync('docker', ['compose', ...composeArgs, 'exec', '-T', 'plane', 'node', '-e', keyProbe], {
   encoding: 'utf8',
