@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { workerPath } from "~/utils/workerPath"
-/** Real usage metering: per-worker aggregates summed from the cell meter
- *  batches the control plane ingests (plane_meter_batches). Entries are
- *  delta windows, so summing over the selected window yields totals without
- *  double counting; a worker with no traffic simply does not appear. */
+/** Real usage metering: per-worker aggregates summed from the per-minute
+ *  rollups the control plane folds in when cell meter batches are ingested.
+ *  Entries are delta windows, so summing over the selected window yields
+ *  totals without double counting; a worker with no traffic simply does not
+ *  appear. */
 definePageMeta({
   nav: 'Metrics',
   crumbs: () => [{ label: 'usage' }],
