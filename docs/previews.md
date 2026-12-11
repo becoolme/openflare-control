@@ -142,8 +142,14 @@ verification and quota rules in
 [image-build-pipeline.md](image-build-pipeline.md).
 
 The preview settings schema, app-target preview records and the settings
-`GET`/`PUT` API landed in #527 as the first implementation slice. Preview
-creation, builds and runtime lifecycle are not implemented yet.
+`GET`/`PUT` API landed in #527. Preview creation, checkout/build queueing,
+push refresh and close/merge teardown landed in #528: the webhook creates a
+preview container in a hidden single-container environment with a managed
+hostname and a queued app source job, the git-runner handoff reuses the
+reserved deployment, and teardown cancels pending work and removes the
+container, hostname, secrets, volumes and hidden environment. Idle stop and
+wake, preview-route hiding of plane-owned containers, and app-preview commit
+statuses remain follow-up work.
 
 Here **app** means one standalone container (`plane_containers` row). It does
 not mean a Worker container declaration, a compose file, or a multi-service
@@ -736,6 +742,8 @@ The implementation's test matrix must prove at least:
 - Preview variable names follow the build-environment naming rules.
 - The installer does not yet prompt for `PLANE_PREVIEW_DOMAIN`; without it,
   previews use the default Worker domain.
-- Only Worker previews run today. Standalone container app preview settings and
-  target records exist, but the app preview lifecycle above is not available
-  yet.
+- App previews build and tear down, but idle stop/wake, app-preview commit
+  statuses, hiding preview containers and their hidden environments from the
+  ordinary container and project APIs, and the console app-preview views are
+  follow-up work. Until they land, preview containers can be reached through
+  the normal container routes and activity does not extend their lifetime.

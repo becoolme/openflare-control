@@ -903,9 +903,13 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
-  describe('standalone app preview settings: containers authorization boundary', () => {
+  describe('standalone app previews: containers authorization boundary', () => {
+    const scope = (team: string, container = 'buildapp') =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy`
     const path = (team: string, container = 'buildapp') =>
-      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/preview-settings`
+      `${scope(team, container)}/preview-settings`
+    const previews = (team: string) => `${scope(team)}/previews`
+    const preview = (team: string) => `${previews(team)}/pv0000000000000000000000a1`
 
     it('rejects other-team members, worker tokens and non-container keys', async () => {
       const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
@@ -924,6 +928,12 @@ maybe('authorization negative matrix e2e', () => {
         expect(read.status, `${who} GET`).toBe(403)
         const write = await call('PUT', path('authz-a'), auth, { enabled: true })
         expect(write.status, `${who} PUT`).toBe(403)
+        const list = await call('GET', previews('authz-a'), auth)
+        expect(list.status, `${who} previews GET`).toBe(403)
+        const link = await call('POST', `${preview('authz-a')}/link`, auth, {})
+        expect(link.status, `${who} link`).toBe(403)
+        const teardown = await call('DELETE', preview('authz-a'), auth)
+        expect(teardown.status, `${who} delete`).toBe(403)
       }
     })
 
@@ -934,18 +944,28 @@ maybe('authorization negative matrix e2e', () => {
       expect(read.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
       const write = await call('PUT', path('authz-a'), viewerA, { enabled: true })
       expect(write.status).toBe(403)
+      const listed = await call('GET', previews('authz-a'), viewerA)
+      expect(listed.status).toBe(404)
+      expect(listed.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+      const viewerLink = await call('POST', `${preview('authz-a')}/link`, viewerA, {})
+      expect(viewerLink.status).toBe(403)
 
       const reader = await key(['containers:read'])
       const readerRead = await call('GET', path('authz-a'), reader)
       expect(readerRead.status).toBe(404)
       const readerWrite = await call('PUT', path('authz-a'), reader, { enabled: true })
       expect(readerWrite.status).toBe(403)
+      const readerLink = await call('POST', `${preview('authz-a')}/link`, reader, {})
+      expect(readerLink.status).toBe(403)
 
       const writer = await key(['containers:write'])
       const writerRead = await call('GET', path('authz-a'), writer)
       expect(writerRead.status).toBe(404)
       const writerWrite = await call('PUT', path('authz-a'), writer, { enabled: true })
       expect(writerWrite.status).toBe(404)
+      const writerList = await call('GET', previews('authz-a'), writer)
+      expect(writerList.status).toBe(404)
+      expect(writerList.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
     })
   })
 

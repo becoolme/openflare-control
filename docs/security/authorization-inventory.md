@@ -433,17 +433,19 @@ Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
 
-## Standalone app preview settings
+## Standalone app previews
 
 `GET` and `PUT
 /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings`
-sit under the `containers` API-key resource: reads need `containers:read` or
-`containers:write`, and the mutation needs `containers:write`. Members follow
-the existing container rule: any team grant reads, and a `deployer` writes only
-when the team sets `allowMemberContainerDeploy`. The app target must be the
-container's own `target_type='app'` git binding; another team's container, a
-worker-only binding and an unbound container all answer `404
-OF_GIT_BINDING_NOT_FOUND`.
+and the sibling `previews`, `previews/:previewId`,
+`previews/:previewId/link`, `previews/:previewId/approve` and `DELETE
+previews/:previewId` routes sit under the `containers` API-key resource: reads
+need `containers:read` or `containers:write`, and a mutation needs
+`containers:write`. Members follow the existing container rule: any team grant
+reads, and a `deployer` writes only when the team sets
+`allowMemberContainerDeploy`. The app target must be the container's own
+`target_type='app'` git binding; another team's container, a worker-only
+binding and an unbound container all answer `404 OF_GIT_BINDING_NOT_FOUND`.
 
 The response never contains preview secret values. The `environment` array is
 the sealed preview-only variable set; secret entries are reduced to

@@ -1329,7 +1329,13 @@ export type Passkey = {
 export type Preview = {
   previewId: string
   bindingId: string | null
-  baseWorkerId: string
+  targetType: 'worker' | 'app'
+  baseWorkerId: string | null
+  baseContainerId: string | null
+  baseContainerName: string | null
+  previewContainerId: string | null
+  previewContainerName: string | null
+  portName: string | null
   teamId: string
   cellId: string
   provider: string
@@ -1338,7 +1344,7 @@ export type Preview = {
   headBranch: string | null
   headSha: string
   approvedSha: string | null
-  workerName: string
+  workerName: string | null
   hostname: string
   url: string
   accessMode: 'TOKEN' | 'PUBLIC'

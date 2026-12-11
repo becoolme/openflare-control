@@ -1479,7 +1479,13 @@ export const Preview = named(
   z.looseObject({
     previewId: z.string(),
     bindingId: z.string().nullable(),
-    baseWorkerId: z.string(),
+    targetType: z.enum(['worker', 'app']),
+    baseWorkerId: z.string().nullable(),
+    baseContainerId: z.string().nullable(),
+    baseContainerName: z.string().nullable(),
+    previewContainerId: z.string().nullable(),
+    previewContainerName: z.string().nullable(),
+    portName: z.string().nullable(),
     teamId: z.string(),
     cellId: z.string(),
     provider: z.string(),
@@ -1488,7 +1494,7 @@ export const Preview = named(
     headBranch: z.string().nullable(),
     headSha: z.string(),
     approvedSha: z.string().nullable(),
-    workerName: z.string(),
+    workerName: z.string().nullable(),
     hostname: z.string(),
     url: z.string(),
     accessMode: z.enum(['TOKEN', 'PUBLIC']),
@@ -1500,7 +1506,7 @@ export const Preview = named(
     updatedAt: timestamp,
     closedAt: timestamp,
   }),
-  'A pull request preview: a short-lived Worker deployed from a pull request head.'
+  'A pull request preview: a short-lived Worker or standalone app container deployed from a pull request head.'
 )
 
 const deleted = z.looseObject({ deleted: z.literal(true) })
@@ -2654,6 +2660,33 @@ export const contracts: Record<string, OperationContract> = {
       'Disabling previews tears down every live preview of the app. Secret preview variables are write-only and never returned.',
     body: appPreviewSettingsInput,
     response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
+  },
+  [`GET ${C}/:name/git-deploy/previews`]: {
+    summary: 'List standalone app pull request previews',
+    query: previewListQuery,
+    response: z.looseObject({ previews: z.array(Preview) }),
+  },
+  [`GET ${C}/:name/git-deploy/previews/:previewId`]: {
+    summary: 'Get a standalone app pull request preview',
+    response: z.looseObject({ preview: Preview }),
+  },
+  [`DELETE ${C}/:name/git-deploy/previews/:previewId`]: {
+    summary: 'Tear down a standalone app pull request preview',
+    response: z.looseObject({ preview: Preview.nullable() }),
+  },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/link`]: {
+    summary: 'Get a shareable standalone app preview link',
+    description: 'For `TOKEN` previews the link carries the preview access token.',
+    response: z.looseObject({ preview: Preview, accessUrl: z.string().nullable() }),
+  },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/approve`]: {
+    summary: 'Approve a fork standalone app preview at a head commit',
+    body: approvePreviewInput,
+    response: z.looseObject({
+      outcome: z.string(),
+      deploymentId: z.string().nullable(),
+      preview: Preview.nullable(),
+    }),
   },
   [`GET ${C}/git-deploy/installations`]: {
     summary: 'List GitHub App installations usable by the team for an app source',
