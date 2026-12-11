@@ -11,7 +11,14 @@
  * recently changed tenants are evicted deterministically until the
  * envelope fits. Each tenant also has a share cap (budget/divisor) so a
  * single team cannot starve the cell — a requester over the cap is
- * rejected; on system paths the over-cap tenant is evicted.
+ * rejected; any other over-cap tenant is evicted (only its own entries).
+ *
+ * On a request path the budget is charged to the requesting team: when the
+ * envelope only overflows because of the requester's entries, the request
+ * is rejected and every other team's entries stay exactly as they were. A
+ * request never evicts another team to make room for itself. Only an
+ * overflow that persists with the requester removed entirely (one the
+ * request did not cause) falls back to the system-path eviction order.
  */
 import { canonicalControlPlaneSnapshotV2 } from './canonicalSnapshot.js'
 import { OfControlError } from './errors.js'
@@ -163,6 +170,7 @@ function withoutTenants(state: OfStandaloneState, evicted: ReadonlySet<string>):
     ),
     containers: state.containers.filter((c) => !evicted.has(c.tenantId)),
     containerDeletions: state.containerDeletions,
+    ...(state.containerDeletionIds ? { containerDeletionIds: state.containerDeletionIds } : {}),
   }
 }
 
@@ -180,7 +188,8 @@ export async function signAndRecordCellPublication(
     now: Date
     signing: SnapshotSigningContext
     /** Request path: the team whose mutation must land. It is NEVER
-     * evicted — its overflow rejects the request (413) instead. */
+     * evicted — its overflow rejects the request (413) instead, and its
+     * size is never paid for by evicting another team. */
     requestTeamId?: string
     tenantShareDivisor?: number
     /** Optional platform logger; defaults to a no-op. */
@@ -209,6 +218,36 @@ export async function signAndRecordCellPublication(
   // rebuild doesn't lose them (build only sees remaining workers).
   const evictedExcluded: { workerId: string; reason: string }[] = []
   const excluded: { workerId: string; reason: string }[] = []
+
+  // Dry run (no writes): would the envelope fit with `tenantId` removed from
+  // the current, already-trimmed state? Used on the request path to tell an
+  // overflow the requester caused apart from one that exists without it.
+  const fitsWithout = (tenantId: string): boolean => {
+    const without = new Set([...evicted, tenantId])
+    const standalone = standaloneAll && withoutTenants(standaloneAll, without)
+    const built = buildComputeDesiredPayload({
+      cellId: tx.cellId,
+      revision: args.revision,
+      workers: view.filter((w) => w.teamId !== tenantId),
+      deletions,
+      flagshipApps,
+      ...(standalone ? { standalone } : {}),
+    })
+    try {
+      signSnapshotProtocolEnvelope({
+        kind: computeDesiredKind,
+        scope: computeDesiredScope(tx.cellId),
+        revision: args.revision,
+        payload: built.payload,
+        now: args.now,
+        signing: args.signing,
+      })
+      return true
+    } catch (error) {
+      if (!envelopeSizeError(error)) throw error
+      return false
+    }
+  }
 
   // Bound the rebuild loop by the tenant count — every iteration either
   // finishes or removes one tenant, so it always terminates.
@@ -270,6 +309,12 @@ export async function signAndRecordCellPublication(
         issuedAt: new Date(signed.envelope.issuedAt),
         expiresAt: new Date(signed.envelope.expiresAt),
       })
+      // Container tombstones are batched at the runtime bound. Record the
+      // rows this revision carries so the next publication continues with
+      // the remainder; a rejected/expired publication releases them again.
+      if (standalone?.containerDeletionIds?.length) {
+        await tx.recordContainerDeletionDelivery?.(args.revision, standalone.containerDeletionIds)
+      }
       const evictedTenants = [...evicted].sort()
       if (evictedTenants.length > 0) {
         log.error(
@@ -283,9 +328,23 @@ export async function signAndRecordCellPublication(
       return { publication, excluded, evictedTenants, payloadWorkerIds }
     } catch (error) {
       if (!envelopeSizeError(error)) throw error
-      // Whole-envelope overflow. Evict the most-recently-changed tenant
-      // that is NOT the requester; if only the requester is left, the
-      // request itself overflowed the budget → 413.
+      // Whole-envelope overflow. On a request path the requester pays for
+      // its own entries: if the envelope fits once the requester is removed,
+      // the requester is what pushes the cell over the budget, so the
+      // request is rejected (413) and no other team is touched.
+      if (args.requestTeamId !== undefined && fitsWithout(args.requestTeamId)) {
+        throw new OfControlError(
+          413,
+          `team ${args.requestTeamId} entries would push the cell envelope over the ` +
+            `${SNAPSHOT_MAX_BYTES / 1024} KiB snapshot budget`,
+          'OF_CELL_BUDGET_EXCEEDED'
+        )
+      }
+      // The overflow exists independently of any requester (system paths,
+      // or a cell already over budget without the requester's entries).
+      // Evict the most-recently-changed tenant that is NOT the requester,
+      // in the same deterministic order renewal uses; if only the requester
+      // is left, the request itself overflowed the budget → 413.
       const candidates = [
         ...new Set([
           ...view.map((w) => w.teamId),

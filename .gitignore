@@ -12,3 +12,6 @@ node_modules
 
 # contract matrix execution reports (case evidence is written per run)
 contract/reports/
+
+# Generated runner-core JavaScript declaration output.
+packages/runner-core/types/

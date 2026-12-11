@@ -29,6 +29,8 @@ import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 // @ts-expect-error -- same
 import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 // @ts-expect-error -- same
+import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
+// @ts-expect-error -- same
 import { base32Decode, hotp, totpStep } from '../../plane/src/mfa/totp.js'
 
 const url = process.env.DATABASE_URL
@@ -92,6 +94,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
       secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
       signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
       metrics: testMetricsStore(),
+      // Bind-time repository checks hit GitHub; answer them in-process.
+      gitBinding: createGitHubBindingTestDeps().deps,
       // Mirror the one-click deployment: worker creation auto-attaches
       // `<name>.<domain>` as the MANAGED hostname the console renders.
       defaultWorkerDomain: 'workers.example.com',
@@ -593,6 +597,28 @@ maybe('console backend e2e (real plane + real console server)', () => {
         const res = await post(spelling, enrolledSession, { code: '000000' })
         expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
       }
+      // Enrolling proves the new factor, not a step-up: adding another factor
+      // (always protected) asks first. A step-up keeps the session token.
+      const proof = await post('/api/v1/auth/verify', enrolledSession, {
+        purpose: 'step_up',
+        method: 'totp',
+        code: await code(secret),
+      })
+      expect(proof.status).toBe(200)
+      expect(await proof.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+      expect(proof.headers.getSetCookie()).toEqual([])
+      // Registering a passkey also rotates the session: the console answers it
+      // itself (no passkey relying party here, so the plane refuses it) and
+      // only POST is allowed.
+      for (const spelling of ['/api/v1/auth/mfa/passkeys', '/api/v1//auth/mfa/passkey%73']) {
+        const res = await post(spelling, enrolledSession, { nickname: 'x', response: {} })
+        expect(res.status).toBe(409)
+        const text = await res.text()
+        expect(JSON.parse(text).error.code).toBe('OF_PASSKEYS_UNAVAILABLE')
+        expect(text).not.toMatch(/ofs_[0-9a-f]{64}/)
+        expect(res.headers.getSetCookie()).toEqual([])
+      }
+      expect((await nav('/api/v1/auth/mfa/passkeys', { cookie: enrolledSession })).status).toBe(405)
 
       // The password alone now opens a pending session.
       const signedIn = await post('/api/v1/auth/sign-in', '', {
@@ -654,6 +680,43 @@ maybe('console backend e2e (real plane + real console server)', () => {
         expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
       }
 
+      // Step-up through the console: the confirmation keeps the session
+      // cookie as it is and hands back the single-use token for an
+      // `always` action, which the proxy forwards with the retried request.
+      await pool.query(
+        `insert into plane_step_up_policy (id, actions) values (1, '{"audit.read":"always"}')
+         on conflict (id) do update set actions = excluded.actions`
+      )
+      const refused = await nav('/api/v1/audit-events', { cookie: rotated })
+      expect(refused.status).toBe(403)
+      expect((await refused.json()).error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'audit.read',
+        mode: 'always',
+        resource: '/api/v1/audit-events',
+        methods: ['totp', 'recovery'],
+      })
+      const stepUp = await post('/api/v1/auth/verify', rotated, {
+        method: 'recovery',
+        code: confirmedBody.recoveryCodes[0],
+        purpose: 'step_up',
+        action: 'audit.read',
+        resource: '/api/v1/audit-events',
+      })
+      expect(stepUp.status).toBe(200)
+      expect(stepUp.headers.getSetCookie()).toEqual([])
+      const stepUpText = await stepUp.text()
+      expect(stepUpText).not.toMatch(/ofs_[0-9a-f]{64}/)
+      const confirmation = JSON.parse(stepUpText).data
+      expect(confirmation).toMatchObject({ purpose: 'step_up', action: 'audit.read' })
+      expect(confirmation.stepUpToken).toMatch(/^ofsu_[0-9a-f]{64}$/)
+      const withToken = { cookie: rotated, 'x-openflare-step-up': confirmation.stepUpToken }
+      expect((await nav('/api/v1/audit-events', withToken)).status).toBe(200)
+      // Single use.
+      expect((await nav('/api/v1/audit-events', withToken)).status).toBe(403)
+      // The session itself is unchanged.
+      expect((await nav('/api/v1/cells', { cookie: rotated })).status).toBe(200)
+
       // Legacy Basic cannot carry the second factor: refused for pages,
       // the updater and the proxied API alike.
       const legacy = await startConsole({ CONSOLE_LEGACY_BASIC_AUTH: 'true' })
@@ -667,9 +730,62 @@ maybe('console backend e2e (real plane + real console server)', () => {
       expect((await viaBasic('/workers')).status).toBe(401)
       expect((await viaBasic('/api/update/status')).status).toBe(401)
     } finally {
+      await pool.query('delete from plane_step_up_policy')
       await pool.query("delete from plane_mfa_recovery_codes where principal_kind='admin'")
       await pool.query("delete from plane_mfa_totp where principal_kind='admin'")
     }
+  })
+
+  it("refuses a member's ofm_ Bearer through the console once the member enrolls a factor", async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    const team = `ce2e-ofm-${suffix}`
+    expect((await api('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
+    const login = `ofm-${suffix}`
+    const created = await api('POST', '/api/v1/members', { login, teamId: team, role: 'viewer' })
+    expect(created.status).toBe(201)
+    const credential = (created.body.data as unknown as { credential: string }).credential
+    const bearer = (path: string) =>
+      fetch(base + path, { headers: { authorization: `Bearer ${credential}` } })
+    expect((await bearer('/api/v1/identity')).status).toBe(200)
+
+    const cookie = await signIn(consolePort, login, credential)
+    const post = (path: string, body: unknown) =>
+      fetch(base + path, {
+        method: 'POST',
+        headers: { ...json, ...csrf, cookie },
+        body: JSON.stringify(body),
+      })
+    const started = await post('/api/v1/auth/mfa/totp', { password: credential })
+    expect(started.status).toBe(201)
+    const { secret } = (await started.json()).data
+    const confirmed = await post('/api/v1/auth/mfa/totp/confirm', {
+      code: hotp(base32Decode(secret), totpStep(Date.now())) as string,
+    })
+    expect(confirmed.status).toBe(200)
+
+    for (const path of [
+      '/api/v1/identity',
+      '/api/v1/auth/session',
+      `/api/v1/teams/${team}/usage`,
+    ]) {
+      const refused = await bearer(path)
+      expect(refused.status, path).toBe(403)
+      const body = await refused.json()
+      expect(body.error.code).toBe('OF_MEMBER_CREDENTIAL_REQUIRES_SESSION')
+      expect(body.error.message).toMatch(/create a member API key \(ofp_\) in Security settings/)
+    }
+    // Signing in with the credential still works; it then asks for the factor.
+    const pending = await fetch(`${base}/api/v1/auth/sign-in`, {
+      method: 'POST',
+      headers: { ...json, ...csrf },
+      body: JSON.stringify({ login, password: credential }),
+    })
+    expect(pending.status).toBe(201)
+    expect((await pending.json()).data.secondFactorRequired).toBe(true)
+
+    // The master reset removes the factor; the credential works as before.
+    expect((await api('DELETE', `/api/v1/members/${login}/mfa`)).status).toBe(200)
+    expect((await bearer('/api/v1/identity')).status).toBe(200)
   })
 
   it('serves `of login --browser --url <console>`: healthz, PKCE exchange, ofk_ bearer', async () => {
@@ -1255,7 +1371,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       [
         `/api/v1/cells/${cell}/hyperdrive`,
         'hyperdrive',
-        { teamId: team, name: 'e2e-hd', origin: 'postgres://host/db' },
+        { teamId: team, name: 'e2e-hd', origin: 'postgres://db.example.com/db' },
       ],
     ]
     for (const [path, label, body] of resources) {

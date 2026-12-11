@@ -8,7 +8,7 @@
  * server-side token; arbitrary shell, image or compose input is not accepted.
  */
 import { readFileSync } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
@@ -23,9 +23,19 @@ import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/semver.mjs'
 import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
 import { upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
-import { performUpdate } from './lib/update.mjs'
+import { createLastCheckWriter, readLastCheckFile } from './lib/lastCheck.mjs'
+import { performRollback, performUpdate } from './lib/update.mjs'
+import {
+  evaluateRollbackAdmission,
+  latestSucceededUpdateJob,
+  planeSchemaChangedBetweenReleases,
+  recordedPreviousVersion,
+  schemaMigrationRefusalMessage,
+} from './lib/rollback.mjs'
+import { execText } from './lib/proc.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
+import { AdvisoryFeedStore, advisoryConfigFromEnv } from './lib/securityAdvisories.mjs'
 
 const secret = (name) => {
   const file = process.env[`${name}_FILE`]
@@ -71,7 +81,23 @@ if (sigstore.allowUnsignedReleaseAssets) {
 const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
+const advisoryFeed = new AdvisoryFeedStore(
+  join(stateDir, 'advisory-feed.json'),
+  advisoryConfigFromEnv()
+)
+advisoryFeed.start()
 const lastCheckFile = join(stateDir, 'last-check.json')
+const readLastCheck = () => readLastCheckFile(lastCheckFile)
+const writeLastCheck = createLastCheckWriter(lastCheckFile)
+
+// Read-only git queries for rollback admission. The updater container mounts
+// the release checkout at the same path, so this borrows the same
+// dubious-ownership scope as the update job.
+const ROLLBACK_GIT_TIMEOUT_MS = 120_000
+const releaseGit = (args) =>
+  execText('git', ['-c', `safe.directory=${repoDir}`, '-C', repoDir, ...args], {
+    timeoutMs: ROLLBACK_GIT_TIMEOUT_MS,
+  })
 
 /** The self-refresh handoff is deliberately not waited on by the job that
  *  launches it, so the truth about it is evaluated from durable evidence:
@@ -132,14 +158,6 @@ async function readJsonBody(req, limit = 16 * 1024) {
   }
 }
 
-async function readLastCheck() {
-  try {
-    return JSON.parse(await readFile(lastCheckFile, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
 /** Only checks produced by the digest-evidence-gated discovery algorithm may
  *  become offers. In particular, a last-check.json written by an older updater
  *  during the mutable-tag-only window must disappear after the updater is
@@ -148,15 +166,6 @@ function usableLastCheck(storedCheck, channel) {
   if (storedCheck?.evidenceGate !== RELEASE_EVIDENCE_GATE) return null
   if ((storedCheck?.channel ?? 'stable') !== channel) return null
   return storedCheck
-}
-
-async function writeLastCheck(check) {
-  const tmp = `${lastCheckFile}.${process.pid}.tmp`
-  const stored = { ...check, checkedAt: new Date().toISOString() }
-  delete stored.tagsByImage
-  await writeFile(tmp, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 })
-  await rename(tmp, lastCheckFile)
-  return stored
 }
 
 async function updateChannelState() {
@@ -273,10 +282,19 @@ async function statusPayload() {
       updateAvailable = false
     }
   }
+  const advisoryState = await advisoryFeed.current({
+    version: versionInfo.valid ? versionInfo.version : null,
+  })
   return {
     enabled: true,
     mode: 'git-checkout-compose',
     edgeMode: await edgeModePayload(),
+    advisoryFeed: {
+      status: advisoryState.status,
+      error: advisoryState.error,
+      feed: advisoryState.feed,
+    },
+    advisories: advisoryState.advisories,
     scaleZero: await scaleZeroPayload(),
     updateChannel: channelState,
     registry,
@@ -294,6 +312,72 @@ async function statusPayload() {
   }
 }
 
+/** Evaluate whether an operator-triggered rollback is currently admitted
+ *  without creating a job. The read-only preview (`GET /v1/rollback`) and the
+ *  mutating request share this function, so `ofctl rollback --dry-run` reports
+ *  exactly the refusals a real run would hit. `requestedTarget` stays
+ *  undefined for the preview, which then asks admission about the recorded
+ *  previous release; a POST passes the operator's target (or null when it is
+ *  missing) and keeps the arbitrary-downgrade refusal. */
+async function evaluateRollbackOpportunity({ requestedTarget } = {}) {
+  const channelState = await updateChannelState()
+  const versionInfo = await currentVersionInfo(channelState.channel)
+  const sourceJob = latestSucceededUpdateJob(await store.list())
+  const admission = evaluateRollbackAdmission({
+    requestedTarget:
+      requestedTarget === undefined ? recordedPreviousVersion(sourceJob) : requestedTarget,
+    latestSucceededJob: sourceJob,
+    currentVersion: versionInfo.version,
+  })
+  if (!admission.allowed) {
+    return { refused: { status: 409, code: admission.code, message: admission.message } }
+  }
+  let schema
+  try {
+    schema = await planeSchemaChangedBetweenReleases({
+      git: releaseGit,
+      fromVersion: admission.fromVersion,
+      toVersion: admission.targetVersion,
+    })
+  } catch (error) {
+    const backup = sourceJob.result?.backupFile
+      ? `at ${sourceJob.result.backupFile}`
+      : 'in the updater-state volume'
+    return {
+      refused: {
+        status: 409,
+        code: 'ROLLBACK_SCHEMA_UNVERIFIED',
+        message: `cannot verify whether the plane schema changed between ${admission.targetVersion} and ${admission.fromVersion} (${
+          error instanceof Error ? error.message : String(error)
+        }); refusing to roll back without schema evidence. The pre-upgrade backup recorded by update job ${sourceJob.id} is ${backup}.`,
+      },
+    }
+  }
+  if (schema.changed) {
+    return {
+      refused: {
+        status: 409,
+        code: 'ROLLBACK_REQUIRES_BACKUP',
+        message: schemaMigrationRefusalMessage({
+          fromVersion: admission.fromVersion,
+          toVersion: admission.targetVersion,
+          sourceJobId: sourceJob.id,
+          backupFile: sourceJob.result?.backupFile ?? null,
+        }),
+      },
+    }
+  }
+  return {
+    allowed: true,
+    channel: channelState.channel,
+    targetVersion: admission.targetVersion,
+    fromVersion: admission.fromVersion,
+    sourceJobId: admission.sourceJobId,
+    backupFile: sourceJob.result?.backupFile ?? null,
+    sourceJob,
+  }
+}
+
 async function checkPayload() {
   const channelState = await updateChannelState()
   const versionInfo = await currentVersionInfo(channelState.channel)
@@ -307,7 +391,19 @@ async function checkPayload() {
     currentVersion: versionInfo.valid ? versionInfo.version : null,
     targetVersion: result.latestVersion,
   })
-  return writeLastCheck({ ...result, releaseNotes })
+  const advisoryState = await advisoryFeed.current({
+    version: versionInfo.valid ? versionInfo.version : null,
+  })
+  return writeLastCheck({
+    ...result,
+    releaseNotes,
+    advisories: advisoryState.advisories,
+    advisoryFeed: {
+      status: advisoryState.status,
+      error: advisoryState.error,
+      feed: advisoryState.feed,
+    },
+  })
 }
 
 let starting = false
@@ -534,6 +630,123 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/rollback') {
+      // Read-only admission preview. It never creates a job; `ofctl rollback`
+      // uses it to learn the only admitted target and to print the same
+      // refusals a real run would hit, including under --dry-run.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} (target ${interrupted.targetVersion}) was interrupted mid-update — the deployment may be half-applied. Inspect and repair it, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before rolling back.`
+        )
+        return
+      }
+      if (starting) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          'an update, rollback or configuration job is already active'
+        )
+        return
+      }
+      const activeJob = await store.active()
+      if (activeJob) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          `an update, rollback or configuration job is already active (${activeJob.id})`
+        )
+        return
+      }
+      const plan = await evaluateRollbackOpportunity()
+      if (plan.refused) {
+        fail(res, plan.refused.status, plan.refused.code, plan.refused.message)
+        return
+      }
+      ok(res, {
+        targetVersion: plan.targetVersion,
+        fromVersion: plan.fromVersion,
+        sourceJobId: plan.sourceJobId,
+        backupFile: plan.backupFile,
+      })
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/rollback') {
+      const body = await readJsonBody(req)
+      // Rollback is a mutating release operation and shares the same gates as
+      // an upgrade: an unresolved interruption means the deployment may be
+      // half-applied, and a second mutating job must never stack on that.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} (target ${interrupted.targetVersion}) was interrupted mid-update — the deployment may be half-applied. Inspect and repair it, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before rolling back.`
+        )
+        return
+      }
+      if (starting) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          'an update, rollback or configuration job is already active'
+        )
+        return
+      }
+      const activeJob = await store.active()
+      if (activeJob || starting) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          `an update, rollback or configuration job is already active (${activeJob?.id ?? 'starting'})`
+        )
+        return
+      }
+      starting = true
+      try {
+        const plan = await evaluateRollbackOpportunity({
+          requestedTarget: typeof body.targetVersion === 'string' ? body.targetVersion : null,
+        })
+        if (plan.refused) {
+          fail(res, plan.refused.status, plan.refused.code, plan.refused.message)
+          return
+        }
+        if (body.confirmTarget !== plan.targetVersion) {
+          fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
+          return
+        }
+
+        const job = await store.create(plan.targetVersion)
+        job.kind = 'rollback'
+        job.fromVersion = plan.fromVersion
+        job.sourceUpdateJobId = plan.sourceJobId
+        await store.save(job)
+        setImmediate(() => {
+          void performRollback(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            updateChannel: plan.channel,
+            sourceJob: plan.sourceJob,
+            ...(configRoot === null ? {} : { configRoot }),
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
+      return
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/update') {
       const body = await readJsonBody(req)
       // Fail closed on an unresolved interruption before any other check: a
@@ -604,6 +817,15 @@ const server = createServer(async (req, res) => {
             channel: channelState.channel,
             allowUnsignedReleaseAssets: sigstore.allowUnsignedReleaseAssets,
           })
+        } catch (error) {
+          const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
+          fail(res, 502, code, error instanceof Error ? error.message : String(error))
+          return
+        }
+        // last-check.json is an offer cache, not update state. A failed local
+        // write must not refuse an update that the registry query just allowed,
+        // and must not be reported as a registry outage.
+        try {
           await writeLastCheck({
             ...queried,
             releaseNotes:
@@ -613,9 +835,10 @@ const server = createServer(async (req, res) => {
                 : null,
           })
         } catch (error) {
-          const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
-          fail(res, 502, code, error instanceof Error ? error.message : String(error))
-          return
+          console.error(
+            '[openflare-updater] failed to persist last check (non-fatal):',
+            error instanceof Error ? error.message : error
+          )
         }
         const admission = evaluateTargetAdmission({
           target,

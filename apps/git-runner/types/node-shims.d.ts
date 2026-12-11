@@ -1,6 +1,6 @@
 /**
- * Minimal Node type surface used by this dependency-free JavaScript app. The
- * runner intentionally has no runtime or test dependency tree; these local
+ * Minimal Node type surface used by this JavaScript app. The runner
+ * intentionally has no external runtime or test dependency tree; these local
  * declarations exist only so `tsc --checkJs` remains a meaningful static gate.
  */
 
@@ -8,6 +8,10 @@ declare class Buffer extends Uint8Array {
   static from(data: string | Uint8Array, encoding?: string): Buffer
   static concat(chunks: readonly Uint8Array[]): Buffer
   static byteLength(data: string, encoding?: string): number
+  static alloc(size: number): Buffer
+  static isBuffer(data: unknown): data is Buffer
+  copy(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number): number
+  equals(other: Uint8Array): boolean
   toString(encoding?: string): string
 }
 
@@ -24,6 +28,12 @@ declare const process: {
 
 declare module 'node:fs' {
   export function readFileSync(path: string, encoding: 'utf8'): string
+  export interface ReadStream {
+    [Symbol.asyncIterator](): AsyncIterator<Buffer>
+  }
+  export function createReadStream(path: string, options?: { highWaterMark?: number }): ReadStream
+  export type WriteStream = object
+  export function createWriteStream(path: string, options?: { mode?: number }): WriteStream
 }
 
 declare module 'node:fs/promises' {
@@ -62,6 +72,45 @@ declare module 'node:fs/promises' {
     path: string
   ): Promise<{ isDirectory(): boolean; isFile(): boolean; mode: number; size: number; uid: number }>
   export function symlink(target: string, path: string, type?: string): Promise<void>
+  export function readlink(path: string): Promise<string>
+  export function cp(
+    src: string,
+    dest: string,
+    options?: { recursive?: boolean; verbatimSymlinks?: boolean }
+  ): Promise<void>
+}
+
+declare module 'node:stream' {
+  export class Readable {
+    static toWeb(stream: unknown): ReadableStream<Uint8Array>
+  }
+  export class Writable {
+    constructor(options?: {
+      write?: (
+        chunk: Uint8Array,
+        encoding: string,
+        callback: (error?: Error | null) => void
+      ) => void
+    })
+  }
+  export class Transform {
+    constructor(options?: {
+      transform?: (
+        chunk: Uint8Array,
+        encoding: string,
+        callback: (error?: Error | null, data?: Uint8Array) => void
+      ) => void
+    })
+  }
+}
+
+declare module 'node:stream/promises' {
+  export function pipeline(...streams: unknown[]): Promise<void>
+}
+
+declare module 'node:zlib' {
+  export function createGzip(options?: { level?: number; mtime?: number }): unknown
+  export function gunzipSync(data: Uint8Array): Buffer
 }
 
 declare module 'node:os' {
@@ -70,6 +119,7 @@ declare module 'node:os' {
 }
 
 declare module 'node:path' {
+  export const sep: string
   export function dirname(path: string): string
   export function isAbsolute(path: string): boolean
   export function join(...parts: string[]): string
@@ -113,11 +163,61 @@ declare module 'node:crypto' {
   export function randomBytes(size: number): Buffer
 }
 
+declare module 'node:dns/promises' {
+  export function lookup(
+    hostname: string,
+    options: { all: true; verbatim?: boolean }
+  ): Promise<{ address: string; family: number }[]>
+}
+
+declare module 'node:net' {
+  export function isIP(input: string): 0 | 4 | 6
+}
+
+declare module 'node:https' {
+  export interface HttpsRequest {
+    on(event: 'error', listener: (error: Error) => void): void
+    end(data?: string): void
+    destroy(error?: Error): void
+  }
+  export interface HttpsResponse {
+    statusCode?: number
+    resume(): void
+    on(event: 'end', listener: () => void): void
+    on(event: 'error', listener: (error: Error) => void): void
+    on(event: 'close', listener: () => void): void
+  }
+  export function request(
+    url: URL,
+    options: {
+      method?: string
+      agent?: false
+      lookup?: (
+        hostname: string,
+        options: { all?: boolean },
+        callback: (
+          error: Error | null,
+          address: string | { address: string; family: number }[],
+          family?: number
+        ) => void
+      ) => void
+      headers?: Record<string, string>
+    },
+    callback?: (response: HttpsResponse) => void
+  ): HttpsRequest
+}
+
 declare module 'node:util' {
   export function inspect(value: unknown, options?: { breakLength?: number }): string
 }
 
 declare module 'node:child_process' {
+  export function execFile(
+    file: string,
+    args: readonly string[],
+    options: { cwd?: string; env?: Record<string, string | undefined> },
+    callback: (error: Error | null, stdout: string, stderr: string) => void
+  ): void
   export interface ChildProcessWithoutNullStreams {
     stdin: {
       on(event: 'error', listener: (error: Error) => void): void
@@ -148,6 +248,11 @@ declare module 'node:child_process' {
 
 declare module 'node:test' {
   export type TestBody = () => void | Promise<void>
+  export interface TestContext {
+    skip(message?: string): void
+    after(fn: () => void | Promise<void>): void
+  }
+  export function test(name: string, body: (t: TestContext) => void | Promise<void>): void
   export function test(name: string, body: TestBody): void
   export default test
 }

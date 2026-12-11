@@ -73,6 +73,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 /** Side navigation pinned to the bottom. */
 export const NAV_FOOTER: readonly NavItem[] = [
   { key: 'Notifications', label: 'Notifications', to: '/notifications' },
+  { key: 'Alerts', label: 'Alerts', to: '/alerts' },
   { key: 'Settings', label: 'Settings', to: '/settings' },
 ]
 

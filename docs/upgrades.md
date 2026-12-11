@@ -3,6 +3,17 @@
 How the in-panel upgrade system works, what it guarantees, what it honestly
 does not, and how to recover when something goes wrong.
 
+## Security advisories
+
+Release notes describe what changed; signed release advisories describe whether
+the version you run is affected by a known issue. The console shows banner/modal
+advisories and Settings lists them beside the upgrade action, including the
+release that fixes them. A missing, stale or invalid signed feed is reported as
+"advisory feed unavailable" and never blocks an upgrade.
+
+Publishing, schema and key rotation are documented in
+[`docs/security/release-advisories.md`](security/release-advisories.md).
+
 ## Architecture
 
 ```
@@ -66,6 +77,71 @@ The env file must be exposed through a **directory** bind mount. Bind-mounting
 the file itself is incorrect: atomic rename creates a new inode and a file
 bind mount would continue to show the old inode.
 
+### Upgrade backup timeout
+
+Before changing the release checkout, the updater streams a whole-database
+`pg_dump` into the updater state volume (age-encrypted when
+`OPENFLARE_BACKUP_AGE_RECIPIENTS` is configured). The dump remains bounded so
+a wedged child cannot block every future update, but the bound is no longer a
+short healthy-operation target: it defaults to one hour
+(`3600000` milliseconds). Large installations can set
+`OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS` in the authoritative env file to a
+positive integer between 1000 and 86400000 milliseconds. Invalid values fail
+preflight before any mutating step. The job log records the dump duration and
+the timeout actually used, which shows whether the installation is approaching
+its configured bound.
+
+## Terminal upgrades with ofctl
+
+`ofctl upgrade` is the terminal path to the same updater job the console uses.
+It does not implement a second upgrade: it starts a job through the updater's
+narrow API inside the updater container and streams the job log.
+
+```sh
+sudo ofctl upgrade                      # newest eligible release
+sudo ofctl upgrade --to vX.Y.Z          # explicit target
+sudo ofctl upgrade --channel rc         # switch channel, then upgrade
+sudo ofctl upgrade --enable-updater     # enable the update profile first
+sudo ofctl rollback                     # previous release of the latest update
+sudo ofctl rollback --to vX.Y.Z         # assert the recorded target explicitly
+```
+
+`ofctl rollback` is the terminal path to the operator-triggered rollback job
+described below. It reads the updater's read-only admission preview
+(`GET /v1/rollback`) under the installer lock and the updater-exclusion check,
+prints the only admitted target, and then starts `POST /v1/rollback` with that
+target and its confirmation. `--to` must equal the recorded previous release;
+any other tag is refused before a job starts. Admission refusals — no
+succeeded update job, an active job, an unresolved interrupted job, a moved
+plane schema that requires the pre-upgrade backup, or an unreadable current
+release — are printed unchanged and exit non-zero. `--dry-run` runs the same
+read-only preview and prints the planned action without creating a job. A job
+that ends `FAILED` or `INTERRUPTED` exits non-zero.
+
+The updater's own admission, backup, required-config reconcile, digest
+verification and rollback semantics apply unchanged. If a console-triggered
+job is already active, the terminal request is refused with a clear message;
+if both start at once, the updater's start mutex leaves exactly one running.
+The command exits non-zero when the job ends `FAILED` or `INTERRUPTED`.
+
+The updater remains opt-in behind the `update` profile. Without it, `ofctl
+upgrade` explains how to enable it rather than inventing a direct-compose
+upgrade. After a successful upgrade, the installation is pinned to the target
+tag and the updater replaces the installed CLI with that tag's `ofctl` asset:
+it verifies the published sha256 and the signed sigstore bundle with the
+pinned cosign verifier, then atomically renames the verified bytes over the
+host file through a dedicated mount. Releases that publish no CLI asset (rc
+releases do not) are skipped.
+
+If replacement fails, the platform upgrade still succeeds and the reason is
+written to the job log. `ofctl --version` then reports the old embedded tag,
+and `ofctl upgrade` keeps its existing mismatch notice as the fallback until
+an operator installs the matching CLI. The path is recorded as
+`OPENFLARE_OFCTL_PATH` in the deployment env (default
+`/usr/local/bin/ofctl`). The unsigned-release escape hatch never applies to
+this replacement: the CLI runs as root on the host, so it is only replaced
+with a verified signature.
+
 ## Required-config manifest and reconcile gate
 
 Each release declares its configuration contract in:
@@ -86,6 +162,7 @@ does not understand.
     { "key": "POSTGRES_PASSWORD", "secret": true },
     { "key": "OPENFLARE_UPDATER_TOKEN", "secret": true, "profiles": ["update"] }
   ],
+  "generatedSecrets": [{ "key": "OF_EXAMPLE_FEATURE_TOKEN", "length": 64 }],
   "requiredFiles": [
     { "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}", "profiles": ["tls"] },
     { "path": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}", "type": "directory", "profiles": ["tls"] },
@@ -119,6 +196,30 @@ Semantics:
   (and may not be the conditional key itself), because an absent or optional
   condition could silently disable the check. `in` must be a non-empty array
   of distinct non-empty strings.
+- `generatedSecrets` (schema v1 additive extension) declares shared secret
+  keys that the updater may backfill itself. `length` is the exact number of
+  lowercase hexadecimal characters to generate and must be an even integer
+  from 32 through 512; `profiles` has the same meaning as on `requiredEnv`.
+  Generation is strictly add-only: if the key (or, for a required key with
+  aliases, any alias in its group) already has an active assignment, including
+  an explicit empty assignment, the updater never overwrites it. An explicit
+  empty required value therefore still fails preflight instead of being
+  silently repaired. A generated key may be a required primary key or an
+  optional non-required feature secret, but it may not be another key's
+  legacy alias.
+- When a generated secret is absent, preflight treats the declared addition as
+  planned so a newly required key does not block the upgrade. After the backup
+  and checkout, the updater appends fresh random values and changes
+  `OPENFLARE_IMAGE_TAG` in the same atomic env-file replacement, before
+  reconcile, pull, or any container recreate. The update log records only the
+  key names and declared lengths, never the values; post-reconcile validation
+  checks the real env file again. Rollback uses the same add-only backfill
+  when restoring a release whose manifest declares generated secrets.
+- Because unknown manifest fields fail closed, an updater older than this
+  schema extension refuses a release that declares `generatedSecrets`. A
+  release should introduce its first declaration only after the preceding
+  release train carries updater support for the field; otherwise the operator
+  must first repair/refresh the updater with the release installer.
 - `requiredFiles` entries are regular files or directories. Relative paths are
   below `OPENFLARE_CONFIG_ROOT`. A `${KEY}` placeholder is expanded only from
   the authoritative env file, which keeps custom generated-config locations
@@ -132,6 +233,13 @@ Semantics:
   plus inference from already-running optional containers for legacy CLI-only
   `--profile` use. Unknown future profiles present in the env file are carried
   through unchanged.
+- The one-click installer reads `generatedSecrets` from the checked-out release
+  manifest and generates each missing key with its declared length when the
+  entry's profiles are active. Generation is add-only: an existing assignment,
+  including an explicitly empty one, is never overwritten. This keeps a fresh
+  install aligned with the updater's add-only backfill after an upgrade; the
+  installer validates the same key, length and profile rules as the updater so
+  the two paths cannot disagree about a shared secret.
 
 Before backup or checkout, the updater fetches the target tag and reads the
 manifest directly with `git show refs/tags/<target>:apps/updater/release-requirements.json`.
@@ -495,6 +603,72 @@ and log state explicitly whether the rollback completed:
   upgrade and rollback of adjacent releases. A release that cannot satisfy
   this must document a manual migration gate.
 
+## Operator-triggered rollback
+
+The automatic rollback above runs only inside a failed upgrade job. An
+operator can also roll back an already-completed upgrade through the same
+updater job machinery. The endpoint requires the same bearer token as every
+other updater endpoint and is never published on a host port:
+
+```text
+POST /v1/rollback
+{
+  "targetVersion": "vX.Y.Z",
+  "confirmTarget": "vX.Y.Z"
+}
+```
+
+A read-only `GET /v1/rollback` runs the same gates and returns
+`{targetVersion, fromVersion, sourceJobId, backupFile}` when the rollback is
+admitted, or the same error document a POST would return. It never creates a
+job. `ofctl rollback` uses it to learn the recorded target and to show the
+same refusals under `--dry-run`.
+
+This is deliberately not a general downgrade channel. Admission is:
+
+- the target must be the release recorded by the **latest succeeded update
+  job** as its previous version — the updater never accepts an arbitrary older
+  tag, and the version must be one the update job itself upgraded from;
+- the deployment must still be pinned to that update job's target version.
+  After an operator rollback, or after a manual move to another release, the
+  recorded rollback point no longer describes the deployment and the request
+  is refused;
+- `confirmTarget` must exactly match `targetVersion`;
+- another update, rollback or configuration job must not be active, and an
+  unacknowledged interrupted newest job blocks the request exactly as it
+  blocks an upgrade;
+- the plane schema must not have moved. The plane applies
+  `apps/plane/src/schema.sql` idempotently at boot, so the updater compares
+  that file between the two release tags. If it changed, the newer plane
+  applied database migrations after the previous release ran and the older
+  binary may not be schema-compatible: the request fails with
+  `ROLLBACK_REQUIRES_BACKUP` and points at the update job's pre-upgrade
+  Postgres dump (`<job-id>-postgres.sql.age`, or the plaintext
+  `<job-id>-postgres.sql` when age recipients are not configured). If the
+  tags cannot be compared, the request fails closed with
+  `ROLLBACK_SCHEMA_UNVERIFIED`.
+
+The request returns `202` with a `rollback` job. The job re-validates the same
+recorded evidence, re-pins `OPENFLARE_IMAGE_TAG` to the previous release,
+checks out that release tag, runs its reconcile hook, and recreates the
+control/runtime/console stages through the same stage helper and convergence
+gates as an upgrade. The previous release's job-scoped image digest evidence
+is restored to the canonical config-root record only after all services
+converge.
+
+Data is **never** restored automatically by this endpoint. The pre-upgrade
+backup exists for manual recovery: restore it only into a database of the
+matching version, as described in the runbook below. A failed rollback ends
+`FAILED` with `rollback.verified=false`, a step of `rollback`, and the backup
+location in its error; the job record remains authoritative about the
+incomplete convergence.
+
+The updater sidecar itself is not recreated by a rollback, matching automatic
+rollback's behavior. It keeps running the newer updater image while the rest
+of the deployment returns to the previous release; the image pin and the
+running sidecar therefore disagree until the updater is recreated manually or
+on a later release. The console action is a later slice.
+
 ## Interrupted jobs and the acknowledgment gate
 
 If the updater process dies while a job is active — host reboot, daemon
@@ -842,6 +1016,54 @@ host is never touched. Run it after changing anything in
 docker build -f apps/updater/Dockerfile -t openflare-updater:test .
 bash scripts/updater-drill.sh
 ```
+
+## Previous-release upgrade e2e
+
+The drill above proves the updater mechanics against synthetic releases. The
+previous-release suite proves the stack an operator actually runs survives a
+real release-to-release upgrade:
+
+```sh
+node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+```
+
+It installs the baseline release from its published images, seeds data only
+through the public management API, then starts the upgrade through the real
+updater HTTP API and waits for the job to finish:
+
+- team, team member credential and a scoped API key;
+- a Worker with a variable, a worker secret, and KV, D1 and R2 bindings;
+- a custom hostname row;
+- D1 and object-store probe rows written through the cell.
+
+Before and after the upgrade it captures the same stable snapshot and fails
+with an explicit diff when anything did not survive: API resources, the member
+and API-key credentials, secret ciphertext, KV/D1/R2 values, the Worker ingress
+response, row counts/checksums of the seeded tables, and audit-log continuity.
+It also asserts that every release-train container converged to the candidate
+image digest and that the updater left a Postgres backup/rollback point under
+its `/state/backups` volume.
+
+Every release publishes `upgrade-fixture.json` next to `image-digests.txt`, so
+a replay uses the exact compose model, configuration manifest, env template and
+digest evidence from that tag. Older tags without the asset are resolved from
+the tagged checkout plus `image-digests.txt`; see
+[`tests/upgrade/README.md`](../tests/upgrade/README.md).
+
+`.github/workflows/upgrade-e2e.yml` runs on successful release publication and
+nightly on `main`, upgrading the two previous stable releases to the newest
+stable release. Releases are read from the GitHub releases API: only published,
+non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
+or baselines, so an unpublished tag never becomes a test leg. Release-image runs
+for rc tags or branch builds are skipped. It never publishes. The survival comparator has a known-bad
+self-check in `scripts/test/upgrade-survival.test.mjs`: a dropped row, changed
+secret, missing object or reset audit log must fail the suite.
+
+Still outside this first slice: container workloads with volumes, public TCP
+ports, Traefik routers and issued certificates for custom domains, scheduled
+backups and notification channels. Those resource families need their own
+public-API seed and survival assertions before they can be added to the same
+snapshot.
 
 ## Current integration boundary
 

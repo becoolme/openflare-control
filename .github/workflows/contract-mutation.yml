@@ -13,13 +13,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Replant Control input-boundary and ACK compatibility defects
         run: pnpm test:contract-history --only=f3640222,b2d6f146
       - if: always()

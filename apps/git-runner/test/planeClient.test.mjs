@@ -335,6 +335,77 @@ test('an externally aborted signal reports runner abortion instead of a timeout 
   })
 })
 
+test('git build context upload streams gzip bytes and handoff posts the exact body', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  /** @type {Uint8Array[]} */
+  const uploaded = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      const method = /** @type {Record<string, unknown>} */ (init).method
+      if (method === 'PUT') {
+        const body = /** @type {ReadableStream<Uint8Array>} */ (
+          /** @type {Record<string, unknown>} */ (init).body
+        )
+        const response = new Response(body)
+        uploaded.push(new Uint8Array(await response.arrayBuffer()))
+        return jsonResponse(201, {
+          data: {
+            uploadId: 'upl_' + 'a'.repeat(24),
+            sha256: 'b'.repeat(64),
+            bytes: 3,
+            expiresAt: '2026-01-01T00:00:00.000Z',
+          },
+        })
+      }
+      return jsonResponse(202, { data: { buildId: 'bld_x', replayed: false } })
+    },
+  })
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2, 3]))
+      controller.close()
+    },
+  })
+  const stored = await client.putGitBuildContext(
+    { teamId: 'team-a', cellId: 'cell-a', containerName: 'web', runnerId: 'runner-test' },
+    body
+  )
+  assert.equal(stored.uploadId, 'upl_' + 'a'.repeat(24))
+  assert.deepEqual(
+    uploaded.map((chunk) => [...chunk]),
+    [[1, 2, 3]]
+  )
+  assert.equal(calls[0]?.init.method, 'PUT')
+  assert.equal(
+    calls[0]?.url,
+    'http://plane.test/api/internal/git-deploy/build-contexts/team-a/cell-a/web'
+  )
+  const putHeaders = /** @type {Record<string, string>} */ (calls[0]?.init.headers)
+  assert.equal(putHeaders.authorization, `Bearer ${testToken}`)
+  assert.equal(putHeaders['content-type'], 'application/gzip')
+  assert.equal(putHeaders['x-git-runner-id'], 'runner-test')
+  assert.equal(calls[0]?.init.duplex, 'half')
+
+  const handoff = {
+    teamId: 'team-a',
+    cellId: 'cell-a',
+    name: 'web',
+    uploadId: 'upl_' + 'a'.repeat(24),
+    commitSha: 'c'.repeat(40),
+    dockerfile: 'Dockerfile',
+    runnerId: 'runner-test',
+  }
+  const result = await client.handoffGitBuildContext(handoff)
+  assert.equal(result.buildId, 'bld_x')
+  assert.equal(calls[1]?.init.method, 'POST')
+  assert.equal(calls[1]?.url, 'http://plane.test/api/internal/git-deploy/build-contexts/handoff')
+  assert.deepEqual(JSON.parse(String(calls[1]?.init.body)), handoff)
+})
+
 test('external signal is optional and upload endpoints reject non-object data envelopes', async () => {
   const client = new PlaneClient({
     baseUrl: 'http://plane.test',

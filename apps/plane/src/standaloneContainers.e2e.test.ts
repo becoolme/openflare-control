@@ -5,17 +5,26 @@
  * deployments/rollback, domains, RBAC, cross-environment SERVICE refusal and
  * deletion tombstones.
  */
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import type { BundleStore } from 'openflare-control'
+import {
+  signAndRecordCellPublication,
+  OF_MAX_CONTAINER_DELETIONS,
+  type BundleStore,
+  type SnapshotSigningContext,
+} from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { collectRenderInputs } from './renderInputs.js'
 import { testMetricsStore } from './metrics/testing.js'
+import type { TlsProbeResult } from './tlsProbe.js'
+import { auditContainerTls } from './containerTlsAudit.js'
+import { runTlsVerificationSweep } from './tlsVerification.js'
+import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -35,6 +44,8 @@ class NoBundles implements BundleStore {
 maybe('standalone containers e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let store: ReturnType<typeof createPlaneStore>
+  let signing: SnapshotSigningContext
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `ctr-${suffix}`
   const bareCell = `ctr-bare-${suffix}`
@@ -42,6 +53,8 @@ maybe('standalone containers e2e', () => {
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
+  const tlsProbeResults = new Map<string, TlsProbeResult>()
+  const dnsTxt = new Map<string, string[][]>()
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
 
   async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
@@ -52,6 +65,21 @@ maybe('standalone containers e2e', () => {
     })
     const text = await res.text()
     return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+  }
+
+  async function rollbackWithConfirmation(path: string, deploymentId: string) {
+    const planned = await call('GET', `${path}/rollback/${deploymentId}/plan`)
+    expect(planned.status).toBe(200)
+    const plan = planned.body.data.plan
+    expect(plan.rollbackable).toBe(true)
+    return call('POST', `${path}/rollback`, {
+      deploymentId,
+      confirmation: {
+        activeDeploymentId: plan.activeDeploymentId,
+        mode: plan.mode,
+        envDiff: planned.body.data.envDiff,
+      },
+    })
   }
 
   async function desired(): Promise<any> {
@@ -73,16 +101,51 @@ maybe('standalone containers e2e', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    store = createPlaneStore(pool)
+    signing = resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef')
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     app = createApp({
       metrics: testMetricsStore(),
-      store: createPlaneStore(pool),
+      store,
       pool,
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
       secrets: cipher,
-      signing: resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef'),
+      signing,
       defaultWorkerDomain: 'apps.example.test',
-      resolveHostnameTxt: async () => [['txt-ok']],
+      domainConnect: {
+        config: {
+          providerId: 'service.example',
+          serviceId: 'custom-domain',
+          syncPubKeyDomain: 'keys.service.example',
+          keyName: '_dcpubkeyv1',
+          privateKey,
+        },
+        http: async (request) =>
+          request.includes('/settings')
+            ? {
+                status: 200,
+                text: JSON.stringify({
+                  providerId: 'dns.provider.test',
+                  providerName: 'Provider DNS',
+                  urlSyncUX: 'https://connect.provider.test',
+                  urlAPI: 'https://api.provider.test',
+                }),
+              }
+            : { status: 200, text: '' },
+      },
+      resolveHostnameTxt: async (host) =>
+        dnsTxt.get(host) ?? (host.startsWith('_domainconnect.') ? [] : [['txt-ok']]),
+      tlsVerification: {
+        probe: async (hostname) =>
+          tlsProbeResults.get(hostname) ?? {
+            ok: true,
+            certExpiresAt: new Date(Date.now() + 60 * 86_400_000),
+          },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+        intervalMs: 600_000,
+      },
       resolveImageDigest: async (image, opts) => {
         resolved.push(image)
         resolvedCredentials.push(opts?.credential)
@@ -106,6 +169,10 @@ maybe('standalone containers e2e', () => {
     )
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
   })
+  afterEach(async () => {
+    await pool.query('delete from plane_step_up_policy where id = 1')
+  })
+
   afterAll(async () => {
     await pool.end()
   })
@@ -162,7 +229,15 @@ maybe('standalone containers e2e', () => {
     expect(container.containerId).toMatch(/^ctr_/)
     expect(container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
     expect(container.spec.image).toBe('ghcr.io/acme/api:1.2.3')
-    expect(deployment).toMatchObject({ cause: 'CREATE', active: true })
+    expect(deployment).toMatchObject({
+      cause: 'CREATE',
+      active: true,
+      status: 'ACTIVE',
+      source: 'image',
+      sourceRef: null,
+      buildId: null,
+      error: null,
+    })
     expect(typeof revision).toBe('number')
     const hosts = Object.fromEntries(container.hostnames.map((h: any) => [h.hostname, h]))
     expect(hosts['shop.apps.example.test']).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
@@ -197,6 +272,151 @@ maybe('standalone containers e2e', () => {
     expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
   })
 
+  it('keeps non-active build deployments out of rollback and rendered desired state', async () => {
+    const [shopRow] = (
+      await pool.query(
+        `select c.environment_id, d.spec
+           from plane_containers c
+           join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+          where c.team_id=$1 and c.cluster_id=$2 and c.name='shop'`,
+        [team, cell]
+      )
+    ).rows
+    const sourceRef = 'c'.repeat(64)
+    const buildId = `bld_${createHash('sha256').update(suffix).digest('hex').slice(0, 24)}`
+    const pendingContainerId = `ctr_pending_${suffix}`
+    const pendingDeploymentId = `dep_pending_${suffix}`
+    const failedContainerId = `ctr_failed_${suffix}`
+    const failedDeploymentId = `dep_failed_${suffix}`
+    try {
+      // BUILDING and ERROR are valid container states for a first upload build.
+      // The row is then forced ACTIVE with a non-ACTIVE active deployment to
+      // prove the renderer's defense-in-depth filter rather than the container
+      // status filter.
+      await pool.query(
+        `insert into plane_containers
+           (container_id, team_id, cluster_id, environment_id, name, status)
+         values ($1,$2,$3,$4,'build-pending','BUILDING')`,
+        [pendingContainerId, team, cell, shopRow.environment_id]
+      )
+      await pool.query('update plane_containers set status=$2 where container_id=$1', [
+        pendingContainerId,
+        'ERROR',
+      ])
+      await pool.query('update plane_containers set status=$2 where container_id=$1', [
+        pendingContainerId,
+        'ACTIVE',
+      ])
+      await pool.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
+         values ($1,$2,null,'CREATE','test','BUILDING','upload',$3)`,
+        [pendingDeploymentId, pendingContainerId, sourceRef]
+      )
+      await pool.query(
+        `insert into plane_image_builds
+           (build_id, team_id, cell_id, container_id, deployment_id, strategy, strategy_version,
+            dockerfile_path, source_kind, source_ref, source_bytes)
+         values ($1,$2,$3,$4,$5,'dockerfile','dockerfile-v1','Dockerfile','upload',$6,123)`,
+        [buildId, team, cell, pendingContainerId, pendingDeploymentId, sourceRef]
+      )
+      await pool.query(
+        'update plane_container_deployments set build_id=$2 where deployment_id=$1',
+        [pendingDeploymentId, buildId]
+      )
+      await pool.query(
+        `insert into plane_build_stage_logs (build_id, attempt, stage, stdout, stderr, truncated)
+         values ($1,1,'prepare','prepared','',false)`,
+        [buildId]
+      )
+      await pool.query(
+        'update plane_containers set active_deployment_id=$2 where container_id=$1',
+        [pendingContainerId, pendingDeploymentId]
+      )
+
+      await pool.query(
+        `insert into plane_containers
+           (container_id, team_id, cluster_id, environment_id, name, status)
+         values ($1,$2,$3,$4,'build-failed','ACTIVE')`,
+        [failedContainerId, team, cell, shopRow.environment_id]
+      )
+      await pool.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
+         values ($1,$2,$3,'CREATE','test','FAILED','upload',$4)`,
+        [failedDeploymentId, failedContainerId, JSON.stringify(shopRow.spec), sourceRef]
+      )
+      await pool.query(
+        'update plane_containers set active_deployment_id=$2 where container_id=$1',
+        [failedContainerId, failedDeploymentId]
+      )
+
+      const standalone = await store.runCellTransaction(cell, async (tx) =>
+        tx.standaloneState?.(new Date())
+      )
+      const rendered = new Set((standalone?.containers ?? []).map((entry: any) => entry.name))
+      expect(rendered.has('shop')).toBe(true)
+      expect(rendered.has('build-pending')).toBe(false)
+      expect(rendered.has('build-failed')).toBe(false)
+
+      const list = await call('GET', `${base}/build-pending/deployments`)
+      expect(list.status).toBe(200)
+      expect(list.body.data.deployments[0]).toMatchObject({
+        deploymentId: pendingDeploymentId,
+        status: 'BUILDING',
+        source: 'upload',
+        sourceRef,
+        buildId,
+        error: null,
+        spec: null,
+      })
+
+      const planned = await call(
+        'GET',
+        `${base}/build-pending/rollback/${pendingDeploymentId}/plan`
+      )
+      expect(planned.status).toBe(200)
+      expect(planned.body.data.plan).toMatchObject({
+        rollbackable: false,
+        mode: null,
+        reason: 'deployment-not-active',
+      })
+      const refused = await call('POST', `${base}/build-pending/rollback`, {
+        deploymentId: pendingDeploymentId,
+        confirmation: {
+          activeDeploymentId: planned.body.data.plan.activeDeploymentId,
+          mode: 're-pull-digest',
+          envDiff: planned.body.data.envDiff,
+        },
+      })
+      expect(refused.status).toBe(409)
+      expect(refused.body.error?.code ?? refused.body.code).toBe('OF_ROLLBACK_UNAVAILABLE')
+
+      const failedPlan = await call(
+        'GET',
+        `${base}/build-failed/rollback/${failedDeploymentId}/plan`
+      )
+      expect(failedPlan.status).toBe(200)
+      expect(failedPlan.body.data.plan).toMatchObject({
+        rollbackable: false,
+        reason: 'deployment-not-active',
+      })
+
+      await expect(
+        pool.query(
+          `insert into plane_container_deployments
+             (deployment_id, container_id, spec, cause, created_by, status, source)
+           values ($1,$2,null,'CREATE','test','FAILED','upload')`,
+          [`dep_invalid_${suffix}`, pendingContainerId]
+        )
+      ).rejects.toThrow('plane_container_deployments_spec_presence')
+    } finally {
+      await pool.query('delete from plane_containers where container_id = any($1::text[])', [
+        [pendingContainerId, failedContainerId],
+      ])
+    }
+  })
+
   it('verifies a custom domain and routes it', async () => {
     await pool.query(
       `update plane_hostnames set verification_token='txt-ok' where hostname='shop.customer.test'`
@@ -216,6 +436,204 @@ maybe('standalone containers e2e', () => {
       portName: 'nope',
     })
     expect(taken.status).toBe(400)
+  })
+
+  it('returns a signed Domain Connect apply URL for a container custom domain', async () => {
+    const name = `dc${suffix.replace(/\D/g, '')}`
+    expect((await call('POST', base, createBody(name, { autoDomain: true }))).status).toBe(201)
+    const host = `shop-${suffix}.customer.test`
+    const attached = await call('POST', `${base}/${name}/domains`, {
+      hostname: host,
+      portName: 'http',
+    })
+    expect(attached.status).toBe(201)
+    const token = attached.body.data.verification.value as string
+    dnsTxt.set('_domainconnect.customer.test', [['connect.provider.test']])
+
+    const offer = await call('GET', `${base}/${name}/domains/${host}/domain-connect`)
+    expect(offer.status).toBe(200)
+    expect(offer.body.data.supported).toBe(true)
+    expect(offer.body.data.providerName).toBe('Provider DNS')
+    const apply = new URL(offer.body.data.applyUrl)
+    expect(apply.origin).toBe('https://connect.provider.test')
+    expect(apply.searchParams.get('domain')).toBe('customer.test')
+    expect(apply.searchParams.get('host')).toBe(`shop-${suffix}`)
+    expect(apply.searchParams.get('verificationToken')).toBe(token)
+    expect(apply.searchParams.get('cnameTarget')).toBe(`${name}.apps.example.test`)
+    expect(apply.searchParams.get('key')).toBe('_dcpubkeyv1')
+    const rawQuery = offer.body.data.applyUrl.slice(offer.body.data.applyUrl.indexOf('?') + 1)
+    expect(rawQuery.slice(rawQuery.indexOf('&key='))).toMatch(/^&key=_dcpubkeyv1&sig=[^&]+$/)
+
+    // The hostnames alias mirrors the worker route naming and offers the same URL.
+    const alias = await call('GET', `${base}/${name}/hostnames/${host}/domain-connect`)
+    expect(alias.status).toBe(200)
+    expect(alias.body.data).toEqual(offer.body.data)
+
+    dnsTxt.delete('_domainconnect.customer.test')
+    expect((await call('GET', `${base}/${name}/domains/${host}/domain-connect`)).body.data).toEqual(
+      {
+        supported: false,
+        reason: 'no_domain_connect',
+      }
+    )
+    expect(
+      (await call('GET', `${base}/${name}/domains/missing-${suffix}.customer.test/domain-connect`))
+        .status
+    ).toBe(404)
+    // Scoped to the container's cell: the same container under another cell is not found.
+    expect(
+      (
+        await call(
+          'GET',
+          `/api/v1/cells/${bareCell}/teams/${team}/containers/${name}/domains/${host}/domain-connect`
+        )
+      ).status
+    ).toBe(404)
+  })
+
+  it('completes a deploy when the custom domain TLS check fails and records the audit', async () => {
+    const host = 'shop.customer.test'
+    // Outside the issuance grace window, a DNS failure is a concrete FAILED
+    // verdict rather than propagation-pending evidence.
+    await pool.query(
+      `update plane_hostnames set verified_at=now()-interval '31 minutes' where hostname=$1`,
+      [host]
+    )
+    tlsProbeResults.set(host, {
+      ok: false,
+      kind: 'dns',
+      error: 'DNS resolution failed (ENOTFOUND): the hostname does not resolve',
+      certExpiresAt: null,
+    })
+    const res = await call('POST', `${base}/shop/deployments`, { image: 'ghcr.io/acme/api:1.2.3' })
+    expect(res.status).toBe(201)
+    expect(res.body.data.container.status).toBe('ACTIVE')
+    const deploymentId = res.body.data.deployment.deploymentId
+    expect(deploymentId).toMatch(/^dep_/)
+
+    let audit: any = null
+    let domain: any = null
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const [dep] = (
+        await pool.query(
+          'select tls_audit from plane_container_deployments where deployment_id=$1',
+          [deploymentId]
+        )
+      ).rows
+      const [hostRow] = (
+        await pool.query(
+          `select tls_status, tls_error_kind, tls_action_required, tls_next_retry_at
+             from plane_hostnames where hostname=$1`,
+          [host]
+        )
+      ).rows
+      audit = dep?.tls_audit ?? null
+      domain = hostRow ?? null
+      if (audit && domain?.tls_status) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(audit).toMatchObject({ version: 1, status: 'failed' })
+    expect(audit.hostnames).toContainEqual(
+      expect.objectContaining({ hostname: host, status: 'FAILED', errorKind: 'dns' })
+    )
+    expect(domain).toMatchObject({
+      tls_status: 'FAILED',
+      tls_error_kind: 'dns',
+      tls_action_required: true,
+    })
+    expect(domain.tls_next_retry_at).toBeTruthy()
+    const listed = await call('GET', `${base}/shop/deployments`)
+    expect(
+      listed.body.data.deployments.find((d: any) => d.deploymentId === deploymentId).tlsAudit
+    ).toMatchObject({
+      status: 'failed',
+    })
+    const detail = await call('GET', `${base}/shop`)
+    const row = detail.body.data.container.hostnames.find((h: any) => h.hostname === host)
+    expect(row).toMatchObject({ tlsStatus: 'FAILED', tlsActionRequired: true })
+    expect(row.tlsNextRetryAt).toEqual(expect.any(String))
+    // Right after the audit the per-host minimum interval answers from the
+    // stored verdict; past it, retry-now performs a fresh handshake.
+    const throttled = await call('POST', `${base}/shop/domains/${host}/tls-check`)
+    expect(throttled.status).toBe(200)
+    expect(throttled.body.data).toMatchObject({ hostname: host, cached: true, tlsStatus: 'FAILED' })
+    await pool.query(
+      `update plane_hostnames set tls_checked_at=now()-interval '31 seconds' where hostname=$1`,
+      [host]
+    )
+    const manual = await call('POST', `${base}/shop/domains/${host}/tls-check`)
+    expect(manual.status).toBe(200)
+    expect(manual.body.data).toMatchObject({
+      hostname: host,
+      cached: false,
+      tlsStatus: 'FAILED',
+      tlsActionRequired: true,
+    })
+    tlsProbeResults.delete(host)
+  })
+
+  it('serializes a post-deploy audit and the retry sweep for the same hostname', async () => {
+    const host = 'shop.customer.test'
+    const [target] = (
+      await pool.query(`select container_id from plane_hostnames where hostname=$1`, [host])
+    ).rows
+    const activeDeploymentId = (await call('GET', `${base}/shop`)).body.data.container
+      .activeDeploymentId
+    const calls = new Map<string, number>()
+    const running = new Map<string, number>()
+    let maxRunningForHost = 0
+    let releaseGate!: () => void
+    const gate = new Promise<void>((resolve) => (releaseGate = resolve))
+    let auditStarted!: () => void
+    const started = new Promise<void>((resolve) => (auditStarted = resolve))
+    const deps = {
+      pool,
+      // Lift the per-host minimum interval so only the lock decides who probes.
+      minProbeIntervalMs: 0,
+      probe: async (hostname: string) => {
+        calls.set(hostname, (calls.get(hostname) ?? 0) + 1)
+        // Other hostnames in the shared database stay untouched: a throwing
+        // probe is inconclusive and persists nothing.
+        if (hostname !== host) throw new Error('not under test')
+        running.set(hostname, (running.get(hostname) ?? 0) + 1)
+        maxRunningForHost = Math.max(maxRunningForHost, running.get(hostname)!)
+        auditStarted()
+        await gate
+        running.set(hostname, running.get(hostname)! - 1)
+        return { ok: true, certExpiresAt: new Date(Date.now() + 60 * 86_400_000) } as TlsProbeResult
+      },
+      probeConfig: { timeoutMs: 1000, port: 443 },
+      pendingWindowMs: 30 * 60_000,
+      intervalMs: 600_000,
+    }
+    const audit = auditContainerTls(deps, target.container_id, activeDeploymentId)
+    await started
+    // The sweep reaches the hostname while the audit holds its lock: it skips
+    // it instead of queueing a connection behind the handshake.
+    const sweep = await runTlsVerificationSweep(deps, { batchSize: 10_000, concurrency: 1 })
+    expect(calls.get(host)).toBe(1)
+    expect(sweep.skipped).toBeGreaterThanOrEqual(1)
+    releaseGate()
+    const report = await audit
+    expect(maxRunningForHost).toBe(1)
+    expect(report?.hostnames.find((h) => h.hostname === host)?.status).toBe('ACTIVE')
+
+    // A hostname locked elsewhere is recorded as skipped, not waited on.
+    const holder = await pool.connect()
+    const key = `openflare/tls-probe/${host}`
+    try {
+      await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+      const before = calls.get(host)
+      const skipped = await auditContainerTls(deps, target.container_id, activeDeploymentId)
+      expect(calls.get(host)).toBe(before)
+      expect(skipped?.hostnames.find((h) => h.hostname === host)).toMatchObject({
+        status: 'UNKNOWN',
+        error: expect.stringContaining('skipped'),
+      })
+    } finally {
+      await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      holder.release()
+    }
   })
 
   it('deploys, edits vars/secrets, restarts and rolls back', async () => {
@@ -241,28 +659,117 @@ maybe('standalone containers e2e', () => {
       'TOKEN',
     ])
     expect((await call('DELETE', `${base}/shop/secrets/TOKEN`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/shop/vars/LEVEL`)).status).toBe(200)
 
     const restarted = await call('POST', `${base}/shop/restart`)
     expect(restarted.status).toBe(200)
     expect(restarted.body.data.deployment.cause).toBe('RESTART')
 
-    const rolled = await call('POST', `${base}/shop/rollback`, { deploymentId: first })
+    // Dirty the live environment after the frozen target: one changed key,
+    // one key added since, and one secret removed since. The plan exposes key
+    // names only and the exact confirmation is required before rollback.
+    expect((await call('PUT', `${base}/shop/vars/MODE`, { value: 'blue' })).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/secrets/DB_PASSWORD`)).status).toBe(200)
+    // Runtime evidence is cell-scoped after migration introduced target
+    // shadows. A same-deployment row reported by another cell must not make
+    // this source-cell rollback plan claim an in-place local restart.
+    const shopContainerId = (await call('GET', `${base}/shop`)).body.data.container.containerId
+    await pool.query(
+      `insert into plane_container_runtime
+         (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, observed_at)
+       values ($1,'other-cell',$2,1,1,now())`,
+      [shopContainerId, first]
+    )
+    const planned = await call('GET', `${base}/shop/rollback/${first}/plan`)
+    expect(planned.status).toBe(200)
+    expect(planned.body.data.plan).toMatchObject({ rollbackable: true, mode: 're-pull-digest' })
+    expect(planned.body.data.envDiff).toEqual({
+      frozenWins: ['MODE'],
+      removedSince: ['DB_PASSWORD'],
+      addedSince: ['LEVEL'],
+    })
+    expect(JSON.stringify(planned.body)).not.toContain('hunter2')
+    expect(JSON.stringify(planned.body)).not.toContain('blue')
+    expect((await call('POST', `${base}/shop/rollback`, { deploymentId: first })).status).toBe(400)
+    const rolled = await rollbackWithConfirmation(`${base}/shop`, first)
     expect(rolled.status).toBe(200)
     expect(rolled.body.data.container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
-    const list = await call('GET', `${base}/shop/deployments`)
-    expect(list.body.data.deployments.map((d: any) => d.cause)).toEqual([
-      'ROLLBACK',
-      'RESTART',
-      'CONFIG',
-      'SECRETS',
-      'SECRETS',
-      'CONFIG',
-      'UPDATE',
-      'CREATE',
+    expect((await call('GET', `${base}/shop/vars`)).body.data.vars).toEqual([
+      { key: 'MODE', value: 'prod' },
     ])
+    expect((await call('GET', `${base}/shop/secrets`)).body.data.keys).toEqual(['DB_PASSWORD'])
+    const list = await call('GET', `${base}/shop/deployments`)
+    expect(list.body.data.deployments[0]).toMatchObject({
+      cause: 'ROLLBACK',
+      status: 'ACTIVE',
+      source: 'image',
+      sourceRef: null,
+      buildId: null,
+      error: null,
+      freezeState: 'frozen',
+      imageDigest: DIGEST,
+    })
+    expect(list.body.data.deployments.every((d: any) => d.freezeState === 'frozen')).toBe(true)
+    // The plain delete endpoint still works after the rollback restored state.
+    expect((await call('DELETE', `${base}/shop/vars/MODE`)).status).toBe(200)
+    expect((await call('PUT', `${base}/shop/vars/MODE`, { value: 'prod' })).status).toBe(200)
+
+    // Rows created before freeze metadata existed use the schema defaults:
+    // legacy state, unknown digest metadata and no environment snapshot. The
+    // planner refuses them instead of guessing that a digest-looking string is
+    // sufficient evidence.
+    const shopRowId = (await call('GET', `${base}/shop`)).body.data.container.containerId
+    const shopSpec = (await call('GET', `${base}/shop`)).body.data.container.spec
+    const legacyId = `legacy-${suffix}`
+    await pool.query(
+      `insert into plane_container_deployments (deployment_id, container_id, spec, cause, created_by)
+       values ($1,$2,$3,'UPDATE','test')`,
+      [legacyId, shopRowId, JSON.stringify(shopSpec)]
+    )
+    const legacyPlan = await call('GET', `${base}/shop/rollback/${legacyId}/plan`)
+    expect(legacyPlan.status).toBe(200)
+    expect(legacyPlan.body.data.plan).toMatchObject({
+      rollbackable: false,
+      mode: null,
+      reason: 'legacy-deployment',
+    })
+
+    for (const invalid of [
+      { retention: 0 },
+      { retention: null },
+      { retention: '' },
+      { retention: -1 },
+      { retention: 101 },
+      {},
+    ]) {
+      expect((await call('PUT', `${base}/shop/rollback-settings`, invalid)).status).toBe(400)
+    }
+    // Retention counts rollback targets; the active deployment is always kept
+    // on top of them, even though the legacy row above is newer than it.
+    const retained = await call('PUT', `${base}/shop/rollback-settings`, { retention: 2 })
+    expect(retained.status).toBe(200)
+    expect(retained.body.data.rollbackRetention).toBe(2)
+    const bounded = await call('GET', `${base}/shop/deployments`)
+    expect(bounded.body.data.deployments).toHaveLength(3)
+    expect(bounded.body.data.deployments.some((d: any) => d.active)).toBe(true)
+    const activeBefore = bounded.body.data.deployments.find((d: any) => d.active).deploymentId
+    const minimal = await call('PUT', `${base}/shop/rollback-settings`, { retention: 1 })
+    expect(minimal.status).toBe(200)
+    const kept = (await call('GET', `${base}/shop/deployments`)).body.data.deployments
+    expect(kept).toHaveLength(2)
+    expect(kept.map((d: any) => d.deploymentId).sort()).toEqual([activeBefore, legacyId].sort())
+    // A new deployment keeps the previous active one as the rollback target.
+    await pool.query('delete from plane_container_deployments where deployment_id=$1', [legacyId])
+    expect((await call('POST', `${base}/shop/restart`)).status).toBe(200)
+    const afterRestart = (await call('GET', `${base}/shop/deployments`)).body.data.deployments
+    expect(afterRestart).toHaveLength(2)
+    expect(afterRestart.map((d: any) => d.deploymentId)).toContain(activeBefore)
+    const back = await rollbackWithConfirmation(`${base}/shop`, activeBefore)
+    expect(back.status).toBe(200)
+    expect((await call('PUT', `${base}/shop/rollback-settings`, { retention: 10 })).status).toBe(
+      200
+    )
     expect((await call('POST', `${base}/shop/rollback`, { deploymentId: 'dep_x' })).status).toBe(
-      404
+      400
     )
     // A routed port cannot disappear.
     expect(
@@ -715,20 +1222,26 @@ maybe('standalone containers e2e', () => {
     expect(
       (await call('POST', `${base}/shop/public-ports`, { ...expose, portName: 'http' })).status
     ).toBe(400)
-    expect(
-      (
-        await call('POST', `${base}/pg/public-ports`, {
-          ...expose,
-          allowCidrs: ['198.51.100.7/24'],
-        })
-      ).status
-    ).toBe(400)
+    const invalidCidr = await call('POST', `${base}/pg/public-ports`, {
+      ...expose,
+      allowCidrs: ['198.51.100.7/24'],
+    })
+    expect(invalidCidr.status).toBe(400)
+    expect(invalidCidr.body.error?.message ?? invalidCidr.body.message).toBe(
+      "Invalid request: invalid CIDR '198.51.100.7/24'; use CIDR notation (address/prefix). " +
+        'The address must be the first address in the range, for example 203.0.113.0/24; ' +
+        'for one IPv4 address use /32, for example 203.0.113.5/32'
+    )
     const open = await call('POST', `${base}/pg/public-ports`, {
       ...expose,
       allowCidrs: ['0.0.0.0/0'],
     })
     expect(open.status).toBe(400)
     expect(open.body.error?.code ?? open.body.code).toBe('OF_CONFIRMATION_REQUIRED')
+    expect(open.body.error?.message ?? open.body.message).toBe(
+      'allowCidrs opens the port to everyone on the internet; ' +
+        'acknowledge this by sending confirmOpenToInternet: true in the request body'
+    )
 
     const ok = await call('POST', `${base}/pg/public-ports`, expose)
     expect(ok.status).toBe(201)
@@ -890,6 +1403,7 @@ maybe('standalone containers e2e', () => {
     expect(ctr.template).toEqual({
       id: 'postgres',
       major: '18',
+      passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
         public: null,
@@ -1027,6 +1541,194 @@ maybe('standalone containers e2e', () => {
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
   })
 
+  it('reveals a template password on demand with step-up, authorization and audit', async () => {
+    await pool.query('delete from plane_step_up_policy where id = 1')
+    expect(
+      (await call('PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: true })).status
+    ).toBe(200)
+    const created = await call('POST', base, {
+      name: 'reveal-db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    expect(created.status).toBe(201)
+    const pw = created.body.data.generatedSecrets[0]
+    const containerId = created.body.data.container.containerId as string
+    expect(created.body.data.container.template.passwordEnv).toBe('POSTGRES_PASSWORD')
+    const revealPath = `${base}/reveal-db/secrets/POSTGRES_PASSWORD/reveal`
+
+    const tag = suffix.replace(/-/g, '').slice(-10)
+    const login = `rv${tag}`
+    const member = await call('POST', '/api/v1/members', { login, teamId: team, role: 'deployer' })
+    expect(member.status).toBe(201)
+    const credential = member.body.data.credential as string
+
+    const raw = async (
+      method: string,
+      path: string,
+      headers: Record<string, string>,
+      body?: unknown
+    ) => {
+      const res = await app.request(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      const text = await res.text()
+      return {
+        status: res.status,
+        body: text ? (JSON.parse(text) as any) : null,
+        text,
+        headers: res.headers,
+      }
+    }
+    const sessionHeaders = (token: string) => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    })
+    const signIn = await raw(
+      'POST',
+      '/api/v1/auth/sign-in',
+      { 'content-type': 'application/json' },
+      { login, password: credential }
+    )
+    expect(signIn.status).toBe(201)
+    const enroll = await raw(
+      'POST',
+      '/api/v1/auth/mfa/totp',
+      sessionHeaders(signIn.body.data.token),
+      {
+        password: credential,
+      }
+    )
+    expect(enroll.status).toBe(201)
+    const secret = enroll.body.data.secret as string
+    const code = () => hotp(base32Decode(secret), totpStep(Date.now()))
+    const confirmed = await raw(
+      'POST',
+      '/api/v1/auth/mfa/totp/confirm',
+      sessionHeaders(signIn.body.data.token),
+      { code: code() }
+    )
+    expect(confirmed.status).toBe(200)
+    const token = confirmed.body.data.token as string
+
+    const refused = await raw('POST', revealPath, sessionHeaders(token))
+    expect(refused.status).toBe(403)
+    expect(refused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'containers.secret.reveal',
+      mode: 'grace',
+    })
+    expect(refused.text).not.toContain(pw.value)
+
+    expect(
+      (
+        await call('PUT', '/api/v1/auth/step-up/policy', {
+          actions: { 'containers.secret.reveal': 'always' },
+        })
+      ).status
+    ).toBe(200)
+    await pool.query(
+      'update plane_mfa_totp set last_step=null where principal_kind=$1 and login=$2',
+      ['member', login]
+    )
+    const proven = await raw('POST', '/api/v1/auth/verify', sessionHeaders(token), {
+      purpose: 'step_up',
+      method: 'totp',
+      code: code(),
+      action: 'containers.secret.reveal',
+      resource: revealPath,
+    })
+    expect(proven.status).toBe(200)
+    const stillRefused = await raw('POST', revealPath, sessionHeaders(token))
+    expect(stillRefused.status).toBe(403)
+    expect(stillRefused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'containers.secret.reveal',
+      mode: 'always',
+    })
+    expect(stillRefused.text).not.toContain(pw.value)
+    const revealed = await raw('POST', revealPath, {
+      ...sessionHeaders(token),
+      'x-openflare-step-up': proven.body.data.stepUpToken,
+    })
+    expect(revealed.status).toBe(200)
+    expect(revealed.headers.get('cache-control')).toBe('no-store')
+    expect(revealed.body.data).toMatchObject({ name: 'POSTGRES_PASSWORD', value: pw.value })
+    expect(revealed.body.data.connection.internal).toBe(
+      `postgres://postgres:${pw.value}@reveal-db.internal:5432/shop`
+    )
+    expect(revealed.body.data.connection.cli).toContain(pw.value)
+
+    const viewerLogin = `rw${tag}`
+    const viewer = await call('POST', '/api/v1/members', {
+      login: viewerLogin,
+      teamId: team,
+      role: 'viewer',
+    })
+    expect(viewer.status).toBe(201)
+    expect(
+      (await call('POST', revealPath, undefined, `Bearer ${viewer.body.data.credential}`)).status
+    ).toBe(403)
+    const keyCreated = await call('POST', '/api/v1/api-keys', {
+      label: `reveal-read-${tag}`,
+      scopes: ['containers:read'],
+    })
+    expect(keyCreated.status).toBe(201)
+    expect(
+      (await call('POST', revealPath, undefined, `Bearer ${keyCreated.body.data.key.token}`)).status
+    ).toBe(403)
+
+    expect(
+      (await call('PUT', `${base}/reveal-db/secrets/CUSTOM_SECRET`, { value: 'user-managed' }))
+        .status
+    ).toBe(200)
+    expect((await call('POST', `${base}/reveal-db/secrets/CUSTOM_SECRET/reveal`)).status).toBe(404)
+    expect((await call('POST', `${base}/reveal-db/secrets/NOT_THE_PASSWORD/reveal`)).status).toBe(
+      404
+    )
+    expect((await call('POST', `${base}/shop/secrets/POSTGRES_PASSWORD/reveal`)).status).toBe(404)
+    const crossTeam = `ctr-cross-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: crossTeam, name: crossTeam })).status
+    ).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${crossTeam}/containers/reveal-db/secrets/POSTGRES_PASSWORD/reveal`
+        )
+      ).status
+    ).toBe(404)
+
+    const events = (
+      await pool.query(
+        `select actor_kind, actor_id, team_id, resource_kind, resource_id, details
+           from plane_audit_events
+          where action='container.secret.reveal' and resource_id=$1 and outcome='success' order by id`,
+        [containerId]
+      )
+    ).rows
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      actor_kind: 'member',
+      actor_id: login,
+      team_id: team,
+      resource_kind: 'container',
+      resource_id: containerId,
+    })
+    expect(events[0].details).toMatchObject({
+      containerName: 'reveal-db',
+      secretName: 'POSTGRES_PASSWORD',
+    })
+    expect(JSON.stringify(events)).not.toContain(pw.value)
+    expect(JSON.stringify((await call('GET', `${base}/reveal-db`)).body)).not.toContain(pw.value)
+
+    expect((await call('DELETE', `${base}/reveal-db?purgeVolumes=1`)).status).toBe(200)
+  })
+
   it('deletes with tombstones and retained or purged volumes', async () => {
     const [row] = (
       await pool.query('select container_id from plane_containers where team_id=$1 and name=$2', [
@@ -1056,5 +1758,170 @@ maybe('standalone containers e2e', () => {
     expect(again.status).toBe(201)
     const purge = await call('DELETE', `${base}/svc?purgeVolumes=1`)
     expect(purge.status).toBe(200)
+  })
+
+  it('keeps the not-empty guards while a container is live', async () => {
+    const created = await call(
+      'POST',
+      base,
+      createBody('busy-env', { project: 'busy-env-project' })
+    )
+    expect(created.status).toBe(201)
+
+    const envDelete = await call(
+      'DELETE',
+      `/api/v1/teams/${team}/projects/busy-env-project/environments/production`
+    )
+    expect(envDelete.status).toBe(409)
+    expect(envDelete.body.error.code).toBe('OF_ENVIRONMENT_NOT_EMPTY')
+    const projectDelete = await call('DELETE', `/api/v1/teams/${team}/projects/busy-env-project`)
+    expect(projectDelete.status).toBe(409)
+    expect(projectDelete.body.error.code).toBe('OF_PROJECT_NOT_EMPTY')
+
+    expect((await call('DELETE', `${base}/busy-env?purgeVolumes=1`)).status).toBe(200)
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/teams/${team}/projects/busy-env-project/environments/production`
+        )
+      ).status
+    ).toBe(200)
+    expect((await call('DELETE', `/api/v1/teams/${team}/projects/busy-env-project`)).status).toBe(
+      200
+    )
+  })
+
+  it('serializes container deletion with environment deletion', async () => {
+    const created = await call(
+      'POST',
+      base,
+      createBody('race-env', { project: 'race-env-project' })
+    )
+    expect(created.status).toBe(201)
+
+    const envPath = `/api/v1/teams/${team}/projects/race-env-project/environments/production`
+    const [containerDelete, envDelete] = await Promise.all([
+      call('DELETE', `${base}/race-env?purgeVolumes=1`),
+      call('DELETE', envPath),
+    ])
+    expect(containerDelete.status).toBe(200)
+    if (envDelete.status === 409) {
+      expect(envDelete.body.error.code).toBe('OF_ENVIRONMENT_NOT_EMPTY')
+      expect((await call('DELETE', envPath)).status).toBe(200)
+    } else {
+      expect(envDelete.status).toBe(200)
+    }
+    expect((await call('DELETE', `/api/v1/teams/${team}/projects/race-env-project`)).status).toBe(
+      200
+    )
+  })
+
+  it('deletes empty projects and environments after their containers are soft-deleted', async () => {
+    for (const [name, project] of [
+      ['gone-env', 'gone-env-project'],
+      ['gone-project', 'gone-project'],
+    ] as const) {
+      const created = await call(
+        'POST',
+        base,
+        createBody(name, {
+          project,
+          volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1 }],
+        })
+      )
+      expect(created.status).toBe(201)
+      const purge = project === 'gone-project' ? '?purgeVolumes=1' : ''
+      expect((await call('DELETE', `${base}/${name}${purge}`)).status).toBe(200)
+    }
+
+    // Soft-deleted rows are retention/backup state, not live environment
+    // resources. Detaching them must not resurrect the container or erase the
+    // volume/deployment history keyed by container_id.
+    const envDelete = await call(
+      'DELETE',
+      `/api/v1/teams/${team}/projects/gone-env-project/environments/production`
+    )
+    expect(envDelete.status).toBe(200)
+    const detached = await pool.query(
+      `select c.environment_id, count(distinct d.deployment_id)::int as deployments,
+              count(distinct v.volume_id)::int as volumes,
+              bool_and(v.retain_until is not null and v.purged_at is null) as retained
+         from plane_containers c
+         left join plane_container_deployments d on d.container_id=c.container_id
+         left join plane_container_volumes v on v.container_id=c.container_id
+        where c.team_id=$1 and c.name='gone-env'
+        group by c.environment_id`,
+      [team]
+    )
+    expect(detached.rows).toEqual([
+      { environment_id: null, deployments: 1, volumes: 1, retained: true },
+    ])
+
+    const projectDelete = await call('DELETE', `/api/v1/teams/${team}/projects/gone-project`)
+    expect(projectDelete.status).toBe(200)
+    const projectEnvLeft = await pool.query(
+      `select 1 from plane_project_environments e
+         join plane_projects p using (project_id)
+        where p.team_id=$1 and p.name='gone-project'`,
+      [team]
+    )
+    expect(projectEnvLeft.rowCount).toBe(0)
+  })
+
+  it('batches container deletions at the runtime bound and carries the remainder after the ACK', async () => {
+    await pool.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+    const total = OF_MAX_CONTAINER_DELETIONS + 3
+    try {
+      await pool.query(
+        `insert into plane_container_deletions (team_id, cluster_id, container_id, revision)
+         select $1,$2,'batch_'||g,g from generate_series(1,$3) g`,
+        [team, cell, total]
+      )
+      const publish = async () => {
+        await store.runCellTransaction(cell, async (tx) => {
+          await tx.lockCell()
+          const revision = await tx.allocateRevision()
+          await signAndRecordCellPublication(tx, {
+            revision,
+            cause: 'TEST_CONTAINER_DELETION_BATCH',
+            publishedById: null,
+            publishedBySource: 'SYSTEM_RENEWAL',
+            now: new Date(),
+            signing,
+          })
+        })
+        const publication = await store.latestPublication(cell)
+        if (!publication) throw new Error('no publication')
+        return publication
+      }
+      const first = await publish()
+      const firstDeletions = (first.envelope as any).payload.containerDeletions as {
+        containerId: string
+      }[]
+      expect(firstDeletions).toHaveLength(OF_MAX_CONTAINER_DELETIONS)
+
+      // A complete snapshot replaces the previous one, so a publication made
+      // before the ACK must re-carry the SAME batch instead of starting the
+      // next slice (the cell may apply only the newest revision).
+      const retry = await publish()
+      expect((retry.envelope as any).payload.containerDeletions).toEqual(firstDeletions)
+      await store.recordPublicationAck(cell, retry.revision, {
+        status: 'APPLIED',
+        ackedAt: new Date(),
+        envelopeDigest: retry.envelopeDigest,
+      })
+
+      const second = await publish()
+      const secondDeletions = (second.envelope as any).payload.containerDeletions as {
+        containerId: string
+      }[]
+      expect(secondDeletions).toHaveLength(3)
+      expect(secondDeletions.map((d) => d.containerId)).not.toContain(
+        firstDeletions[0]!.containerId
+      )
+    } finally {
+      await pool.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+    }
   })
 })

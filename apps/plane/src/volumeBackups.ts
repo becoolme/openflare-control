@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
+import { volumeBackupPayload } from './backupPayloads.js'
 import { enqueueNotification } from './notifications/outbox.js'
 import { abortMultipartUpload, deleteObject, prefixedKey, type S3Destination } from './s3Client.js'
 import type { SecretsCipher } from './secretsCipher.js'
@@ -189,6 +190,10 @@ export function mapVolumeBackup(r: Row) {
     startedAt: iso(r.started_at),
     finishedAt: iso(r.finished_at),
     deletedAt: iso(r.deleted_at),
+    protected: r.protected === true,
+    protectedAt: iso(r.protected_at),
+    protectedBy: r.protected_by ? String(r.protected_by) : null,
+    ...volumeBackupPayload(),
   }
 }
 
@@ -198,6 +203,8 @@ export function mapPolicy(r: Row) {
     intervalHours: r.interval_hours == null ? null : Number(r.interval_hours),
     dailyAtUtc: r.daily_at_utc == null ? null : Number(r.daily_at_utc),
     stopContainer: r.stop_container === true,
+    beforeDeploy: r.before_deploy === true,
+    beforeDeployMode: String(r.before_deploy_mode ?? 'always') as 'always' | 'image-major',
     retentionCount: Number(r.retention_count),
     retentionDays: Number(r.retention_days),
     destinationId: r.destination_id ? String(r.destination_id) : null,
@@ -272,7 +279,7 @@ export function defaultStopContainer(templateId: string | null): boolean {
 }
 
 export interface MintOptions {
-  kind: 'manual' | 'scheduled'
+  kind: 'manual' | 'scheduled' | 'pre-deploy' | 'host-change'
   /** Policy settings, when the volume has one. */
   stopContainer?: boolean
   destinationId?: string | null
@@ -390,6 +397,39 @@ export async function mintVolumeBackup(
   } finally {
     client.release()
   }
+}
+
+// ----------------------------------------------------------- protection
+
+export interface ProtectionChange {
+  backupId: string
+  volumeId: string
+  teamId: string
+  protected: boolean
+  actor: string
+}
+
+/**
+ * Protect or unprotect one restore point. Only a successful, not-yet-pruned
+ * backup is a restore point worth protecting; a failed attempt cannot be
+ * protected. The audit row is written by the route (it needs the request
+ * context), so this function only mutates and returns the row.
+ */
+export async function setVolumeBackupProtected(
+  deps: VolumeBackupDeps,
+  change: ProtectionChange
+): Promise<Row | null> {
+  const { rows } = await deps.pool.query(
+    `update plane_volume_backups
+        set protected=$3,
+            protected_at=case when $3 then now() else null end,
+            protected_by=case when $3 then $4 else null end
+      where id=$1 and volume_id=$2 and deleted_at is null
+        and (status='DONE' or not $3)
+      returning *`,
+    [change.backupId, change.volumeId, change.protected, change.actor]
+  )
+  return (rows[0] as Row | undefined) ?? null
 }
 
 // ----------------------------------------------------------- failure path
@@ -571,9 +611,12 @@ export async function scheduleDueVolumeBackups(
 /**
  * Retention: per volume, a DONE backup is deleted when it is beyond the
  * newest `retention_count`, or older than `retention_days` (0 = off) —
- * except the newest successful backup, which is never deleted. The rules
- * come from the volume's policy; a volume without one (manual backups
- * only, or purged) keeps its backups until an operator sets a policy.
+ * except the newest successful backup, which is never deleted, and
+ * protected restore points, which no retention rule may touch. Protected
+ * backups still occupy a retention slot, so protecting one does not
+ * silently multiply stored copies. The rules come from the volume's policy;
+ * a volume without one (manual backups only, or purged) keeps its backups
+ * until an operator sets a policy.
  */
 export async function pruneVolumeBackups(
   deps: VolumeBackupDeps,
@@ -588,6 +631,7 @@ export async function pruneVolumeBackups(
        ) b
        join plane_volume_backup_policies p on p.volume_id=b.volume_id
       where b.rn > 1
+        and not b.protected
         and (b.rn > p.retention_count
              or (p.retention_days > 0 and b.created_at < $1::timestamptz - make_interval(days => p.retention_days)))
       order by b.created_at limit 200`,

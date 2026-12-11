@@ -1,4 +1,4 @@
-import { conciseText, PlaneApiError } from './errors.mjs'
+import { conciseText, PlaneApiError } from 'openflare-runner-core'
 import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
 /**
@@ -54,7 +54,7 @@ export class PlaneClient {
    *
    * @param {string} method
    * @param {string} path absolute plane path beginning with `/`
-   * @param {{ json?: Record<string, unknown>, bytes?: Uint8Array, headers?: Record<string, string>, signal?: AbortSignal, timeoutMs?: number }} input
+   * @param {{ json?: Record<string, unknown>, bytes?: Uint8Array, stream?: ReadableStream<Uint8Array>, headers?: Record<string, string>, signal?: AbortSignal, timeoutMs?: number }} input
    * @param {string} step runner step for error context
    * @returns {Promise<Record<string, unknown>>}
    */
@@ -93,11 +93,13 @@ export class PlaneClient {
       'user-agent': 'openflare-git-runner',
       ...(input.headers ?? {}),
     }
-    /** @type {string | Uint8Array | undefined} */
+    /** @type {string | Uint8Array | ReadableStream<Uint8Array> | undefined} */
     let body
     if (input.bytes !== undefined) {
       body = input.bytes
       headers['content-type'] = 'application/octet-stream'
+    } else if (input.stream !== undefined) {
+      body = input.stream
     } else if (input.json !== undefined) {
       body = JSON.stringify(input.json)
       headers['content-type'] = 'application/json'
@@ -112,6 +114,8 @@ export class PlaneClient {
         // ArrayBufferView to ArrayBuffer-backed views only, so cast here.
         body: /** @type {BodyInit | undefined} */ (/** @type {unknown} */ (body)),
         signal: controller.signal,
+        // Undici requires duplex for streaming request bodies.
+        ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
       })
     } catch (cause) {
       cleanup()
@@ -250,9 +254,48 @@ export class PlaneClient {
   }
 
   /**
+   * Claim the oldest due commit-status delivery. GitHub deliveries carry the
+   * installation id; GitLab/Gitea deliveries carry a decrypted connection.
+   *
+   * @param {string} runnerId
+   * @param {readonly string[]} [providers]
+   * @returns {Promise<Record<string, unknown> | null>}
+   */
+  async claimCommitStatus(runnerId, providers) {
+    /** @type {Record<string, string>} */
+    const headers = {}
+    if (providers && providers.length > 0) {
+      headers['x-openflare-git-providers'] = providers.join(',')
+    }
+    const payload = await this.requestRaw(
+      'POST',
+      '/api/internal/git-deploy/commit-statuses/claim',
+      { json: { runnerId }, headers },
+      'commit-status'
+    )
+    const data = this.dataObject(payload, 'commit-status')
+    return data.delivery ? /** @type {Record<string, unknown>} */ (data.delivery) : null
+  }
+
+  /**
+   * @param {string} statusId
+   * @param {string} runnerId
+   * @param {{ delivered: boolean, error?: string | null, statusCode?: number | null, permanent?: boolean }} result
+   */
+  async finishCommitStatus(statusId, runnerId, result) {
+    const payload = await this.request(
+      'POST',
+      `/api/internal/git-deploy/commit-statuses/${encodeURIComponent(statusId)}/result`,
+      { runnerId, ...result },
+      'commit-status'
+    )
+    return this.dataObject(payload, 'commit-status')
+  }
+
+  /**
    * @param {string} jobId
    * @param {string} runnerId
-   * @param {'BUILDING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state
+   * @param {'BUILDING' | 'PACKING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state
    * @param {{ step?: string, message?: string | null, logRef?: string | null, metadata?: Record<string, unknown> }} [patch]
    */
   async transitionJob(jobId, runnerId, state, patch = {}) {
@@ -293,6 +336,73 @@ export class PlaneClient {
       failure.step ?? 'fail'
     )
     return this.dataObject(payload, failure.step ?? 'fail').job
+  }
+
+  /**
+   * Upload one gzip-compressed app build context for a claimed source job.
+   *
+   * @param {Record<string, unknown>} job validated app source job
+   * @param {string} runnerId claiming runner id
+   * @param {ReadableStream<Uint8Array>} stream compressed context bytes
+   * @param {number} bytes compressed byte count
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async uploadBuildContext(job, runnerId, stream, bytes, signal) {
+    const timeoutMs = Math.min(
+      10 * 60_000,
+      this.timeoutMs + Math.ceil(bytes / (1024 * 1024)) * 1000
+    )
+    const payload = await this.requestRaw(
+      'PUT',
+      `/api/internal/git-deploy/build-contexts/${encodeURIComponent(String(job.teamId))}/${encodeURIComponent(String(job.cellId))}/${encodeURIComponent(String(job.containerName))}`,
+      {
+        stream,
+        timeoutMs,
+        headers: {
+          'content-type': 'application/gzip',
+          'content-length': String(bytes),
+          'x-git-runner-id': runnerId,
+          'x-git-deployment-id': String(job.deploymentId),
+        },
+        ...(signal ? { signal } : {}),
+      },
+      'upload'
+    )
+    return this.dataObject(payload, 'upload')
+  }
+
+  /**
+   * Atomically hand an uploaded context to the image-build queue.
+   *
+   * @param {Record<string, unknown>} job validated app source job
+   * @param {string} runnerId claiming runner id
+   * @param {string} uploadId stored upload id returned by the plane
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async handoffBuildContext(job, runnerId, uploadId) {
+    const payload = await this.request(
+      'POST',
+      '/api/internal/git-deploy/build-contexts/handoff',
+      {
+        jobId: job.deploymentId,
+        teamId: job.teamId,
+        cellId: job.cellId,
+        name: job.containerName,
+        uploadId,
+        commitSha: job.commitSha,
+        dockerfile: job.dockerfilePath,
+        ...(job.buildTarget !== null && job.buildTarget !== undefined
+          ? { target: job.buildTarget }
+          : {}),
+        ...(job.buildArgs !== undefined ? { buildArgs: job.buildArgs } : {}),
+        ...(job.strategy !== undefined ? { strategy: job.strategy } : {}),
+        ...(job.overrides !== undefined ? { overrides: job.overrides } : {}),
+        runnerId,
+      },
+      'handoff'
+    )
+    return this.dataObject(payload, 'handoff')
   }
 
   /**
@@ -375,6 +485,58 @@ export class PlaneClient {
       `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/deploy`,
       {
         json: body,
+        ...(signal ? { signal } : {}),
+      },
+      'deploy'
+    )
+    return this.dataObject(payload, 'deploy')
+  }
+
+  /**
+   * Stream one git-packed build context into the plane's build-context
+   * store. The bytes are inert until `handoffGitBuildContext` enqueues the
+   * image build for them.
+   *
+   * @param {{ teamId: string, cellId: string, containerName: string, runnerId: string }} scope
+   * @param {ReadableStream<Uint8Array>} body compressed context stream
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>} decoded data object ({ uploadId, sha256, bytes, expiresAt })
+   */
+  async putGitBuildContext(scope, body, signal) {
+    const payload = await this.requestRaw(
+      'PUT',
+      `/api/internal/git-deploy/build-contexts/${encodeURIComponent(scope.teamId)}/${encodeURIComponent(scope.cellId)}/${encodeURIComponent(scope.containerName)}`,
+      {
+        stream: body,
+        headers: {
+          'content-type': 'application/gzip',
+          'x-git-runner-id': scope.runnerId,
+        },
+        // A streaming transfer is bounded by the plane's byte cap while it
+        // reads, not by the interactive request timeout.
+        timeoutMs: 10 * 60_000,
+        ...(signal ? { signal } : {}),
+      },
+      'upload'
+    )
+    return this.dataObject(payload, 'upload')
+  }
+
+  /**
+   * Hand a stored git-packed context off for an image build. The plane
+   * enqueues a `github` build whose `sourceRef` is the context SHA-256 and
+   * whose `sourceCommit` is the exact commit the context was packed from.
+   *
+   * @param {{ teamId: string, cellId: string, name: string, uploadId: string, commitSha: string, dockerfile?: string, target?: string, buildArgs?: Record<string, string>, runnerId?: string }} handoff
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>} decoded data object (build view plus `replayed`)
+   */
+  async handoffGitBuildContext(handoff, signal) {
+    const payload = await this.requestRaw(
+      'POST',
+      '/api/internal/git-deploy/build-contexts/handoff',
+      {
+        json: handoff,
         ...(signal ? { signal } : {}),
       },
       'deploy'

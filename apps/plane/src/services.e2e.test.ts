@@ -1132,7 +1132,7 @@ maybe('service resource API e2e', () => {
     const hd = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'pg',
-      origin: 'postgres://db.internal:5432/app',
+      origin: 'postgres://db.example.com:5432/app',
       caching: true,
     })
     expect(hd.status).toBe(201)
@@ -1207,6 +1207,7 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(202)
     expect((await call('GET', `${base}/d1/databases/${dbId}/ops`)).status).toBe(200)
+    await pool.query(`update plane_d1_ops set status='DONE' where database_id=$1`, [dbId])
     await enableOfSqlDrop(cellE)
     const dbDrop = await call('DELETE', `${base}/d1/databases/${dbId}`)
     expect(dbDrop.status).toBe(202)
@@ -1636,7 +1637,7 @@ maybe('service resource API e2e', () => {
     const hyperdrive = await call('POST', `${base}/hyperdrive`, {
       teamId: lifecycleTeam,
       name: 'race-hd',
-      origin: 'postgres://db.internal:5432/app',
+      origin: 'postgres://db.example.com:5432/app',
       credentials: { user: 'u', password: 'p' },
     })
     expect(hyperdrive.status).toBe(201)

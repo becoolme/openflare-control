@@ -3,6 +3,11 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
 import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
+import {
+  DEFAULT_BUILD_CONCURRENCY,
+  DEFAULT_BUILD_MINUTES_MONTH,
+  DEFAULT_BUILDS_MONTH,
+} from '../imageBuildQuotas.js'
 
 export const createTeamInput = z
   .object({
@@ -20,11 +25,36 @@ export const patchTeamInput = z
     allowMemberContainerDeploy: z.boolean().optional(),
     quotas: z
       .object({
+        /** Advisory monthly request threshold, used for usage reporting. */
         requestsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+        /** Advisory monthly CPU threshold, used for usage reporting. */
         cpuMsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
-        workersMax: z.number().int().min(0).max(2_147_483_647).optional(),
-        /** Concurrent pull request previews (live preview Workers) per team. */
+        /** Hard Worker limit for the team. `null` means unlimited. */
+        workersMax: z.number().int().min(0).max(2_147_483_647).nullable().optional(),
+        /** Concurrent pull request previews (live preview Workers and apps) per team. */
         previewsMax: z.number().int().min(0).max(10_000).optional(),
+        /** Concurrent live standalone-app previews per team. Zero disables them. */
+        appPreviewsMax: z.number().int().min(0).max(10_000).optional(),
+        /** Compressed build-context bytes retained across all uploads. Null uses the platform default; zero disables uploads. */
+        uploadStorageBytes: z
+          .number()
+          .int()
+          .min(0)
+          .max(Number.MAX_SAFE_INTEGER)
+          .nullable()
+          .optional(),
+        /** Concurrent non-terminal image builds. Null uses the platform default; zero disables builds. */
+        buildConcurrency: z.number().int().min(0).max(2_147_483_647).nullable().optional(),
+        /** Image builds admitted per UTC month. Null uses the platform default; zero disables builds. */
+        buildsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+        /** Build minutes per UTC month, actual plus estimated. Null uses the platform default; zero disables builds. */
+        buildMinutesMonth: z
+          .number()
+          .int()
+          .min(0)
+          .max(Number.MAX_SAFE_INTEGER)
+          .nullable()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -35,7 +65,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/teams', async (c) => {
     const list = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max,
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.app_previews_max, q.upload_storage_bytes, q.build_concurrency, q.builds_month, q.build_minutes_month,
               (select count(*)::int from plane_workers w where w.team_id=t.team_id) as workers
          from plane_teams t left join plane_team_quotas q using (team_id)
         order by t.team_id`
@@ -71,7 +101,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     }
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.app_previews_max, q.upload_storage_bytes, q.build_concurrency, q.builds_month, q.build_minutes_month
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
       [body.teamId]
@@ -83,7 +113,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/teams/:teamId', async (c) => {
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max,
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.app_previews_max, q.upload_storage_bytes, q.build_concurrency, q.builds_month, q.build_minutes_month,
               (select count(*)::int from plane_workers w where w.team_id=t.team_id) as workers
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
@@ -107,20 +137,56 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       )
       if (upd.rowCount === 0) throw new OfControlError(404, 'Team not found')
       if (body.quotas) {
+        // `workersMax` is nullable and `null` is meaningful (unlimited), so it
+        // cannot use coalesce like the other fields: an omitted value keeps
+        // the stored limit, while an explicit null clears it.
+        const workersMaxProvided = Object.hasOwn(body.quotas, 'workersMax')
+        const uploadStorageBytesProvided = Object.hasOwn(body.quotas, 'uploadStorageBytes')
+        const buildConcurrencyProvided = Object.hasOwn(body.quotas, 'buildConcurrency')
+        const buildsMonthProvided = Object.hasOwn(body.quotas, 'buildsMonth')
+        const buildMinutesMonthProvided = Object.hasOwn(body.quotas, 'buildMinutesMonth')
         await client.query(
-          `insert into plane_team_quotas (team_id, requests_month, cpu_ms_month, workers_max, previews_max)
-           values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000), coalesce($4::integer,100), coalesce($5::integer,10))
+          `insert into plane_team_quotas
+             (team_id, requests_month, cpu_ms_month, workers_max, previews_max,
+              app_previews_max, upload_storage_bytes, build_concurrency, builds_month,
+              build_minutes_month)
+           values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000),
+                   case when $6::boolean then $4::integer else 100 end,
+                   coalesce($5::integer,10),
+                   coalesce($9::integer,3),
+                   case when $8::boolean then $7::bigint else null end,
+                   case when $11::boolean then $10::integer else $16::integer end,
+                   case when $13::boolean then $12::integer else $17::integer end,
+                   case when $15::boolean then $14::integer else $18::integer end)
            on conflict (team_id) do update set
              requests_month=coalesce($2, plane_team_quotas.requests_month),
              cpu_ms_month=coalesce($3, plane_team_quotas.cpu_ms_month),
-             workers_max=coalesce($4, plane_team_quotas.workers_max),
-             previews_max=coalesce($5, plane_team_quotas.previews_max)`,
+             workers_max=case when $6::boolean then $4::integer else plane_team_quotas.workers_max end,
+             previews_max=coalesce($5, plane_team_quotas.previews_max),
+             app_previews_max=coalesce($9, plane_team_quotas.app_previews_max),
+             upload_storage_bytes=case when $8::boolean then $7::bigint else plane_team_quotas.upload_storage_bytes end,
+             build_concurrency=case when $11::boolean then $10::integer else plane_team_quotas.build_concurrency end,
+             builds_month=case when $13::boolean then $12::integer else plane_team_quotas.builds_month end,
+             build_minutes_month=case when $15::boolean then $14::integer else plane_team_quotas.build_minutes_month end`,
           [
             id,
             body.quotas.requestsMonth ?? null,
             body.quotas.cpuMsMonth ?? null,
             body.quotas.workersMax ?? null,
             body.quotas.previewsMax ?? null,
+            workersMaxProvided,
+            body.quotas.uploadStorageBytes ?? null,
+            uploadStorageBytesProvided,
+            body.quotas.appPreviewsMax ?? null,
+            body.quotas.buildConcurrency ?? null,
+            buildConcurrencyProvided,
+            body.quotas.buildsMonth ?? null,
+            buildsMonthProvided,
+            body.quotas.buildMinutesMonth ?? null,
+            buildMinutesMonthProvided,
+            DEFAULT_BUILD_CONCURRENCY,
+            DEFAULT_BUILDS_MONTH,
+            DEFAULT_BUILD_MINUTES_MONTH,
           ]
         )
       }
@@ -133,7 +199,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     }
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.app_previews_max, q.upload_storage_bytes, q.build_concurrency, q.builds_month, q.build_minutes_month
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
       [id]

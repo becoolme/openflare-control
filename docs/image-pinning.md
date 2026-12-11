@@ -16,10 +16,11 @@ it is **not** trusted as proof of content.
 The `Release images` workflow records the digest of every train image from the
 same buildx metadata produced by the push itself. It never re-resolves a
 mutable tag after pushing. Strict stable tags publish `image-digests.txt`
-beside `install.sh`; strict rc tags (`vX.Y.Z-rc.N`) publish the same digest
-asset without publishing the stable installer bundle.
+beside `install.sh` and the self-contained operator CLI `ofctl`; strict rc tags
+(`vX.Y.Z-rc.N`) publish the same digest asset without publishing the stable
+installer bundle.
 
-The complete train has twelve entries:
+The complete train has thirteen entries:
 
 - `openflare-host`
 - `openflare-provider`
@@ -33,6 +34,7 @@ The complete train has twelve entries:
 - `openflare-git-runner`
 - `openflare-cell-router`
 - `openflare-backup-runner`
+- `openflare-build-runner`
 
 The installer downloads the exact-tag `image-digests.txt` before pulling. After
 the pull it compares Docker's post-pull `RepoDigests` with that record and
@@ -55,7 +57,13 @@ retirement is a train-shape migration requiring a deliberately transitioned
 updater. Releases that predate digest evidence are therefore invisible as
 in-panel update targets instead of being trusted under the old mutable-tag
 rule. The same-tag installer and release workflow enforce the exact
-twelve-image train for the release they themselves describe.
+thirteen-image train for the release they themselves describe.
+
+The updater's discovery intersection intentionally names only the twelve
+runtime images it deploys. `openflare-build-runner` is a build-only image that
+the updater does not roll out, so it is an accepted extra evidence entry
+rather than a discovery requirement; adding it there would make every older
+release fixture look truncated.
 
 Digest evidence files retain **every** valid `RepoDigests` alias Docker
 reports, rather than only index zero. Multiple aliases are normal when an
@@ -75,19 +83,20 @@ a mutable third-party dependency into an otherwise verified release.
 
 Current shipped pins:
 
-| image                                                      | pinned digest                                                             |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `postgres:16`                                              | `sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a` |
-| `postgres:16-alpine` (drill helper)                        | `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` |
-| `alpine/socat:1.8.0.3`                                     | `sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e` |
-| `coredns/coredns:1.12.2`                                   | `sha256:af8c8d35a5d184b386c4a6d1a012c8b218d40d1376474c7d071bb6c07201f47d` |
-| `redis:7-alpine`                                           | `sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` |
-| `pgsty/silo:RELEASE.2026-11-12T00-00-00Z`                  | `sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329` |
-| `traefik:v3.7.20`                                          | `sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28` |
-| `ghcr.io/letsencrypt/pebble:2.10.3` (TLS e2e)              | `sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef` |
-| `ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3` (TLS e2e) | `sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c` |
-| `registry:2` (drill helper)                                | `sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373` |
-| `nginx:alpine` (drill helper base)                         | `sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae` |
+| image                                                        | pinned digest                                                             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `postgres:16`                                                | `sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a` |
+| `postgres:16-alpine` (drill helper)                          | `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` |
+| `alpine/socat:1.8.0.3`                                       | `sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e` |
+| `coredns/coredns:1.12.2`                                     | `sha256:af8c8d35a5d184b386c4a6d1a012c8b218d40d1376474c7d071bb6c07201f47d` |
+| `redis:7-alpine`                                             | `sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` |
+| `pgsty/silo:RELEASE.2026-11-12T00-00-00Z`                    | `sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329` |
+| `traefik:v3.7.20`                                            | `sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28` |
+| `ghcr.io/letsencrypt/pebble:2.10.3` (TLS e2e)                | `sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef` |
+| `ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3` (TLS e2e)   | `sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c` |
+| `registry:2` (drill helper)                                  | `sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373` |
+| `nginx:alpine` (drill helper base)                           | `sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae` |
+| `cloudflare/proxy-everything` (container egress interceptor) | `sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608` |
 
 These are registry manifest/index digests, not locally computed config-object
 IDs. Resolve one with:
@@ -95,6 +104,25 @@ IDs. Resolve one with:
 ```sh
 docker buildx imagetools inspect postgres:16 --format '{{.Manifest.Digest}}'
 ```
+
+### Build-time images
+
+The `openflare-build-runner` release image embeds two third-party build
+images. They are build inputs rather than compose services, but they are on the
+same supply-chain boundary because they provide the Docker client and the
+BuildKit client/daemon used for application builds:
+
+| image                            | pinned digest                                                             |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `docker:27.5.1-cli`              | `sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c` |
+| `moby/buildkit:v0.35.1-rootless` | `sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be` |
+
+Both references must stay identical in `apps/build-runner/Dockerfile` and the
+`Release images` workflow inputs, and must remain digest-pinned.
+`scripts/test/image-pinning.test.mjs` enforces that alignment and
+`scripts/test/build-runner-container.test.mjs` enforces the resulting image
+contents (a non-root runtime user, both client binaries and no baked
+credential or socket).
 
 ## Updating a third-party image pin
 
@@ -107,8 +135,18 @@ unit is **upstream reference + digest + tests/docs**:
 3. Update every compose/e2e/drill occurrence in the same commit.
 4. Update the inventory table above.
 5. Run `node --test scripts/test/image-pinning.test.mjs` and the installer
-   test suite. The regression test fails if a mutable third-party default or
-   an inventory drift is reintroduced.
+   test suite. The regression test discovers every compose YAML file in the
+   repository — including dev, e2e and CI overlays — and fails if a mutable
+   third-party default or an inventory drift is reintroduced. The same test
+   also covers Dockerfile base images (every `FROM` must resolve, through
+   its in-file `ARG` default, to a digest-pinned reference), GitHub workflow
+   service images, and the container egress interceptor default; every pin
+   in the test inventory must also appear in the table above.
+
+Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
+Dockerfiles, compose files and GitHub Actions. A dependabot bump is only
+part of the update unit above: land it together with the inventory table
+and test-map changes, or the regression test correctly rejects the drift.
 
 If an operator override such as `TRAEFIK_IMAGE` or `S3_IMAGE` is used, it must
 also be digest-pinned. A mutable override in the rendered installer compose
@@ -130,11 +168,13 @@ release means.
 
 ## Signature verification
 
-`install.sh.sha256` remains a transport/TOFU integrity check only. It detects
-corruption and accidental asset mismatch; it does not authenticate the release.
-Release authentication is sigstore keyless signing, implemented end to end:
+`install.sh.sha256` and `ofctl.sha256` remain transport/TOFU integrity checks
+only. They detect corruption and accidental asset mismatch; they do not
+authenticate the release. Release authentication is sigstore keyless signing,
+implemented end to end:
 
-1. `release-images.yml` keyless-signs `install.sh` and `image-digests.txt`
+1. `release-images.yml` keyless-signs `install.sh`, `ofctl`, the `install`
+   bootstrap and `image-digests.txt`
    with GitHub Actions OIDC (`cosign sign-blob`) and publishes the
    `.sigstore.json` bundles as release assets in the same upload transaction
    as the evidence itself. The digest record additionally carries a signed
@@ -142,16 +182,28 @@ Release authentication is sigstore keyless signing, implemented end to end:
    train image is also signed by digest (`cosign sign`) as defense in depth
    for consumers that verify images directly; the installer/updater chain
    below does not depend on image signatures.
-2. Operators verify `install.sh` before execution with an independently
-   installed cosign — the external trust bootstrap — requiring certificate
-   issuer `https://token.actions.githubusercontent.com` and the exact identity
-   `https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag>`:
+2. The one-line bootstrap (`install`) enforces the same verification for
+   the asset it executes. It downloads `ofctl` and `ofctl.sigstore.json` for
+   the resolved tag, acquires a cosign binary whose sha256 must match the
+   embedded pin (byte-identical to `scripts/release/cosign-pin.env`; the
+   binary never executes before the pin comparison passes), and verifies
+   the bundle requiring certificate issuer
+   `https://token.actions.githubusercontent.com` and the exact identity
+   `https://github.com/<repo>/.github/workflows/release-images.yml@refs/tags/<tag>`
+   for the repository slug the bootstrap downloads from. A missing bundle,
+   an undownloadable or pin-mismatched verifier, or a failed verification
+   is fatal before anything is installed or executed; the explicit
+   `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` hatch (below) is the only
+   way back to sha256-only execution. Operators who prefer to verify the
+   asset they execute (`ofctl`, or the `install.sh` shim) before execution
+   with an independently installed cosign — the external trust bootstrap —
+   can still do exactly that:
 
    ```sh
-   cosign verify-blob --bundle install.sh.sigstore.json \
+   cosign verify-blob --bundle ofctl.sigstore.json \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
      --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag> \
-     install.sh
+     ofctl
    ```
 
    Exactness is the replay/downgrade defense: a bundle legitimately signed
@@ -166,8 +218,11 @@ Release authentication is sigstore keyless signing, implemented end to end:
    `image-digests.txt` bundle against the exact per-tag identity above, then
    verifies the signed commit binding against the commit the release tag
    actually resolves to — so a moved/clobbered tag cannot pair genuine signed
-   evidence with different checkout content. Only then does the phase-1
-   digest comparison run.
+   evidence with different checkout content. This verification runs
+   immediately after the exact-tag checkout, before configuration writes,
+   template rendering, or compose validation consume any checkout content;
+   the pull path reuses the already-verified evidence. Only then does the
+   phase-1 digest comparison run.
 4. The updater performs the same verification pre-mutation on every upgrade:
    pinned cosign (preferring the sha256-verified copy embedded in the
    digest-verified updater image itself), exact-identity bundle verification,
@@ -175,13 +230,23 @@ Release authentication is sigstore keyless signing, implemented end to end:
    discovery treats a release without a well-formed bundle as incomplete —
    unsigned releases go invisible rather than being silently accepted
    (evidence gate `image-digests-train-v2-sigstore`).
-5. Failure is fatal everywhere. The typed error taxonomy distinguishes a
+5. After the platform converges, the updater also verifies and replaces the
+   installed host `ofctl` from the target tag. The published `ofctl.sha256`
+   is checked first, then the `ofctl.sigstore.json` bundle with the same
+   pinned verifier and exact tag identity. Only after both pass are the bytes
+   atomically renamed over the CLI path from the deployment env
+   (`OPENFLARE_OFCTL_PATH`). The unsigned-evidence escape hatch does not
+   apply to this replacement because the CLI executes as root on the host;
+   a failure is logged and leaves the existing binary in place.
+6. Failure is fatal everywhere else. The typed error taxonomy distinguishes a
    missing bundle asset, a malformed bundle, a wrong signer identity, content
    tampering, verifier unavailability/pin mismatch and commit-binding
    mismatches, because each has a different operator response.
 
-Trust-chain shape: the operator-verified `install.sh` authenticates the
-installer; the embedded pin authenticates the cosign binary; cosign
+Trust-chain shape: the operator-verified `ofctl` (or `install.sh`) — verified
+externally, or by the one-line bootstrap with its own pin-verified cosign —
+authenticates
+the installer; the embedded pin authenticates the cosign binary; cosign
 authenticates the sigstore bundle; the bundle authenticates the digest
 record; the digest record authenticates the pulled images. The updater image
 is itself digest-verified release-train content, so its embedded pin is
@@ -191,11 +256,11 @@ itself, and no network transport is ever the authenticator.
 ### Escape hatch and air-gap operation
 
 `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` disables signature verification
-in installer and updater (the digest comparison still runs). This is a
-deliberate security regression for emergencies only: both sides log loud
-warnings, the installer renders it into the deployment env so updates inherit
-exactly the operator's policy, and the setting is validated as a strict
-boolean. It must never appear in a stock installation.
+in the bootstrap, installer and updater (the digest comparison still runs).
+This is a deliberate security regression for emergencies only: every side
+logs a loud warning, the installer renders it into the deployment env so
+updates inherit exactly the operator's policy, and the setting is validated
+as a strict boolean. It must never appear in a stock installation.
 
 Air-gap and mirror operators can stage verification offline:
 

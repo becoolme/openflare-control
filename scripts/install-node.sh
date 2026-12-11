@@ -105,9 +105,12 @@ NODE_MAJOR="$(node -e 'process.stdout.write(String(process.versions.node.split("
 # -f, curl exits 0 for any HTTP response and prints exactly the code; on
 # transport failure it prints 000 itself (nonzero exit, swallowed by ||true).
 info "probing ${PLANE_URL} with the cell token"
-PROBE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
-  -H "authorization: Bearer ${OF_CELL_TOKEN}" \
-  "${PLANE_URL}/api/internal/clusters/${OF_CELL_ID}/of/desired" 2>/dev/null || true)"
+# The token reaches curl on stdin (`-H @-`, curl 7.55+), never through argv:
+# process arguments are visible to every local user via `ps` and
+# /proc/<pid>/cmdline while the probe runs.
+PROBE="$(printf 'authorization: Bearer %s\n' "$OF_CELL_TOKEN" |
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -H @- \
+    "${PLANE_URL}/api/internal/clusters/${OF_CELL_ID}/of/desired" 2>/dev/null || true)"
 PROBE="${PROBE:-000}"
 case "$PROBE" in
   000) die "plane is unreachable at ${PLANE_URL} — check the URL, DNS, and the management node's firewall" ;;

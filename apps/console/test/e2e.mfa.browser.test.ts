@@ -65,6 +65,11 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
       await expect
         .poll(() => panel.locator('[data-test="mfa-status"]').textContent())
         .toContain('Off')
+      // No CONSOLE_PUBLIC_ORIGIN on this plane: passkeys are off, and Settings says why.
+      await expect
+        .poll(() => panel.locator('[data-test="passkey-unavailable"]').textContent())
+        .toContain('CONSOLE_PUBLIC_ORIGIN')
+      expect(await panel.getByRole('button', { name: 'Add passkey' }).count()).toBe(0)
       await panel.getByRole('button', { name: 'Set up authenticator app' }).click()
       // Setting up asks for the sign-in password again.
       await panel.getByLabel('Current password').fill(PASSWORD + '-wrong')

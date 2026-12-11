@@ -71,6 +71,7 @@ spec:
           env:
             - { name: PLANE_BUNDLE_DIR, value: /data/bundles }
             - { name: PLANE_BROWSER_ARTIFACT_DIR, value: /data/browser-artifacts }
+            - { name: PLANE_CONTAINER_UPLOAD_DIR, value: /data/container-uploads }
             - { name: PLANE_METRICS_DIR, value: /var/lib/openflare/plane-metrics }
             - { name: PLANE_LOGS_DIR, value: /var/lib/openflare/plane-logs }
             - { name: PORT, value: '8787' }
@@ -86,12 +87,15 @@ spec:
           volumeMounts:
             - { name: bundles, mountPath: /data/bundles }
             - { name: browser-artifacts, mountPath: /data/browser-artifacts }
+            - { name: container-uploads, mountPath: /data/container-uploads }
             - { name: metrics, mountPath: /var/lib/openflare/plane-metrics }
             - { name: logs, mountPath: /var/lib/openflare/plane-logs }
       volumes:
         - name: bundles
           emptyDir: {}
         - name: browser-artifacts
+          emptyDir: {}
+        - name: container-uploads
           emptyDir: {}
         - name: metrics
           emptyDir: {}

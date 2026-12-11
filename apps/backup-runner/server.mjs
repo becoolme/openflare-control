@@ -10,6 +10,8 @@ import {
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
+import { createPlaneApi } from './lib/planeApi.mjs'
+import { createBackupJobPoller } from './lib/poll.mjs'
 
 /**
  * backup-runner composition. Pull model like every OpenFlare integration:
@@ -45,29 +47,9 @@ if (config.ageRecipients.length > 0) {
   )
 }
 
-const api = async (method, path, body) => {
-  const res = await fetch(`${config.planeUrl}${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${config.backupToken}`,
-      'content-type': 'application/json',
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const json = await res.json().catch(() => null)
-  if (!res.ok) {
-    const error = new Error(`plane ${method} ${path}: HTTP ${res.status}`)
-    error.status = res.status
-    error.body = json
-    throw error
-  }
-  return json?.data
-}
-
-let executing = false
+const api = createPlaneApi(config)
 
 async function executeOne(job) {
-  executing = true
   const heartbeat = startJobHeartbeat({ api, job })
   try {
     const artifact = await executeBackup({ config, kind: job.kind, jobId: job.id })
@@ -146,8 +128,13 @@ async function executeOne(job) {
     })
   } finally {
     heartbeat.stop()
-    executing = false
   }
+  // Awaited so the retention sweep stays inside the poller's single-flight window;
+  // every request it makes is now bounded by a timeout.
+  await sweepAfterAttempt()
+}
+
+async function sweepAfterAttempt() {
   // Retention follows every attempt: artifact files pruned here, rows dropped
   // plane-side through the internal API (job ids ride in the filenames), and
   // the offsite copies deleted from every current destination.
@@ -225,17 +212,7 @@ async function pruneOffsite(names) {
   }
 }
 
-async function pollOnce() {
-  if (executing) return
-  let claimed
-  try {
-    claimed = await api('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
-  } catch (error) {
-    console.error(`[backup-runner] claim poll failed: ${error.message}`)
-    return
-  }
-  if (claimed?.job) await executeOne(claimed.job)
-}
+const jobPoller = createBackupJobPoller({ api, executeOne })
 
 // Scheduled cadence: enqueue through the same queue. A 409 means a job is
 // already active — the cadence simply yields to it, nothing is lost.
@@ -256,8 +233,8 @@ async function scheduleTick() {
 // poisons update convergence waits (a long-running service stuck in
 // 'Restarting' never converges). The schedule timers below may stay unref'd —
 // one ref'd handle is enough to keep the process alive.
-setInterval(() => void pollOnce(), config.pollIntervalMs)
-void pollOnce()
+setInterval(() => void jobPoller.pollOnce(), config.pollIntervalMs)
+void jobPoller.pollOnce()
 
 // Scheduled cadence, re-evaluated every minute against the effective
 // settings so a console change applies without a restart. Restarting the

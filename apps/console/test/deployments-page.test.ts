@@ -5,6 +5,7 @@ import DeploymentsPage from '~/pages/workers/[name]/deployments.vue'
 import WorkerVersionDiff from '~/components/WorkerVersionDiff.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
+import Dialog from '~/components/ui/Dialog.vue'
 import type { WorkerDetail } from '~/composables/useConsoleApi'
 
 enableAutoUnmount(afterEach)
@@ -79,7 +80,10 @@ function mountPage() {
         WorkerVersionDiff,
         UiBadge: Badge,
         UiButton: Button,
+        UiDialog: Dialog,
+        UiSelect: { props: ['modelValue'], template: '<select><slot /></select>' },
       },
+      stubs: { teleport: true },
     },
   })
 }
@@ -158,6 +162,79 @@ describe('worker deployments publications', () => {
     )
     expect(refreshDetail).toHaveBeenCalled()
     expect(publicationCalls()).toBe(4)
+  })
+
+  it('does not poll terminal publication states', async () => {
+    vi.useFakeTimers()
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({ publications: [{ ...publication, ackStatus: 'REJECTED' }] })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    mountPage()
+    await flush()
+    const publicationCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
+    const before = publicationCalls()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flush()
+    expect(publicationCalls()).toBe(before)
+    vi.useRealTimers()
+  })
+
+  it('polls pending publication states', async () => {
+    vi.useFakeTimers()
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({ publications: [{ ...publication, ackStatus: 'PENDING' }] })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    mountPage()
+    await flush()
+    const publicationCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
+    const before = publicationCalls()
+    await vi.advanceTimersByTimeAsync(2500)
+    await flush()
+    expect(publicationCalls()).toBeGreaterThan(before)
+    vi.useRealTimers()
+  })
+
+  it('compares a row against the active version in a dialog, not a detached panel', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-2' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          createdAt: '2026-01-02T00:00:00.000Z',
+          bundleSha256: 'bbb',
+        },
+        {
+          versionId: 'version-1',
+          status: 'INACTIVE',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          bundleSha256: 'aaa',
+        },
+      ],
+    } as WorkerDetail
+    const wrapper = mountPage()
+    await flush()
+    expect(wrapper.text()).not.toContain('Publication history')
+    expect(wrapper.find('details').exists()).toBe(false)
+    const compare = wrapper.findAll('button').filter((b) => b.text() === 'Compare')
+    expect(compare).toHaveLength(1) // only the inactive row
+    await compare[0]!.trigger('click')
+    await flush()
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.attributes('aria-label')).toBe('Compare versions')
+    expect(dialog.text()).toContain('bundleSha256')
+    expect(dialog.text()).toContain('Activate this version')
   })
 })
 

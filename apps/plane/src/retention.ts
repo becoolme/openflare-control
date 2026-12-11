@@ -9,7 +9,8 @@
  *   PLANE_ASSET_RETENTION_DAYS=7     # unreferenced asset manifests/objects
  *   PLANE_PUBLICATION_KEEP=20        # rows per cell (existing prune semantics)
  *   PLANE_AUDIT_RETENTION_DAYS=365   # audit log (plane_audit_events); 0 = keep forever
- *   PLANE_RETENTION_SWEEP_MS=21600000
+ *   PLANE_RETENTION_SWEEP_MS=3600000 # 1h; first pass runs shortly after boot; 0 disables
+ *   PLANE_RETENTION_BUDGET_MS=30000  # per-table delete budget per pass; 0 = unbounded
  */
 import type { Pool } from 'pg'
 import type { OfControlStore } from 'openflare-control'
@@ -17,6 +18,15 @@ import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
+import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
+import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
+import {
+  emitImageBuildMetrics,
+  imageBuildUploadsExpiredByCellPoints,
+  type ImageBuildMetricsSink,
+} from './metrics/imageBuilds.js'
+import { logPlaneEvent, runWithJobContext } from './observability.js'
+import type { Point } from './metrics/types.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -25,11 +35,32 @@ export interface RetentionConfig {
   assetRetentionDays: number
   keepPerCell: number
   sweepMs: number
+  /**
+   * Per-table wall-clock budget for one retention pass. Batched deletes keep
+   * deleting until no rows qualify or this budget expires, whichever comes
+   * first; a table that stops on the budget is reported as truncated.
+   * 0 = unbounded (delete until empty). Undefined = DEFAULT_RETENTION_BUDGET_MS.
+   */
+  budgetMs?: number
   /** Audit-log window in days; 0 keeps events forever. Undefined = 365. */
   auditRetentionDays?: number
+  /** Per-hostname traffic minute buckets, hours; 0 keeps forever. */
+  trafficMinuteHours?: number
+  /** Per-hostname traffic daily rollups, days; 0 keeps forever. */
+  trafficDayDays?: number
 }
 
 export const DEFAULT_AUDIT_RETENTION_DAYS = 365
+export const DEFAULT_TRAFFIC_MINUTE_HOURS = 48
+export const DEFAULT_TRAFFIC_DAY_DAYS = 400
+/** Hourly by default: log ingest can exceed the old 6h cadence between passes. */
+export const DEFAULT_RETENTION_SWEEP_MS = 60 * 60 * 1000
+/** Per-table delete budget for one pass unless PLANE_RETENTION_BUDGET_MS is set. */
+export const DEFAULT_RETENTION_BUDGET_MS = 30_000
+/** First sweep runs this long after boot so startup warmup is not competing with deletes. */
+export const DEFAULT_RETENTION_BOOT_DELAY_MS = 30_000
+export const RETENTION_DELETE_BATCH_SIZE = 5_000
+const MAX_RETENTION_BUDGET_MS = 600_000
 
 const int = (value: string | undefined, fallback: number): number => {
   if (value === undefined || value === '') return fallback
@@ -50,15 +81,27 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   }
   const assetRetentionDays = int(env.PLANE_ASSET_RETENTION_DAYS, 7)
   const keepPerCell = int(env.PLANE_PUBLICATION_KEEP, 20)
-  const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, 6 * 60 * 60 * 1000)
+  const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, DEFAULT_RETENTION_SWEEP_MS)
+  const budgetMs = int(env.PLANE_RETENTION_BUDGET_MS, DEFAULT_RETENTION_BUDGET_MS)
   const auditRetentionDays = int(env.PLANE_AUDIT_RETENTION_DAYS, DEFAULT_AUDIT_RETENTION_DAYS)
+  const trafficMinuteHours = int(env.PLANE_TRAFFIC_MINUTE_HOURS, DEFAULT_TRAFFIC_MINUTE_HOURS)
+  const trafficDayDays = int(env.PLANE_TRAFFIC_DAY_DAYS, DEFAULT_TRAFFIC_DAY_DAYS)
   if (logRetentionDays > 365) throw new Error('PLANE_LOG_RETENTION_DAYS must be <= 365')
   if (opsRetentionDays > 3650) throw new Error('PLANE_OPS_RETENTION_DAYS must be <= 3650')
   if (assetRetentionDays > 3650) throw new Error('PLANE_ASSET_RETENTION_DAYS must be <= 3650')
   if (auditRetentionDays > 3650) throw new Error('PLANE_AUDIT_RETENTION_DAYS must be <= 3650')
+  if (trafficMinuteHours > 24 * 30) {
+    throw new Error('PLANE_TRAFFIC_MINUTE_HOURS must be <= 720')
+  }
+  if (trafficDayDays > 3650) throw new Error('PLANE_TRAFFIC_DAY_DAYS must be <= 3650')
   if (keepPerCell > 10_000) throw new Error('PLANE_PUBLICATION_KEEP must be <= 10000')
   if (sweepMs !== 0 && sweepMs < 60_000) {
     throw new Error('PLANE_RETENTION_SWEEP_MS must be 0 or >= 60000')
+  }
+  if (budgetMs !== 0 && (budgetMs < 1_000 || budgetMs > MAX_RETENTION_BUDGET_MS)) {
+    throw new Error(
+      `PLANE_RETENTION_BUDGET_MS must be 0 or between 1000 and ${MAX_RETENTION_BUDGET_MS}`
+    )
   }
   return {
     logRetentionDays,
@@ -67,7 +110,10 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
     assetRetentionDays,
     keepPerCell,
     sweepMs,
+    budgetMs,
     auditRetentionDays,
+    trafficMinuteHours,
+    trafficDayDays,
   }
 }
 
@@ -79,39 +125,104 @@ export interface RetentionReport {
   /** PENDING ops whose dispatch deadline passed (never executed). */
   expiredD1OpsDeleted: number
   expiredCellOpsDeleted: number
+  /** Browser Run rows whose sealed runner token was removed before deletion. */
+  browserRunTokensScrubbed: number
   resourceHistoryDeleted: number
   metricsDeleted: number
   assetManifestsDeleted: number
   assetObjectsDeleted: number
   browserArtifactsDeleted: number
   d1TransferArtifactsDeleted: number
+  containerUploadsDeleted: number
+  containerUploadObjectsDeleted: number
   publicationsDeleted: number
   publicationsTruncated: boolean
+  d1QueryBucketsDeleted: number
+  d1QueryShapesDeleted: number
+  /**
+   * True when any table stopped because its per-pass time budget (or the
+   * publication budget) expired. More expired rows may remain; the next pass
+   * continues where this one stopped.
+   */
+  truncated: boolean
+  /** Bounded labels of the tables that hit their budget on this pass. */
+  truncatedTables: string[]
   auditEventsDeleted: number
+  trafficMinuteDeleted: number
+  trafficDayDeleted: number
 }
 
-async function deleteBatched(
-  pool: Pool,
-  sql: (limit: number) => { text: string; values: unknown[] }
-): Promise<number> {
-  let deleted = 0
-  for (let round = 0; round < 20; round++) {
-    const q = sql(5_000)
-    const res = await pool.query(q.text, q.values)
-    deleted += res.rowCount ?? 0
-    if ((res.rowCount ?? 0) < 5_000) break
+export interface BatchedDeleteOptions {
+  batchSize?: number
+  /** Wall-clock budget for this call; 0 = unbounded. Default DEFAULT_RETENTION_BUDGET_MS. */
+  budgetMs?: number
+  /** Clock seam for tests; defaults to Date.now. */
+  now?: () => number
+}
+
+export interface BatchedDeleteResult {
+  deleted: number
+  /** True when the loop stopped on the time budget after a full batch, so more rows may remain. */
+  truncated: boolean
+}
+
+interface ResolvedBatchedDeleteOptions {
+  batchSize: number
+  deadline: number
+  now: () => number
+}
+
+function resolveBatchedDeleteOptions(opts: BatchedDeleteOptions): ResolvedBatchedDeleteOptions {
+  const batchSize = opts.batchSize ?? RETENTION_DELETE_BATCH_SIZE
+  if (!Number.isSafeInteger(batchSize) || batchSize <= 0) {
+    throw new Error('retention batchSize must be a positive integer')
   }
-  return deleted
+  const budgetMs = opts.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS
+  if (!Number.isSafeInteger(budgetMs) || budgetMs < 0) {
+    throw new Error('retention budgetMs must be a non-negative integer')
+  }
+  const now = opts.now ?? Date.now
+  return { batchSize, deadline: budgetMs > 0 ? now() + budgetMs : Number.POSITIVE_INFINITY, now }
+}
+
+/**
+ * Delete in bounded batches until no rows qualify or the time budget expires.
+ * At least one batch always runs, so a pass always makes progress; a pass that
+ * stops on the budget reports `truncated` so the sweep can surface the backlog
+ * and the next pass can continue. Ingest above the old fixed 20-round cap
+ * (100,000 rows per table per pass) is no longer silently undeletable.
+ */
+export async function deleteBatched(
+  pool: Pool,
+  sql: (limit: number) => { text: string; values: unknown[] },
+  opts: BatchedDeleteOptions = {}
+): Promise<BatchedDeleteResult> {
+  const { batchSize, deadline, now } = resolveBatchedDeleteOptions(opts)
+  let deleted = 0
+  for (;;) {
+    const q = sql(batchSize)
+    const res = await pool.query(q.text, q.values)
+    const count = res.rowCount ?? 0
+    deleted += count
+    if (count < batchSize) break
+    if (now() >= deadline) return { deleted, truncated: true }
+  }
+  return { deleted, truncated: false }
 }
 
 /**
  * Audit events are append-only (a trigger rejects UPDATE/DELETE); the sweep is
  * the one sanctioned deleter and unlocks it per transaction via a local GUC.
  */
-export async function pruneAuditEvents(pool: Pool, days: number): Promise<number> {
-  if (days <= 0) return 0
+export async function pruneAuditEventsBatched(
+  pool: Pool,
+  days: number,
+  opts: BatchedDeleteOptions = {}
+): Promise<BatchedDeleteResult> {
+  if (days <= 0) return { deleted: 0, truncated: false }
+  const { batchSize, deadline, now } = resolveBatchedDeleteOptions(opts)
   let deleted = 0
-  for (let round = 0; round < 20; round++) {
+  for (;;) {
     const client = await pool.connect()
     let count = 0
     try {
@@ -121,9 +232,9 @@ export async function pruneAuditEvents(pool: Pool, days: number): Promise<number
         `delete from plane_audit_events where id in (
            select id from plane_audit_events
             where occurred_at < now() - ($1::int * interval '1 day')
-            order by id limit 5000
+            order by id limit $2
          )`,
-        [days]
+        [days, batchSize]
       )
       await client.query('commit')
       count = res.rowCount ?? 0
@@ -134,26 +245,95 @@ export async function pruneAuditEvents(pool: Pool, days: number): Promise<number
       client.release()
     }
     deleted += count
-    if (count < 5_000) break
+    if (count < batchSize) break
+    if (now() >= deadline) return { deleted, truncated: true }
   }
-  return deleted
+  return { deleted, truncated: false }
+}
+
+/** Back-compatible wrapper: callers that only need the count keep getting it. */
+export async function pruneAuditEvents(
+  pool: Pool,
+  days: number,
+  opts: BatchedDeleteOptions = {}
+): Promise<number> {
+  return (await pruneAuditEventsBatched(pool, days, opts)).deleted
+}
+
+export interface D1QueryInsightsPruneResult {
+  bucketsDeleted: number
+  shapesDeleted: number
+  bucketsTruncated: boolean
+  shapesTruncated: boolean
+  truncated: boolean
 }
 
 /** Query Insights is operationally useful for the 7d product window. Keep a
  * one-day finalization/clock-skew margin, then delete minute rows and orphan
- * shape text independently of the ops-log retention setting. */
-export async function pruneD1QueryInsights(pool: Pool): Promise<void> {
-  await pool.query(
-    `delete from plane_d1_query_shape_buckets
-      where bucket_start_ms < floor(extract(epoch from now() - interval '8 days') * 1000)::bigint`
+ * shape text independently of the ops-log retention setting. Both deletes are
+ * batched under the same time budget as every other retention table, so a
+ * heavy install cannot produce one long transaction / large WAL burst here.
+ * The orphan-shape pass runs after the bucket pass, which is what makes
+ * shapes orphans. */
+export async function pruneD1QueryInsights(
+  pool: Pool,
+  opts: BatchedDeleteOptions = {}
+): Promise<D1QueryInsightsPruneResult> {
+  const buckets = await deleteBatched(
+    pool,
+    (limit) => ({
+      text: `delete from plane_d1_query_shape_buckets
+        where (cell_id, database_id, query_hash, source, bucket_start_ms) in (
+          select cell_id, database_id, query_hash, source, bucket_start_ms
+            from plane_d1_query_shape_buckets
+           where bucket_start_ms < floor(extract(epoch from now() - interval '8 days') * 1000)::bigint
+           order by cell_id, database_id, query_hash, source, bucket_start_ms
+           limit $1)`,
+      values: [limit],
+    }),
+    opts
   )
-  await pool.query(
-    `delete from plane_d1_query_shapes s
-      where not exists (
-        select 1 from plane_d1_query_shape_buckets b
-         where b.database_id=s.database_id and b.query_hash=s.query_hash
-      )`
+  const shapes = await deleteBatched(
+    pool,
+    (limit) => ({
+      text: `delete from plane_d1_query_shapes
+        where (database_id, query_hash) in (
+          select s.database_id, s.query_hash
+            from plane_d1_query_shapes s
+           where not exists (
+             select 1 from plane_d1_query_shape_buckets b
+              where b.database_id = s.database_id and b.query_hash = s.query_hash)
+           order by s.database_id, s.query_hash
+           limit $1)`,
+      values: [limit],
+    }),
+    opts
   )
+  return {
+    bucketsDeleted: buckets.deleted,
+    shapesDeleted: shapes.deleted,
+    bucketsTruncated: buckets.truncated,
+    shapesTruncated: shapes.truncated,
+    truncated: buckets.truncated || shapes.truncated,
+  }
+}
+
+/**
+ * One counter point per table that hit its budget on a pass. `table` labels
+ * come only from the fixed set pruneRetention pushes, so series stay bounded.
+ * Emitted through the same best-effort sink as the container-upload points.
+ */
+export function retentionTruncatedPoints(
+  truncatedTables: readonly string[],
+  nowMs: number
+): Point[] {
+  return truncatedTables.map((table) => ({
+    metric: 'plane_retention_truncated_total',
+    kind: 'counter',
+    labels: { cell: 'plane', table },
+    ts: nowMs,
+    value: 1,
+  }))
 }
 
 /** Delete rows outside the configured windows. Pending ops are never touched. */
@@ -163,8 +343,21 @@ export async function pruneRetention(
   cfg: RetentionConfig,
   assets?: AssetStore,
   browserArtifacts?: BrowserRunArtifactStore,
-  d1TransferArtifacts?: D1TransferArtifactStore
+  d1TransferArtifacts?: D1TransferArtifactStore,
+  containerUploads?: ContainerUploadStore,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<RetentionReport> {
+  // Per-table time budget: one hot table hitting its budget reports truncated
+  // and the pass moves on, so logs cannot starve the ops/audit/traffic steps
+  // (in particular the traffic-day rollup below) indefinitely.
+  const batched: BatchedDeleteOptions = {
+    budgetMs: cfg.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS,
+  }
+  const truncatedTables: string[] = []
+  const noteTruncated = (label: string, result: BatchedDeleteResult): number => {
+    if (result.truncated) truncatedTables.push(label)
+    return result.deleted
+  }
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
   // Dead console sessions carry no audit value of their own (sign-in,
   // sign-out and revocation are audit events); keep them 30 days so the
@@ -178,6 +371,8 @@ export async function pruneRetention(
   await pool.query(
     `delete from plane_mfa_totp where confirmed_at is null and created_at < now() - interval '1 day'`
   )
+  // WebAuthn challenges live five minutes; one never answered is dead.
+  await pool.query(`delete from plane_mfa_challenges where expires_at < now() - interval '1 hour'`)
   // Attempt counters only matter while a window or lock is open, except the
   // principal-wide strikes, which stay until a successful check or a reset.
   await pool.query(
@@ -185,7 +380,9 @@ export async function pruneRetention(
       where coalesce(locked_until, last_failure_at) < now() - interval '1 day'
         and (bucket <> '*' or strikes = 0)`
   )
-  await pruneD1QueryInsights(pool)
+  const d1Insights = await pruneD1QueryInsights(pool, batched)
+  if (d1Insights.bucketsTruncated) truncatedTables.push('plane_d1_query_shape_buckets')
+  if (d1Insights.shapesTruncated) truncatedTables.push('plane_d1_query_shapes')
   // OAuth rows are useful audit state after expiry/revocation, but the sealed
   // delegated management credential is not. Clear it independently of the
   // configured retention windows; grant rows themselves remain inspectable.
@@ -197,74 +394,128 @@ export async function pruneRetention(
     `update plane_oauth_tokens set principal_credential=null
      where principal_credential is not null and (revoked_at is not null or refresh_token_expires_at<=now())`
   )
+  // Browser Run ops carry the runner bearer token so the loopback cell can
+  // call tenant ingress. Terminal rows lose it on ACK; a PENDING row keeps it
+  // only until its dispatch deadline. Scrub independently of the configured
+  // ops window so an unacknowledged op cannot retain the secret for days.
+  const browserRunTokensScrubbed =
+    (
+      await pool.query(
+        `update plane_cell_ops set payload = payload - 'token'
+          where kind='BROWSER_RUN' and payload ? 'token'
+            and (status <> 'PENDING' or (expires_at is not null and expires_at <= now()))`
+      )
+    ).rowCount ?? 0
   let gitStageLogsDeleted = 0
   let logsDeleted = 0
   if (cfg.logRetentionDays > 0) {
-    gitStageLogsDeleted = await deleteBatched(pool, (limit) => ({
-      text: `delete from plane_git_stage_logs where (deployment_id,attempt,stage) in (
+    gitStageLogsDeleted = noteTruncated(
+      'plane_git_stage_logs',
+      await deleteBatched(
+        pool,
+        (limit) => ({
+          text: `delete from plane_git_stage_logs where (deployment_id,attempt,stage) in (
         select deployment_id,attempt,stage from plane_git_stage_logs where created_at < now()-($1::int*interval '1 day') order by created_at limit $2)`,
-      values: [cfg.logRetentionDays, limit],
-    }))
-    logsDeleted = await deleteBatched(pool, (limit) => ({
-      text: `delete from plane_logs where id in (
+          values: [cfg.logRetentionDays, limit],
+        }),
+        batched
+      )
+    )
+    logsDeleted = noteTruncated(
+      'plane_logs',
+      await deleteBatched(
+        pool,
+        (limit) => ({
+          text: `delete from plane_logs where id in (
                select id from plane_logs
                 where created_at < now() - ($1::int * interval '1 day')
                 order by id limit $2
              )`,
-      values: [cfg.logRetentionDays, limit],
-    }))
+          values: [cfg.logRetentionDays, limit],
+        }),
+        batched
+      )
+    )
   }
   let d1OpsDeleted = 0
   if (cfg.opsRetentionDays > 0) {
-    d1OpsDeleted = await deleteBatched(pool, (limit) => ({
-      text: `delete from plane_d1_ops where id in (
+    d1OpsDeleted = noteTruncated(
+      'plane_d1_ops',
+      await deleteBatched(
+        pool,
+        (limit) => ({
+          text: `delete from plane_d1_ops where id in (
                select id from plane_d1_ops
                 where status <> 'PENDING'
                   and created_at < now() - ($1::int * interval '1 day')
                 order by seq limit $2
              )`,
-      values: [cfg.opsRetentionDays, limit],
-    }))
+          values: [cfg.opsRetentionDays, limit],
+        }),
+        batched
+      )
+    )
   }
   let cellOpsDeleted = 0
   if (cfg.opsRetentionDays > 0) {
-    cellOpsDeleted = await deleteBatched(pool, (limit) => ({
-      text: `delete from plane_cell_ops where id in (
+    cellOpsDeleted = noteTruncated(
+      'plane_cell_ops',
+      await deleteBatched(
+        pool,
+        (limit) => ({
+          text: `delete from plane_cell_ops where id in (
                select id from plane_cell_ops
                 where status <> 'PENDING'
                   and created_at < now() - ($1::int * interval '1 day')
                 order by seq limit $2
              )`,
-      values: [cfg.opsRetentionDays, limit],
-    }))
+          values: [cfg.opsRetentionDays, limit],
+        }),
+        batched
+      )
+    )
   }
   // Expired PENDING ops can never be dispatched. Keep a one-day grace for a
   // late ACK, then reclaim them independently of the terminal-op window.
   const expiredD1OpsDeleted =
     cfg.opsRetentionDays > 0
-      ? await deleteBatched(pool, (limit) => ({
-          text: `delete from plane_d1_ops where id in (
+      ? noteTruncated(
+          'plane_d1_ops_expired_pending',
+          await deleteBatched(
+            pool,
+            (limit) => ({
+              text: `delete from plane_d1_ops where id in (
                    select id from plane_d1_ops
                     where status='PENDING'
                       and expires_at is not null
                       and expires_at < now() - interval '1 day'
                     order by seq limit $1
                  )`,
-          values: [limit],
-        }))
+              values: [limit],
+            }),
+            batched
+          )
+        )
       : 0
   const expiredCellOpsDeleted =
     cfg.opsRetentionDays > 0
-      ? await deleteBatched(pool, (limit) => ({
-          text: `delete from plane_cell_ops where id in (
+      ? noteTruncated(
+          'plane_cell_ops_expired_pending',
+          await deleteBatched(
+            pool,
+            (limit) => ({
+              text: `delete from plane_cell_ops where id in (
                    select id from plane_cell_ops
                     where status='PENDING'
                       and expires_at is not null
                       and expires_at < now() - interval '1 day'
                     order by seq limit $1
                  )`,
-          values: [limit],
-        }))
+              values: [limit],
+            }),
+            batched
+          )
+        )
       : 0
   const publications = await store.pruneTerminalPublications({
     keepPerCell: cfg.keepPerCell,
@@ -272,9 +523,14 @@ export async function pruneRetention(
     maxRows: 5_000,
     deadlineMs: 30_000,
   })
-  const auditEventsDeleted = await pruneAuditEvents(
-    pool,
-    cfg.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS
+  if (publications.truncated) truncatedTables.push('plane_publications')
+  const auditEventsDeleted = noteTruncated(
+    'plane_audit_events',
+    await pruneAuditEventsBatched(
+      pool,
+      cfg.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS,
+      batched
+    )
   )
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
@@ -285,6 +541,22 @@ export async function pruneRetention(
   const d1TransferArtifactsDeleted = d1TransferArtifacts
     ? await pruneD1TransferArtifacts(pool, d1TransferArtifacts)
     : 0
+  // Roll up the finished UTC day before retention can prune its minutes, then
+  // drop traffic data outside the configured windows.
+  await rollupTrafficDay(pool)
+  const traffic = await pruneTraffic(
+    pool,
+    cfg.trafficMinuteHours ?? DEFAULT_TRAFFIC_MINUTE_HOURS,
+    cfg.trafficDayDays ?? DEFAULT_TRAFFIC_DAY_DAYS
+  )
+  const containerUploadsResult = containerUploads
+    ? await pruneContainerUploads(pool, containerUploads)
+    : { expiredUploads: 0, objectsDeleted: 0, expiredByCell: {} }
+  emitImageBuildMetrics(
+    options.metrics,
+    imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
+  )
+  emitImageBuildMetrics(options.metrics, retentionTruncatedPoints(truncatedTables, Date.now()))
   return {
     logsDeleted,
     gitStageLogsDeleted,
@@ -292,6 +564,7 @@ export async function pruneRetention(
     cellOpsDeleted,
     expiredD1OpsDeleted,
     expiredCellOpsDeleted,
+    browserRunTokensScrubbed,
     // Metrics now live in the sqlite store; the fields stay for API shape.
     metricsDeleted: 0,
     resourceHistoryDeleted: 0,
@@ -299,8 +572,104 @@ export async function pruneRetention(
     assetObjectsDeleted: assetsResult.objectsDeleted,
     browserArtifactsDeleted,
     d1TransferArtifactsDeleted,
+    containerUploadsDeleted: containerUploadsResult.expiredUploads,
+    containerUploadObjectsDeleted: containerUploadsResult.objectsDeleted,
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
+    d1QueryBucketsDeleted: d1Insights.bucketsDeleted,
+    d1QueryShapesDeleted: d1Insights.shapesDeleted,
+    truncated: truncatedTables.length > 0,
+    truncatedTables,
     auditEventsDeleted,
+    trafficMinuteDeleted: traffic.minuteDeleted,
+    trafficDayDeleted: traffic.dayDeleted,
+  }
+}
+
+export interface RetentionSweeperOptions {
+  /** One retention pass (the caller binds pool/store/config in main). */
+  run: () => Promise<RetentionReport>
+  /** Periodic interval; 0 disables automatic sweeps (no boot pass either). */
+  intervalMs: number
+  /** Delay before the first (boot) pass. Default DEFAULT_RETENTION_BOOT_DELAY_MS. */
+  bootDelayMs?: number
+  log?: (level: 'info' | 'warn', message: string, details: object) => void
+  reportError?: (error: unknown) => void
+}
+
+export interface RetentionSweeper {
+  /** Run one pass now (or join the pass already in flight); resolves undefined after stop/failure. */
+  runOnce(): Promise<RetentionReport | undefined>
+  stop(): void
+}
+
+/**
+ * Run one sweep shortly after boot and then every `intervalMs`.
+ *
+ * The boot pass matters as much as the interval: a plane that restarts (or
+ * crash-loops) more often than the sweep interval previously never pruned
+ * anything and never computed the daily traffic rollup. The first pass is
+ * deferred by `bootDelayMs` (like the TLS/notification loops) so boot-time
+ * warmup is not competing with deletes. Passes never overlap; a failed pass
+ * is reported and the next one still runs; a pass that hits a table budget
+ * is logged at warn with the backlog (`truncatedTables`) so an operator can
+ * see ingest is outrunning pruning.
+ */
+export function startRetentionSweeper(opts: RetentionSweeperOptions): RetentionSweeper {
+  const log =
+    opts.log ??
+    ((level: 'info' | 'warn', message: string, details: object) =>
+      logPlaneEvent(level, message, { details: details as Record<string, unknown> }))
+  let running: Promise<RetentionReport | undefined> | null = null
+  let stopped = false
+  const tick = (): Promise<RetentionReport | undefined> => {
+    if (running) return running
+    if (stopped) return Promise.resolve(undefined)
+    running = runWithJobContext('retention-sweep', async () => {
+      try {
+        const report = await opts.run()
+        const totalDeleted = Object.values(report).reduce<number>(
+          (sum, value) => sum + (typeof value === 'number' ? value : 0),
+          0
+        )
+        if (report.truncated || totalDeleted > 0) {
+          log(report.truncated ? 'warn' : 'info', 'retention sweep', report)
+        }
+        return report
+      } catch (error) {
+        if (opts.reportError) opts.reportError(error)
+        else {
+          log('warn', 'retention sweep failed', {
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        return undefined
+      }
+    }).finally(() => {
+      running = null
+    })
+    return running
+  }
+  let bootTimer: NodeJS.Timeout | null = null
+  let intervalTimer: NodeJS.Timeout | null = null
+  if (opts.intervalMs > 0) {
+    const bootDelayMs = opts.bootDelayMs ?? DEFAULT_RETENTION_BOOT_DELAY_MS
+    bootTimer = setTimeout(
+      () => void tick(),
+      Number.isFinite(bootDelayMs) && bootDelayMs > 0 ? bootDelayMs : 0
+    )
+    bootTimer.unref()
+    intervalTimer = setInterval(() => void tick(), opts.intervalMs)
+    intervalTimer.unref()
+  }
+  return {
+    runOnce: tick,
+    stop() {
+      stopped = true
+      if (bootTimer) clearTimeout(bootTimer)
+      if (intervalTimer) clearInterval(intervalTimer)
+      bootTimer = null
+      intervalTimer = null
+    },
   }
 }

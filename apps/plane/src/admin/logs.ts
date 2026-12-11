@@ -153,7 +153,11 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
         opsRetentionDays: body.opsRetentionDays ?? base.opsRetentionDays,
         metricsRetentionDays: body.metricsRetentionDays ?? base.metricsRetentionDays,
       },
-      deps.assetStore
+      deps.assetStore,
+      deps.browserRunArtifactStore,
+      deps.d1TransferArtifactStore,
+      deps.containerUploadStore,
+      { metrics: deps.metrics }
     )
     return c.json({ data: result })
   })

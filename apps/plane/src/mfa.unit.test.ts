@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   TOTP_PERIOD_SECONDS,
@@ -18,6 +19,13 @@ import {
 } from './mfa/recoveryCodes.js'
 import { PENDING_SESSION_ROUTES } from './admin/authSessions.js'
 import { memberAuthRoute } from './admin/members.js'
+import {
+  CHALLENGE_TTL_SECONDS,
+  claimedChallenge,
+  registrationOptions,
+  relyingParty,
+  userHandle,
+} from './mfa/passkeys.js'
 
 // RFC 6238 Appendix B / RFC 4226 Appendix D: the SHA-1 seed is the ASCII
 // string "12345678901234567890".
@@ -160,6 +168,7 @@ describe('second-factor routes', () => {
       'GET /api/v1/auth/session',
       'POST /api/v1/auth/sign-out',
       'POST /api/v1/auth/verify',
+      'POST /api/v1/auth/verify/options',
     ])
   })
 
@@ -170,8 +179,96 @@ describe('second-factor routes', () => {
     expect(memberAuthRoute('POST', '/api/v1/auth/mfa/totp/confirm')).toBe(true)
     expect(memberAuthRoute('DELETE', '/api/v1/auth/mfa/totp')).toBe(true)
     expect(memberAuthRoute('POST', '/api/v1/auth/mfa/recovery-codes')).toBe(true)
+    expect(memberAuthRoute('POST', '/api/v1/auth/verify/options')).toBe(true)
+    expect(memberAuthRoute('POST', '/api/v1/auth/mfa/passkeys/options')).toBe(true)
+    expect(memberAuthRoute('POST', '/api/v1/auth/mfa/passkeys')).toBe(true)
+    expect(memberAuthRoute('PATCH', '/api/v1/auth/mfa/passkeys/0123456789abcdef')).toBe(true)
+    expect(memberAuthRoute('DELETE', '/api/v1/auth/mfa/passkeys/0123456789abcdef')).toBe(true)
+    expect(memberAuthRoute('GET', '/api/v1/auth/mfa/passkeys')).toBe(false)
+    expect(memberAuthRoute('DELETE', '/api/v1/auth/mfa/passkeys/../../members')).toBe(false)
     expect(memberAuthRoute('DELETE', '/api/v1/auth/mfa')).toBe(false)
     expect(memberAuthRoute('GET', '/api/v1/auth/mfa/recovery-codes')).toBe(false)
     expect(memberAuthRoute('DELETE', '/api/v1/members/someone/mfa')).toBe(false)
+  })
+})
+
+describe('passkey relying party (CONSOLE_PUBLIC_ORIGIN)', () => {
+  it('accepts an https origin or http://localhost, and derives the RP ID from the host', () => {
+    expect(relyingParty('https://console.example.com')).toEqual({
+      available: true,
+      origin: 'https://console.example.com',
+      rpId: 'console.example.com',
+    })
+    expect(relyingParty(' https://console.example.com:8443/ ')).toEqual({
+      available: true,
+      origin: 'https://console.example.com:8443',
+      rpId: 'console.example.com',
+    })
+    expect(relyingParty('http://localhost:5173')).toMatchObject({ rpId: 'localhost' })
+    expect(relyingParty('http://console.localhost')).toMatchObject({ rpId: 'console.localhost' })
+  })
+
+  it('fails closed when unset or unusable', () => {
+    expect(relyingParty(undefined)).toMatchObject({ available: false, reason: 'not_configured' })
+    expect(relyingParty('  ')).toMatchObject({ available: false, reason: 'not_configured' })
+    for (const value of [
+      'console.example.com',
+      'http://console.example.com',
+      'https://console.example.com/console',
+      'https://console.example.com/?x=1',
+      'https://console.example.com/#x',
+      'https://user:pass@console.example.com',
+      'https://203.0.113.7',
+      'https://[2001:db8::1]',
+      'https://intranet',
+      'HTTPS://Console.Example.com',
+      'ftp://console.example.com',
+    ])
+      expect(relyingParty(value), value).toMatchObject({
+        available: false,
+        reason: 'invalid_origin',
+      })
+  })
+})
+
+describe('passkey ceremony policy', () => {
+  it('asks for user verification, a resident key if possible, and no attestation', async () => {
+    const options = await registrationOptions({
+      rp: { rpId: 'console.example.com' },
+      userId: new Uint8Array(32),
+      userName: 'someone',
+      userDisplayName: 'someone',
+      exclude: [],
+    })
+    expect(options.attestation).toBe('none')
+    expect(options.authenticatorSelection).toEqual({
+      residentKey: 'preferred',
+      requireResidentKey: false,
+      userVerification: 'required',
+    })
+    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-8, -7, -257])
+    expect(options.timeout).toBe(CHALLENGE_TTL_SECONDS * 1000)
+    expect(CHALLENGE_TTL_SECONDS).toBe(300)
+  })
+
+  it('derives an opaque, stable user handle per principal', () => {
+    const hmac = (domain: string, message: string) =>
+      createHmac('sha256', 'k').update(`${domain}:${message}`).digest('hex')
+    const a = userHandle(hmac, 'member', 'alice')
+    expect(a).toHaveLength(32)
+    expect(Buffer.from(userHandle(hmac, 'member', 'alice')).equals(Buffer.from(a))).toBe(true)
+    expect(Buffer.from(userHandle(hmac, 'admin', 'alice')).equals(Buffer.from(a))).toBe(false)
+    expect(Buffer.from(a).toString()).not.toContain('alice')
+  })
+
+  it('reads the claimed challenge defensively', () => {
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+    expect(claimedChallenge({ response: { clientDataJSON: encode({ challenge: 'abc' }) } })).toBe(
+      'abc'
+    )
+    expect(claimedChallenge({ response: { clientDataJSON: 'not json' } })).toBeNull()
+    expect(claimedChallenge({ response: { clientDataJSON: encode({ challenge: 7 }) } })).toBeNull()
+    expect(claimedChallenge({ response: { clientDataJSON: 'a'.repeat(9000) } })).toBeNull()
+    expect(claimedChallenge({})).toBeNull()
   })
 })

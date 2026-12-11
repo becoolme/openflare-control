@@ -5,13 +5,14 @@
  */
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { bundleKeyFor, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -68,6 +69,8 @@ maybe('GitHub git-deploy plane foundation', () => {
   let app: ReturnType<typeof createApp>
   let legacyRunnerAuthApp: ReturnType<typeof createApp>
   let noWebhookSecretApp: ReturnType<typeof createApp>
+  let noCompareApp: ReturnType<typeof createApp>
+  const githubBinding = createGitHubBindingTestDeps()
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
   const runnerJson = {
@@ -85,6 +88,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      gitBinding: githubBinding.deps,
     }
     app = createApp({
       ...deps,
@@ -97,16 +101,34 @@ maybe('GitHub git-deploy plane foundation', () => {
       gitRunnerToken: '',
     })
     noWebhookSecretApp = createApp({ ...deps, gitRunnerToken: RUNNER_TOKEN })
+    // Compare-API fallback is deliberately unavailable here so a truncated or
+    // forced push exercises the conservative deploy-everything path without a
+    // network call.
+    noCompareApp = createApp({
+      ...deps,
+      githubWebhookSecret: WEBHOOK_SECRET,
+      gitRunnerToken: RUNNER_TOKEN,
+      gitCompare: {
+        readSecretReference: () => {
+          throw new Error('no private key in this test')
+        },
+      },
+    })
   })
 
   afterAll(async () => {
     await pool.end()
   })
 
+  afterEach(() => {
+    githubBinding.setHandler()
+  })
+
   beforeEach(async () => {
     // The runner claim API is intentionally global FIFO. Keep every scenario
     // deterministic while leaving all non-git plane fixtures untouched.
     await pool.query('delete from plane_git_webhook_deliveries')
+    await pool.query('delete from plane_git_commit_statuses')
     await pool.query('delete from plane_git_deployment_events')
     await pool.query('delete from plane_git_deployments')
     await pool.query('delete from plane_git_repositories')
@@ -145,6 +167,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       branch?: string
       rootDirectory?: string
       repo?: string
+      watchPaths?: string[]
     } = {}
   ): Promise<Fixture> {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
@@ -177,6 +200,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       repositoryName: repo,
       branch,
       rootDirectory,
+      ...(overrides.watchPaths ? { watchPaths: overrides.watchPaths } : {}),
       installCommand,
       buildCommand,
     })
@@ -207,6 +231,10 @@ maybe('GitHub git-deploy plane foundation', () => {
       before?: string | null
       repo?: string
       owner?: string
+      commits?: unknown[]
+      forced?: boolean
+      size?: number
+      headMessage?: string
     } = {}
   ): Record<string, unknown> {
     const branch = options.branch ?? fixture.branch
@@ -216,6 +244,9 @@ maybe('GitHub git-deploy plane foundation', () => {
       ref: options.ref ?? `refs/heads/${branch}`,
       before: options.before === undefined ? commitSha() : options.before,
       after: sha,
+      ...(options.commits ? { commits: options.commits } : {}),
+      ...(options.forced === undefined ? {} : { forced: options.forced }),
+      ...(options.size === undefined ? {} : { size: options.size }),
       repository: {
         name: repo,
         full_name: `${owner}/${repo}`,
@@ -223,7 +254,10 @@ maybe('GitHub git-deploy plane foundation', () => {
       },
       installation: { id: Number(fixture.installationId) },
       sender: { login: 'octocat' },
-      head_commit: { id: sha },
+      head_commit: {
+        id: sha,
+        ...(options.headMessage === undefined ? {} : { message: options.headMessage }),
+      },
     }
   }
 
@@ -417,6 +451,209 @@ maybe('GitHub git-deploy plane foundation', () => {
     )
   })
 
+  it('routes changed files to their services and records audited skips', async () => {
+    const apiFixture = await createFixture({ rootDirectory: 'apps/api' })
+    const webName = 'web-' + randomUUID().slice(0, 8)
+    const webId = await insertWorker(apiFixture.cell, apiFixture.team, webName)
+    const webBinding = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: webName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'apps/web',
+      }
+    )
+    expect(webBinding.status).toBe(201)
+    const sharedName = 'shared-' + randomUUID().slice(0, 8)
+    const sharedId = await insertWorker(apiFixture.cell, apiFixture.team, sharedName)
+    const sharedBinding = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: sharedName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'packages/shared',
+        watchPaths: ['docs/**'],
+      }
+    )
+    expect(sharedBinding.status).toBe(201)
+    expect(sharedBinding.body.data.binding.watchPaths).toEqual(['docs/**'])
+    const invalidWatch = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: sharedName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'packages/shared',
+        watchPaths: ['../outside/**'],
+      }
+    )
+    expect(invalidWatch.status).toBe(400)
+    const duplicateWatch = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: sharedName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'packages/shared',
+        watchPaths: ['docs/**', 'docs/**'],
+      }
+    )
+    expect(duplicateWatch.status).toBe(400)
+
+    const webSha = commitSha()
+    const webPush = await webhook(
+      payloadFor(apiFixture, webSha, {
+        commits: [{ id: webSha, added: ['apps/web/src/new.ts'], modified: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(webPush.body.data.outcome).toBe('ENQUEUED')
+    expect(webPush.body.data.deploymentIds).toHaveLength(3)
+    const apiRows = await jobsFor(apiFixture.workerId)
+    const webRows = await jobsFor(webId)
+    const sharedRows = await jobsFor(sharedId)
+    expect(apiRows.at(-1)).toMatchObject({
+      commit_sha: webSha,
+      status: 'SKIPPED',
+      root_directory: 'apps/api',
+    })
+    expect(webRows.at(-1)).toMatchObject({
+      commit_sha: webSha,
+      status: 'QUEUED',
+      root_directory: 'apps/web',
+    })
+    expect(sharedRows.at(-1)).toMatchObject({ commit_sha: webSha, status: 'SKIPPED' })
+    expect(apiRows.at(-1)?.metadata).toMatchObject({
+      routing: {
+        decision: 'subset',
+        reason: 'changed-files',
+        rule: 'no-relevant-changes',
+        rootDirectory: 'apps/api',
+      },
+    })
+    const skipEvent = await pool.query(
+      'select message from plane_git_deployment_events where deployment_id=$1',
+      [apiRows.at(-1)?.deployment_id]
+    )
+    expect(skipEvent.rows[0]?.message).toBe('skipped: no relevant changes')
+
+    const docsSha = commitSha()
+    const docsPush = await webhook(
+      payloadFor(apiFixture, docsSha, {
+        commits: [{ id: docsSha, modified: ['docs/guide.md'], added: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(docsPush.body.data.outcome).toBe('ENQUEUED')
+    expect((await jobsFor(apiFixture.workerId)).at(-1)).toMatchObject({
+      commit_sha: docsSha,
+      status: 'SKIPPED',
+    })
+    expect((await jobsFor(webId)).at(-1)).toMatchObject({
+      commit_sha: docsSha,
+      status: 'SKIPPED',
+    })
+    expect((await jobsFor(sharedId)).at(-1)).toMatchObject({
+      commit_sha: docsSha,
+      status: 'QUEUED',
+    })
+    expect((await jobsFor(sharedId)).at(-1)?.metadata).toMatchObject({
+      routing: { rule: 'watch:docs/**', matchedFile: 'docs/guide.md' },
+    })
+
+    const readmeSha = commitSha()
+    const readmePush = await webhook(
+      payloadFor(apiFixture, readmeSha, {
+        commits: [{ id: readmeSha, modified: ['README.md'], added: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(readmePush.body.data.outcome).toBe('SKIPPED')
+    expect(readmePush.body.data.deploymentIds).toHaveLength(3)
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: readmeSha,
+        status: 'SKIPPED',
+      })
+    }
+
+    const lockSha = commitSha()
+    const lockPush = await webhook(
+      payloadFor(apiFixture, lockSha, {
+        commits: [{ id: lockSha, modified: ['pnpm-lock.yaml'], added: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(lockPush.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: lockSha,
+        status: 'QUEUED',
+      })
+      expect((await jobsFor(workerId)).at(-1)?.metadata).toMatchObject({
+        routing: { reason: 'root-build-input', rule: 'global:pnpm-lock.yaml' },
+      })
+    }
+
+    const tagSha = commitSha()
+    const tagPush = await webhook(
+      payloadFor(apiFixture, tagSha, {
+        commits: [{ id: tagSha, modified: ['README.md'], added: [], removed: [] }],
+        headMessage: 'chore: [redeploy-all]',
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(tagPush.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: tagSha,
+        status: 'QUEUED',
+      })
+    }
+
+    const truncatedSha = commitSha()
+    const truncated = await webhook(
+      payloadFor(apiFixture, truncatedSha, {
+        commits: [{ id: truncatedSha, modified: ['apps/web/a.ts'], added: [], removed: [] }],
+        size: 4,
+      }),
+      { delivery: randomUUID(), target: noCompareApp }
+    )
+    expect(truncated.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: truncatedSha,
+        status: 'QUEUED',
+      })
+    }
+
+    const forcedSha = commitSha()
+    const forced = await webhook(
+      payloadFor(apiFixture, forcedSha, {
+        commits: [{ id: forcedSha, modified: ['apps/web/a.ts'], added: [], removed: [] }],
+        forced: true,
+      }),
+      { delivery: randomUUID(), target: noCompareApp }
+    )
+    expect(forced.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: forcedSha,
+        status: 'QUEUED',
+      })
+    }
+  })
+
   async function receiptOutcome(deliveryId: string): Promise<string | null> {
     const result = await pool.query(
       'select outcome from plane_git_webhook_deliveries where delivery_id=$1',
@@ -588,6 +825,13 @@ maybe('GitHub git-deploy plane foundation', () => {
     })
     expect(binding.status).toBe(201)
     expect(binding.body.data.binding.workerId).toBe(workerId)
+    expect(binding.body.data.binding.targetType).toBe('worker')
+    expect(binding.body.data.binding.target).toEqual({
+      type: 'worker',
+      id: workerId,
+      name: worker,
+    })
+    expect(binding.body.data.binding.containerId).toBeNull()
     expect(binding.body.data.binding.repository).toBe('OpenFlare-Test/repo-one')
     expect(binding.body.data.binding.rootDirectory).toBe('apps/worker')
     // Omitted provider is the legacy GitHub shape.
@@ -636,6 +880,99 @@ maybe('GitHub git-deploy plane foundation', () => {
       'file:/run/secrets/github_app_private_key'
     )
     expect(installationRows.rows[0]?.webhook_secret_ref).not.toContain('secret-value')
+  })
+
+  it('refuses bindings GitHub does not expose or that name a missing branch', async () => {
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
+    const cell = `gd${suffix}`
+    const team = `gt${suffix}`
+    const worker = `w${suffix}`
+    const workerId = `${team}:${worker}`
+    const installationId = String(installationCounter++)
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'Git Deploy'])
+    await insertWorker(cell, team, worker)
+    expect(
+      (
+        await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+          appId: '123456',
+          accountLogin: 'openflare-test',
+          accountType: 'Organization',
+          privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+          webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+        })
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    const token = () => json({ token: 'installation-token' })
+    const storedBindings = async () =>
+      (await pool.query('select 1 from plane_git_repositories where worker_id=$1', [workerId]))
+        .rowCount
+
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      if (call.url.endsWith('/repos/OpenFlare-Test/missing-repo')) return json({}, 404)
+      return json({})
+    })
+    const missingRepository = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/missing-repo',
+      branch: 'main',
+    })
+    expect(missingRepository.status).toBe(404)
+    expect(missingRepository.body.error.code).toBe('OF_GIT_REPOSITORY_NOT_FOUND')
+    expect(await storedBindings()).toBe(0)
+
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      if (call.url.endsWith('/branches/missing')) return json({}, 404)
+      return json({})
+    })
+    const missingBranch = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'missing',
+    })
+    expect(missingBranch.status).toBe(404)
+    expect(missingBranch.body.error.code).toBe('OF_GIT_BRANCH_NOT_FOUND')
+    expect(await storedBindings()).toBe(0)
+
+    githubBinding.setHandler()
+    const bound = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'main',
+    })
+    expect(bound.status).toBe(201)
+    const callsBeforeDisconnect = githubBinding.calls.length
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      throw new TypeError('fetch failed')
+    })
+    const disconnected = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'main',
+      status: 'DISABLED',
+    })
+    expect(disconnected.status).toBe(200)
+    expect(disconnected.body.data.binding.status).toBe('DISABLED')
+    expect(githubBinding.calls.length).toBe(callsBeforeDisconnect)
+
+    const unavailable = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'main',
+      rootDirectory: 'apps/worker',
+    })
+    expect(unavailable.status).toBe(502)
+    expect(unavailable.body.error.code).toBe('OF_GITHUB_API_UNAVAILABLE')
+    expect((await api('GET', `${scoped}/binding`)).body.data.binding.status).toBe('DISABLED')
   })
 
   // The v1 runtime authenticates every installation with the single mounted

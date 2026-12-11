@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -16,6 +16,8 @@ export function jobSummary(job) {
     finishedAt: job.finishedAt ?? null,
     error: job.error ?? null,
     kind: job.kind ?? 'update',
+    fromVersion: job.fromVersion ?? null,
+    sourceUpdateJobId: job.sourceUpdateJobId ?? null,
     edgeModeTarget: job.edgeModeTarget ?? null,
     scaleZeroTarget: job.scaleZeroTarget ?? null,
     interruptionAcknowledgedAt: job.interruptionAcknowledgedAt ?? null,
@@ -126,9 +128,16 @@ export class JobStore {
 
   async save(job) {
     const file = this.path(job.id)
-    const tmp = `${file}.${process.pid}.tmp`
-    await writeFile(tmp, `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
-    await rename(tmp, file)
+    // Unique per call: concurrent saves of the same job must not share a
+    // staging path, or one rename can move the other writer's file away.
+    const tmp = `${file}.${process.pid}-${randomUUID()}.tmp`
+    try {
+      await writeFile(tmp, `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
+      await rename(tmp, file)
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw error
+    }
   }
 
   async appendLog(job, line) {

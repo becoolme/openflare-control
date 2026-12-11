@@ -1,7 +1,14 @@
 <script setup lang="ts">
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'logs' }],
+  crumbs: (r) => [
+    { label: 'workers', to: '/workers' },
+    {
+      label: decodeURIComponent(String(r.params.name ?? '')),
+      to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
+    },
+    { label: 'logs' },
+  ],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

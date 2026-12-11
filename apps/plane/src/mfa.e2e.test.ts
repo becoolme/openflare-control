@@ -205,6 +205,13 @@ maybe('TOTP second factor e2e', () => {
     const before = await call('GET', '/api/v1/auth/mfa', session(token))
     expect(before.body.data).toEqual({
       totp: { enrolled: false, confirmedAt: null, pendingExpiresAt: null },
+      passkeys: {
+        available: false,
+        unavailableReason: 'not_configured',
+        unavailableMessage: expect.stringContaining('CONSOLE_PUBLIC_ORIGIN'),
+        max: 20,
+        items: [],
+      },
       recoveryCodes: { remaining: 0 },
     })
     // A mutation from a session needs the console request header.
@@ -308,6 +315,23 @@ maybe('TOTP second factor e2e', () => {
     const after = await call('GET', '/api/v1/auth/mfa', session(enrolled))
     expect(after.body.data.totp.enrolled).toBe(true)
     expect(after.body.data.recoveryCodes.remaining).toBe(10)
+
+    // Enrolling proved the new factor, not a step-up: the grace window is
+    // still closed, so starting another enrollment (always protected) asks.
+    const unconfirmed = await call('POST', '/api/v1/auth/mfa/totp', session(enrolled, true), {
+      password: credential,
+    })
+    expect(unconfirmed.status).toBe(403)
+    expect(unconfirmed.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'auth.mfa.enroll',
+    })
+    const stepped = await call('POST', '/api/v1/auth/verify', session(enrolled, true), {
+      purpose: 'step_up',
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(stepped.status, stepped.text).toBe(200)
 
     // One factor per principal; confirming again finds nothing pending.
     const again = await call('POST', '/api/v1/auth/mfa/totp', session(enrolled, true), {
@@ -852,6 +876,7 @@ maybe('TOTP second factor e2e', () => {
     expect(removed.status, removed.text).toBe(200)
     expect(removed.body.data).toEqual({
       removed: true,
+      lastFactor: true,
       recoveryCodesDeleted: 9,
       sessionsRevoked: 0,
     })
@@ -898,10 +923,11 @@ maybe('TOTP second factor e2e', () => {
     const refused = await call('GET', '/api/v1/identity', basic)
     expect(refused.status).toBe(401)
     expect(refused.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
-    // The member credential as a Bearer token keeps working (CLI/API use).
-    expect(
-      (await call('GET', '/api/v1/identity', { authorization: `Bearer ${credential}` })).status
-    ).toBe(200)
+    // As a Bearer token it is refused too: only console sign-in takes it now
+    // (memberCredential.e2e.test.ts covers the rest).
+    const bearer = await call('GET', '/api/v1/identity', { authorization: `Bearer ${credential}` })
+    expect(bearer.status).toBe(403)
+    expect(bearer.body.error.code).toBe('OF_MEMBER_CREDENTIAL_REQUIRES_SESSION')
   })
 
   it('the master can reset a member’s factor; it ends that member’s sessions', async () => {

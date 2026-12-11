@@ -603,24 +603,25 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => jobRow.textContent(), { timeout: 10_000 }).toContain('done')
     expect(await jobRow.textContent()).toContain('2.0 MiB')
 
-    // ---- download: harness plane has no backupDir, so the link answers 503
-    const link = jobRow.getByRole('link', { name: 'download' })
-    expect(await link.getAttribute('href')).toBe(`/api/v1/backups/${jobId}/download`)
-    // Chromium hands an <a download> response to the download manager, so
-    // the click surfaces as a download whose transfer fails on the 503.
-    const dlP = page.waitForEvent('download', { timeout: 10_000 })
-    await link.click()
-    const download = await dlP
-    expect(download.url()).toContain(`/api/v1/backups/${jobId}/download`)
-    // the plane answers 503 JSON (no backup dir), so no artifact is served
-    expect(await download.failure()).not.toBeNull()
-    expect(download.suggestedFilename()).not.toMatch(/\.tar\.gz$/)
+    // ---- download: harness plane has no backupDir, so the download answers
+    // 503. It is a step-up read, so the page fetches it (a bare <a download>
+    // cannot carry the confirmation) and shows the plane's error instead of
+    // saving the JSON envelope as the archive.
     const direct = await api(h.consolePort, 'GET', `/api/v1/backups/${jobId}/download`)
     expect(direct.status).toBe(503)
     expect(direct.body.error?.message).toMatch(/Backup directory is not configured/)
+    let downloaded = false
+    page.once('download', () => (downloaded = true))
+    await jobRow.getByRole('button', { name: 'download' }).click()
+    await expect
+      .poll(() => page.getByText(/Backup directory is not configured/).isVisible(), {
+        timeout: 10_000,
+      })
+      .toBe(true)
+    expect(downloaded).toBe(false)
 
     // ---- destinations
-    const page2 = await openPage('/backups')
+    const page2 = await openPage('/backups?tab=destinations')
     await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)
     await page2.getByRole('button', { name: 'Add destination' }).click()
     // the built SPA and the current source differ in the form markup (ids vs

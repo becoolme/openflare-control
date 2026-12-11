@@ -6,12 +6,21 @@
  * error text, so this stays mountable without Nuxt composables.
  */
 import { ref } from 'vue'
-import type { WorkerHostname } from '~/utils/hostnames'
-import { hostnameTone, isRoutedHostname, tlsStateView, workerUrl } from '~/utils/hostnames'
+import type { DomainConnectState, WorkerHostname } from '~/utils/hostnames'
+import {
+  domainConnectApplyUrl,
+  domainConnectFallback,
+  hostnameTone,
+  isRoutedHostname,
+  tlsStateView,
+  workerUrl,
+} from '~/utils/hostnames'
 
-defineProps<{
+const props = defineProps<{
   defaultHostname?: string | null
   hostnames: WorkerHostname[]
+  /** Per-hostname Domain Connect detection state, keyed by hostname. */
+  domainConnect?: Record<string, DomainConnectState>
   /** Inline mutation/validation error — conflicts must not hide in a toast. */
   error: string | null
   pending: boolean
@@ -44,6 +53,19 @@ const emit = defineEmits<{
 
 function tlsView(h: WorkerHostname) {
   return tlsStateView(h)
+}
+function domainConnectState(h: WorkerHostname) {
+  return props.domainConnect?.[h.hostname]
+}
+function domainConnectHref(h: WorkerHostname) {
+  return domainConnectApplyUrl(domainConnectState(h))
+}
+function domainConnectNote(h: WorkerHostname) {
+  return domainConnectFallback(domainConnectState(h))
+}
+function domainConnectProvider(h: WorkerHostname) {
+  const state = domainConnectState(h)
+  return state && state !== 'loading' ? (state.providerName ?? null) : null
 }
 </script>
 
@@ -92,6 +114,10 @@ function tlsView(h: WorkerHostname) {
                     tlsView(h).label
                   }}</span>
                   <span v-if="tlsView(h).expiringSoon" class="dim">(renewal overdue)</span>
+                  <span v-if="tlsView(h).actionRequired" class="tls-action">action required</span>
+                  <span v-if="tlsView(h).nextRetryLabel" class="dim"
+                    >· {{ tlsView(h).nextRetryLabel }}</span
+                  >
                   <span v-if="tlsView(h).checkedAgo" class="dim"
                     >· checked {{ tlsView(h).checkedAgo
                     }}<template v-if="tlsView(h).stale"> — stale</template></span
@@ -102,7 +128,7 @@ function tlsView(h: WorkerHostname) {
                     :disabled="pending"
                     :title="`Probe the TLS handshake for ${h.hostname} now`"
                     @click="emit('tlsCheck', h.hostname)"
-                    >Check TLS</button
+                    >{{ tlsView(h).actionRequired ? 'Retry now' : 'Check TLS' }}</button
                   >
                 </div>
                 <div v-if="tlsView(h).detail" class="tls-detail">{{ tlsView(h).detail }}</div>
@@ -154,6 +180,27 @@ function tlsView(h: WorkerHostname) {
                 >Add these records at your DNS provider, then press <b>Verify DNS</b>. Records
                 usually propagate within minutes; some providers take up to an hour.</p
               >
+              <div v-if="domainConnectState(h) === 'loading'" class="dc-state dim"
+                >Checking for one-click DNS setup…</div
+              >
+              <div v-else-if="domainConnectHref(h)" class="dc-offer">
+                <a
+                  class="dc-link"
+                  :href="domainConnectHref(h)!"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Set up DNS automatically<template v-if="domainConnectProvider(h)">
+                    at {{ domainConnectProvider(h) }}</template
+                  ></a
+                >
+                <span class="dim"
+                  >Opens your DNS provider to review and apply both records. The manual records
+                  below remain available.</span
+                >
+              </div>
+              <p v-else-if="domainConnectNote(h)" class="dc-fallback dim">{{
+                domainConnectNote(h)
+              }}</p>
               <table class="tbl dns-tbl">
                 <thead>
                   <tr>
@@ -317,6 +364,10 @@ function tlsView(h: WorkerHostname) {
 .tls-state.tls-neu {
   color: var(--t4);
 }
+.tls-action {
+  color: var(--err);
+  font-weight: 600;
+}
 .tls-recheck {
   margin-left: 4px;
 }
@@ -351,6 +402,37 @@ function tlsView(h: WorkerHostname) {
   margin: 6px 0 10px;
   font-size: 12.5px;
   opacity: 0.8;
+}
+.dc-state {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+.dc-offer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.dc-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--accent-soft);
+}
+.dc-link:hover {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.dc-fallback {
+  margin: 0 0 12px;
+  font-size: 12px;
 }
 .dns-tbl {
   width: 100%;

@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { DNS_LABEL, standalonePath, type StandaloneDomain } from '~/utils/standaloneContainers'
+import {
+  domainConnectApplyUrl,
+  domainConnectFallback,
+  tlsStateView,
+  type DomainConnectOffer,
+} from '~/utils/hostnames'
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
@@ -23,6 +29,54 @@ async function load() {
   }
 }
 watch(apiPath, () => void load(), { immediate: true })
+const domainConnect = ref<Record<string, DomainConnectOffer | 'loading'>>({})
+/** Hostname → verification token the current detection was built for. */
+const domainConnectRequested = new Map<string, string>()
+async function detectDomainConnect() {
+  const path = apiPath.value
+  if (!path) return
+  for (const d of domains.value) {
+    if (!d.verification?.value) continue
+    if (d.kind && d.kind !== 'CUSTOM') continue
+    // A refreshed challenge mints a new TXT value; the previous apply URL is
+    // signed with the old token, so detect again instead of reusing it.
+    if (
+      domainConnectRequested.get(d.hostname) === d.verification.value &&
+      d.hostname in domainConnect.value
+    ) {
+      continue
+    }
+    domainConnectRequested.set(d.hostname, d.verification.value)
+    domainConnect.value = { ...domainConnect.value, [d.hostname]: 'loading' }
+    try {
+      const offer = await consoleApi<DomainConnectOffer>(
+        `${path}/domains/${encodeURIComponent(d.hostname)}/domain-connect`
+      )
+      domainConnect.value = { ...domainConnect.value, [d.hostname]: offer }
+    } catch {
+      // Detection is an optional accelerator; never let it block the manual
+      // DNS instructions or retry in a loop.
+      domainConnectRequested.delete(d.hostname)
+      const next = { ...domainConnect.value }
+      delete next[d.hostname]
+      domainConnect.value = next
+    }
+  }
+}
+watch(domains, () => void detectDomainConnect())
+function domainConnectState(d: StandaloneDomain) {
+  return domainConnect.value[d.hostname]
+}
+function domainConnectHref(d: StandaloneDomain) {
+  return domainConnectApplyUrl(domainConnectState(d))
+}
+function domainConnectNote(d: StandaloneDomain) {
+  return domainConnectFallback(domainConnectState(d))
+}
+function domainConnectProvider(d: StandaloneDomain) {
+  const state = domainConnectState(d)
+  return state && state !== 'loading' ? (state.providerName ?? null) : null
+}
 // Domains route HTTP only; TCP ports are reached through Public TCP.
 const ports = computed(() => (detail.value?.container.ports ?? []).filter((p) => (p.protocol ?? 'http') === 'http'))
 const container = computed(() => detail.value?.container ?? null)
@@ -58,6 +112,21 @@ async function verify(h: string) {
   }
 }
 const statusTone = (s: string | undefined) => (s === 'VERIFIED' || s === 'ACTIVE' ? 'ok' : s === 'PENDING' ? 'warn' : 'neu')
+const tlsView = (d: StandaloneDomain) =>
+  tlsStateView({ ...d, status: d.status ?? '', kind: d.kind ?? 'CUSTOM' })
+const tlsChecking = ref<string | null>(null)
+async function retryTls(h: string) {
+  tlsChecking.value = h
+  try {
+    const done = await action.run(
+      () => consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}/tls-check`, { method: 'POST' }),
+      { success: `TLS retried for ${h}` }
+    )
+    if (done !== undefined) await Promise.all([load(), refresh()])
+  } finally {
+    tlsChecking.value = null
+  }
+}
 async function remove() {
   const h = removing.value
   if (!h) return
@@ -78,7 +147,18 @@ async function remove() {
         <tr v-if="!domains.length && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiBadge tone="neu">Internal</UiBadge> No public domain — only Workers and apps in the same environment can reach it.</td></tr>
         <template v-for="d in domains" :key="d.hostname">
           <tr :data-domain="d.hostname">
-            <td class="mono"><a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit">{{ d.hostname }}</a> <UiBadge v-if="d.status" :tone="statusTone(d.status)">{{ d.status.toLowerCase() }}</UiBadge></td>
+            <td class="mono">
+              <a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit">{{ d.hostname }}</a> <UiBadge v-if="d.status" :tone="statusTone(d.status)">{{ d.status.toLowerCase() }}</UiBadge>
+              <div v-if="d.status === 'VERIFIED'" class="sm tls-line">
+                <span class="tls-state" :class="`tls-${tlsView(d).tone}`">{{ tlsView(d).label }}</span>
+                <span v-if="tlsView(d).actionRequired" class="tls-action">action required</span>
+                <span v-if="tlsView(d).nextRetryLabel" class="dim">· {{ tlsView(d).nextRetryLabel }}</span>
+                <span v-if="tlsView(d).checkedAgo" class="dim">· checked {{ tlsView(d).checkedAgo }}<template v-if="tlsView(d).stale"> — stale</template></span>
+                <button type="button" class="tls-recheck" :disabled="tlsChecking === d.hostname" @click="retryTls(d.hostname)">{{ tlsChecking === d.hostname ? 'Checking…' : tlsView(d).actionRequired ? 'Retry now' : 'Check TLS' }}</button>
+                <div v-if="tlsView(d).detail" class="tls-detail">{{ tlsView(d).detail }}</div>
+                <div v-if="tlsView(d).hint" class="tls-hint">{{ tlsView(d).hint }}</div>
+              </div>
+            </td>
             <td class="mono sm dim">→ {{ d.portName }}</td>
             <td style="text-align: right; white-space: nowrap">
               <UiButton v-if="d.verification" variant="secondary" size="sm" :disabled="verifying === d.hostname" @click="verify(d.hostname)">{{ verifying === d.hostname ? 'Checking…' : 'Verify' }}</UiButton>
@@ -87,6 +167,12 @@ async function remove() {
           </tr>
           <tr v-if="d.verification" :data-verification="d.hostname">
             <td colspan="3" style="padding: 4px 16px 14px">
+              <div v-if="domainConnectState(d) === 'loading'" class="dc-state dim">Checking for one-click DNS setup…</div>
+              <div v-else-if="domainConnectHref(d)" class="dc-offer">
+                <a class="dc-link" :href="domainConnectHref(d)!" target="_blank" rel="noopener noreferrer">Set up DNS automatically<template v-if="domainConnectProvider(d)"> at {{ domainConnectProvider(d) }}</template></a>
+                <span class="dim">Opens your DNS provider to review and apply both records. The manual records below remain available.</span>
+              </div>
+              <p v-else-if="domainConnectNote(d)" class="dc-fallback dim">{{ domainConnectNote(d) }}</p>
               <div class="muted sm" style="margin-bottom: 6px">Add this TXT record at your DNS provider, then select Verify.</div>
               <div class="dom-txt">
                 <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" :size="12" label="Copy name" @click="copy(d.verification.name)" />
@@ -130,7 +216,73 @@ async function remove() {
   align-items: center;
   font-size: 12.5px;
 }
+.dc-state {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+.dc-offer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.dc-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--accent-soft);
+}
+.dc-link:hover {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.dc-fallback {
+  margin: 0 0 12px;
+  font-size: 12px;
+}
 .dom-txt .mono {
   overflow-wrap: anywhere;
 }
+.tls-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.tls-state.tls-ok { color: var(--ok); }
+.tls-state.tls-warn { color: var(--warn); }
+.tls-state.tls-err { color: var(--err); }
+.tls-state.tls-neu { color: var(--t4); }
+.tls-action {
+  color: var(--err);
+  font-weight: 600;
+}
+.tls-recheck {
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--b1);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.tls-recheck:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tls-detail,
+.tls-hint {
+  flex-basis: 100%;
+  color: var(--t4);
+  overflow-wrap: anywhere;
+}
+.tls-hint { color: var(--t3); }
 </style>

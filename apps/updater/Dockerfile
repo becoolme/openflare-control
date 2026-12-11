@@ -2,9 +2,9 @@
 # API, git for release-checkout updates, and docker+compose for the fixed
 # reconciliation workflow. docker:cli supplies the compose plugin; node:alpine
 # supplies the runtime. Both base images are digest-pinned.
-FROM docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c AS dockercli
+FROM docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d AS dockercli
 
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 ARG OPENFLARE_VERSION=dev
 ARG OPENFLARE_REVISION=dev
 ARG OPENFLARE_CONTRACT_REV=dev
@@ -34,9 +34,13 @@ COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/
 
 WORKDIR /app
 ENV NODE_ENV=production \
+    OPENFLARE_VERSION=${OPENFLARE_VERSION} \
     UPDATER_PORT=8790 \
     OPENFLARE_REPO_DIR=/openflare \
     OPENFLARE_STATE_DIR=/state
+COPY packages/advisory-feed/package.json ./node_modules/openflare-advisory-feed/package.json
+COPY packages/advisory-feed/index.mjs ./node_modules/openflare-advisory-feed/index.mjs
+COPY packages/advisory-feed/index.d.ts ./node_modules/openflare-advisory-feed/index.d.ts
 COPY apps/updater/package.json ./package.json
 COPY apps/updater/server.mjs ./server.mjs
 COPY apps/updater/lib ./lib

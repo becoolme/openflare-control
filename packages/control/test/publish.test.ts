@@ -182,6 +182,137 @@ describe('signAndRecordCellPublication', () => {
   })
 })
 
+describe('signAndRecordCellPublication cell byte budget per team', () => {
+  // One worker per team carrying roughly `bytes` of JSON vars. Every team
+  // used here stays under the default per-team share (1/8 of 512 KiB), so
+  // only the whole-cell budget can overflow.
+  const heavy = (teamId: string, bytes: number, changedAtMs: number): OfCellWorkerView => {
+    const chunk = 12_000
+    const jsonVars = Object.fromEntries(
+      Array.from({ length: Math.ceil(bytes / chunk) }, (_, i) => [
+        `J${i}`,
+        'x'.repeat(Math.min(chunk, bytes - i * chunk)),
+      ])
+    )
+    return view({
+      workerId: `${teamId}:w`,
+      teamId,
+      name: `${teamId}-w`,
+      hostnames: [`${teamId}.example.com`],
+      jsonVars,
+      quotas: { ...view().quotas, memoryMb: 1 },
+      changedAt: new Date(changedAtMs),
+    })
+  }
+  const others = (count: number): OfCellWorkerView[] =>
+    Array.from({ length: count }, (_, i) =>
+      heavy(`team-${String(i).padStart(2, '0')}`, 48_000, 1_700_000_000_000 + i * 1000)
+    )
+  const requesterAt = 1_800_000_000_000
+
+  function recordingTx(workers: OfCellWorkerView[]) {
+    const recorded: { payload: { tenants: { tenantId: string }[] } }[] = []
+    const tx = {
+      ...fakeTx(workers),
+      createPublication: async (input: {
+        revision: number
+        payloadDigest: string
+        envelopeDigest: string
+        envelope: { payload: { tenants: { tenantId: string }[] } }
+      }) => {
+        recorded.push(input.envelope)
+        return { id: 'p1', cellId: 'c1', revision: input.revision }
+      },
+    } as unknown as OfCellTx
+    return { tx, recorded }
+  }
+
+  const tenantEntries = (payload: { tenants: { tenantId: string }[] }) =>
+    new Map(payload.tenants.map((t) => [t.tenantId, canonicalControlPlaneSnapshotV2(t)]))
+
+  it('rejects a requester whose own entries overflow the cell, evicting nobody', async () => {
+    const workers = [...others(10), heavy('requester', 60_000, requesterAt)]
+    // Every team is within its per-team share; only the cell total overflows.
+    expect(tenantsOverShareCap('c1', workers, 8)).toEqual([])
+    const { tx, recorded } = recordingTx(workers)
+    const error = await signAndRecordCellPublication(tx, {
+      revision: 7,
+      cause: 'DEPLOY',
+      publishedById: null,
+      now,
+      signing: signing(),
+      requestTeamId: 'requester',
+    }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(OfControlError)
+    expect(error).toMatchObject({ status: 413, errorCode: 'OF_CELL_BUDGET_EXCEEDED' })
+    expect((error as Error).message).toContain('team requester')
+    // Nothing was recorded: no other team lost its place in the cell.
+    expect(recorded).toEqual([])
+  })
+
+  it('leaves every other team unchanged when the requester fits', async () => {
+    const baseline = recordingTx(others(10))
+    await signAndRecordCellPublication(baseline.tx, {
+      revision: 7,
+      cause: 'DEPLOY',
+      publishedById: null,
+      now,
+      signing: signing(),
+    })
+    const { tx, recorded } = recordingTx([...others(10), heavy('requester', 8_000, requesterAt)])
+    const result = await signAndRecordCellPublication(tx, {
+      revision: 7,
+      cause: 'DEPLOY',
+      publishedById: null,
+      now,
+      signing: signing(),
+      requestTeamId: 'requester',
+    })
+    expect(result.evictedTenants).toEqual([])
+    expect(result.excluded).toEqual([])
+    const before = tenantEntries(baseline.recorded[0]!.payload)
+    const after = tenantEntries(recorded[0]!.payload)
+    expect(before.size).toBe(10)
+    for (const [tenantId, entry] of before) expect(after.get(tenantId)).toBe(entry)
+    expect(after.has('requester')).toBe(true)
+  })
+
+  it('on a system path evicts only the most recently changed tenant', async () => {
+    const workers = [...others(10), heavy('requester', 60_000, requesterAt)]
+    const { tx, recorded } = recordingTx(workers)
+    const result = await signAndRecordCellPublication(tx, {
+      revision: 8,
+      cause: 'SYSTEM_RENEWAL',
+      publishedById: null,
+      publishedBySource: 'SYSTEM_RENEWAL',
+      now,
+      signing: signing(),
+    })
+    expect(result.evictedTenants).toEqual(['requester'])
+    expect(result.excluded).toEqual([
+      { workerId: 'requester:w', reason: 'tenant evicted: cell envelope budget' },
+    ])
+    expect(recorded[0]!.payload.tenants).toHaveLength(10)
+  })
+
+  it('falls back to eviction order only when the cell overflows without the requester', async () => {
+    // Eleven other teams overflow the cell on their own; the requester's
+    // small change did not cause that, so it lands and the system-path order
+    // (most recently changed non-requester first) trims the rest.
+    const { tx } = recordingTx([...others(11), heavy('requester', 2_000, requesterAt)])
+    const result = await signAndRecordCellPublication(tx, {
+      revision: 9,
+      cause: 'DEPLOY',
+      publishedById: null,
+      now,
+      signing: signing(),
+      requestTeamId: 'requester',
+    })
+    expect(result.evictedTenants).toEqual(['team-10'])
+    expect(result.payloadWorkerIds).toContain('requester:w')
+  })
+})
+
 describe('publicationCoversDesired', () => {
   const payload = buildComputeDesiredPayload({
     cellId: 'c1',

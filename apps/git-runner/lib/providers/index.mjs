@@ -1,4 +1,4 @@
-import { RunnerError } from '../errors.mjs'
+import { RunnerError } from 'openflare-runner-core'
 
 /**
  * Runner-side half of the git provider abstraction. The plane owns webhook
@@ -41,10 +41,10 @@ import { RunnerError } from '../errors.mjs'
  * @typedef {object} GitProvider
  * @property {string} id stable provider id, matches the plane's provider column
  * @property {string} displayName human label for logs
- * @property {(job: import('../job.mjs').GitDeploymentJob) => boolean} isValidRepository
- * @property {(job: import('../job.mjs').GitDeploymentJob) => Promise<GitCloneCredential>} createCloneCredential
- * @property {(job: import('../job.mjs').GitDeploymentJob, credential: GitCloneCredential) => GitCloneSource} cloneSource
- * @property {(job: import('../job.mjs').GitDeploymentJob, credential: GitCloneCredential, status: CommitStatusInput) => Promise<void>} reportCommitStatus
+ * @property {(job: import('openflare-runner-core').GitDeploymentJob) => boolean} isValidRepository
+ * @property {(job: import('openflare-runner-core').GitDeploymentJob) => Promise<GitCloneCredential>} createCloneCredential
+ * @property {(job: import('openflare-runner-core').GitDeploymentJob, credential: GitCloneCredential) => GitCloneSource} cloneSource
+ * @property {(job: import('openflare-runner-core').GitDeploymentJob, credential: GitCloneCredential, status: CommitStatusInput) => Promise<void>} reportCommitStatus
  */
 
 export const DEFAULT_GIT_PROVIDER = 'github'
@@ -85,7 +85,7 @@ export class GitProviderRegistry {
   }
 
   /**
-   * @param {import('../job.mjs').GitDeploymentJob} job
+   * @param {import('openflare-runner-core').GitDeploymentJob} job
    * @returns {GitProvider}
    */
   forJob(job) {

@@ -31,16 +31,19 @@ import {
   type GitWebhookOutcome,
   type GitWebhookPreviewHandler,
 } from './gitDeployments.js'
+import { enqueueGitCommitStatus, previewCommitStatus } from './gitCommitStatuses.js'
 import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
   'QUOTA_BLOCKED',
   'BLOCKED',
   'ACTIVE',
+  'IDLE_STOPPED',
   'TEARDOWN_PENDING',
 ] as const
 export const PREVIEW_TERMINAL_STATUSES = ['CLOSED', 'EXPIRED', 'DELETED', 'ORPHANED'] as const
@@ -50,6 +53,10 @@ export type PreviewTeardownReason = (typeof PREVIEW_TERMINAL_STATUSES)[number]
 
 export const DEFAULT_PREVIEW_TTL_SECONDS = 7 * 24 * 60 * 60
 export const DEFAULT_PREVIEWS_MAX = 10
+export const DEFAULT_APP_PREVIEWS_MAX = 3
+export const DEFAULT_APP_PREVIEW_IDLE_STOP_SECONDS = 24 * 60 * 60
+export const APP_PREVIEW_INSTANCE_PRESETS = ['lite', 'basic'] as const
+export const APP_PREVIEW_VOLUME_MODES = ['NONE', 'EPHEMERAL'] as const
 
 /** Worker-name / hostname-label shape reserved for previews. */
 export const PREVIEW_LABEL = /^pr-[0-9]+--/
@@ -96,6 +103,8 @@ export interface PreviewDeps {
   /** Zone previews are served under; undefined disables preview creation. */
   previewDomain?: string
   reservedWorkerLabels?: readonly string[]
+  /** Console origin used as the target link on blocked-preview statuses. */
+  consoleBaseUrl?: string | null
   secrets: SecretsCipher
 }
 
@@ -149,6 +158,7 @@ async function matchingBindings(
         and lower(b.repo_name)=lower($3)
         and b.provider=$4
         and b.status='ACTIVE'
+        and b.target_type='worker'
         and coalesce(i.status, gc.status)='ACTIVE'
         and ($6::text is null or b.branch=$6)
       order by b.worker_id asc`,
@@ -278,6 +288,24 @@ export async function upsertPreview(
         extra.approvedSha ?? null,
       ]
     )
+    if (status === 'AWAITING_APPROVAL' || status === 'QUOTA_BLOCKED' || status === 'BLOCKED') {
+      const mapping = previewCommitStatus(status, reason)
+      const consoleBase = deps.consoleBaseUrl?.replace(/\/+$/, '')
+      await enqueueGitCommitStatus(client, {
+        provider: text(binding.provider) || pr.provider,
+        repoOwner: text(binding.repo_owner),
+        repoName: text(binding.repo_name),
+        commitSha: pr.headSha,
+        context: 'openflare/preview',
+        state: mapping.state,
+        description: mapping.description,
+        targetUrl: consoleBase ? `${consoleBase}/workers/${encodeURIComponent(workerName)}` : null,
+        previewId,
+        teamId: text(binding.team_id),
+        installationId: nullableText(binding.installation_id),
+        connectionId: nullableText(binding.connection_id),
+      })
+    }
   }
 
   // Fork gating: only an exact, approved head SHA ever builds.
@@ -394,6 +422,22 @@ async function createPreviewWorker(
     return {
       status: 'QUOTA_BLOCKED',
       reason: `Team preview quota reached (${quota.used}/${quota.max})`,
+    }
+  }
+  // Preview Workers are ordinary catalog entries, so the team `workersMax`
+  // applies as well. An already-present row is handled by the insert below
+  // instead of consuming another slot.
+  await lockTeamWorkerQuota(client, target.teamId)
+  const alreadyExists = await client.query('select 1 from plane_workers where id=$1', [
+    target.workerId,
+  ])
+  if ((alreadyExists.rowCount ?? 0) === 0) {
+    const workers = await readTeamWorkerQuota(client, target.teamId)
+    if (workers.max !== null && workers.used >= workers.max) {
+      return {
+        status: 'QUOTA_BLOCKED',
+        reason: `Team worker quota reached (${workers.used}/${workers.max})`,
+      }
     }
   }
 

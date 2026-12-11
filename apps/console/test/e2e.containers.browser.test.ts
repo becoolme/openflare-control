@@ -155,6 +155,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     )
     const base = `**/api/v1/cells/${cellId}/teams/${team}/containers`
     const posted: unknown[] = []
+    await page.route('**/api/v1/image-builds/settings', (route) =>
+      route.fulfill(json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }))
+    )
     await page.route(`**/api/v1/cells/${cellId}/teams/${team}/container-templates`, (route) =>
       route.fulfill(
         json({
@@ -369,8 +372,17 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     const chooser = page.locator('[data-source-chooser]')
     await chooser.waitFor(T)
-    // Only sources that exist today get a card.
-    expect(await chooser.locator('[data-source]').count()).toBe(1)
+    // Sources that exist today get a card.
+    expect(await chooser.locator('[data-source]').count()).toBe(2)
+    await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
+    // The upload card carries a browser drop zone and the CLI command; it is
+    // not a source link, so the source count above stays at two.
+    const upload = chooser.locator('[data-upload-card]')
+    await expect.poll(() => upload.count(), T).toBe(1)
+    await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')
+    await expect
+      .poll(() => upload.locator('[data-upload-command]').innerText(), T)
+      .toBe(`of apps deploy --cell ${cellId} --team ${team} .`)
     await chooser.locator('[data-source="image"]').click()
     await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
     // The form opens on the template catalog; a custom image is one click away.
@@ -387,7 +399,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.context().close()
   })
 
-  it('a template creates a database and shows its password once', async () => {
+  it('a template creates a database and shows its generated password', async () => {
     const page = await openPage('/apps/new?source=image')
     const posted = await mockStandalone(page)
     await page.reload({ waitUntil: 'domcontentloaded' })

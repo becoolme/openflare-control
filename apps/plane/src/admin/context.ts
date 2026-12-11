@@ -7,6 +7,7 @@ import type { Context } from 'hono'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
+import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
 import {
   OfControlError,
   type BundleStore,
@@ -16,6 +17,10 @@ import {
 
 export interface AdminDeps {
   pool: Pool
+  /** Bound on contended `withAdvisoryLocks` waits in milliseconds
+      (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). Defaults to 30 seconds; 0 waits
+      without a bound. */
+  advisoryLockTimeoutMs?: number
   store: OfControlStore
   metrics: import('../metrics/store.js').MetricsStore
   /** Plane-local observability log store. */
@@ -29,10 +34,20 @@ export interface AdminDeps {
   consolePassword?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
+      passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
+      passkeys are unavailable. */
+  consolePublicOrigin?: string
   /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
   gitRunnerToken?: string
+  /** Dedicated credential for /api/internal/image-builds; no admin or git-runner fallback. */
+  buildRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
+  /** GitHub API overrides for the clone-free detection preview. */
+  gitDetection?: import('../gitDetectionPreview.js').GitDetectionPreviewDeps
+  /** GitHub API overrides and credential hook for bind-time repository checks. */
+  gitBinding?: import('../gitProviders/githubBinding.js').GitHubBindingDeps
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   signing?: SnapshotSigningContext
@@ -44,6 +59,13 @@ export interface AdminDeps {
       hostname — a fresh worker is browsable with zero extra steps. */
   resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Domain Connect signing identity. Absent: one-click DNS setup is not
+      offered and the console keeps the manual TXT/CNAME guidance. */
+  domainConnect?: {
+    config: import('../domainConnect.js').DomainConnectConfig
+    /** Test-only transport override. Production uses a pinned HTTPS GET. */
+    http?: import('../domainConnect.js').DomainConnectHttp
+  }
   /** Zone pull request previews are served under (`pr-<n>--<worker>.<zone>`).
       Defaults to `defaultWorkerDomain`; undefined disables preview creation. */
   previewDomain?: string
@@ -55,13 +77,40 @@ export interface AdminDeps {
   /** age X25519 recipients container volume archives are sealed to
       (OPENFLARE_BACKUP_AGE_RECIPIENTS). Empty: volume backups are refused. */
   backupAgeRecipients?: readonly string[]
+  /** How long a deploy waits for its pre-deploy volume backups before
+      failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
+  preDeployBackupTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
   d1TransferArtifactStore?: import('../d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  /** Short-lived compressed build-context object bytes. */
+  containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
+  /** Image-build feature flag and upload-intake limits. Disabled when absent. */
+  imageBuilds?: {
+    enabled?: boolean
+    uploadMaxBytes?: number
+    uploadTtlMs?: number
+    /** Platform default for team `uploadStorageBytes`; null in the quota row uses this. */
+    uploadStorageBytes?: number
+    /** Runner lease in milliseconds (default 15 minutes, bounded). */
+    leaseMs?: number
+    /** Validated per-build sandbox limits sent to the runner in a claim. */
+    limits?: import('../buildLimits.js').BuildLimits
+    /** Registry push credential issuer. Absent: claims fail closed with no job. */
+    pushCredentialProvider?: import('../imageBuilds.js').ImageBuildPushCredentialProvider
+    /** Team-scoped registry read credential issuer used by completion verification. */
+    readCredentialProvider?: import('../imageBuilds.js').ImageBuildReadCredentialProvider
+    /** Completion manifest verifier. Tests and embedders can replace the default
+        imageResolver+read-credential implementation. */
+    manifestVerifier?: import('../imageBuildCompletion.js').ImageBuildManifestVerifier
+  }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed. Absent in tests that do not exercise it;
+      the route then reports a neutral 503 instead of inventing advisories. */
+  advisories?: import('../advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
       Only safe when every request reaches the plane through a proxy that
       overwrites the header. */
@@ -69,12 +118,12 @@ export interface AdminDeps {
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest
-  /** TLS verification lifecycle for custom hostnames. Absent in tests that
-      do not exercise it: the on-demand endpoint then fails closed with 503
-      and hostnames simply expose no TLS state. */
   /** Notification transports (SMTP, webhook egress policy). Absent: email
       channels are rejected and webhooks use the production policy. */
   notifications?: import('../notifications/outbox.js').NotificationsConfig
+  /** TLS verification lifecycle for custom hostnames. Absent in tests that
+      do not exercise it: the on-demand endpoint then fails closed with 503
+      and hostnames simply expose no TLS state. */
   tlsVerification?: {
     probe: import('../tlsProbe.js').TlsProbeFn
     probeConfig: import('../tlsProbe.js').TlsProbeConfig
@@ -82,6 +131,8 @@ export interface AdminDeps {
     /** Sweep cadence — read paths derive verdict staleness from it. */
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
 }
 
 export {
@@ -141,31 +192,41 @@ export function isMaster(c: Context): boolean {
   return c.get('masterPrincipal') === true
 }
 
-export function isAdminToken(got: string, expected: string): boolean {
+export function isAdminToken(got: string, expected: string | undefined): boolean {
+  if (!got || !expected) return false
   const a = createHash('sha256').update(got).digest()
   const b = createHash('sha256').update(expected).digest()
-  return !!expected && !!got && timingSafeEqual(a, b)
+  return timingSafeEqual(a, b)
+}
+
+/** The configured master token as a string. Comparisons still go through
+ * {@link isAdminToken}; this is only for derivations such as the console
+ * credential fingerprint key. */
+export function adminTokenValue(deps: Pick<AdminDeps, 'adminToken'>): string {
+  return deps.adminToken ?? ''
 }
 
 /**
  * Hard master-token gate for routes that issue, list or revoke credentials
- * (cell pull tokens, edge tokens, worker `ofw_` tokens). It runs inside the
+ * (cell pull tokens, edge tokens, worker `ofw_` tokens), the audit log,
+ * key management, CLI approval and the step-up policy. It runs inside the
  * handler, independent of the API-key scope matrix, so no API key (even
- * `*`), member or worker token can mint a credential if that matrix changes.
- * The master token and an admin console session both qualify.
+ * `*`), member or worker token can pass if that matrix changes. The master
+ * token and an admin console session both qualify.
  */
-export function requireMasterToken(c: Context, deps: Pick<AdminDeps, 'adminToken'>): void {
+export function requireMasterToken(
+  c: Context,
+  deps: Pick<AdminDeps, 'adminToken'>,
+  code = 'OF_CREDENTIAL_MASTER_ONLY',
+  message = 'Issuing or managing credentials requires the master admin token'
+): void {
   // An admin console session resolves to the master principal; it carries no
   // Bearer header, so honour the resolved principal before the header check.
   if (isMaster(c)) return
   const header = c.req.header('authorization') ?? ''
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-  if (!isAdminToken(token, deps.adminToken ?? '')) {
-    throw new OfControlError(
-      403,
-      'Issuing or managing credentials requires the master admin token',
-      'OF_CREDENTIAL_MASTER_ONLY'
-    )
+  if (!isAdminToken(token, deps.adminToken)) {
+    throw new OfControlError(403, message, code)
   }
 }
 
@@ -270,6 +331,10 @@ export type Row = Record<string, unknown>
  * deadlock-free. The same client is passed to the callback: critical-section
  * queries and transactions must never ask the pool for a second connection
  * while every pool connection may already be held by a lock waiter.
+ *
+ * A waiter holds a pooled connection, so contended waits are bounded by
+ * `deps.advisoryLockTimeoutMs`: past it the call fails with a retryable 503
+ * (`OF_RESOURCE_BUSY`) instead of queueing forever and starving the pool.
  */
 export async function withAdvisoryLocks<T>(
   deps: AdminDeps,
@@ -277,28 +342,86 @@ export async function withAdvisoryLocks<T>(
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
   const unique = [...new Set(keys)].sort()
-  if (unique.length === 0) {
-    const client = await deps.pool.connect()
-    try {
-      return await fn(client)
-    } finally {
-      client.release()
-    }
-  }
   const client = await deps.pool.connect()
+  const held: string[] = []
+  let broken: Error | undefined
   try {
+    const timeoutMs = deps.advisoryLockTimeoutMs ?? DEFAULT_ADVISORY_LOCK_TIMEOUT_MS
+    const deadline = Date.now() + timeoutMs
     for (const value of unique) {
-      await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [value])
+      try {
+        await acquireAdvisoryLock(client, value, timeoutMs > 0 ? deadline : undefined)
+      } catch (error) {
+        if (!(error instanceof OfControlError)) broken = error as Error
+        throw error
+      }
+      held.push(value)
     }
     return await fn(client)
   } finally {
-    for (const value of [...unique].reverse()) {
-      await client
-        .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
-        .catch(() => undefined)
+    if (!broken) {
+      for (const value of [...held].reverse()) {
+        await client
+          .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
+          .catch(() => undefined)
+      }
     }
-    client.release()
+    // An unexpected acquisition failure leaves the session's lock state
+    // unknown; discarding the connection releases whatever it holds.
+    client.release(broken)
   }
+}
+
+const advisoryLockBusy = () =>
+  new OfControlError(
+    503,
+    'Another request is changing this resource; retry shortly',
+    'OF_RESOURCE_BUSY'
+  )
+
+/**
+ * Take one session-level advisory lock. The uncontended case is a single
+ * `pg_try_advisory_lock`; a contended lock waits in a short transaction whose
+ * `SET LOCAL lock_timeout` caps the wait at the deadline. A session lock taken
+ * inside a transaction stays held after it ends, and the timeout setting does
+ * not leak into the callback or back into the pool.
+ */
+async function acquireAdvisoryLock(
+  client: PoolClient,
+  key: string,
+  deadline: number | undefined
+): Promise<void> {
+  const tried = await client.query<{ locked: boolean }>(
+    'select pg_try_advisory_lock(hashtextextended($1, 0)) as locked',
+    [key]
+  )
+  if (tried.rows[0]?.locked === true) return
+  if (deadline === undefined) {
+    // Unbounded here, but a pool-wide PLANE_DB_LOCK_TIMEOUT_MS still applies.
+    await client
+      .query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+      .catch((error: unknown) => {
+        throw lockWaitError(error)
+      })
+    return
+  }
+  const remainingMs = Math.ceil(deadline - Date.now())
+  if (remainingMs <= 0) throw advisoryLockBusy()
+  await client.query('begin')
+  try {
+    await client.query("select set_config('lock_timeout', $1, true)", [`${remainingMs}ms`])
+    await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback')
+    throw lockWaitError(error)
+  }
+}
+
+function lockWaitError(error: unknown): unknown {
+  // 55P03 lock_not_available: the wait hit lock_timeout; nothing was acquired.
+  if ((error as { code?: unknown } | null)?.code === '55P03') return advisoryLockBusy()
+  return error
 }
 
 /** Resource creates must not accept a team that doesn't exist — orphan rows
@@ -344,7 +467,13 @@ export const mapTeam = (r: Row) => ({
   createdAt: iso(r.created_at),
   allowMemberContainerDeploy: r.allow_member_container_deploy === true,
   ...(r.workers === undefined ? {} : { workers: n(r.workers) }),
-  ...(r.requests_month === undefined && r.cpu_ms_month === undefined && r.workers_max === undefined
+  ...(r.requests_month === undefined &&
+  r.cpu_ms_month === undefined &&
+  r.workers_max === undefined &&
+  r.app_previews_max === undefined &&
+  r.build_concurrency === undefined &&
+  r.builds_month === undefined &&
+  r.build_minutes_month === undefined
     ? {}
     : {
         quotas: {
@@ -354,6 +483,28 @@ export const mapTeam = (r: Row) => ({
           ...(r.previews_max === undefined
             ? {}
             : { previewsMax: r.previews_max == null ? null : n(r.previews_max) }),
+          ...(r.app_previews_max === undefined
+            ? {}
+            : { appPreviewsMax: r.app_previews_max == null ? null : n(r.app_previews_max) }),
+          ...(r.upload_storage_bytes === undefined
+            ? {}
+            : {
+                uploadStorageBytes:
+                  r.upload_storage_bytes == null ? null : n(r.upload_storage_bytes),
+              }),
+          ...(r.build_concurrency === undefined
+            ? {}
+            : {
+                buildConcurrency: r.build_concurrency == null ? null : n(r.build_concurrency),
+              }),
+          ...(r.builds_month === undefined
+            ? {}
+            : { buildsMonth: r.builds_month == null ? null : n(r.builds_month) }),
+          ...(r.build_minutes_month === undefined
+            ? {}
+            : {
+                buildMinutesMonth: r.build_minutes_month == null ? null : n(r.build_minutes_month),
+              }),
         },
       }),
 })

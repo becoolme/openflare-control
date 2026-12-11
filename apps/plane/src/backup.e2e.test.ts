@@ -260,6 +260,79 @@ maybe('backup module e2e', () => {
     await call('DELETE', `/api/internal/backup/jobs/${created.body.data.id}`, undefined, runner)
   })
 
+  async function activeJobIds(): Promise<string[]> {
+    const res = await pool.query(
+      "select id from plane_backup_jobs where status in ('pending','running') order by id"
+    )
+    return res.rows.map((r) => String(r.id))
+  }
+
+  async function expectSingleFlight(results: Array<{ status: number; body: any }>) {
+    const created = results.filter((r) => r.status === 201)
+    const refused = results.filter((r) => r.status === 409)
+    expect(created).toHaveLength(1)
+    expect(refused).toHaveLength(results.length - 1)
+    for (const r of refused) expect(r.body.error.code).toBe('OF_BACKUP_BUSY')
+    const active = await activeJobIds()
+    expect(active).toEqual([created[0]!.body.data.id])
+  }
+
+  it('rejects a second active job at the database level', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    await pool.query(
+      "insert into plane_backup_jobs (id, kind, status) values ('active-one', 'manual', 'pending')"
+    )
+    await expect(
+      pool.query(
+        "insert into plane_backup_jobs (id, kind, status) values ('active-two', 'manual', 'running')"
+      )
+    ).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'plane_backup_jobs_one_active',
+    })
+    await pool.query('delete from plane_backup_jobs')
+  })
+
+  it('admits exactly one of many parallel operator triggers', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => call('POST', '/api/v1/backups', { kind: 'manual' }))
+    )
+    await expectSingleFlight(results)
+    await pool.query('delete from plane_backup_jobs')
+  })
+
+  it('admits exactly one job when operator and runner triggers race', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    const results = await Promise.all([
+      ...Array.from({ length: 4 }, () => call('POST', '/api/v1/backups', { kind: 'manual' })),
+      ...Array.from({ length: 4 }, () =>
+        call('POST', '/api/internal/backup/jobs', { kind: 'scheduled' }, runner)
+      ),
+    ])
+    await expectSingleFlight(results)
+    await pool.query('delete from plane_backup_jobs')
+  })
+
+  it('reaps a stale job before deciding the enqueue is busy', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    const staleId = `stale${randomBytes(6).toString('hex')}`
+    await pool.query(
+      `insert into plane_backup_jobs (id, kind, status, requested_at)
+       values ($1, 'scheduled', 'pending', now() - interval '25 hours')`,
+      [staleId]
+    )
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    expect(created.status).toBe(201)
+    const stale = await pool.query('select status, error from plane_backup_jobs where id=$1', [
+      staleId,
+    ])
+    expect(stale.rows[0].status).toBe('failed')
+    expect(stale.rows[0].error).toMatch(/no backup runner claimed/i)
+    expect(await activeJobIds()).toEqual([created.body.data.id])
+    await pool.query('delete from plane_backup_jobs')
+  })
+
   it('manages destinations dynamically: encrypted at rest, write-only, plural', async () => {
     const dest = {
       name: 'offsite-r2',
@@ -377,6 +450,59 @@ maybe('backup module e2e', () => {
       expect(JSON.stringify(listed.body)).not.toContain('sk_SECRET')
     } finally {
       await pool.query("delete from plane_backup_destinations where name='creds-in-url'")
+    }
+  })
+
+  it('applies the private-network egress policy to backup endpoints', async () => {
+    const base = {
+      endpoint: 'https://minio.example.com',
+      bucket: 'b',
+      accessKey: 'AKIDEXAMPLE',
+      secretKey: 'endpoint-egress-test-secret',
+    }
+    try {
+      for (const endpoint of [
+        'http://127.0.0.1:9000',
+        'http://[::1]:9000',
+        'http://localhost:9000',
+        'http://169.254.10.20',
+        'http://169.254.169.254',
+        'http://100.100.100.200',
+        'http://[fd00:ec2::254]',
+        'http://metadata.google.internal',
+      ]) {
+        const rejected = await call('POST', '/api/v1/backup-destinations', {
+          ...base,
+          name: 'egress-rejected',
+          endpoint,
+        })
+        expect(rejected.status, endpoint).toBe(400)
+        expect(rejected.body.error.message).toMatch(/endpoint host is not allowed/)
+      }
+
+      let index = 0
+      for (const endpoint of [
+        'http://10.0.0.20:9000',
+        'http://172.16.0.10',
+        'http://192.168.1.20',
+        'http://[fd12::5]:9000',
+        'https://minio.example.com',
+        'http://minio:9000/backups',
+      ]) {
+        index += 1
+        const created = await call('POST', '/api/v1/backup-destinations', {
+          ...base,
+          name: `egress-accepted-${index}`,
+          endpoint,
+        })
+        expect(created.status, endpoint).toBe(201)
+        const id = created.body.data.destination.id
+        expect((await call('DELETE', `/api/v1/backup-destinations/${id}`)).status).toBe(200)
+      }
+    } finally {
+      await pool.query(
+        "delete from plane_backup_destinations where name='egress-rejected' or name like 'egress-accepted-%'"
+      )
     }
   })
 

@@ -1042,6 +1042,13 @@
           "coveredBy": "metrics.worker.actual-use-window-series"
         },
         {
+          "path": "points[].subrequests",
+          "status": "legacy-gap",
+          "owner": "metering",
+          "reason": "New control-plane aggregation folding metered binding subrequest counts into per-bucket usage series points; executable locally through the declared live recipe readback, pending fresh target verification.",
+          "sourceAnchor": "c.json"
+        },
+        {
           "path": "source",
           "status": "covered-observation",
           "owner": "metering",

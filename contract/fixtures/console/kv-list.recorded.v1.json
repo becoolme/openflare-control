@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "operation": "GET /api/v1/cells/ce2e-1eeffe/kv/namespaces?teamId=...",
+  "operation": "GET /api/v1/cells/ce2e-4e90b8/kv/namespaces?teamId=...",
   "source": "real Plane through real Console authenticated proxy",
-  "recordedAt": "2026-12-06T19:01:49.241Z",
+  "recordedAt": "2026-12-08T05:42:50.957Z",
   "redaction": "test fixture identifiers are synthetic e2e values; secrets are absent by contract",
   "response": {
     "status": 200,
@@ -10,13 +10,13 @@
       "data": {
         "namespaces": [
           {
-            "namespace_id": "8539694d5345a2f6ffad7449f5",
-            "physical_id": "ofkv_8539694d5345a2f6ffad7449f5",
-            "team_id": "ce2e-team-1eeffe",
-            "cluster_id": "ce2e-1eeffe",
+            "namespace_id": "0201e5e1d7a7b4fe9728cd02d5",
+            "physical_id": "ofkv_0201e5e1d7a7b4fe9728cd02d5",
+            "team_id": "ce2e-team-4e90b8",
+            "cluster_id": "ce2e-4e90b8",
             "title": "e2e-ns",
             "shared_storage": true,
-            "created_at": "2026-12-06T19:01:49.217Z"
+            "created_at": "2026-12-08T05:42:49.965Z"
           }
         ]
       }

@@ -950,7 +950,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await harness.pool.query(
       `insert into plane_meter_batches (cell_id,pod_id,boot_id,seq,window_start,window_end,payload)
        values ($1,'meter','traffic',1,$2,$3,$4)`,
-      [cell, new Date(start), new Date(end), { entries: [{ workerId, requests: 5, errors: 2 }] }]
+      [
+        cell,
+        new Date(start),
+        new Date(end),
+        { entries: [{ workerId, requests: 5, errors: 2, subrequests: { kv: 3 } }] },
+      ]
     )
     await harness.pool.query(
       `insert into plane_logs (cell_id,worker_id,seq,ts_ms,message) values
@@ -960,6 +965,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     )
     const page = await openPage('/workers/' + worker + '?team=' + team)
     try {
+      // Binding subrequest counts fold into the same traffic interval row.
+      await page.getByRole('cell', { name: 'kv 3', exact: true }).waitFor()
       await page.getByRole('link', { name: 'View logs' }).click()
       const endRow = page.getByRole('cell', { name: 'interval end', exact: true })
       await endRow.waitFor()
@@ -2326,9 +2333,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
     // open the deployments tab and activate the older version
     const page = await openPage(`/workers/${wname}/deployments`)
     await waitText(page, 'body', /activate/i)
-    await page.locator('summary', { hasText: 'Compare versions' }).click()
-    await page.locator('.version-diff').getByRole('rowheader', { name: 'bundleSha256' }).waitFor()
     const row = page.locator('tr', { hasText: first }).first()
+    await row.getByRole('button', { name: 'Compare' }).click()
+    const diff = page.getByRole('dialog', { name: 'Compare versions' })
+    await diff.getByRole('rowheader', { name: 'bundleSha256' }).waitFor()
+    await diff.getByRole('button', { name: 'Close' }).click()
+    await diff.waitFor({ state: 'detached' })
     await row.getByRole('button', { name: /activate/i }).click()
     // server-side truth: the active version pointer moved
     const deadline = Date.now() + 12_000

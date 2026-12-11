@@ -3,10 +3,21 @@ import { isIP } from 'node:net'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, isAdminToken, isMaster, parse, readJson, rows, sha256 } from './context.js'
+import {
+  type AdminDeps,
+  adminTokenValue,
+  isAdminToken,
+  isMaster,
+  parse,
+  readJson,
+  rows,
+  sha256,
+} from './context.js'
 import { authorizeMemberRoute } from './members.js'
 import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
-import { hasSecondFactor } from '../mfa/store.js'
+import { hasSecondFactor, secondFactorExistsSql, secondFactorMethods } from '../mfa/store.js'
+import { loadStepUpPolicy } from '../stepUp/enforce.js'
+import { effectivePolicy, type StepUpPolicy } from '../stepUp/policy.js'
 
 /**
  * Console sign-in sessions (docs/security/authorization-inventory.md).
@@ -55,9 +66,44 @@ export const LEGACY_BASIC_HEADER = 'x-openflare-legacy-basic'
 /** Routes a pending (password-only, factor held) session may call. */
 export const PENDING_SESSION_ROUTES: ReadonlyArray<readonly [method: string, path: string]> = [
   ['GET', '/api/v1/auth/session'],
+  ['POST', '/api/v1/auth/verify/options'],
   ['POST', '/api/v1/auth/verify'],
   ['POST', '/api/v1/auth/sign-out'],
 ]
+
+/** Routes a session may call while the step-up policy requires enrollment
+ * and the principal holds no second factor yet: enroll one, look at or end
+ * sessions, sign out. `:id` matches one path segment. */
+export const ENROLLMENT_SESSION_ROUTES: ReadonlyArray<readonly [method: string, path: string]> = [
+  ['GET', '/api/v1/auth/session'],
+  ['POST', '/api/v1/auth/sign-out'],
+  ['GET', '/api/v1/auth/sessions'],
+  ['DELETE', '/api/v1/auth/sessions/:id'],
+  ['POST', '/api/v1/auth/sessions/revoke-others'],
+  ['GET', '/api/v1/auth/mfa'],
+  ['POST', '/api/v1/auth/mfa/totp'],
+  ['POST', '/api/v1/auth/mfa/totp/confirm'],
+  ['POST', '/api/v1/auth/mfa/passkeys/options'],
+  ['POST', '/api/v1/auth/mfa/passkeys'],
+]
+
+const routeAllowed = (
+  list: ReadonlyArray<readonly [string, string]>,
+  method: string,
+  path: string
+): boolean =>
+  list.some(
+    ([m, p]) => m === method && new RegExp(`^${p.replace(/:[a-z]+/g, '[^/]+')}$`).test(path)
+  )
+
+/** Whether the policy makes this principal enroll a factor before anything
+ * else. */
+export function enrollmentRequired(policy: StepUpPolicy, kind: SessionPrincipalKind): boolean {
+  return (
+    policy.requireEnrollment === 'everyone' ||
+    (policy.requireEnrollment === 'admin' && kind === 'admin')
+  )
+}
 
 export type SessionPrincipalKind = 'admin' | 'member'
 export interface SessionPrincipal {
@@ -68,8 +114,16 @@ export interface SessionPrincipal {
 export interface ConsoleSession extends SessionPrincipal {
   idHash: string
   aal: number
-  /** aal=1 while the principal holds a second factor: verify first. */
+  /** aal=1 while the principal holds a second factor and the policy asks
+   *  for it at sign-in: verify first. */
   pending: boolean
+  /** The principal holds a confirmed second factor. */
+  hasFactor: boolean
+  /** Seconds since the last second-factor proof (`step_up_at`), by the
+   *  database clock; null when the session never proved one. */
+  stepUpAgeSeconds: number | null
+  /** The policy requires enrollment and no factor is held yet. */
+  enrollmentRequired: boolean
   /** Client address recorded when the session was opened (sign-in). */
   ip: string | null
 }
@@ -122,15 +176,18 @@ export function mapSession(row: Record<string, unknown>, currentHash?: string) {
 /**
  * Legacy HTTP Basic stops working for a principal that holds a second
  * factor: a browser credential prompt cannot carry the factor, so Basic
- * would bypass it. Members are checked in `authorizeMember`; the admin's
- * Basic login is checked on requests the console marks with
- * {@link LEGACY_BASIC_HEADER}.
+ * would bypass it. It also stops working for a principal without one while
+ * the step-up policy requires it to enroll: enrolling needs a console
+ * session, and Basic would skip the enrollment gate that sessions get.
+ * Members are checked in `authorizeMember`; the admin's Basic login is
+ * checked on requests the console marks with {@link LEGACY_BASIC_HEADER}.
  */
 export async function legacyBasicPermitted(
   deps: AdminDeps,
   principal: SessionPrincipal
 ): Promise<boolean> {
-  return !(await hasSecondFactor(deps.pool, principal.kind, principal.login))
+  if (await hasSecondFactor(deps.pool, principal.kind, principal.login)) return false
+  return !enrollmentRequired(await loadStepUpPolicy(deps.pool), principal.kind)
 }
 
 /** The admin sessions' credential fingerprint: an HMAC of the console
@@ -138,7 +195,7 @@ export async function legacyBasicPermitted(
  * password guesses against it). Null when admin sign-in is disabled. */
 export function adminCredentialFingerprint(deps: AdminDeps): string | null {
   if (!deps.consolePassword) return null
-  return createHmac('sha256', deps.adminToken ?? '')
+  return createHmac('sha256', adminTokenValue(deps))
     .update('openflare-console-admin-password-v1\0')
     .update(deps.consolePassword)
     .digest('hex')
@@ -183,13 +240,15 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
     deps,
     `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at, s.ip,
             s.credential_fingerprint, m.credential_hash,
-            exists(select 1 from plane_mfa_totp t
-                    where t.principal_kind = s.principal_kind and t.login = s.login
-                      and t.confirmed_at is not null) as has_factor
+            ${secondFactorExistsSql('s.principal_kind', 's.login')} as has_factor,
+            extract(epoch from now() - s.step_up_at)::double precision as step_up_age,
+            p.require_enrollment, p.sign_in_required, p.grace_minutes,
+            p.member_bearer_allowed, p.actions
        from plane_console_sessions s
        left join plane_members m
          on s.principal_kind = 'member' and m.login = s.login and m.revoked_at is null
         and m.credential_hash = s.credential_fingerprint
+       left join plane_step_up_policy p on p.id = 1
       where s.id_hash=$1 and s.revoked_at is null
         and s.expires_at > now() and s.idle_expires_at > now()`,
     [idHash]
@@ -220,20 +279,48 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   const kind = session.principal_kind as SessionPrincipalKind
   const login = String(session.login)
   const aal = Number(session.aal)
+  // A left join without a policy row yields nulls, which effectivePolicy
+  // reads as the Recommended defaults.
+  const policy = effectivePolicy(session.require_enrollment == null ? undefined : session)
+  c.set('stepUpPolicy', policy)
+  const hasFactor = session.has_factor === true
   // Password-only session of a principal that holds a second factor: only
   // the verify step (and sign-out / session introspection) until it is
-  // raised. Checked before any principal permissions are attached.
-  const pending = aal < 2 && session.has_factor === true
+  // raised, unless the policy does not ask for the factor at sign-in.
+  // Checked before any principal permissions are attached.
+  const pending = aal < 2 && hasFactor && policy.signInRequired
+  const mustEnroll = !hasFactor && enrollmentRequired(policy, kind)
   const ip = session.ip == null ? null : String(session.ip)
-  c.set('consoleSession', { idHash, kind, login, aal, pending, ip })
+  const stepUpAgeSeconds = session.step_up_age == null ? null : Number(session.step_up_age)
+  c.set('consoleSession', {
+    idHash,
+    kind,
+    login,
+    aal,
+    pending,
+    hasFactor,
+    stepUpAgeSeconds,
+    enrollmentRequired: mustEnroll,
+    ip,
+  })
+  const path = new URL(c.req.url).pathname
   if (pending) {
     c.set('auditActor', kind === 'admin' ? { kind: 'admin', id: 'master' } : { kind, id: login })
-    const path = new URL(c.req.url).pathname
-    if (PENDING_SESSION_ROUTES.some(([m, p]) => m === c.req.method && p === path)) return
+    if (routeAllowed(PENDING_SESSION_ROUTES, c.req.method, path)) return
     throw new OfControlError(
       403,
       'Verify the second factor to continue',
       'OF_SECOND_FACTOR_REQUIRED'
+    )
+  }
+  // The policy requires a second factor and this principal has none: only
+  // enrollment (and session housekeeping) until one is confirmed.
+  if (mustEnroll && !routeAllowed(ENROLLMENT_SESSION_ROUTES, c.req.method, path)) {
+    c.set('auditActor', kind === 'admin' ? { kind: 'admin', id: 'master' } : { kind, id: login })
+    throw new OfControlError(
+      403,
+      'Set up a second factor (Settings → Security) to continue',
+      'OF_ENROLLMENT_REQUIRED'
     )
   }
   if (kind === 'admin') {
@@ -509,8 +596,7 @@ function signInClientIp(c: Context, deps: AdminDeps): string | null {
   const header = c.req.header('authorization') ?? ''
   const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   const relayed = c.req.header(CONSOLE_CLIENT_IP_HEADER)?.trim()
-  if (relayed && isIP(relayed) && bearer && isAdminToken(bearer, deps.adminToken ?? ''))
-    return relayed
+  if (relayed && isIP(relayed) && bearer && isAdminToken(bearer, deps.adminToken)) return relayed
   return requestIp(c, deps.trustProxy === true)
 }
 
@@ -633,7 +719,9 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
         verified.fingerprint,
       ]
     )
-    const secondFactorRequired = await hasSecondFactor(deps.pool, principal.kind, principal.login)
+    const methods = await secondFactorMethods(deps.pool, principal.kind, principal.login)
+    const policy = await loadStepUpPolicy(deps.pool)
+    const secondFactorRequired = methods.length > 0 && policy.signInRequired
     await audit({
       action: 'auth.sign_in',
       outcome: 'success',
@@ -641,7 +729,16 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       details: { session: publicId(idHash), aal: 1, secondFactorRequired },
     })
     return c.json(
-      { data: { token, principal, session: mapSession(row!, idHash), secondFactorRequired } },
+      {
+        data: {
+          token,
+          principal,
+          session: mapSession(row!, idHash),
+          secondFactorRequired,
+          secondFactorMethods: secondFactorRequired ? methods : [],
+          enrollmentRequired: methods.length === 0 && enrollmentRequired(policy, principal.kind),
+        },
+      },
       201
     )
   })
@@ -673,11 +770,16 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       ])
       if (row) session = mapSession(row, current.idHash)
     }
+    const pending = current?.pending ?? false
     return c.json({
       data: {
         principal,
         aal: current?.aal ?? 1,
-        secondFactorRequired: current?.pending ?? false,
+        secondFactorRequired: pending,
+        secondFactorMethods: pending
+          ? await secondFactorMethods(deps.pool, principal.kind, principal.login)
+          : [],
+        enrollmentRequired: current?.enrollmentRequired ?? false,
         session,
       },
     })

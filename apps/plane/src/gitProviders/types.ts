@@ -55,6 +55,16 @@ export interface GitPullRequestSummary {
 }
 
 /**
+ * File paths one push reported. `incomplete` is true when the provider's
+ * commit list was truncated or the push was forced, so the set cannot be
+ * trusted for skipping services.
+ */
+export interface GitPushChangedFiles {
+  files: string[]
+  incomplete: boolean
+}
+
+/**
  * Provider-neutral webhook event. A push carries the full set of repository
  * coordinates; any other event type is recorded as a receipt and ignored.
  */
@@ -74,6 +84,17 @@ export interface GitWebhookEvent {
   commitSha: string | null
   beforeCommitSha?: string | null
   actorLogin?: string | null
+  /** Head-commit message provenance copied into deployment history. */
+  commitMessage?: string | null
+  /** Author login reported by the forge for the head commit. */
+  commitAuthorLogin?: string | null
+  /**
+   * Changed files from a complete push payload. Absent when the provider did
+   * not deliver file lists; `incomplete` asks for a compare-API fallback.
+   */
+  changedFiles?: GitPushChangedFiles
+  /** The head commit message carries the `[redeploy-all]` tag. */
+  redeployAll?: boolean
   metadata?: JsonObject
   /** Parsed pull/merge request facts; informational only. */
   pullRequest?: GitPullRequestSummary

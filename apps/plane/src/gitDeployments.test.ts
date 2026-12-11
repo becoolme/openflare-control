@@ -5,13 +5,16 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   GIT_DEPLOYMENT_STATUSES,
+  GIT_TARGET_TYPES,
   assertJsonMetadata,
   canTransitionGitDeployment,
+  gitTargetTypeValue,
   isValidGitBranch,
   isValidGitHubOwner,
   isValidGitHubRepositoryName,
   isValidRootDirectory,
   isValidSecretReference,
+  mapGitRepositoryBinding,
   normalizeGitDeploymentLeaseMs,
   normalizeRootDirectory,
 } from './gitDeployments.js'
@@ -24,14 +27,77 @@ describe('git deployment model validation', () => {
       'QUEUED',
       'CLONING',
       'BUILDING',
+      'PACKING',
       'UPLOADING',
       'DEPLOYING',
       'VERIFYING',
+      'HANDED_OFF',
       'SUCCEEDED',
       'FAILED',
       'SUPERSEDED',
       'CANCELED',
+      'SKIPPED',
     ])
+  })
+
+  it('pins the binding target vocabulary and legacy worker fallback', () => {
+    expect(GIT_TARGET_TYPES).toEqual(['worker', 'app'])
+    expect(gitTargetTypeValue(undefined)).toBe('worker')
+    expect(gitTargetTypeValue('worker')).toBe('worker')
+    expect(gitTargetTypeValue('app')).toBe('app')
+    expect(() => gitTargetTypeValue('service')).toThrow(/unknown git deployment target type/)
+  })
+
+  it('maps worker and app binding targets without changing legacy worker fields', () => {
+    const shared = {
+      binding_id: 'gb1234567890123456789012',
+      provider: 'github',
+      installation_id: '12345',
+      connection_id: null,
+      team_id: 'team',
+      cell_id: 'cell',
+      repo_owner: 'openflare-test',
+      repo_name: 'demo',
+      branch: 'main',
+      root_directory: '.',
+      watch_paths: [],
+      install_command: null,
+      build_command: null,
+      status: 'ACTIVE',
+    }
+    const worker = mapGitRepositoryBinding({
+      ...shared,
+      target_type: 'worker',
+      worker_id: 'team:worker',
+      worker_name: 'worker',
+      container_id: null,
+      container_name: null,
+    })
+    expect(worker).toMatchObject({
+      targetType: 'worker',
+      target: { type: 'worker', id: 'team:worker', name: 'worker' },
+      workerId: 'team:worker',
+      workerName: 'worker',
+      containerId: null,
+      containerName: null,
+    })
+
+    const app = mapGitRepositoryBinding({
+      ...shared,
+      target_type: 'app',
+      worker_id: null,
+      worker_name: null,
+      container_id: 'ctr123',
+      container_name: 'web',
+    })
+    expect(app).toMatchObject({
+      targetType: 'app',
+      target: { type: 'app', id: 'ctr123', name: 'web' },
+      workerId: null,
+      workerName: null,
+      containerId: 'ctr123',
+      containerName: 'web',
+    })
   })
 
   it('accepts only documented state-machine edges', () => {
@@ -57,6 +123,8 @@ describe('git deployment model validation', () => {
     expect(canTransitionGitDeployment('FAILED', 'QUEUED')).toBe(false)
     expect(canTransitionGitDeployment('SUPERSEDED', 'QUEUED')).toBe(false)
     expect(canTransitionGitDeployment('CANCELED', 'FAILED')).toBe(false)
+    expect(canTransitionGitDeployment('SKIPPED', 'QUEUED')).toBe(false)
+    expect(canTransitionGitDeployment('SKIPPED', 'FAILED')).toBe(false)
   })
 
   it('accepts secret references but rejects plaintext-shaped values', () => {

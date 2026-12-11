@@ -5,6 +5,7 @@ import {
   policyFormFrom,
   policyPayload,
   policySummary,
+  restoreApplyCommand,
   restoreCommand,
   unavailableReason,
   type BackupableVolume,
@@ -143,6 +144,7 @@ async function openHistory(v: BackupableVolume) {
   historyFor.value = v
   history.value = null
   historyError.value = null
+  protectError.value = null
   try {
     const res = await consoleApi<{ backups: VolumeBackup[] }>(
       `/api/v1/backups/volumes/${encodeURIComponent(v.volumeId)}/history`
@@ -151,6 +153,29 @@ async function openHistory(v: BackupableVolume) {
   } catch (e) {
     if (historyFor.value === v) historyError.value = e instanceof Error ? e.message : String(e)
   }
+}
+
+// ---- protection ----
+const protectError = ref<string | null>(null)
+async function toggleProtected(b: VolumeBackup) {
+  protectError.value = null
+  const v = historyFor.value
+  if (!v) return
+  const done = await action.run(
+    () =>
+      consoleApi<{ backup: VolumeBackup }>(
+        `/api/v1/backups/volumes/${encodeURIComponent(v.volumeId)}/backups/${encodeURIComponent(b.id)}/protection`,
+        { method: 'PUT', body: JSON.stringify({ protected: !b.protected }) }
+      ),
+    { success: b.protected ? 'backup unprotected' : 'backup protected from retention' }
+  )
+  if (done === undefined) {
+    protectError.value = action.error.value
+    return
+  }
+  const item = history.value?.find((entry) => entry.id === b.id)
+  if (item) Object.assign(item, done.backup)
+  await refresh()
 }
 </script>
 
@@ -173,7 +198,7 @@ async function openHistory(v: BackupableVolume) {
     data-not-ready="destination"
   >
     Volume backups need an S3 destination — cells upload archives straight to it. Add one under
-    <NuxtLink :to="{ query: { tab: 'system' } }">System → Offsite destinations</NuxtLink>.
+    <NuxtLink :to="{ query: { tab: 'destinations' } }">Destinations</NuxtLink>.
   </UiBanner>
   <UiBanner v-if="runError" tone="err" icon="warn">{{ runError }}</UiBanner>
 
@@ -206,7 +231,8 @@ async function openHistory(v: BackupableVolume) {
               @change="toggleAll(($event.target as HTMLInputElement).checked)"
             />
           </th>
-          <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th><th>Size</th><th>Cell</th
+          <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
+          ><th title="Allocated quota, not current usage">Capacity</th><th>Cell</th
           ><th>Capability</th><th>Policy</th><th>Last backup</th><th style="text-align: right"></th>
         </tr>
       </thead>
@@ -239,7 +265,11 @@ async function openHistory(v: BackupableVolume) {
             >
           </td>
           <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
-          <td class="num">{{ v.sizeGb ? `${v.sizeGb} GB` : '—' }}</td>
+          <td
+            class="num"
+            :title="v.sizeGb ? `${v.sizeGb} GB allocated; actual usage is not reported` : undefined"
+            >{{ v.sizeGb ? `${v.sizeGb} GB` : '—' }}</td
+          >
           <td class="sm mono">{{ v.cellId }}</td>
           <td class="sm">
             <span v-if="v.capability" style="color: var(--ok)">supported</span>
@@ -262,6 +292,9 @@ async function openHistory(v: BackupableVolume) {
               <div class="muted">{{
                 fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
               }}</div>
+              <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
+                archive <UiNum :value="v.lastBackup.bytes" kind="bytes" />
+              </div>
               <div
                 v-if="backupFailure(v.lastBackup)"
                 class="vb-err"
@@ -349,6 +382,21 @@ async function openHistory(v: BackupableVolume) {
         Stopping gives a clean copy at the cost of a short outage — on by default for Postgres and
         Redis. Leave it off for files that are only appended or rarely change.
       </p>
+      <label class="chk-inline">
+        <input v-model="form.beforeDeploy" type="checkbox" aria-label="Back up before deploys" />
+        <span>Back up before a deploy and make the deploy wait for it</span>
+      </label>
+      <label v-if="form.beforeDeploy" class="dlg-field">
+        When
+        <UiSelect v-model="form.beforeDeployMode" aria-label="Pre-deploy backup mode">
+          <option value="always">Every deploy</option>
+          <option value="image-major">Only when the image major version changes</option>
+        </UiSelect>
+      </label>
+      <p class="dlg-hint" style="margin: 0">
+        A failed or timed-out pre-deploy backup blocks the deploy instead of starting it on an
+        unprotected volume. The deploy history records the backups it waited for.
+      </p>
       <div class="dlg-row">
         <label class="dlg-field"
           >Keep at most (backups)
@@ -416,7 +464,10 @@ async function openHistory(v: BackupableVolume) {
       <p v-if="historyError" role="alert" style="color: var(--err); margin: 0">{{
         historyError
       }}</p>
-      <p v-else-if="!history" class="muted" style="margin: 0">Loading…</p>
+      <p v-if="protectError" role="alert" style="color: var(--err); margin: 0">{{
+        protectError
+      }}</p>
+      <p v-if="!history" class="muted" style="margin: 0">Loading…</p>
       <p v-else-if="history.length === 0" class="muted" style="margin: 0">No backups yet.</p>
       <div v-for="b in history ?? []" :key="b.id" class="vb-entry" :data-backup="b.id">
         <div class="vb-entry-h">
@@ -427,24 +478,52 @@ async function openHistory(v: BackupableVolume) {
           <span class="sm muted">{{ b.kind }}</span>
           <span class="sm mono">{{ fmtBytes(b.bytes) }}</span>
           <span v-if="b.stoppedContainer" class="sm muted">container stopped</span>
+          <span v-if="b.protected" class="st ok" style="font-size: 12px" data-protected
+            ><i></i>protected</span
+          >
           <span v-if="b.deletedAt" class="sm muted">pruned {{ fmtDate(b.deletedAt) }}</span>
         </div>
         <div v-if="backupFailure(b)" class="vb-err">
           <span v-if="b.errorCode" class="mono">{{ b.errorCode }}</span>
           {{ backupFailure(b)!.message }}
         </div>
-        <dl v-if="b.objectKey || b.sha256" class="vb-kv">
+        <dl v-if="b.objectKey || b.sha256 || b.protectedBy" class="vb-kv">
           <template v-if="b.objectKey"
             ><dt>S3 key</dt><dd class="mono">{{ b.objectKey }}</dd></template
           >
           <template v-if="b.sha256"
             ><dt>sha256</dt><dd class="mono">{{ b.sha256 }}</dd></template
           >
+          <template v-if="b.protectedBy"
+            ><dt>protected by</dt><dd class="mono">{{ b.protectedBy }}</dd></template
+          >
         </dl>
+        <div v-if="b.status === 'DONE' && !b.deletedAt" class="vb-protect">
+          <UiButton
+            size="sm"
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="toggleProtected(b)"
+            >{{ b.protected ? 'Unprotect' : 'Protect from retention' }}</UiButton
+          >
+        </div>
         <div v-if="restoreCommand(b)" class="vb-restore">
+          <strong class="sm">1. Prepare (safe: writes only a staging volume)</strong>
           <pre class="mono">{{ restoreCommand(b) }}</pre>
           <UiButton size="sm" variant="secondary" type="button" @click="copy(restoreCommand(b)!)"
-            ><UiIcon name="copy" :size="12" />Copy restore command</UiButton
+            ><UiIcon name="copy" :size="12" />Copy prepare command</UiButton
+          >
+          <strong class="sm" style="margin-top: 8px"
+            >2. Apply (stop the container first; explicit confirmation)</strong
+          >
+          <pre class="mono">{{ restoreApplyCommand(b) }}</pre>
+          <UiButton
+            size="sm"
+            variant="secondary"
+            type="button"
+            @click="copy(restoreApplyCommand(b))"
+            ><UiIcon name="copy" :size="12" />Copy apply command</UiButton
           >
         </div>
       </div>
@@ -453,8 +532,10 @@ async function openHistory(v: BackupableVolume) {
         class="dlg-hint"
         style="margin: 0"
       >
-        Run the command on the cell host that owns the volume, with the container stopped. The
-        download link expires after an hour; reopen this history for a fresh one.
+        Run both commands on the cell host that owns the volume. Prepare leaves the live volume
+        untouched; apply requires the container to be stopped, keeps the old volume as an automatic
+        pre-restore backup, and rolls back if the swap fails. The download link expires after an
+        hour; reopen this history for a fresh one.
       </p>
     </div>
   </UiDialog>
@@ -476,10 +557,15 @@ async function openHistory(v: BackupableVolume) {
   margin-left: 6px;
 }
 .vb-err {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   color: var(--err);
   font-size: 12px;
   max-width: 280px;
-  word-break: break-word;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .vb-errors {
   margin: 0;

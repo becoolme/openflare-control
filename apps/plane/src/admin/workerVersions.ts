@@ -1,0 +1,191 @@
+import type { PoolClient } from 'pg'
+import {
+  assertWorkerCompatibility,
+  assertSecretsStoreBindings,
+  OF_MAX_WORKER_ENV_ENTRIES,
+  OfControlError,
+  type OfCellTx,
+  type OfQueueConsumerDraft,
+  type OfQuotasRecord,
+} from 'openflare-control'
+import { mutateCellAndPublish } from '../publish.js'
+import { type AdminDeps } from './context.js'
+import { lockWorkerEnvAndKeysBeforeCell, versionActivationLockKeys } from './workerVersionLocks.js'
+
+export { lockWorkerEnvAndKeysBeforeCell, versionAdmissionLockKeys } from './workerVersionLocks.js'
+import {
+  createVersion,
+  createVersionInTransaction,
+  type CreateVersionResult,
+} from './workerVersionCreation.js'
+
+export { createVersion, createVersionInTransaction, type CreateVersionResult }
+
+/** Recheck asset manifests inside the activation transaction, after the
+ * team asset advisory lock has been acquired. Inactive versions do not pin
+ * asset rows forever, so activation is the last fail-closed boundary. */
+async function assertAssetBindingsInTransaction(
+  deps: AdminDeps,
+  client: PoolClient,
+  teamIdValue: string,
+  bindings: readonly { type?: string; resourceId?: string }[]
+): Promise<void> {
+  for (const binding of bindings) {
+    if (binding.type !== 'ASSETS' || typeof binding.resourceId !== 'string') continue
+    if (!deps.assetStore) {
+      throw new OfControlError(409, 'Asset store is not configured')
+    }
+    const claimed = await client.query(
+      'select 1 from plane_asset_manifests where team_id=$1 and digest=$2 limit 1',
+      [teamIdValue, binding.resourceId]
+    )
+    if (
+      claimed.rows.length === 0 ||
+      !(await deps.assetStore.hasManifest(teamIdValue, binding.resourceId))
+    ) {
+      throw new OfControlError(409, 'Asset manifest is no longer uploaded')
+    }
+  }
+}
+
+export async function isWorkflowTarget(
+  client: PoolClient,
+  cell: string,
+  targetWorkerId: string
+): Promise<boolean> {
+  const result = await client.query(
+    'select 1 from plane_workflows where cluster_id=$1 and service_worker_id=$2 limit 1',
+    [cell, targetWorkerId]
+  )
+  return result.rows.length > 0
+}
+
+export async function isActiveTailTarget(
+  client: PoolClient,
+  cell: string,
+  targetWorkerId: string
+): Promise<boolean> {
+  const result = await client.query(
+    `select 1
+       from plane_workers w
+       join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+      where w.cluster_id=$1
+        and ((v.row->'tailConsumers') @> to_jsonb($2::text)
+          or (v.row->'streamingTailConsumers') @> to_jsonb($2::text))
+      limit 1`,
+    [cell, targetWorkerId]
+  )
+  return result.rows.length > 0
+}
+
+/** Activate a version and replace its render-input vars atomically. The
+ * reference plane's `PlaneCellTx` exposes `applyVersionVars`; keep this cast
+ * local so the portable OfCellTx interface stays unchanged. */
+export interface ActivatableVersion {
+  readonly compatibilityDate: string
+  readonly compatibilityFlags: readonly string[]
+  readonly quotas?: OfQuotasRecord | null
+  readonly versionId: string
+  readonly varValues: Readonly<Record<string, string>>
+  readonly bindings?: readonly {
+    readonly name?: string
+    readonly type?: string
+    readonly resourceId?: string
+  }[]
+  readonly jsonVars?: Readonly<Record<string, unknown>> | null
+  readonly versionMetadata?: string | null
+  readonly queueConsumers?: readonly OfQueueConsumerDraft[] | null
+  readonly tailConsumers?: readonly string[] | null
+  readonly streamingTailConsumers?: readonly string[] | null
+}
+
+type VersionCreationResult = Awaited<ReturnType<typeof createVersion>>
+export type DeployMutationResult = VersionCreationResult & { activated: boolean }
+
+/**
+ * Activate inside a caller-supplied cell transaction. This is the exact
+ * operation sequence used by the management API; exporting the primitive lets
+ * the git-runner deploy endpoint include activation, publication, and job
+ * fencing in one transaction without copying the validation semantics.
+ */
+export async function activateVersionInTransaction(
+  tx: OfCellTx,
+  teamIdValue: string,
+  workerIdToActivate: string,
+  version: ActivatableVersion,
+  publish = true
+): Promise<void> {
+  assertWorkerCompatibility(version.compatibilityDate, version.compatibilityFlags)
+  assertSecretsStoreBindings(version.bindings ?? [])
+  const referenceTx = tx as unknown as {
+    assertVersionReferences?: (
+      teamId: string,
+      workerIdToActivate: string,
+      version: ActivatableVersion
+    ) => Promise<void>
+    applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
+    workerSecretCount?: (workerId: string) => Promise<number>
+  }
+  if (referenceTx.assertVersionReferences) {
+    await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
+  }
+  // An unpublished selection may stage a peer before its first deployment.
+  if (publish) await tx.assertServiceTargetsInTx(workerIdToActivate, version.versionId)
+  await tx.activateVersion(workerIdToActivate, version.versionId)
+  if (typeof referenceTx.applyVersionVars !== 'function') {
+    throw new OfControlError(501, 'store does not support version vars')
+  }
+  if (typeof referenceTx.workerSecretCount !== 'function') {
+    throw new OfControlError(501, 'store does not support worker env budgets')
+  }
+  // Secrets can be created after a candidate version was saved, and legacy
+  // versions can predate this budget. Re-validate at activation time because
+  // activation atomically replaces the worker's text vars.
+  const activationEnvEntries =
+    Object.keys(version.varValues ?? {}).length +
+    Object.keys(version.jsonVars ?? {}).length +
+    (await referenceTx.workerSecretCount(workerIdToActivate))
+  if (activationEnvEntries > OF_MAX_WORKER_ENV_ENTRIES) {
+    throw new OfControlError(
+      409,
+      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'OF_WORKER_ENV_LIMIT'
+    )
+  }
+  await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
+}
+
+export async function activateVersionWithVarsAndPublish(
+  deps: AdminDeps,
+  cell: string,
+  teamIdValue: string,
+  workerIdToActivate: string,
+  version: ActivatableVersion
+): Promise<number | null> {
+  const mutation = await mutateCellAndPublish(
+    deps,
+    {
+      cellId: cell,
+      cause: 'ACTIVATE',
+      target: {
+        workerId: workerIdToActivate,
+        versionId: version.versionId,
+        requestTeamId: teamIdValue,
+      },
+      beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+        workerIdToActivate,
+        versionActivationLockKeys(teamIdValue, version)
+      ),
+    },
+    async (client, tx) => {
+      await assertAssetBindingsInTransaction(deps, client, teamIdValue, version.bindings ?? [])
+      await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
+    }
+  )
+  return mutation.revision
+}
+
+/** System workers (r2 public access and future plane-owned infrastructure)
+ * live in the reserved sys- namespace. They are fully managed by the plane:
+ * user-driven deploys, activation or deletion would silently break the
+ * feature they implement, so the mutation endpoints reject them. */

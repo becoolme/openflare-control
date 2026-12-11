@@ -9,8 +9,9 @@
 #
 # The installer does this for you with `--enable-standalone-containers`
 # (which requires `--enable-containers`): it writes
-# OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 + OF_STANDALONE_RUNTIME to .env
-# and passes this file after the containers overlay to every compose call
+# OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1, OPENFLARE_TRUST_MODE and the
+# generated OF_STANDALONE_* keys to .env, and passes this file after the
+# containers overlay to every compose call
 # (the updater and reconcile hook do the same while both flags are set).
 #
 # Source builds: the runner ships in the container-agent image, so set
@@ -22,17 +23,26 @@
 # Required (.env): everything the containers overlay requires, plus
 #   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
 # Optional:
+#   OPENFLARE_TRUST_MODE=single-owner
+#                                   or shared. shared rejects runc and
+#                                   requires quota enforcement fail-closed.
 #   OF_STANDALONE_RUNTIME=runsc   (default; gVisor). runc is a single-owner
 #                                   opt-in (installer: --standalone-runtime runc):
 #                                   no sandbox between tenant images and the
 #                                   host kernel — never on a shared host.
+#   OF_STANDALONE_ENFORCE_DISK_QUOTA=0|1
+#                                   Installer-generated proof that the Docker
+#                                   data root is XFS with project quota. 1 adds
+#                                   --enforce-disk-quota; shared requires 1.
 #   OF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
 #                                 Public TCP for standalone containers
-#                                 (containers-public-tcp-design). OFF while
-#                                 unset: no [standalone.public_tcp] table, no
-#                                 capability, and of-tcp-ingress stays idle
-#                                 with no listener. Set it to the address
-#                                 tenants dial (installer:
+#                                 (containers-public-tcp-design). The installer
+#                                 defaults it to the detected public IPv4 on a
+#                                 fresh Standalone install; `off` (or unset)
+#                                 keeps it off: no [standalone.public_tcp]
+#                                 table, no capability, and of-tcp-ingress
+#                                 stays idle with no listener. Set it to the
+#                                 address tenants dial (installer:
 #                                 --standalone-public-tcp-address).
 #   OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
 #                                 Host port pool (default; >= 1024, at most
@@ -53,11 +63,12 @@
 #                               assignment.json, the runner writes status.json
 #                               (cell-standalone volume, 0700 uid 10001).
 #   /run/openflare/containers   runtime_dir: <tenant>/<container>/<port>.sock,
-#                               owned by the runner, group = of-host's group
-#                               (both run as OF_UID:OF_GID), dirs 0750 /
-#                               sockets 0660. Mounted read-only into of-host:
-#                               connecting to a unix socket needs no write
-#                               access to the mount, only to the socket inode.
+#                               owned by the runner. Runner, of-host and
+#                               of-tcp-ingress all run as OF_UID:OF_GID; dirs
+#                               0750 / sockets 0660. Mounted read-only into
+#                               of-host and of-tcp-ingress: connecting to a
+#                               unix socket needs no write access to the mount,
+#                               only write permission on the socket inode.
 #   /run/of/render-inputs      read-only in the runner (cell-run volume).
 #   /run/openflare/gateway      runner writes map.json (0640); read-only in
 #                               of-container-gateway.
@@ -81,10 +92,10 @@
 # ---- Public TCP ingress (containers-public-tcp-design) -------------------
 #   of-tcp-ingress binds one host port per exposed container port (pool
 #   >= 1024, so no capabilities at all), admits only the exposure's source
-#   CIDRs and relays bytes to the container's bridge address. No TLS is
-#   terminated. Host netns, uid 10001, cap_drop ALL, no-new-privileges, no
-#   Docker socket. With public TCP off the map is always empty: it binds
-#   nothing.
+#   CIDRs and splices bytes to the runner's per-port unix socket (the runner
+#   round-robins to ready container bridge addresses). No TLS is terminated.
+#   Host netns, uid 10001, cap_drop ALL, no-new-privileges, no Docker socket.
+#   With public TCP off the map is always empty: it binds nothing.
 
 x-of-cell-standalone: &of-cell-standalone
   user: '${OF_UID:-10001}:${OF_GID:-10001}'
@@ -125,8 +136,9 @@ services:
   of-container-runner:
     <<: *of-cell-standalone
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.12.0}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.14.1}}
     network_mode: host
+    cap_drop: ['ALL']
     cap_add: ['NET_ADMIN']
     group_add:
       ['${OF_DOCKER_SOCKET_GID:?set OF_DOCKER_SOCKET_GID to the gid owning /var/run/docker.sock}']
@@ -145,14 +157,34 @@ services:
       cell-init:
         condition: service_completed_successfully
     environment:
+      OPENFLARE_TRUST_MODE: ${OPENFLARE_TRUST_MODE:-single-owner}
       OF_STANDALONE_RUNTIME: ${OF_STANDALONE_RUNTIME:-runsc}
+      OF_STANDALONE_ENFORCE_DISK_QUOTA: ${OF_STANDALONE_ENFORCE_DISK_QUOTA:-0}
     entrypoint: ['/bin/sh', '-ec']
     command:
       - |
+        case "$$OPENFLARE_TRUST_MODE" in
+          single-owner|shared) ;;
+          *) echo "of-container-runner: unsupported OPENFLARE_TRUST_MODE=$$OPENFLARE_TRUST_MODE" >&2; exit 1 ;;
+        esac
         case "$$OF_STANDALONE_RUNTIME" in
           runsc) set -- ;;
-          runc) set -- --allow-runc-single-owner ;;
+          runc)
+            if [ "$$OPENFLARE_TRUST_MODE" = shared ]; then
+              echo "of-container-runner: runc is forbidden in shared trust mode" >&2; exit 1
+            fi
+            set -- --allow-runc-single-owner
+            ;;
           *) echo "of-container-runner: unsupported OF_STANDALONE_RUNTIME=$$OF_STANDALONE_RUNTIME" >&2; exit 1 ;;
+        esac
+        case "$$OF_STANDALONE_ENFORCE_DISK_QUOTA" in
+          1) set -- "$$@" --enforce-disk-quota ;;
+          0)
+            if [ "$$OPENFLARE_TRUST_MODE" = shared ]; then
+              echo "of-container-runner: shared trust mode requires enforced disk quotas" >&2; exit 1
+            fi
+            ;;
+          *) echo "of-container-runner: OF_STANDALONE_ENFORCE_DISK_QUOTA must be 0 or 1" >&2; exit 1 ;;
         esac
         exec /usr/local/bin/of-container-runner \
           --assignment-dir /run/openflare/standalone \
@@ -171,7 +203,7 @@ services:
   of-container-gateway:
     <<: *of-cell-standalone
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.12.0}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.14.1}}
     network_mode: host
     cap_drop: ['ALL']
     cap_add: ['NET_BIND_SERVICE']
@@ -190,16 +222,19 @@ services:
       - /run/openflare/network-ingress
 
   # Public TCP ingress. Same image; reads only the runner's public-tcp.json
-  # and dials only container bridge addresses.
+  # and connects only to the runner's per-port unix sockets. The socket tree
+  # is read-only: connect(2) needs write permission on the socket inode,
+  # not write access to the mount.
   of-tcp-ingress:
     <<: *of-cell-standalone
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.12.0}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.14.1}}
     network_mode: host
     cap_drop: ['ALL']
     security_opt: ['no-new-privileges:true']
     read_only: true
     volumes:
+      - cell-standalone-sockets:/run/openflare/containers:ro
       - cell-standalone-public-tcp:/run/openflare/public-tcp:ro
       - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status
     depends_on:

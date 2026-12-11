@@ -1,0 +1,92 @@
+name: Release advisories
+
+# The signed advisory feed is re-signed daily so clients can enforce a short
+# maximum age independently of `expiresAt`. Publication only ever replaces the
+# `signed-advisories.json` asset on the fixed `security-feed` release; cutting
+# a normal product release is not required to publish an advisory.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-advisories
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    # Only reviewed advisory sources on main may be signed. A manual dispatch
+    # from any other branch would otherwise let anyone with write access sign
+    # and publish a forged feed. The signing key lives only in the
+    # `security-advisories` environment, whose deployment branch policy must
+    # be restricted to main so the secret is unavailable to other refs.
+    if: github.ref == 'refs/heads/main'
+    environment: security-advisories
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FEED_RELEASE: security-feed
+      FEED_ASSET: signed-advisories.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+
+      - name: Require the advisory signing key
+        env:
+          OPENFLARE_ADVISORY_SIGNING_KEY: ${{ secrets.OPENFLARE_ADVISORY_SIGNING_KEY }}
+        run: |
+          if [ -z "$OPENFLARE_ADVISORY_SIGNING_KEY" ]; then
+            echo "::error::OPENFLARE_ADVISORY_SIGNING_KEY is not configured; refusing to publish an unsigned or stale feed"
+            exit 1
+          fi
+
+      - name: Determine the next monotonic revision
+        id: revision
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/advisories
+          revision=0
+          # Only a missing feed release (HTTP 404) starts at revision 1. Any
+          # other lookup failure (network, rate limit, auth) fails the job
+          # instead of silently restarting the revision sequence.
+          if ! assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$FEED_RELEASE" --jq '.assets[].name' 2>/tmp/advisories/lookup.err); then
+            if grep -q 'HTTP 404' /tmp/advisories/lookup.err; then
+              assets=''
+            else
+              cat /tmp/advisories/lookup.err >&2
+              echo "::error::cannot read the published advisory feed release; refusing to guess the revision"
+              exit 1
+            fi
+          fi
+          if grep -Fxq "$FEED_ASSET" <<<"$assets"; then
+            # The asset exists: a failed download or an unreadable revision
+            # must fail the job, never restart the feed at revision 1 (every
+            # client would reject it as a rollback).
+            gh release download "$FEED_RELEASE" --pattern "$FEED_ASSET" --dir /tmp/advisories --clobber
+            revision=$(node -e "const f=require('/tmp/advisories/$FEED_ASSET'); const r=f?.payload?.revision; if (!Number.isSafeInteger(r) || r < 1) process.exit(1); process.stdout.write(String(r))")
+          fi
+          echo "next=$((revision + 1))" >> "$GITHUB_OUTPUT"
+
+      - name: Sign from the reviewed advisory directory
+        env:
+          OPENFLARE_ADVISORY_SIGNING_KEY: ${{ secrets.OPENFLARE_ADVISORY_SIGNING_KEY }}
+        run: |
+          node scripts/release/sign-advisories.mjs \
+            --revision "${{ steps.revision.outputs.next }}" \
+            --out /tmp/advisories/$FEED_ASSET
+
+      - name: Publish the signed feed
+        run: |
+          if ! gh release view "$FEED_RELEASE" >/dev/null 2>&1; then
+            gh release create "$FEED_RELEASE" \
+              --title "Signed security advisory feed" \
+              --notes "Machine-readable release advisories. This release is updated in place; see docs/security/release-advisories.md." \
+              --latest=false
+          fi
+          gh release upload "$FEED_RELEASE" /tmp/advisories/$FEED_ASSET --clobber

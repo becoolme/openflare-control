@@ -32,6 +32,26 @@ browser ──▶ console:8788
 - Static output is `apps/console/.output/public`; the Docker image copies it to
   `/app/public`.
 
+## API type contract
+
+`app/composables/useConsoleApi.ts` is the Console's only runtime API layer; it
+declares the request and response shapes pages consume. The Plane publishes
+`docs/openapi.json`, and `scripts/generate-console-openapi-types.mjs` generates
+`app/types/generated/plane-openapi.v1.ts` from it.
+
+The generated schema is the source of truth for resources that have a
+published component. `app/types/console-openapi-contract.ts` asserts the
+assignment between each generated schema and its Console type, and `nuxi
+typecheck` checks those assertions. `test/openapi-generated-contract.test.ts`
+requires every exported Console API type to be either schema-backed in that
+file or listed there as console-only. Add a contract entry when a published
+schema gains a Console consumer; keep console-only shapes explicit with the
+reason they have no schema.
+
+There is no generated operation client: the Console server proxies calls and
+`useConsoleApi.ts` owns the request paths and bodies, so
+`pnpm contract:console-types` regenerates only the schema types.
+
 ## Sign-in and sessions
 
 Browsers sign in on `/sign-in`:
@@ -90,23 +110,38 @@ edge.
 
 ### Two-factor authentication
 
-Settings → Two-factor authentication (Workspace for members) adds an
-authenticator app:
+Settings → Two-factor authentication (Workspace for members) adds passkeys,
+an authenticator app, or both. The first factor of either kind issues 10
+recovery codes; the console shows them once, with **Copy** and **Download**.
+The plane keeps only their hashes; Settings shows how many are left.
+
+Authenticator app:
 
 1. **Set up authenticator app** asks for your current password (members:
    your member credential), then shows a QR code and the key as text. The
    setup expires after 10 minutes.
 2. Enter the 6-digit code from the app and select **Turn on**. The console
-   shows 10 recovery codes once, with **Copy** and **Download**, and replaces
-   the session cookie with a new one. The plane keeps only their hashes;
-   Settings shows how many are left.
-3. **Regenerate recovery codes** and **Remove** each ask for a current code
-   from the app or a recovery code. **Remove** also signs out your other
-   sessions.
+   replaces the session cookie with a new one.
 
-With a factor enrolled, sign-in has a second step: after the password, enter
-the code from the app, or select **Use a recovery code**. Each recovery code
-works once. Until that step succeeds the session can only finish or cancel
+Passkeys (needs `CONSOLE_PUBLIC_ORIGIN`, below):
+
+1. **Add passkey** asks for a name (for example "Alice laptop": the admin
+   login is shared, so the name tells operators apart in the audit log) and
+   your current password, then opens the browser's passkey prompt. The
+   authenticator must verify you (PIN, fingerprint or face). The console then
+   replaces the session cookie with a new one.
+2. Add several passkeys (up to 20), for example one per device. **Rename**
+   changes a name; **Remove** removes one.
+
+**Regenerate recovery codes** and each **Remove** ask for a proof first: a
+passkey, a code from the app, or a recovery code. Removing the last factor
+also deletes the recovery codes and signs out your other sessions; removing
+one of several does neither.
+
+With a factor enrolled, sign-in has a second step after the password. The
+console offers the passkey first when you have one and this browser can use
+it, then the authenticator app, then **Use a recovery code**. Each recovery
+code works once. Until that step succeeds the session can only finish or cancel
 the sign-in: pages redirect back to `/sign-in` and API calls get
 `403 OF_SECOND_FACTOR_REQUIRED`. A successful verification replaces the
 session cookie with a new one. Failed codes are limited per client address
@@ -117,14 +152,97 @@ address, yours included. When it trips, the plane sends the
 `auth.second_factor.locked` notification: someone has the password, so
 change it (for a member, rotate the member credential).
 
-The second factor protects console sign-in only. Member credentials used as
-API Bearer tokens, API keys and the MCP OAuth authorize page are not asked for
-a code.
+Once a member turns on two-factor authentication, the member credential only
+signs in here. API calls with it as a Bearer token get
+`403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, the MCP authorize page refuses
+it, and MCP clients authorized with it are disconnected. For scripts, create a member API key (`ofp_`) in the **API keys** panel,
+limited to the teams and scopes needed.
+API keys and the admin token are not asked for a code.
 
-The administrator can reset a member who lost the app
-(`DELETE /api/v1/members/{login}/mfa`), which also ends that member's
-sessions. An administrator who lost the app and every recovery code uses the
+#### Member API keys
+
+Members manage personal automation keys in Workspace → Security → **API keys**.
+Creation asks for the current member credential when the member has no second
+factor; with a factor it requires a verified session and may ask for the shared
+step-up confirmation. The plaintext `ofp_` key is shown once. Keys require an
+expiry and can be restricted to a subset of the member's teams and resource
+scopes. They never become broader than the member's current access, and
+revoking a key, removing a team, changing a role or disabling/resetting the
+member takes effect immediately.
+
+#### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
+
+A passkey is bound to one site. Set `CONSOLE_PUBLIC_ORIGIN` on the control
+plane to the console's origin exactly as the browser's address bar shows it,
+for example `https://console.example.com` (no path). Its
+host is the WebAuthn relying party ID, and the plane accepts passkey
+responses only from that origin. It must be `https://`, or `http://localhost`
+(and `*.localhost`) for development; IP addresses cannot hold passkeys. When
+it is unset, Settings and the sign-in screen hide passkeys and say why; when
+it is set but invalid, the plane refuses to start. The console also hides
+passkeys, with a reason, on a page that is not a secure context, in a browser
+without WebAuthn, or when it is opened at another address than
+`CONSOLE_PUBLIC_ORIGIN`.
+
+**Changing `CONSOLE_PUBLIC_ORIGIN` changes the relying party ID**, so every
+existing passkey stops working: browsers offer it only on the old origin. A
+user who has an authenticator app or a recovery code signs in with it, removes
+the old passkeys and adds new ones. A user whose only factor is a passkey and
+who has no recovery code left is locked out: the administrator resets a
+member (`DELETE /api/v1/members/{login}/mfa`), and the admin's own factor is
+cleared with the break-glass command in
+[operations.md](operations.md#admin-second-factor-break-glass). Before moving
+the console, make sure everyone has a recovery code or a second kind of
+factor.
+
+The plane keeps each passkey's public key, credential ID and signature
+counter, never anything secret. A counter that goes backwards (a sign of a
+cloned authenticator) is refused, except for authenticators that always
+report zero, as synced passkeys do. Challenges are kept by the plane, valid
+for 5 minutes, bound to the session and purpose that asked, and used once.
+
+The administrator can reset a member who lost every factor
+(`DELETE /api/v1/members/{login}/mfa`, which removes the app, passkeys and
+recovery codes), which also ends that member's sessions. An administrator who lost the app and every recovery code uses the
 break-glass command in [operations.md](operations.md#admin-second-factor-break-glass).
+
+### Step-up: "Confirm it's you"
+
+With a factor enrolled, some management actions ask for it again before
+they run. When the plane answers `403 OF_STEP_UP_REQUIRED`, the console opens
+one shared **Confirm it's you** dialog naming the action (for example
+"Delete a worker") and offers a passkey first, then the authenticator app,
+then a recovery code. After a successful confirmation the console retries the
+request once; cancelling leaves the action undone and shows
+"Not confirmed: … was cancelled." Requests waiting behind the dialog are
+confirmed one at a time; a confirmation also lets waiting actions in the
+grace window through.
+
+The administrator chooses what asks, in Settings → **Step-up**:
+
+- **Preset**: Recommended (identity, credentials, secrets, destructive data
+  and installation changes), Strict (every change) or Off (only the
+  always-protected actions). A preset resets every action; changing one
+  action afterwards shows **Custom**.
+- **Per action**, grouped by category: **Off**, **Within grace** (a
+  confirmation in the last few minutes covers it) or **Every time** (each
+  request asks, and the confirmation covers that one request). Actions marked
+  **Always protected** (changing this policy, adding or removing a factor,
+  regenerating recovery codes, resetting a member's factor) cannot be Off.
+- **Grace minutes** (1–60, default 5).
+- **Require a second factor**: not required, for the admin, or for everyone.
+  A session that must enroll can only reach the security settings until it
+  adds a factor; the console sends it to Settings → Two-factor
+  authentication.
+- **Ask for the second factor at sign-in** (on by default). Turned off, sign-in
+  takes the password alone and protected actions still ask.
+- **Let member credentials run protected actions without a step-up.** A
+  member's `ofm_` credential used as a Bearer token cannot answer the dialog,
+  so protected actions refuse it unless this is on.
+
+Saving the policy is itself always protected, so the dialog asks first. The
+admin token, API keys, worker tokens and MCP clients are never asked: issuing
+each of them is protected instead.
 
 ### Legacy Basic auth (deprecated)
 
@@ -176,6 +294,7 @@ export PLANE_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export PLANE_SIGNING_SECRET="$(openssl rand -hex 32)"
 export PLANE_SECRETS_KEY="$(openssl rand -hex 32)"
 export CONSOLE_AUTH_PASSWORD="$(openssl rand -hex 16)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 docker compose up -d --build
 # UI:    http://127.0.0.1:8788  (sign in as admin with $CONSOLE_AUTH_PASSWORD)
 # Plane: http://127.0.0.1:8787
@@ -263,6 +382,16 @@ The all-in-one `gitdeploy` profile runs the catalog on the private plane–runne
 Use **Add build variable** during Git import or **Worker Settings → Git build variables and secrets** on a connected Worker. The next push or redeploy snapshots the current values. Existing queued jobs and retries retain their original inputs. Changing the installation, repository, branch or root directory clears the settings for subsequent jobs.
 
 The install command, build command and artifact build run with these variables in the container. Worker runtime bindings are configured separately. Repository code can deliberately write environment values into its output artifacts. The runner masks literal secret values and their URL-encoded, JSON-escaped and base64 forms in build diagnostics, disables Docker's persistent output log for secret-bearing builds, and omits clipped streams that could contain a partial secret. Upgrade the runner along with the plane to execute jobs that use this feature. [Cloudflare build environment](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-variables-and-secrets)
+
+### App build variables and secrets
+
+For an app image build, open **Apps → {app} → Settings → Build variables and secrets**. The plane stores the set sealed on the app and does not copy it onto a build job row. When a runner claims a build, the plane decrypts the current set into that claim's memory-only `buildEnvironment` block. Editing the set therefore affects builds claimed after the edit, including a build that was already queued but had not been claimed yet.
+
+The runner passes every entry to BuildKit through its secret-input channel, as a file outside the build context. A Dockerfile reads one explicitly, for example `RUN --mount=type=secret,id=NPM_TOKEN ./build-with-token.sh`; BuildKit exposes it at `/run/secrets/NPM_TOKEN` for that command only. Entries are not passed as build arguments or environment variables, and a build must never copy one into an `ARG`, `ENV`, label or image layer. The **Secret** flag does not change this delivery channel; it changes readback and redaction. Non-secret values remain readable in the editor. Secret values are write-only: the editor shows **Stored secret** but never the value, and the runner redacts them from build diagnostics. Leaving a stored secret's value blank keeps it, entering a value replaces it, and removing the row deletes it when the whole set is saved.
+
+Saving replaces the whole set and is checked against the revision the editor loaded. If someone else saves first, the console reloads the latest values and shows a revision conflict; review the reloaded entries before saving again. When the step-up policy protects this action, **Confirm it's you** opens before the save; after confirmation the console retries the save with the same revision header. A viewer member can read the list but cannot save it.
+
+Public Dockerfile inputs are supplied separately as build arguments when a build is enqueued. Build arguments can appear in image metadata, so never put secrets in them. If a build argument and a secret build variable share a name, the plane rejects the deployment request with `400 OF_BUILD_ARG_SECRET_COLLISION` while enqueueing the build, before creating the deployment or build rows. This check cannot run when the build environment is saved, because build arguments arrive with each deployment. If the secret is added while a build is already queued, that build instead fails when it is claimed with the same error code. Rename either the argument or the secret and deploy again.
 
 ## Browser Run
 

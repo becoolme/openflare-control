@@ -7,16 +7,18 @@ it must fail if any boundary below is widened.
 
 ## Principals
 
-| Principal        | Credential                                                                                                                        | Decided in                                        | Reach                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)          | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                           |
-| Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`           | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                    |
-| MCP OAuth client | OAuth access token → delegated API key                                                                                            | `mcp/`                                            | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                        |
-| Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`           | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. |
-| Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`       | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                     |
-| Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts` | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                                              |
-| Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                       | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                 |
-| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                         |
+| Principal        | Credential                                                                                                                        | Decided in                                          | Reach                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)            | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`             | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                                                                                                     |
+| MCP OAuth client | OAuth access token → delegated API key                                                                                            | `mcp/`                                              | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                                                                                                         |
+| Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`             | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
+| Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`         | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                      |
+| Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts` | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. Membership, role, revocation, expiry and policy are re-read on every request.                                                                                                                                                              |
+| Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`   | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                                                                                                                               |
+| Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                              |
 
 ## Console sessions
 
@@ -42,8 +44,10 @@ SHA-256 in `plane_console_sessions`.
   (`/api/v1/auth/session`, `/auth/sessions`, `/auth/sessions/:id`,
   `/auth/sessions/revoke-others`, `/auth/sign-out`) only acts on the calling
   principal's own sessions; another principal's session id is a 404. These,
-  `/auth/verify` and the caller's own second-factor routes (`/auth/mfa`,
-  `/auth/mfa/totp`, `/auth/mfa/totp/confirm`, `/auth/mfa/recovery-codes`) are
+  `/auth/verify`, `/auth/verify/options` and the caller's own second-factor
+  routes (`/auth/mfa`, `/auth/mfa/totp`, `/auth/mfa/totp/confirm`,
+  `/auth/mfa/passkeys`, `/auth/mfa/passkeys/options`,
+  `/auth/mfa/passkeys/:id`, `/auth/mfa/recovery-codes`) are
   the only `/api/v1/auth/` routes on a member's allow-list.
 - Sign-in refuses any `Authorization` header except the master bearer the
   console uses to relay the client address (`403
@@ -72,7 +76,13 @@ the console's `e2e.backend.test.ts`.
 ### Second factor
 
 A principal (the admin or a member) may enroll one TOTP authenticator app
-(RFC 6238: SHA-1, 6 digits, 30-second steps, one step of drift either way).
+(RFC 6238: SHA-1, 6 digits, 30-second steps, one step of drift either way)
+and up to 20 passkeys (WebAuthn), in any combination. "Has a second factor"
+means a confirmed TOTP factor or at least one passkey; it is one check
+(`hasSecondFactor` / `secondFactorExistsSql` in `mfa/store.ts`), so every
+rule below applies the same to a principal whose only factor is a passkey.
+Recovery codes (10) are issued with the first factor of either kind, and only
+while the principal has no unused ones.
 
 - Enrollment runs in a console session only (`403 OF_CONSOLE_SESSION_REQUIRED`
   for Bearer callers) and needs the current password in the body
@@ -86,6 +96,38 @@ A principal (the admin or a member) may enroll one TOTP authenticator app
   console swaps its cookie and never shows the token), and emits
   `auth.mfa.enrolled`. A confirmed factor is never replaced: remove it first
   (`409 OF_MFA_ALREADY_ENROLLED`).
+- **Passkeys.** The relying party is `CONSOLE_PUBLIC_ORIGIN` (plane
+  environment): its host is the RP ID and it is the only accepted origin,
+  checked by `@simplewebauthn/server` (pinned) on every response together
+  with the RP ID hash, the challenge and the signature. It must be a bare
+  `https://` origin with a DNS name, or `http://localhost` / `*.localhost`;
+  unset, every passkey route answers `409 OF_PASSKEYS_UNAVAILABLE` and
+  `GET /api/v1/auth/mfa` says why (fail closed); set but invalid, the plane
+  does not start. Registration (`POST /api/v1/auth/mfa/passkeys/options
+{password}` then `POST /api/v1/auth/mfa/passkeys {nickname, response}`)
+  re-proves the password exactly like TOTP enrollment (same attempt buckets,
+  `auth.reauth.failed`), requires user verification, accepts attestation
+  `none` and algorithms EdDSA, ES256 and RS256, excludes credentials already
+  registered, and on success rotates the session to `aal=2` like TOTP
+  confirm and emits `auth.mfa.enrolled`. `plane_mfa_passkeys` keeps the
+  credential ID, COSE public key, signature counter, transports and backup
+  flags; nothing secret. The WebAuthn user handle is an HMAC of the
+  principal under the secrets key, so it reveals no login.
+- **Challenges** (`plane_mfa_challenges`) are random, stored server-side,
+  bound to the session that asked and to a purpose (`register`, `sign_in`,
+  `step_up`), valid for 5 minutes, and at most one per (session, purpose).
+  A response's challenge is deleted before the response is evaluated, so it
+  is used once even when the response fails; an unknown, expired or
+  foreign-session challenge fails. Expired rows are swept by retention; a
+  factor reset deletes the principal's challenges.
+- **Assertions** require user verification and a credential registered to
+  the same principal; a returned user handle must match the principal's.
+  The new signature counter is written only if it is still above the stored
+  one (one atomic update), so of two concurrent uses of one assertion only
+  one can win. A counter at or below the stored value is refused as a
+  possible clone (`sign_count_regression`), except when both are zero, as
+  authenticators that do not count (synced passkeys) report. Assertions go
+  through the same attempt buckets as codes.
 - The secret is sealed with `PLANE_SECRETS_KEY` in `plane_mfa_totp`, which
   also keeps `last_step`: a code for a step at or before it is refused, so a
   code works once. `plane_mfa_recovery_codes` holds only an HMAC of each
@@ -94,10 +136,13 @@ A principal (the admin or a member) may enroll one TOTP authenticator app
 - **Pending sessions.** Sign-in always opens an `aal=1` session and reports
   `secondFactorRequired`. While the principal holds a confirmed factor, that
   session is pending: `resolveSession` lets it reach only
-  `GET /api/v1/auth/session`, `POST /api/v1/auth/verify` and
-  `POST /api/v1/auth/sign-out`; every other route answers
+  `GET /api/v1/auth/session`, `POST /api/v1/auth/verify/options`,
+  `POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out`; every other
+  route answers
   `403 OF_SECOND_FACTOR_REQUIRED` before any permission is checked.
-- `POST /api/v1/auth/verify {method: "totp" | "recovery", code}` revokes the
+- `POST /api/v1/auth/verify` with `{method: "totp" | "recovery", code}` or
+  `{method: "passkey", response}` (a challenge from
+  `POST /api/v1/auth/verify/options {purpose: "sign_in"}`) revokes the
   pending session and returns a new `ofs_` token for an `aal=2` session with
   the same absolute expiry, so a token seen before verification is
   worthless. A session that is not pending gets
@@ -130,14 +175,22 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   settings only behind a proxy that overwrites `X-Forwarded-For`, or a
   client can pick a fresh address per attempt and be bounded by the
   account-wide ceiling alone.
-- Removing the factor (`DELETE /api/v1/auth/mfa/totp`) and regenerating
-  recovery codes (`POST /api/v1/auth/mfa/recovery-codes`) need a current TOTP
-  or recovery code in the body, on top of the step-up policy. Removing the
-  factor also revokes every other session of the principal, in the same
-  transaction, so a pending session is never left behind to become a full
-  one once the factor is gone; the response reports `sessionsRevoked`.
+- Removing a factor (`DELETE /api/v1/auth/mfa/totp`,
+  `DELETE /api/v1/auth/mfa/passkeys/:id`) and regenerating recovery codes
+  (`POST /api/v1/auth/mfa/recovery-codes`) need a proof in the body (a
+  current TOTP code, a recovery code, or a passkey assertion for a
+  `step_up` challenge), on top of the step-up policy. Removals lock the
+  principal's factors and decide "last factor" in one transaction. Removing
+  the last factor also deletes the recovery codes and revokes every other
+  session of the principal and, for a member, its `ofm_`-derived MCP grants,
+  in the same transaction, so a pending session is never left behind to
+  become a full one once the factor is gone; removing one of several does
+  none of that. The response reports `lastFactor` and `sessionsRevoked`.
+  Renaming a passkey (`PATCH /api/v1/auth/mfa/passkeys/:id {nickname}`) needs
+  no proof beyond the step-up policy.
 - `DELETE /api/v1/members/:login/mfa` is master-only: it clears the member's
-  factor and recovery codes and revokes every session of that member. The
+  factors (app, passkeys, recovery codes, pending challenges) and revokes
+  every session of that member. The
   admin's own factor is cleared only by the break-glass command inside the
   plane container ([operations](../operations.md#admin-second-factor-break-glass)).
 - **Legacy Basic auth** is refused for any principal holding a factor, since
@@ -146,19 +199,121 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   with the admin token for a Basic-authenticated browser carry
   `x-openflare-legacy-basic: admin`, which the plane refuses once the admin
   has a factor. The console checks this before serving any page.
-- **Not covered by the second factor.** The factor gates console sessions
-  only. Member `ofm_` credentials used as a Bearer token, the admin Bearer
-  token used by automation, operator API keys, and the MCP OAuth
-  `/oauth/authorize` flow (which accepts a pasted management credential such
-  as an `ofm_` credential) are **not** asked for a second factor. Holding a
-  member's `ofm_` credential is therefore enough to use the API as that
-  member, with or without an enrolled factor; treat the credential as a
-  secret on par with an API key.
+- **Member credentials.** Once a member holds a confirmed second factor
+  (`hasSecondFactor` in `mfa/store.ts`, the one check later factor kinds plug
+  into), its `ofm_` credential only signs in to the console, where the
+  session then asks for the factor. Everywhere else it is refused with
+  `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION` and audited as
+  `auth.member_credential.refused` (actor the member, `details.reason`
+  `second_factor_enrolled`, never the credential):
+  - as a Bearer token on `/api/v1/*` (`authorizeMember`), including the
+    console's Bearer passthrough, which forwards the header to the plane;
+  - on the MCP `/oauth/authorize` consent form (an HTML page with the same
+    message, `details.route` `/oauth/authorize`).
+
+  Confirming a member's factor revokes, in the same transaction, every MCP
+  OAuth token and unredeemed authorization code that delegates the member's
+  credential (`details.mcpGrantsRevoked` on `auth.mfa.enrolled`), and the MCP
+  liveness check refuses such grants while the factor exists. Removing the
+  factor, by the member (`DELETE /api/v1/auth/mfa/totp`) or by the master
+  (`DELETE /api/v1/members/:login/mfa`), makes the credential usable again and
+  revokes those grants once more in the same transaction
+  (`details.mcpGrantsRevoked` on `auth.mfa.removed` and `auth.mfa.reset`), so
+  a grant that raced enrollment cannot come back; revoked grants stay
+  revoked. Members without a factor are unaffected. Automation for such a
+  member uses a member API key (`ofp_`) created from the member's verified
+  console session. It is constrained to the member's current teams and roles
+  and can be narrowed further by team and resource scope.
+
+  Places that verify an `ofm_` credential: the console sign-in password step
+  (`verifyCredentials`, kept); the enrollment re-authentication (a console
+  session only); Bearer and legacy Basic in `authorizeMember` (refused with a
+  factor); MCP `/oauth/authorize` (refused) and the in-process replay of an
+  MCP grant (revoked at enrollment, and refused by `authorizeMember` anyway).
+  The CLI browser login never takes an `ofm_` (master-only approval, issues an
+  `ofk_`). The audit middleware's actor attribution and the deploy-time
+  credential re-check in `workers.ts` read the credential hash but authorize
+  nothing on their own.
+
+- **Not covered by the second factor.** The admin Bearer token used by
+  automation, operator API keys (`ofk_`), member API keys (`ofp_`), worker tokens (`ofw_`) and MCP
+  calls are **not** asked for a second factor, at sign-in or at step-up;
+  treat them as secrets that bypass it. Issuing each of them is itself a
+  protected step-up action ([Step-up](#step-up)).
 
 Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
 code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
 rotation, pending gating, replay, concurrent and per-address attempt limits,
 removal revoking other sessions, legacy Basic, member reset, break-glass).
+
+### Step-up
+
+A verified console session can be asked to confirm a second factor again
+before a protected management action. The catalog (`stepUp/catalog.ts`,
+`GET /api/v1/auth/step-up/actions`) maps every protected route to one action
+id with a risk and a recommended mode; the policy
+(`GET`/`PUT /api/v1/auth/step-up/policy`, master or admin session only,
+`403 OF_STEP_UP_MASTER_ONLY` otherwise) sets each action to `off`, `grace` or
+`always`. Always-protected actions (changing the policy, enrolling or
+removing a factor, regenerating recovery codes, resetting a member's factor)
+cannot be set to `off`. A preset (`recommended`, `strict`, `off`) resets every
+action; with no row stored the policy is `recommended`, which protects CLI
+login approval (`cli_auth.approve`), API key creation (`api_keys.create`) and
+MCP consent (`mcp.consent.approve`) among others.
+
+- **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
+  `/api/v1/*` after authentication and before the handler, so a caller may be
+  asked to step up before the handler's own authorization refuses it.
+  - `grace`: passes when the session verified a factor (at sign-in or by a
+    step-up) within `graceMinutes` (1–60, default 5).
+  - `always`: passes only with `x-openflare-step-up: ofsu_…`, a single-use
+    token minted for this session, this action and this request path,
+    valid for two minutes. A token for anything else is refused and left
+    unspent. Expired tokens are pruned when new ones are minted.
+  - Otherwise `403 OF_STEP_UP_REQUIRED` with `action`, `label`, `methods`
+    (what the caller can verify with: `passkey`, `totp`, `recovery`),
+    `mode` and `resource` next to `code` and `message`, audited as
+    `auth.step_up.denied` (`details.stepUpAction`, `mode`, `reason`:
+    `never_verified`, `grace_expired`, `token_missing`, `token_invalid` or
+    `member_credential`; budgeted).
+- **Confirming.** `POST /api/v1/auth/verify` with `purpose: "step_up"`,
+  `action` and `resource` (as returned in the 403) and a TOTP code, a
+  recovery code or a passkey assertion. A passkey must answer a challenge
+  from `POST /api/v1/auth/verify/options` issued for the same purpose,
+  action and resource. The session keeps its token and its step-up time is
+  renewed (opening the grace window); for an `always` action the answer
+  carries `stepUpToken`. Audited as `auth.step_up.succeeded` /
+  `auth.step_up.failed`; failures share the second-factor attempt limits,
+  and a lockout from repeated failures is notified
+  (`auth.second_factor.repeated_failures`).
+- **Principals.**
+  - Console sessions are enforced once the principal holds a factor. A
+    session without one is not (it has nothing to confirm with);
+    `requireEnrollment` governs it instead.
+  - A member's `ofm_` credential (Bearer or legacy Basic) cannot step up: a
+    protected action is refused with `methods: []`, unless the policy sets
+    `memberBearerAllowed`. The MCP consent form refuses a member credential
+    the same way.
+  - The master admin token, API keys (`ofk_`/`ofp_`), worker tokens (`ofw_`)
+    and MCP calls are not enforced.
+- **Exempt from the middleware.** Removing a factor and regenerating
+  recovery codes check a fresh proof carried in the body (above), which is
+  stronger than either mode. Adding a factor next to an existing one
+  (`auth.mfa.enroll`) is always protected.
+- **`requireEnrollment`** (`off`, `admin`, `everyone`). While it applies to
+  a session whose principal has no factor, the session reaches only session
+  housekeeping and enrollment routes (`GET /auth/session`, `/auth/sign-out`,
+  `/auth/sessions…`, `GET /auth/mfa`, `POST /auth/mfa/totp`,
+  `/auth/mfa/totp/confirm`, `/auth/mfa/passkeys/options`,
+  `/auth/mfa/passkeys`); anything else is `403 OF_ENROLLMENT_REQUIRED`, and
+  `GET /auth/session` reports `enrollmentRequired`. `signInRequired: false`
+  stops asking for the factor at sign-in (step-up still asks).
+
+Pinned by `stepUp.unit.test.ts` (catalog coverage, presets, policy
+validation), `stepUp.e2e.test.ts` (policy API), `stepUpEnforce.e2e.test.ts`
+(grace, always tokens and their binding, member credentials, unenforced
+principals, enrollment gate, audit), the negatives in `authz.e2e.test.ts`
+and the console's `e2e.backend.test.ts` and `e2e.stepup.browser.test.ts`.
 
 ## Tenancy boundary
 
@@ -169,6 +324,15 @@ a `workers:write` key can mutate any team's worker environment. They must not
 be issued to tenant end users. Tenant users authenticate as team members or
 single-worker CI tokens; both are pinned to their team/worker in the negative
 matrix.
+
+Member API keys cannot widen this boundary. They are personal credentials for
+automation owned by one member: the member itself mints them only from a
+verified console session, chooses a required expiry bounded by operator policy,
+and may narrow them to a team subset and the operator-key resource-scope
+vocabulary. Every use re-reads the member's current grants. Master-only key,
+token, session, MFA, OAuth and CLI credential-minting surfaces stay closed to
+them. Operator policy can disable the feature, cap expiry and cap active keys
+per member; revoking/resetting the member revokes its keys.
 
 Member credentials intentionally do not currently include worker vars/secrets
 routes. That is fail-closed rather than a tenant escape, but tenant
@@ -269,6 +433,128 @@ Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
 
+## Standalone app preview settings
+
+`GET` and `PUT
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings`
+sit under the `containers` API-key resource: reads need `containers:read` or
+`containers:write`, and the mutation needs `containers:write`. Members follow
+the existing container rule: any team grant reads, and a `deployer` writes only
+when the team sets `allowMemberContainerDeploy`. The app target must be the
+container's own `target_type='app'` git binding; another team's container, a
+worker-only binding and an unbound container all answer `404
+OF_GIT_BINDING_NOT_FOUND`.
+
+The response never contains preview secret values. The `environment` array is
+the sealed preview-only variable set; secret entries are reduced to
+`{ "name", "secret": true }`, and the server reuses the existing
+write-only build-environment draft so an omitted secret value keeps the stored
+one. Production container variables and secrets are never read or copied, and
+`allowResourceBindings` is rejected as an unknown key on this target.
+
+Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
+keys and a `containers:read` key on `PUT` get 403; a read key reaches the
+handler on `GET`) and `appPreviews.e2e.test.ts`.
+
+## App GitHub source discovery
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations`
+and
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/catalog`
+sit under the `containers` API-key resource, but they keep the binding
+write's authorization even though they are GETs: the lists are derived
+through the installation token while preparing an app source write, like
+the upload detection preview. API keys need `containers:write`; members
+need the `deployer` role on a team that sets `allowMemberContainerDeploy`.
+Viewers, other-team members, worker tokens and read-only keys get 403
+before the handler runs.
+
+Installations are installation-wide credentials, so the team URL is not by
+itself authorization. The list returns only ACTIVE installations the team
+may use under the first-team claim rule: an installation no other team
+binds, or one this team already binds. The catalog route applies the same
+rule to one installation and refuses another team's claimed installation
+with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
+an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
+inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`.
+
+Repositories (no `repositoryId`) and branches (with `repositoryId`) are
+read through the trusted runner catalog, which mints a short-lived
+installation token scoped to the metadata or single-repository contents
+read; both lists and the installation list paginate by `page` (100 per
+page, `nextPage` or null). Responses never contain secret references,
+secret values or webhook material: installation entries carry only
+`installationId`, `appId`, `accountLogin`, `accountType` and `status`.
+
+Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
+tokens and read/non-container keys get 403; a deployer without the team
+flag gets 403 and with it lists only usable installations; a
+`containers:write` key is admitted and claim-filtered) and
+`gitCatalog.test.ts` (claim filter, pagination, secret stripping, and no
+runner call for a foreign installation).
+
+## Standalone app GitHub source settings
+
+`GET`, `PUT` and `DELETE
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding`
+sit under the `containers` API-key resource: reads need `containers:read` or
+`containers:write`; connect/replace and disconnect need `containers:write`.
+Members follow the existing container rule: any team grant reads, and a
+`deployer` writes only when the team sets `allowMemberContainerDeploy`. Worker
+tokens and non-container keys are refused.
+
+The `PUT` body is a strict app-source draft: `installationId`, `repository`,
+`branch`, `rootDirectory`, `watchPaths`, `strategy`, `dockerfilePath`,
+`buildTarget`, `buildArgs` and `overrides`. There is deliberately no
+environment or secret field; sealed build variables stay on the container
+`build-environment` route and are reused by the image build. A build argument
+whose name collides with a sealed build-secret name is
+`400 OF_BUILD_ARG_SECRET_COLLISION`. Overrides are validated with the
+`openflare-app-build` rules (`400 OF_BUILD_OVERRIDES_INVALID`). App binding
+creation is refused with `409 OF_IMAGE_BUILDS_DISABLED` while image builds are
+off; reading and disconnecting stay available.
+
+An installation is installation-wide, so the team URL is not by itself
+authorization. The first team to bind an installation claims it; another team
+is refused with `403 OF_GIT_INSTALLATION_NOT_OWNED`. A repository whose owner
+does not match the installation account is
+`403 OF_GIT_REPOSITORY_NOT_OWNED`. An unknown container is
+`404 OF_CONTAINER_NOT_FOUND`, an unknown installation
+`404 OF_GITHUB_INSTALLATION_NOT_FOUND`, an inactive installation
+`409 OF_GITHUB_INSTALLATION_INACTIVE`, and a repository/branch/root already
+bound elsewhere is `409 OF_GIT_BINDING_CONFLICT`.
+
+`DELETE` sets `status='DISABLED'` and keeps the binding row, app name, domains,
+variables, volumes and sealed build environment. It is idempotent and stays
+available while image builds are off. Successful calls are audited as
+`container.git.bind` and `container.git.disable` with the container, repository,
+branch and root directory; secret values never enter audit details.
+
+Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
+keys and a read key on `PUT`/`DELETE` get 403; a read key reaches the handler
+on `GET`) and `appGitSources.e2e.test.ts` (connect/read/replace/disconnect
+round-trip, ownership and repository refusals, secret collision, flag-off
+behavior, audit events and unchanged app configuration).
+
+## Git detection preview
+
+`GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits
+under the `git-deploy` API-key resource: the read needs `git-deploy:read` (or
+`git-deploy:write`). Members and worker tokens are not on the allow-list, so
+the route is operator-only.
+
+The route previews framework detection for an existing GitHub App installation
+without cloning the repository. It reads only the selected branch tree, the
+requested root directory and the detector allowlist through the installation
+token. The installation is installation-wide rather than team-owned in the data
+model, so the route refuses an installation that no repository binding under
+the team URL already uses (`403 OF_GIT_INSTALLATION_NOT_OWNED`); an unknown
+installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an inactive one is
+`409 OF_GITHUB_INSTALLATION_INACTIVE`. Pinned by `authz.e2e.test.ts`
+(members, worker tokens and non-`git-deploy` keys get 403; a read key is
+admitted) and `gitDetectionPreview.test.ts` (ownership refusal, mocked GitHub
+API, and only allowlisted file reads).
+
 ## Notification channels
 
 `/api/v1/notifications/channels/...` (installation-wide) and
@@ -289,6 +575,326 @@ Responses never return the generic-webhook signing secret except from create and
 path-masked because the URL itself is the credential. Delivery egress goes through
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
+
+## Metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/:ruleId` have no API-key resource segment, so no
+API key (not even `*`) reaches them. The master principal (the master token
+or an admin console session, resolved by the `/api/v1/*` middleware and read
+with `isMaster`) manages every rule, including platform-global rules
+(`teamId: null`), which no member can create, read or change.
+
+Members (console session or `ofm_` credential) pass `authorizeMemberRoute`
+for these paths because the team is only known inside the handler: in the
+body on create, in the stored row on update and delete. The handler then
+checks the member's `plane_team_members` row for that team: any grant lists
+the team's rules, `deployer` creates, updates and deletes them. A rule of
+another team, or a global rule, answers `404` on update and delete so its
+existence does not leak. Team rules are limited to the `container` and
+`tenant` buckets, and the team label is forced into `match` server-side, so a
+team rule can only ever evaluate that team's series.
+
+Creating a rule is capped at 50 rules per team (global rules count as one
+scope; `409 OF_ALERT_RULE_LIMIT`). The mutations are step-up actions
+`metrics.alert_rule.create`, `metrics.alert_rule.update` and
+`metrics.alert_rule.delete` (operations category, `off` under Recommended),
+and are audited as `alert_rule.create`, `alert_rule.update` and
+`alert_rule.delete`. Pinned by `metricAlerts.e2e.test.ts`.
+
+## Container build-context uploads
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads` sits under
+the `containers` API-key resource: the upload mutation needs `containers:write`.
+Members use the same container allow-list as deployments: only a `deployer`
+member of the team in the URL may upload, and only while that team's
+`allow_member_container_deploy` is enabled. Worker tokens are not on the
+allow-list. The upload row is scoped to the team, cell and container name but
+does not require the container to exist yet.
+
+The request body can contain proprietary source code. The plane accepts only
+`application/gzip`, caps the compressed stream, stores bytes in the dedicated
+container-upload object store under a server-minted `upl_` key, and never
+returns or audits those bytes. Audit entries use `container.upload.create` with
+only the container name, SHA-256, byte count, expiry and retry flag. The route
+is closed with `409 OF_IMAGE_BUILDS_DISABLED` unless `PLANE_IMAGE_BUILDS=1`.
+Pinned by `containerUploads.e2e.test.ts`.
+
+`GET /api/v1/image-builds/settings` is the read-only companion: it reports the
+same flag and the upload limits so the console and the CLI can explain the
+disabled state before attempting an upload. It needs `containers:read` or
+`containers:write`, and members reach it through the container allow-list.
+Pinned by `containerUploads.e2e.test.ts`.
+
+## Image-build runner queue
+
+The internal pull-model queue endpoints under `/api/internal/image-builds` are
+not management API operations and do not accept any management principal. A
+master token, scoped API key, member credential, worker token and the git-runner
+token are all refused with `401 OF_BUILD_RUNNER_UNAUTHORIZED`; only the dedicated
+`PLANE_BUILD_RUNNER_TOKEN` bearer is accepted. The scoped credential must differ
+from the admin and git-runner tokens at startup. While `PLANE_IMAGE_BUILDS` is
+off, claim is closed with `409 OF_IMAGE_BUILDS_DISABLED`; the attempt-fenced
+heartbeat, state, context, log, completion and terminal-report endpoints remain
+available so an already claimed build can finish or report an explicit
+cancellation.
+
+Claim uses `FOR UPDATE SKIP LOCKED` and returns the only copy of the memory-only
+push credential. Mutations and the compressed-context download carry the owning
+`runnerId` and attempt (in the JSON body, or in `x-openflare-runner-id` /
+`x-openflare-build-attempt` — equivalently query parameters — for the GET). A
+stale runner, wrong attempt, expired lease or terminal build receives typed
+`409 OF_BUILD_ATTEMPT_FENCED` and cannot heartbeat, transition state, stream the
+context, write logs, complete or report failure. An expired first lease is
+requeued once; an expired second lease fails the pending deployment with
+`BUILD_LEASE_EXPIRED` without changing `active_deployment_id`.
+
+Stage captures are bounded to 2 MiB per `(build, attempt, stage)`, redacted with
+the attempt's memory-only push/build-secret values plus the plane credential
+patterns, and are immutable once written. The claim payload also carries the
+build's requested strategy preference (`auto`, `dockerfile` or `generated`),
+the validated app-build overrides stored at enqueue, and any resolution an
+earlier attempt already reported. The state endpoint accepts the runner's
+resolved strategy (`dockerfile` or `generated`), a bounded detection result
+(16 KiB stored JSON) and the rendered effective Dockerfile (256 KiB cap);
+both are redacted with the attempt's memory-only credential material before
+storage, and malformed or oversized values are refused with typed
+`400 OF_BUILD_DETECTION_INVALID` / `413 OF_BUILD_*_TOO_LARGE` errors without
+mutating the build. Completion accepts only the exact team repository and
+`build-<buildId>` tag, verifies the tag manifest through the injected verifier
+and team read credential, and either fails the build or atomically activates
+the digest deployment and publishes the cell revision. Successful completion
+is audited as `container.build.complete`; terminal runner failure is audited
+as `container.build.fail`. Both use the internal system actor
+`image-build-runner`. High-volume claim, heartbeat, state, context and log
+plumbing is not audited per request, but credential failures are rate-limited
+audit events. The behavior and negative credential matrix are pinned by
+`imageBuilds.e2e.test.ts` and `imageBuilds.test.ts`.
+
+## Container build cancellation
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`
+is a container write operation: API keys need `containers:write`; members must
+be `deployer` members of the team in the URL with
+`allow_member_container_deploy` enabled; worker tokens are not admitted. The
+container and deployment ids are resolved only inside the team, cell and
+container name from the URL, so a foreign deployment answers the same 404 as a
+missing one. `containers.build.cancel` is the step-up action.
+
+A queued build is terminally `CANCELED` in the same transaction as the audit
+row. A claimed build records `cancel_requested_at` and returns `202`; the
+runner terminal report is still required, and lease expiry is the backstop if
+the runner disappears. Once activation has committed the route returns
+`409 OF_BUILD_TERMINAL` and rollback is the recovery path. The route remains
+available when the plane-wide build flag is off because explicit cancellation
+of an in-flight build is part of disabling the feature safely. Cancellation is
+audited as `container.build.cancel`; the sweeper uses the same action with the
+internal system actor `image-builds-disabled` when it cancels queued builds
+after the flag is disabled. Negative authorization cases are pinned by
+`authz.e2e.test.ts`.
+
+## Upload-backed container deployments
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments` is the
+existing container deployment route and keeps the existing container boundary:
+API keys need `containers:write`; members must be `deployer` members of the
+team in the URL with `allow_member_container_deploy` enabled; worker tokens are
+not admitted. When the JSON body carries `source.upload`, the route enqueues a
+build instead of activating an image. Authorization runs before upload lookup,
+and the upload id is then resolved only inside the team, cell and container
+name from the URL. Unknown or foreign upload ids are
+`404 OF_BUILD_CONTEXT_NOT_FOUND`; expired contexts are
+`410 OF_BUILD_CONTEXT_EXPIRED`.
+
+The enqueue route is closed with `409 OF_IMAGE_BUILDS_DISABLED` unless
+`PLANE_IMAGE_BUILDS=1`, and still requires the cell `standaloneContainers`
+capability before any build row is written. A successful enqueue is audited as
+`container.build.enqueue` with build, deployment, upload digest, strategy and
+supersede metadata. Negative authorization cases are pinned by
+`authz.e2e.test.ts`; enqueue behavior is pinned by
+`containerUploads.e2e.test.ts`.
+
+The source may also carry `strategy` (`auto` by default, `dockerfile` or
+`generated`) and app-build `overrides` (framework, install/build/start
+commands, output directory, port, runtime version). Overrides are validated
+with the `openflare-app-build` package validator before anything is queued;
+invalid values return `400 OF_BUILD_OVERRIDES_INVALID` with the package
+validator's message. The normalized overrides and any requested framework are
+stored on the build row and echoed in the enqueue response and in each
+deployment's linked `build` summary; override command values are never
+written to the audit event (only the field names are).
+
+## Effective Dockerfile download
+
+`GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile`
+serves the exact Dockerfile bytes the runner reported for one build-backed
+deployment (`text/plain` attachment, `no-store`). It follows the container
+read boundary like the deployment list and build logs: API keys need
+`containers:read` or `containers:write`, members need any grant on the team
+in the URL (viewers included), and worker tokens are not admitted. An unknown
+deployment is `404 OF_DEPLOYMENT_NOT_FOUND`; a deployment whose build has not
+reported an effective Dockerfile yet is
+`404 OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND`. Pinned by
+`imageBuilds.e2e.test.ts` and `authz.e2e.test.ts`.
+
+## Container sealed build environment
+
+`GET`, `PUT` and `DELETE
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment[/:variableName]`
+sit under the `containers` API-key resource like every other container route:
+reads need `containers:read` or `containers:write`, and the `PUT`/`DELETE`
+mutations need `containers:write`. Members use the same container allow-list:
+any grant of the URL team reads, and only a `deployer` with
+`allow_member_container_deploy` enabled writes. Members of another team,
+worker tokens and non-container keys are refused.
+`containers.build_environment.set` and `containers.build_environment.delete`
+are the step-up actions for the mutations.
+
+The stored value is the per-app build environment sealed with
+`SecretsCipher` on the container row, reusing the Worker git build
+environment shape: reads return secret names only (`{name, secret: true}`)
+and non-secret values, an omitted secret value on write keeps the stored
+one, and writes are revision-checked with `If-Match`. Secret values never
+appear in API responses, on a `plane_image_builds` job row, in stage logs or
+in audit events; the build-runner claim is the only place a value is
+decrypted, into its memory-only `buildEnvironment` block, and stage-log
+redaction keys off those claimed values. A build argument whose name
+collides with a sealed secret name is refused with
+`400 OF_BUILD_ARG_SECRET_COLLISION` before any build is superseded or
+inserted. Pinned by `authz.e2e.test.ts` and
+`containerBuildEnvironment.e2e.test.ts`.
+
+## Container build logs
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs`
+and the detail route
+`.../deployments/:deploymentId/logs/:attempt/:stage` sit under the `containers`
+API-key resource: both need `containers:read` or `containers:write`. Members
+reach them through the same container allow-list as the deployment list: any
+grant reads, and a member of another team, a worker token and a non-container
+key are refused. The deployment id is resolved only inside the container named
+in the URL, so another team's, cell's or container's deployment answers
+`404 OF_DEPLOYMENT_NOT_FOUND` without confirming that it exists. A deployment
+without a linked image build answers `404 OF_BUILD_NOT_FOUND`.
+
+The detail route returns only the stored capture, which the trusted runner
+write path already redacted, plus its `truncated` flag; the build context,
+secret values and push credentials are never included. Build logs can contain
+tenant code output, so the routes are never public and keep the plane's
+`Cache-Control: no-store`. Stage rows are deleted with their build row, so log
+retention follows the build-retention policy. Pinned by
+`containerBuildLogs.e2e.test.ts` and `authz.e2e.test.ts`.
+
+## Container upload detection preview
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview`
+uses the same authorization as the upload route, even though it is a GET: the
+API key needs `containers:write`, and a member must be a `deployer` of the team
+in the URL with `allow_member_container_deploy` enabled. Viewers, other-team
+members, worker tokens and read-only or non-container keys are refused. The
+upload id is resolved within the team, cell and container name from the URL; an
+upload id owned by another team or container is `404 OF_BUILD_CONTEXT_NOT_FOUND`,
+so the refusal does not reveal whether it exists. An expired upload is
+`410 OF_BUILD_CONTEXT_EXPIRED` and the route is closed with
+`409 OF_IMAGE_BUILDS_DISABLED` unless `PLANE_IMAGE_BUILDS=1`.
+
+The route streams the stored gzip tar through a bounded parser and captures only
+the detector's allowlisted root files plus the root `Dockerfile`; it never
+extracts the archive to disk. Malformed input is `400 OF_BUILD_CONTEXT_INVALID`
+and an archive that exceeds the expanded-byte or entry caps is
+`413 OF_BUILD_CONTEXT_TOO_LARGE`. Pinned by `containerUploads.e2e.test.ts`,
+`containerUploadDetection.test.ts` and `authz.e2e.test.ts`.
+
+## Container exec
+
+`/api/v1/cells/:cellId/teams/:teamId/containers/:name/exec` (start, list) and
+`.../exec/:execId` (status and output) sit under the `containers` API-key
+resource like every other container route: starting an operation needs
+`containers:write`, listing and reading need `containers:read` or
+`containers:write`. Members reach them through the container allow-list in
+`authorizeMember`: any grant reads, and a `deployer` starts operations only
+when the team allows member container deploys. Worker tokens are not on the
+allow-list.
+
+Only fixed read-only templates run (`readFile`, `listDirectory`,
+`postgresDump`); there is no shell and no arbitrary argv, and paths under
+`/proc`, `/sys`, `/dev` and `/run/secrets` are refused. The output can still
+be sensitive application data, up to a whole database dump, so the list
+response never carries it: only `GET .../exec/:execId` returns the output.
+Starting an operation and reading its output are the `containers.exec`
+step-up action (sensitive reads, Recommended `grace`). Every start is audited
+as `container.exec` with the command template. Pinned by
+`containerExec.e2e.test.ts` and `stepUp.unit.test.ts`.
+
+## Template database password reveal
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key/reveal`
+is a sensitive read expressed as POST so browsers never cache or prefetch the
+secret. Because it sits under the container route template, the existing
+scope matrix already classifies it as `containers:write`; API keys without
+that scope receive 403. Members follow the same container allow-list as other
+writes: only a `deployer` of the team in the URL, and only while the team's
+`allow_member_container_deploy` is enabled. Viewer members and worker tokens
+receive 403.
+
+The handler serves only the platform-generated password of a container that
+still carries `template_id`, and only when `:key` equals that template's
+`password.env`. Non-template containers, user-created secrets, other keys and
+cross-team containers all answer 404 without confirming which part mismatched.
+The response is the one secret value plus connection strings rendered with it,
+marked `cache-control: no-store`; ordinary list/detail responses continue to
+mask the password.
+
+The route is the `containers.secret.reveal` step-up action (sensitive reads,
+Recommended `grace`). A successful reveal is audited as
+`container.secret.reveal` with the actor, team, container id/name and secret
+name only; the value never appears in audit details, logs, notifications or
+error messages. Pinned by `standaloneContainers.e2e.test.ts` and
+`stepUp.unit.test.ts`.
+
+## Container cross-cell migrations
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations` (plan a
+migration),
+`GET .../containers/:name/migrations/:migrationId` (state and step
+evidence), `POST .../migrations/:migrationId/rollback` (request pre-cutover
+rollback) and `POST .../migrations/:migrationId/confirm-cutover` (confirm
+cutover) sit under the `containers` API-key resource like every other
+container route: mutations need `containers:write`; the read needs
+`containers:read` or `containers:write`. Members use the same container
+allow-list as deployments: any grant of the URL team reads, only a
+`deployer` with `allow_member_container_deploy` enabled writes, and a
+member of another team reaches nothing. Worker tokens are not on the
+allow-list. A migration id is always resolved within the container named in
+the URL, so another container's migration answers
+`404 OF_CONTAINER_MIGRATION_NOT_FOUND`.
+
+Plan creation freezes the active deployment only: legacy (unfrozen) or
+incompletely frozen deployments are refused with
+`409 OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`, and the target cell is
+preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
+when the frozen spec has tcp ports, a public TCP pool when the container
+exposes ports, a registered edge endpoint when verified hostnames exist, a
+free team/cell/name allocation, and no source-cell service-binding
+consumers). The caller key is the idempotency key: replaying it against the
+same target resumes the existing plan (`200` with `resumed: true`); reusing
+it for a different target is `409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`,
+and a second active migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.
+
+Confirming cutover is bound to the planned endpoint diff: the caller sends
+the `endpointDiffDigest` returned by the read, and when the public TCP
+address changes must also send `acknowledgeEndpointChange: true`. Rollback
+is reachable only before `cutover`; both transitions that violate the state
+machine answer `409 OF_CONTAINER_MIGRATION_INVALID_TRANSITION`. The step-up
+actions are `containers.migration_create` and
+`containers.migration_rollback` (operations category containers, Recommended
+`off`) and `containers.migration_cutover_confirm` (destructive, Recommended
+`grace`). Every transition also writes the append-only migration event and a
+platform audit event (`container.migration.state`) carrying the actor, team,
+container and cell ids and, for cutover, the confirmation digest — never
+secret material. Pinned by `containerMigrations.e2e.test.ts`,
+`containerMigrationDriver.test.ts`, `containerMigrationStore.test.ts` and
+the migration block in `authz.e2e.test.ts`.
 
 ## Adding a route
 

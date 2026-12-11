@@ -96,7 +96,8 @@
         "POST /api/v1/backups",
         "POST /api/v1/backups/volumes/{volumeId}/run",
         "PUT /api/v1/backups/settings",
-        "PUT /api/v1/backups/volumes/policies"
+        "PUT /api/v1/backups/volumes/policies",
+        "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection"
       ],
       "bindings": [],
       "runtime": [],
@@ -175,7 +176,9 @@
       "owner": "containers",
       "api": [
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
@@ -183,24 +186,54 @@
         "GET /api/v1/cells/{cellId}/containers/{className}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/container-templates",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec/{execId}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback/{deploymentId}/plan",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes",
+        "GET /api/v1/image-builds/settings",
         "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
         "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/cancel",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}"
       ],
@@ -289,6 +322,19 @@
       "runtimeSchemas": ["DeletionDesired", "DoClassDesired"]
     },
     {
+      "id": "domains-tls",
+      "owner": "domains-tls",
+      "api": [
+        "GET /api/v1/cells/{cellId}/certificates",
+        "GET /api/v1/certificates",
+        "POST /api/v1/certificates/import"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "edge-tokens",
       "owner": "edge-tokens",
       "api": [
@@ -338,6 +384,7 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview",
         "GET /api/v1/git-deploy/available-installations",
         "GET /api/v1/git-deploy/connections",
         "GET /api/v1/git-deploy/connections/{connectionId}",
@@ -452,12 +499,33 @@
       "runtimeSchemas": []
     },
     {
+      "id": "member-api-keys",
+      "owner": "member-api-keys",
+      "api": [
+        "DELETE /api/v1/auth/member-api-keys/{id}",
+        "DELETE /api/v1/member-api-keys/{id}",
+        "GET /api/v1/auth/member-api-keys",
+        "GET /api/v1/member-api-keys",
+        "GET /api/v1/member-api-keys/policy",
+        "POST /api/v1/auth/member-api-keys",
+        "PUT /api/v1/member-api-keys/policy"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "metrics",
       "owner": "metrics",
       "api": [
+        "DELETE /api/v1/metrics/alert-rules/{ruleId}",
         "GET /api/v1/cells/{cellId}/metrics",
+        "GET /api/v1/metrics/alert-rules",
         "GET /api/v1/metrics/alerts",
-        "GET /api/v1/metrics/host"
+        "GET /api/v1/metrics/host",
+        "PATCH /api/v1/metrics/alert-rules/{ruleId}",
+        "POST /api/v1/metrics/alert-rules"
       ],
       "bindings": [],
       "runtime": [],
@@ -468,13 +536,18 @@
       "id": "mfa",
       "owner": "mfa",
       "api": [
+        "DELETE /api/v1/auth/mfa/passkeys/{id}",
         "DELETE /api/v1/auth/mfa/totp",
         "DELETE /api/v1/members/{login}/mfa",
         "GET /api/v1/auth/mfa",
+        "PATCH /api/v1/auth/mfa/passkeys/{id}",
+        "POST /api/v1/auth/mfa/passkeys",
+        "POST /api/v1/auth/mfa/passkeys/options",
         "POST /api/v1/auth/mfa/recovery-codes",
         "POST /api/v1/auth/mfa/totp",
         "POST /api/v1/auth/mfa/totp/confirm",
-        "POST /api/v1/auth/verify"
+        "POST /api/v1/auth/verify",
+        "POST /api/v1/auth/verify/options"
       ],
       "bindings": [],
       "runtime": [],
@@ -694,6 +767,19 @@
       "runtimeSchemas": []
     },
     {
+      "id": "system-advisories",
+      "owner": "system-advisories",
+      "api": [
+        "DELETE /api/v1/system/advisories/{id}/dismiss",
+        "GET /api/v1/system/advisories",
+        "POST /api/v1/system/advisories/{id}/dismiss"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "tail-workers",
       "owner": "tail-workers",
       "api": [],
@@ -716,6 +802,19 @@
       "runtime": [],
       "inventory": [],
       "runtimeSchemas": ["TenantDesired"]
+    },
+    {
+      "id": "traffic-analytics",
+      "owner": "traffic-analytics",
+      "api": [
+        "GET /api/v1/teams/{teamId}/analytics",
+        "GET /api/v1/teams/{teamId}/analytics/settings",
+        "PUT /api/v1/teams/{teamId}/analytics/settings"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
     },
     {
       "id": "unsafe-eval",
@@ -803,6 +902,7 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
@@ -828,6 +928,7 @@
       "bindings": [],
       "runtime": [],
       "inventory": [],
+      "runtime": ["Json"],
       "runtimeSchemas": [
         "WorkerDesired",
         "PreviewDesired",
@@ -861,6 +962,7 @@
     "control": {
       "binding-examples": ["vectorize", "service-bindings", "teams"],
       "d1-insights-typed": ["d1"],
+      "domains-tls-typed": ["domains-tls"],
       "extended-binding-smokes": [
         "analytics-engine",
         "flagship",
@@ -883,20 +985,43 @@
       "queue-message": ["queues"],
       "queue-response": ["queues"],
       "container-public-tcp-typed": ["containers"],
+      "container-upload-intake": ["containers", "teams"],
+      "container-upload-detection-preview": ["containers"],
+      "container-upload-build-enqueue": ["containers", "teams"],
+      "container-build-cancellation": ["containers"],
+      "container-create-from-upload": ["containers"],
+      "container-build-strategy": ["containers"],
+      "container-build-environment": ["containers"],
+      "container-build-logs": ["containers"],
+      "container-build-quotas": ["containers", "teams"],
+      "container-rollback": ["containers"],
+      "container-secret-reveal": ["containers"],
+      "app-preview-settings": ["containers", "teams"],
+      "app-git-source-settings": ["containers"],
+      "compose-import-typed": ["containers"],
+      "container-exec": ["containers"],
+      "container-migration": ["containers"],
+      "container-pre-deploy-backups": ["containers"],
       "d1-csv-import-asset": ["d1"],
+      "git-detection-preview": ["git-deploy"],
+      "git-source-discovery": ["containers"],
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],
       "mfa": ["mfa"],
+      "tls-verification": ["workers", "containers"],
+      "domain-connect": ["workers", "containers"],
+      "metrics-alert-rules": ["metrics"],
+      "system-advisories": ["system-advisories"],
+      "member-api-keys": ["member-api-keys"],
+      "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
-      "runtime-queue-delay": ["queues"],
-      "runtime.logs.enrichedRecord": ["observability"],
-      "runtime.logs.fastDrain": ["observability"]
+      "runtime-queue-delay": ["queues"]
     }
   }
 }

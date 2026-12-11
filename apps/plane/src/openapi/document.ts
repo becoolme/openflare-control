@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { staticScopeRequirement } from '../admin/apiKeys.js'
 import { operationId, summaryFor, tagsFor } from '../mcp/catalog.js'
+import { OPENAPI_EXCLUDED_EXTENSION, mcpOperationDecision } from '../mcp/access.js'
 import { components, contracts, type OperationContract } from './registry.js'
 
 /**
@@ -36,6 +37,12 @@ export const OPENAPI_EXCLUSIONS: ReadonlyArray<{
     method: 'GET',
     path: '/api/v1/cells/:cellId/render-inputs',
     reason: 'Cell-controller render inputs carrying decrypted tenant secrets.',
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/cells/:cellId/certificates',
+    reason:
+      'Cell-side imported-certificate material (including private keys) for the trusted tls-materializer.',
   },
 ]
 
@@ -160,6 +167,7 @@ function scopeExtensions(method: string, path: string): Json {
 
 function operation(method: string, path: string, defs: Record<string, Json>): Json {
   const contract = contracts[`${method} ${path}`]
+  const mcpDecision = mcpOperationDecision(method, path)
   const scope = scopeExtensions(method, path) as { check: string; scopes: string[] }
   const isPublic = contract?.public === true
   const masterOnly = !isPublic && scope.check === 'master-only'
@@ -194,7 +202,24 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
             },
           },
         }
-      : {}),
+      : contract?.rawBody
+        ? {
+            requestBody: {
+              required: true,
+              content: {
+                [contract.rawBody.contentType]: {
+                  schema: {
+                    type: 'string',
+                    format: 'binary',
+                    ...(contract.rawBody.description
+                      ? { description: contract.rawBody.description }
+                      : {}),
+                  },
+                },
+              },
+            },
+          }
+        : {}),
     responses,
     security: isPublic
       ? []
@@ -205,6 +230,7 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
     'x-openflare-scope-check': scope.check,
     ...(masterOnly ? { 'x-openflare-master-only': true } : {}),
     'x-openflare-typed': Boolean(contract),
+    ...(mcpDecision ? { 'x-mcp': mcpDecision.available } : {}),
   }
 }
 
@@ -217,15 +243,21 @@ export interface OpenApiDocument extends Json {
   paths: Record<string, Record<string, Json>>
 }
 
-export function buildOpenApiDocument(app: Hono): OpenApiDocument {
+export function buildOpenApiDocument(
+  app: Hono,
+  options: { includeExcluded?: boolean } = {}
+): OpenApiDocument {
   const defs: Record<string, Json> = {}
   const paths: Record<string, Record<string, Json>> = {}
   const tags = new Set<string>()
   const routes = managementRoutes(app)
-    .filter((r) => !isExcluded(r.method, r.path))
+    .filter((r) => options.includeExcluded === true || !isExcluded(r.method, r.path))
     .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
   for (const { method, path } of routes) {
     const op = operation(method, path, defs)
+    // Only the runtime (`includeExcluded`) document carries excluded routes;
+    // MCP treats them as denied unless they hold an explicit `x-mcp: true`.
+    if (isExcluded(method, path)) op[OPENAPI_EXCLUDED_EXTENSION] = true
     for (const tag of op.tags as string[]) tags.add(tag)
     ;(paths[openApiPath(path)] ??= {})[method.toLowerCase()] = op
   }
@@ -244,7 +276,7 @@ export function buildOpenApiDocument(app: Hono): OpenApiDocument {
         'registered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.',
         '',
         'Every success response is `{"data": ...}`; failures are',
-        '`{"data": null, "error": {"code", "message"}}`. Operations marked',
+        '`{"data": null, "error": {"code", "message"}, "errorId"}`. Operations marked',
         '`x-openflare-typed: false` document path, auth and scope only.',
         '',
         '`x-openflare-scope` lists the API-key scopes of which any one admits the call',
@@ -254,7 +286,17 @@ export function buildOpenApiDocument(app: Hono): OpenApiDocument {
         'implied by the stored operation kind), `any-key` (any valid API key) and',
         '`master-only` (API keys are refused; also flagged `x-openflare-master-only`).',
         'Console member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach',
-        'narrower, separately documented subsets.',
+        'narrower, separately documented subsets. A member credential is refused',
+        '(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second',
+        'factor; it then only signs in to the console.',
+        '',
+        'Step-up: when the step-up policy protects the matched operation and the caller is a',
+        'console session (or a member credential), a request without a recent second-factor',
+        'confirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries',
+        '`action`, `label`, `methods`, `mode` and `resource`; confirm with',
+        '`POST /api/v1/auth/verify` (`purpose: "step_up"`) and retry, sending the returned',
+        'token as `x-openflare-step-up` in `always` mode. The master token, API keys and',
+        'worker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions).',
       ].join('\n'),
     },
     tags: [...tags].sort().map((name) => ({ name })),
@@ -298,11 +340,36 @@ export function buildOpenApiDocument(app: Hono): OpenApiDocument {
             data: { type: 'null' },
             error: {
               type: 'object',
-              properties: { code: { type: 'string' }, message: { type: 'string' } },
+              properties: {
+                code: { type: 'string' },
+                message: { type: 'string' },
+                action: {
+                  type: 'string',
+                  description: 'OF_STEP_UP_REQUIRED: the step-up action id to confirm.',
+                },
+                label: { type: 'string', description: 'OF_STEP_UP_REQUIRED: its label.' },
+                methods: {
+                  type: 'array',
+                  items: { type: 'string', enum: ['passkey', 'totp', 'recovery'] },
+                  description:
+                    'OF_STEP_UP_REQUIRED: the factors the caller can confirm with, in order; empty when this credential cannot step up.',
+                },
+                mode: { type: 'string', enum: ['grace', 'always'] },
+                resource: {
+                  type: 'string',
+                  description: 'OF_STEP_UP_REQUIRED: the resource path the step-up must name.',
+                },
+              },
               required: ['code', 'message'],
             },
+            errorId: {
+              type: 'string',
+              pattern: '^err_[0-9a-f]{24}$',
+              description:
+                'Stable identifier of the structured plane error report for this response.',
+            },
           },
-          required: ['data', 'error'],
+          required: ['data', 'error', 'errorId'],
         },
       }),
     },

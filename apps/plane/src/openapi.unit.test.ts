@@ -10,6 +10,13 @@ import {
   serializeOpenApiDocument,
 } from './openapi/document.js'
 import { contracts } from './openapi/registry.js'
+import {
+  MCP_OPERATION_DECISIONS,
+  OPENAPI_EXCLUDED_EXTENSION,
+  missingMcpDecisions,
+  requiresExplicitMcpDecision,
+} from './mcp/access.js'
+import type { OpenApiDocument } from './openapi/document.js'
 
 const ADMIN = 'openapi-unit-admin-token-0123456789'
 const app = createAdminApp({
@@ -46,6 +53,104 @@ describe('OpenAPI management spec', () => {
     for (const path of Object.keys(doc.paths)) {
       expect(path.startsWith('/api/v1/')).toBe(true)
       expect(path).not.toMatch(/^\/api\/internal|cli-auth|render-inputs/)
+    }
+  })
+
+  it('requires an explicit x-mcp decision for master-only, excluded and sensitive-looking routes', () => {
+    const routes = managementRoutes(app)
+    const keys = new Set(routes.map((route) => `${route.method} ${route.path}`))
+    const runtimeDocument = buildOpenApiDocument(app, { includeExcluded: true })
+    expect(missingMcpDecisions(runtimeDocument)).toEqual([])
+    for (const key of Object.keys(MCP_OPERATION_DECISIONS)) {
+      expect(keys.has(key), `decision for unregistered route: ${key}`).toBe(true)
+    }
+    // Every excluded route is marked in the runtime document only.
+    for (const route of routes.filter((r) => isExcluded(r.method, r.path))) {
+      const runtimeOperation = runtimeDocument.paths[toOpenApi(route.path)]?.[
+        route.method.toLowerCase()
+      ] as Record<string, unknown> | undefined
+      expect(runtimeOperation?.[OPENAPI_EXCLUDED_EXTENSION], route.path).toBe(true)
+    }
+    expect(JSON.stringify(doc)).not.toContain(OPENAPI_EXCLUDED_EXTENSION)
+  })
+
+  it('flags an undeclared sensitive, master-only or excluded operation', () => {
+    const operation = (extra: Record<string, unknown>) => ({
+      'x-openflare-scope-check': 'scope',
+      ...extra,
+    })
+    const synthetic: OpenApiDocument = {
+      openapi: '3.1.0',
+      paths: {
+        '/api/v1/widgets': { get: operation({}) },
+        '/api/v1/widgets/{id}/purge': {
+          post: operation({ 'x-openflare-scope-check': 'master-only' }),
+        },
+        '/api/v1/internal-feed': { get: operation({ [OPENAPI_EXCLUDED_EXTENSION]: true }) },
+        '/api/v1/sso/providers': { post: operation({}) },
+        '/api/v1/widgets/{id}/signing-keys': { post: operation({}) },
+        '/api/v1/widgets/{id}/archive/download': { get: operation({}) },
+        '/api/v1/teams/{teamId}/oidcClients': { put: operation({}) },
+        '/api/v1/widgets/{id}/reviewed': {
+          post: operation({ 'x-openflare-scope-check': 'master-only', 'x-mcp': true }),
+        },
+      },
+    }
+    expect(missingMcpDecisions(synthetic)).toEqual([
+      'GET /api/v1/internal-feed',
+      'GET /api/v1/widgets/:id/archive/download',
+      'POST /api/v1/sso/providers',
+      'POST /api/v1/widgets/:id/purge',
+      'POST /api/v1/widgets/:id/signing-keys',
+      'PUT /api/v1/teams/:teamId/oidcClients',
+    ])
+  })
+
+  it('matches credential-looking segments by substring and key-material suffix', () => {
+    for (const path of [
+      '/api/v1/oauth-clients',
+      '/api/v1/mcp-settings',
+      '/api/v1/teams/:teamId/sessions',
+      '/api/v1/teams/:teamId/login-policy',
+      '/api/v1/passkeys',
+      '/api/v1/saml/metadata',
+      '/api/v1/grants',
+      '/api/v1/things/:id/rotate-now',
+      '/api/v1/things/:id/reveal',
+      '/api/v1/enrollments',
+      '/api/v1/bootstrap',
+      '/api/v1/backups',
+      '/api/v1/things/:id/download',
+      '/api/v1/invitations',
+      '/api/v1/ssh-keys',
+      '/api/v1/signing-key',
+      '/api/v1/things/:tokenId',
+    ])
+      expect(requiresExplicitMcpDecision(path), path).toBe(true)
+    for (const path of [
+      '/api/v1/cells',
+      '/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key',
+      '/api/v1/teams/:teamId/projects',
+    ])
+      expect(requiresExplicitMcpDecision(path), path).toBe(false)
+  })
+
+  it('publishes MCP availability metadata and keeps hidden credential routes in the runtime document', () => {
+    expect(op('POST', '/api/v1/api-keys')).toMatchObject({ 'x-mcp': false })
+    expect(op('POST', '/api/v1/auth/sign-in')).toMatchObject({ 'x-mcp': false })
+    expect(op('POST', '/api/v1/cells/:cellId/token')).toMatchObject({ 'x-mcp': false })
+    expect(
+      op('PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key')
+    ).toMatchObject({ 'x-mcp': true })
+    expect(op('POST', '/api/v1/cli-auth/exchange')).toBeUndefined()
+
+    const runtimeDocument = buildOpenApiDocument(app, { includeExcluded: true })
+    const template = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, '{$1}')
+    for (const path of ['/api/v1/cli-auth/exchange', '/api/v1/cells/:cellId/render-inputs']) {
+      const converted = template(path)
+      const operation =
+        runtimeDocument.paths[converted]?.post ?? runtimeDocument.paths[converted]?.get
+      expect(operation, path).toMatchObject({ 'x-mcp': false })
     }
   })
 
@@ -105,6 +210,18 @@ describe('OpenAPI management spec', () => {
     expect(create.requestBody.required).toBe(true)
     expect(create.responses['201']).toBeDefined()
     expect(create.responses.default).toEqual({ $ref: '#/components/responses/Error' })
+    const components = doc.components as {
+      responses: { Error: { content: { 'application/json': { schema: { $ref: string } } } } }
+      schemas: Record<string, { required: string[]; properties: Record<string, unknown> }>
+    }
+    const errorRef = components.responses.Error.content['application/json'].schema.$ref
+    expect(errorRef).toBe('#/components/schemas/Error')
+    const errorBody = components.schemas['Error']!
+    expect(errorBody.required).toContain('errorId')
+    expect(errorBody.properties.errorId).toMatchObject({
+      type: 'string',
+      pattern: '^err_[0-9a-f]{24}$',
+    })
     const schemas = (doc.components as { schemas: Record<string, unknown> }).schemas
     expect(Object.keys(schemas)).toEqual(expect.arrayContaining(['Team', 'Worker', 'Op']))
     // Every $ref resolves within the document.
@@ -115,6 +232,16 @@ describe('OpenAPI management spec', () => {
         (doc.components as Record<string, Record<string, unknown>>)[section!]?.[name!],
         `${section}/${name}`
       ).toBeDefined()
+  })
+
+  it('documents the build-argument/secret collision at build enqueue', () => {
+    const operation = op('POST', '/api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments')
+    expect(operation?.description).toContain('400 OF_BUILD_ARG_SECRET_COLLISION')
+    expect(operation?.description).toContain('during this enqueue')
+    expect(operation?.description).toContain('build-environment write cannot perform that check')
+    const save = op('PUT', '/api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment')
+    expect(save?.description).toContain('does not compare names')
+    expect(save?.description).toContain('when a build is enqueued')
   })
 
   it('has unique operationIds', () => {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Domains tab: worker hostname management (managed + custom hostnames). */
 import { hasObviousHostnameInputError } from '~/utils/hostnames'
+import type { DomainConnectOffer } from '~/utils/hostnames'
 
 definePageMeta({
   nav: 'Workers',
@@ -43,6 +44,40 @@ async function addHostname() {
   }
 }
 const verificationPublication = ref<{ cell: string; revision: number | null } | null>(null)
+const domainConnect = ref<Record<string, DomainConnectOffer | 'loading'>>({})
+/** Hostname → verification token the current detection was built for. */
+const domainConnectRequested = new Map<string, string>()
+async function detectDomainConnect() {
+  if (!worker.value) return
+  for (const h of hostnames.value) {
+    if (h.kind !== 'CUSTOM' || !h.verificationToken) continue
+    // A refreshed challenge mints a new TXT value; the previous apply URL is
+    // signed with the old token, so detect again instead of reusing it.
+    if (
+      domainConnectRequested.get(h.hostname) === h.verificationToken &&
+      h.hostname in domainConnect.value
+    ) {
+      continue
+    }
+    domainConnectRequested.set(h.hostname, h.verificationToken)
+    domainConnect.value = { ...domainConnect.value, [h.hostname]: 'loading' }
+    try {
+      const offer = await consoleApi<DomainConnectOffer>(
+        `${wpath()}/hostnames/${encodeURIComponent(h.hostname)}/domain-connect`
+      )
+      domainConnect.value = { ...domainConnect.value, [h.hostname]: offer }
+    } catch {
+      // Detection is an optional accelerator; never let it block the manual
+      // DNS instructions or retry in a loop.
+      domainConnectRequested.delete(h.hostname)
+      const next = { ...domainConnect.value }
+      delete next[h.hostname]
+      domainConnect.value = next
+    }
+  }
+}
+watch(hostnames, () => void detectDomainConnect(), { immediate: true })
+
 const lastPublication = computed(() => {
   if (verificationPublication.value) return verificationPublication.value
   const revision = Math.max(0,...hostnames.value.map(h => h.routeRevision ?? 0))
@@ -99,6 +134,7 @@ async function copyHostname(host: string) {
       v-model:draft="newHostname"
       :hostnames="hostnames"
       :default-hostname="detail?.defaultHostname ?? null"
+      :domain-connect="domainConnect"
       @routing="setRouting"
       :error="hostError"
       :pending="action.pending.value"

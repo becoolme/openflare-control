@@ -84,7 +84,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const created = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'pg',
-      origin: 'postgres://db.internal:5432/app',
+      origin: 'postgres://db.example.com:5432/app',
       credentials: { user: 'hduser', password: 'hd-pass-1' },
     })
     expect(created.status).toBe(201)
@@ -96,7 +96,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const duplicate = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'pg',
-      origin: 'postgres://db.internal:5432/app',
+      origin: 'postgres://db.example.com:5432/app',
       credentials: { user: 'hduser', password: 'hd-pass-1' },
     })
     expect(duplicate.status).toBe(409)
@@ -147,7 +147,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       credentialVersion: 1,
       readOnly: false,
       tcp: {
-        host: 'db.internal',
+        host: 'db.example.com',
         port: 5432,
         user: 'hduser',
         password: 'hd-pass-1',
@@ -233,7 +233,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const pinned = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'pinned-origin',
-      origin: `postgres://db2.internal/app2?sslmode=verify-ca&sslrootcert=${encodeURIComponent(pem)}`,
+      origin: `postgres://db2.example.com/app2?sslmode=verify-ca&sslrootcert=${encodeURIComponent(pem)}`,
       credentials: { user: 'u2', password: 'p2' },
     })
     expect(pinned.status).toBe(201)
@@ -305,7 +305,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const query = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'query-origin',
-      origin: 'postgres://db.internal:5432/app?connect_timeout=10',
+      origin: 'postgres://db.example.com:5432/app?connect_timeout=10',
       credentials: { user: 'u', password: 'p' },
     })
     expect(query.status).toBe(400)
@@ -315,7 +315,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const badSslmode = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'bad-sslmode',
-      origin: 'postgres://db.internal:5432/app?sslmode=VERIFY-FULL',
+      origin: 'postgres://db.example.com:5432/app?sslmode=VERIFY-FULL',
       credentials: { user: 'u', password: 'p' },
     })
     expect(badSslmode.status).toBe(400)
@@ -324,7 +324,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const duplicate = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'dup-sslmode',
-      origin: 'postgres://db.internal:5432/app?sslmode=disable&sslmode=verify-full',
+      origin: 'postgres://db.example.com:5432/app?sslmode=disable&sslmode=verify-full',
       credentials: { user: 'u', password: 'p' },
     })
     expect(duplicate.status).toBe(400)
@@ -333,7 +333,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const pathRootcert = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'path-rootcert',
-      origin: 'postgres://db.internal:5432/app?sslrootcert=/etc/ssl/ca.crt',
+      origin: 'postgres://db.example.com:5432/app?sslrootcert=/etc/ssl/ca.crt',
       credentials: { user: 'u', password: 'p' },
     })
     expect(pathRootcert.status).toBe(400)
@@ -362,7 +362,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const noCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'external',
-      origin: 'postgres://db.internal:5432/app',
+      origin: 'postgres://db.example.com:5432/app',
     })
     expect(noCredentials.status).toBe(201)
     expect(noCredentials.body.data.hyperdrive.credentialConfigured).toBe(false)

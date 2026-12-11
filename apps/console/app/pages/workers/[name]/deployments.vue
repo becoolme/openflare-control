@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 /** Real deployments: every row is a version on the plane; Activate moves
  *  the worker's active version pointer and republishes. */
 definePageMeta({
@@ -16,6 +17,21 @@ const versions = computed(() =>
   [...(detail.value?.versions ?? [])].sort((a, b) => b.createdAt?.localeCompare?.(a.createdAt ?? '') ?? 0)
 )
 const activeId = computed(() => detail.value?.worker.activeVersionId ?? null)
+
+/* Compare dialog: what activating `compareWith` would change relative to
+ * the active version (or the newest other version when none is active). */
+const compareWith = ref<VersionInfo | null>(null)
+const compareFrom = computed(() => {
+  const target = compareWith.value?.versionId
+  if (!target) return null
+  if (activeId.value && activeId.value !== target) return activeId.value
+  return versions.value.find((v) => v.versionId !== target)?.versionId ?? null
+})
+async function activateFromCompare() {
+  const v = compareWith.value
+  compareWith.value = null
+  if (v) await activate(v)
+}
 
 async function activate(v: VersionInfo) {
   const w = detail.value?.worker
@@ -37,7 +53,6 @@ const fmtTime = (iso: string | null | undefined) =>
  * the worker's active-version pointer, while the publication column reports
  * exactly what the cell acknowledged for the matching publication. */
 interface Publication {
-  publishedById?: string|null
   revision: number
   ackStatus: string
   cause: string | null
@@ -45,16 +60,14 @@ interface Publication {
   versionId: string | null
   ackReason: string | null
   ackTenantFailures: { tenant: string; code: string; detail?: string }[]
-  issuedAt: string
 }
 const publications = ref<Publication[]>([])
 const workerPubs = ref<Publication[]>([])
-const before = ref<number | null>(null)
 const scope = computed(() => detail.value?.worker.workerId)
 const publicationsPending = ref(false)
 const publicationsError = ref<string | null>(null)
 let publicationsSeq = 0
-async function refreshPublications(more = false) {
+async function refreshPublications() {
   const cell = activeCell.value
   const seq = ++publicationsSeq
   if (!cell) return
@@ -64,15 +77,16 @@ async function refreshPublications(more = false) {
     // consoleApi already unwraps the plane's `{data}` envelope.
     const path = `/api/v1/cells/${encodeURIComponent(cell)}/publications?limit=`
     const [latest, history] = await Promise.all([
-      more ? Promise.resolve(null) : consoleApi<{ publications: Publication[] }>(path + '1'),
-      scope.value ? consoleApi<{ publications: Publication[]; nextCursor?: number | null }>(
-        path + '50&workerId=' + encodeURIComponent(scope.value) + (more && before.value ? '&before=' + before.value : '')
-      ) : Promise.resolve(null)
+      consoleApi<{ publications: Publication[] }>(path + '1'),
+      scope.value
+        ? consoleApi<{ publications: Publication[] }>(
+            path + '50&workerId=' + encodeURIComponent(scope.value)
+          )
+        : Promise.resolve(null),
     ])
     if (seq !== publicationsSeq) return
-    if (latest) publications.value = latest.publications
-    workerPubs.value = more ? [...workerPubs.value, ...(history?.publications ?? [])] : history?.publications ?? []
-    before.value = history?.nextCursor ?? null
+    publications.value = latest.publications
+    workerPubs.value = history?.publications ?? []
   } catch (e) {
     if (seq !== publicationsSeq) return
     publications.value = []
@@ -86,7 +100,6 @@ watch(
   () => {
     publications.value = []
     workerPubs.value = []
-    before.value = null
     void refreshPublications()
   },
   { immediate: true }
@@ -110,27 +123,19 @@ const pubByVersion = computed(() => {
 })
 
 /* While a rollout is in a non-final state the facts are moving — poll until
- * the cell reports APPLIED (or the entry is superseded), then stop. */
-let pollTimer: ReturnType<typeof setInterval> | null = null
-function stopPolling() {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-watch(
-  stuckPub,
-  (stuck) => {
-    stopPolling()
-    if (!stuck) return
-    pollTimer = setInterval(() => {
-      void refreshPublications()
-      void refresh()
-    }, 2500)
-  },
-  { immediate: true }
+ * the cell resolves it, then stop. Terminal failures stay visible in the
+ * banner but do not keep generating requests. */
+const publicationPollActive = computed(() =>
+  ['PENDING', 'PARTIAL'].includes(stuckPub.value?.ackStatus ?? '')
 )
-onBeforeUnmount(stopPolling)
+useVisiblePolling(
+  () => {
+    void refreshPublications()
+    void refresh()
+  },
+  2500,
+  publicationPollActive
+)
 </script>
 
 <template>
@@ -177,25 +182,48 @@ onBeforeUnmount(stopPolling)
             <span v-else-if="publicationsPending" class="muted">loading…</span>
             <span v-else class="muted">—</span>
           </td>
-          <td style="text-align: right">
-            <UiButton
-              v-if="v.versionId !== activeId"
-              variant="secondary"
-              size="sm"
-              :disabled="action.pending.value"
-              @click="activate(v)"
-            >Activate</UiButton>
+          <td>
+            <div v-if="v.versionId !== activeId" class="tbl-acts">
+              <UiButton
+                v-if="versions.length > 1"
+                variant="secondary"
+                size="sm"
+                @click="compareWith = v"
+              >Compare</UiButton>
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="activate(v)"
+              >Activate</UiButton>
+            </div>
           </td>
         </tr>
       </tbody>
     </table>
-    <WorkerVersionDiff v-if="versions.length > 1" :versions="versions" :active="activeId" />
-    <details v-if="workerPubs.length" style="padding:12px 16px">
-      <summary>Publication history</summary>
-      <table class="tbl"><tbody><tr v-for="p in workerPubs" :key="p.revision">
-        <td>rev {{ p.revision }}</td><td>{{ p.cause }}<div v-if="p.publishedById" class="sm">{{p.publishedById}}</div></td><td>{{ p.versionId }}</td><td>{{ p.ackStatus }} {{ p.ackReason }}</td><td>{{ fmtTime(p.issuedAt) }}</td>
-      </tr></tbody></table>
-      <UiButton v-if="before" size="sm" :disabled="publicationsPending" @click="refreshPublications(true)">Older publications</UiButton>
-    </details>
+    <UiDialog
+      :open="compareWith"
+      title="Compare versions"
+      width="min(880px, 100%)"
+      @close="compareWith = null"
+    >
+      <div class="dlg-body">
+        <WorkerVersionDiff
+          v-if="compareWith"
+          :versions="versions"
+          :from="compareFrom"
+          :to="compareWith.versionId"
+        />
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="compareWith = null">Close</UiButton>
+          <UiButton
+            v-if="compareWith && compareWith.versionId !== activeId"
+            variant="primary"
+            :disabled="action.pending.value"
+            @click="activateFromCompare"
+          >Activate this version</UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </section>
 </template>

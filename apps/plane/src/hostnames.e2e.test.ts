@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in route tests */
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { bundleKeyFor, type BundleStore } from 'openflare-control'
@@ -73,11 +73,33 @@ maybe('hostname API correctness', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await applySchema(pool)
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     app = createApp({
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       resolveHostnameTxt: async (host) => dns.get(host) ?? [],
+      domainConnect: {
+        config: {
+          providerId: 'service.example',
+          serviceId: 'custom-domain',
+          syncPubKeyDomain: 'keys.service.example',
+          keyName: '_dcpubkeyv1',
+          privateKey,
+        },
+        http: async (request) =>
+          request.includes('/settings')
+            ? {
+                status: 200,
+                text: JSON.stringify({
+                  providerId: 'dns.provider.test',
+                  providerName: 'Provider DNS',
+                  urlSyncUX: 'https://connect.provider.test',
+                  urlAPI: 'https://api.provider.test',
+                }),
+              }
+            : { status: 200, text: '' },
+      },
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('test-hostname-signing-key-0123456789abcdef'),
@@ -285,5 +307,39 @@ maybe('hostname API correctness', () => {
     expect((await call('GET', path)).body.data.defaultHostname).toBe(host)
     const reclaimed = await set(true)
     expect(await routeNames(reclaimed.body.data.revision)).toEqual([custom, host].sort())
+  })
+
+  it('returns a signed Domain Connect apply URL for an attached pending hostname', async () => {
+    const name = `dc${suffix}`
+    expect((await createWorker(teamA, name)).status).toBe(201)
+    const host = `shop-${suffix}.customer.test`
+    const path = `${base}/teams/${teamA}/workers/${name}/hostnames`
+    const attached = await call('POST', path, { hostname: host })
+    expect(attached.status).toBe(201)
+    const token = attached.body.data.verification.value as string
+    dns.set('_domainconnect.customer.test', [['connect.provider.test']])
+
+    const offer = await call('GET', `${path}/${host}/domain-connect`)
+    expect(offer.status).toBe(200)
+    expect(offer.body.data.supported).toBe(true)
+    expect(offer.body.data.providerName).toBe('Provider DNS')
+    const apply = new URL(offer.body.data.applyUrl)
+    expect(apply.origin).toBe('https://connect.provider.test')
+    expect(apply.searchParams.get('domain')).toBe('customer.test')
+    expect(apply.searchParams.get('host')).toBe(`shop-${suffix}`)
+    expect(apply.searchParams.get('verificationToken')).toBe(token)
+    expect(apply.searchParams.get('cnameTarget')).toBe(`${name}.example.com`)
+    expect(apply.searchParams.get('key')).toBe('_dcpubkeyv1')
+    const rawQuery = offer.body.data.applyUrl.slice(offer.body.data.applyUrl.indexOf('?') + 1)
+    expect(rawQuery.slice(rawQuery.indexOf('&key='))).toMatch(/^&key=_dcpubkeyv1&sig=[^&]+$/)
+
+    dns.delete('_domainconnect.customer.test')
+    expect((await call('GET', `${path}/${host}/domain-connect`)).body.data).toEqual({
+      supported: false,
+      reason: 'no_domain_connect',
+    })
+    expect(
+      (await call('GET', `${path}/missing-${suffix}.customer.test/domain-connect`)).status
+    ).toBe(404)
   })
 })

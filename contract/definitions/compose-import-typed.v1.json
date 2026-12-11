@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "id": "compose-import-typed",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/import",
+      "fields": ["compose", "environment", "project"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/composeImport.unit.test.ts, apps/plane/src/composeImport.e2e.test.ts and scripts/check-contract-matrix.mjs",
+      "io": "body"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "fields": ["compose", "confirm", "environment", "project", "revision"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/composeImport.unit.test.ts, apps/plane/src/composeImport.e2e.test.ts and scripts/check-contract-matrix.mjs",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/import",
+      "fields": [
+        "canDeploy",
+        "compose.environment",
+        "compose.name",
+        "compose.project",
+        "issues[].code",
+        "issues[].message",
+        "issues[].path",
+        "issues[].service",
+        "issues[].severity",
+        "revision",
+        "services[].action",
+        "services[].changes[].field",
+        "services[].changes[].from",
+        "services[].changes[].to",
+        "services[].composeName",
+        "services[].name",
+        "skippedServices[]"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/composeImport.unit.test.ts, apps/plane/src/composeImport.e2e.test.ts and scripts/check-contract-matrix.mjs"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "fields": [
+        "compose.environment",
+        "compose.name",
+        "compose.project",
+        "issues[].code",
+        "issues[].severity",
+        "revision",
+        "services[].composeName",
+        "services[].container.activeDeploymentId",
+        "services[].container.cellId",
+        "services[].container.containerId",
+        "services[].container.createdAt",
+        "services[].container.environmentId",
+        "services[].container.environmentName",
+        "services[].container.hostnames[].hostname",
+        "services[].container.hostnames[].kind",
+        "services[].container.hostnames[].portName",
+        "services[].container.hostnames[].status",
+        "services[].container.hostnames[].verification.expiresAt",
+        "services[].container.hostnames[].verification.name",
+        "services[].container.hostnames[].verification.value",
+        "services[].container.name",
+        "services[].container.projectName",
+        "services[].container.publicPorts[].address",
+        "services[].container.publicPorts[].allowCidrs[]",
+        "services[].container.publicPorts[].createdAt",
+        "services[].container.publicPorts[].createdBy",
+        "services[].container.publicPorts[].hostPort",
+        "services[].container.publicPorts[].listener.error",
+        "services[].container.publicPorts[].listener.state",
+        "services[].container.publicPorts[].openToInternet",
+        "services[].container.publicPorts[].portName",
+        "services[].container.publicPorts[].status",
+        "services[].container.publicPorts[].updatedAt",
+        "services[].container.secrets[]",
+        "services[].container.status",
+        "services[].container.teamId",
+        "services[].container.template.connection.cli",
+        "services[].container.template.connection.internal",
+        "services[].container.template.connection.public",
+        "services[].container.template.id",
+        "services[].container.template.major",
+        "services[].container.template.passwordEnv",
+        "services[].container.updatedAt",
+        "services[].deployment.active",
+        "services[].deployment.cause",
+        "services[].deployment.createdAt",
+        "services[].deployment.createdBy",
+        "services[].deployment.deploymentId",
+        "services[].name",
+        "services[].revision",
+        "skippedServices[]"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/composeImport.unit.test.ts, apps/plane/src/composeImport.e2e.test.ts and scripts/check-contract-matrix.mjs"
+    }
+  ]
+}

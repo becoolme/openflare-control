@@ -40,6 +40,98 @@ maybe('applySchema', () => {
     expect(leaseIndex.rowCount).toBe(1)
   })
 
+  it('adds the stage-log size constraint without validating legacy rows', async () => {
+    // A pre-constraint row above the 2 MiB cap must not block boot: the
+    // constraint is added NOT VALID, so apply still succeeds and only new rows
+    // are checked. The foreign key is dropped around the fixture insert
+    // because no real build exists for the oversized legacy row.
+    const legacyBuild = `bld_${'0'.repeat(24)}`
+    const client = await pool.connect()
+    let foreignKey: string | undefined
+    try {
+      await client.query('begin')
+      const fk = await client.query(
+        `select conname from pg_constraint
+          where conrelid='plane_build_stage_logs'::regclass and contype='f'`
+      )
+      foreignKey = fk.rows[0]?.conname as string | undefined
+      if (foreignKey) {
+        await client.query(`alter table plane_build_stage_logs drop constraint "${foreignKey}"`)
+      }
+      await client.query(
+        'alter table plane_build_stage_logs drop constraint if exists plane_build_stage_logs_output_bytes'
+      )
+      await client.query(
+        `insert into plane_build_stage_logs(build_id,attempt,stage,stdout,stderr,truncated)
+         values ($1,1,'build',repeat('x',2097153),'',false)`,
+        [legacyBuild]
+      )
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    try {
+      await applySchema(pool)
+      const constraint = await pool.query(
+        `select convalidated, pg_get_constraintdef(oid) as definition
+           from pg_constraint where conname='plane_build_stage_logs_output_bytes'`
+      )
+      expect(constraint.rows[0]?.convalidated).toBe(false)
+      expect(constraint.rows[0]?.definition).toContain('2097152')
+    } finally {
+      await pool.query('delete from plane_build_stage_logs where build_id=$1', [legacyBuild])
+      if (foreignKey) {
+        await pool.query(
+          `alter table plane_build_stage_logs add constraint "${foreignKey}"
+             foreign key (build_id) references plane_image_builds(build_id) on delete cascade`
+        )
+      }
+    }
+  })
+
+  it('deduplicates legacy cli auth codes before enforcing one per challenge', async () => {
+    // Before the unique index, concurrent approvals could store two codes for
+    // one PKCE challenge. Simulate such a database and prove that boot keeps
+    // one row and then enforces the constraint.
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const challenge = `legacy-challenge-${suffix}`
+    await pool.query('drop index if exists plane_cli_auth_codes_challenge')
+    try {
+      await pool.query(
+        `insert into plane_cli_auth_codes (code_hash,challenge,label,expires_at)
+         values ($1,$2,'of legacy',$3), ($4,$2,'of legacy',$5)`,
+        [
+          `${suffix}-older`,
+          challenge,
+          new Date(Date.now() + 60_000).toISOString(),
+          `${suffix}-newer`,
+          new Date(Date.now() + 120_000).toISOString(),
+        ]
+      )
+
+      await applySchema(pool)
+
+      const kept = await pool.query(
+        'select code_hash from plane_cli_auth_codes where challenge=$1',
+        [challenge]
+      )
+      expect(kept.rows.map((row) => row.code_hash)).toEqual([`${suffix}-newer`])
+      const index = await pool.query(
+        `select 1 from pg_indexes
+          where tablename='plane_cli_auth_codes'
+            and indexname='plane_cli_auth_codes_challenge'`
+      )
+      expect(index.rowCount).toBe(1)
+    } finally {
+      await pool.query('delete from plane_cli_auth_codes where challenge=$1', [challenge])
+      // Restore the index if an assertion failed before applySchema could.
+      await applySchema(pool)
+    }
+  })
+
   it('migrates the pre-rename runtime column default and rows on boot', async () => {
     // Simulate a database created before the vrt→of rename: plane_workers
     // already existed, so `create table if not exists` never re-applied and

@@ -84,6 +84,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.domains-tls.references",
+    "layer": "resource-catalog",
+    "resource": "domains-tls",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.durable-objects.references",
     "layer": "resource-catalog",
     "resource": "durable-objects",
@@ -147,6 +153,12 @@
     "id": "resource.maintenance.references",
     "layer": "resource-catalog",
     "resource": "maintenance",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.member-api-keys.references",
+    "layer": "resource-catalog",
+    "resource": "member-api-keys",
     "expect": "all-discovered-references-resolve"
   },
   {
@@ -252,6 +264,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.system-advisories.references",
+    "layer": "resource-catalog",
+    "resource": "system-advisories",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.tail-workers.references",
     "layer": "resource-catalog",
     "resource": "tail-workers",
@@ -261,6 +279,12 @@
     "id": "resource.teams.references",
     "layer": "resource-catalog",
     "resource": "teams",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.traffic-analytics.references",
+    "layer": "resource-catalog",
+    "resource": "traffic-analytics",
     "expect": "all-discovered-references-resolve"
   },
   {

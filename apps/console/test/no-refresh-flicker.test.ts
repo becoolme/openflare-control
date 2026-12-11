@@ -18,7 +18,7 @@ describe('refresh does not flash loading placeholders', () => {
       (f) =>
         /v-(else-)?if="pending"/.test(readFileSync(f, 'utf8')) &&
         !f.endsWith('kit/api.vue') &&
-        !f.endsWith('GitStageLogs.vue') // local, user-triggered loads (not polled)
+        !f.endsWith('GitStageLogs.vue') // local loads; live polls keep the current stage while refreshing
     )
     expect(offenders).toEqual([])
   })

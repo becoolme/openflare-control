@@ -56,7 +56,7 @@ services:
       retries: 30
 
   plane:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -72,21 +72,19 @@ services:
       # exclusions. The installer writes this exact comma-separated set;
       # the default mirrors plane's secure built-in list for dev compose.
       PLANE_RESERVED_WORKER_LABELS: ${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
+      # Imported acme.json certificates stop being served this many days before
+      # expiry, handing renewal to the normal ACME resolver.
+      PLANE_CERT_RENEWAL_TAKEOVER_DAYS: ${PLANE_CERT_RENEWAL_TAKEOVER_DAYS:-7}
       # M9: secrets arrive as files (compose secrets), never container env.
       # DATABASE_URL embeds the postgres password, so it is never interpolated
       # here: the installer writes the assembled URL mode 0600 under the
       # config-root secrets directory and the plane reads the mounted file.
+      # Images older than the file-secret mechanism are not supported by this
+      # file; pin such deployments to the compose file from their release.
       DATABASE_URL_FILE: /run/secrets/database_url
-      # Backward-compatible credential pass: images up to and including v0.7.4
-      # read DATABASE_URL directly and predate the file-secret mechanism, so
-      # the prebuilt quickstart cannot boot without this variable. Newer plane
-      # builds prefer the file and ignore the env value when both exist. The
-      # composite exposes nothing marginal — the same password already renders
-      # into the postgres service environment — and the installer-generated
-      # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
-      DATABASE_URL: 'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane'
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
+      PLANE_CONTAINER_UPLOAD_DIR: /data/container-uploads
       # SQLite metrics store. Deliberately not part of the backup set: it is
       # derived, high-churn telemetry (backup-runner mounts only bundles and
       # assets), and it rebuilds from fresh cell reports after a restore.
@@ -101,12 +99,22 @@ services:
       # The console's admin sign-in password: the plane verifies it on
       # POST /api/v1/auth/sign-in and issues a console session.
       CONSOLE_AUTH_PASSWORD_FILE: /run/secrets/console_auth_password
+      # The console's origin as browsers reach it, for passkeys
+      # (https://<OPENFLARE_CONSOLE_HOST> behind the tls profile). Empty
+      # leaves passkeys off; an invalid value stops the plane at startup.
+      CONSOLE_PUBLIC_ORIGIN: ${CONSOLE_PUBLIC_ORIGIN:-}
       PLANE_BACKUP_DIR: /backups-ro
       # Public age recipients for container volume backups (the same value
       # backup-runner seals system backups with). Cells encrypt volume
       # archives to these before upload; empty means volume backups are
       # refused (409 OF_VOLUME_BACKUP_NO_ENCRYPTION). Identities are rejected.
       OPENFLARE_BACKUP_AGE_RECIPIENTS: ${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
+      # Signed release advisories. Empty values keep the bundled feed URL and
+      # public keys; a self-hosted mirror/private feed can override both.
+      OPENFLARE_ADVISORY_FEED_ENABLED: ${OPENFLARE_ADVISORY_FEED_ENABLED:-1}
+      OPENFLARE_ADVISORY_FEED_URL: ${OPENFLARE_ADVISORY_FEED_URL:-}
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: ${OPENFLARE_ADVISORY_PUBLIC_KEYS:-}
+      OPENFLARE_IMAGE_DIGESTS: ${OPENFLARE_IMAGE_DIGESTS:-}
       # Optional GitHub webhook ingress preparation. Empty means disabled;
       # the installer writes these exact container paths only when the
       # operator explicitly opts into gitdeploy. Compose has no per-service
@@ -142,6 +150,7 @@ services:
       # root-owned /app and every asset upload fails with EACCES.
       - 'plane-assets:/data/assets'
       - 'plane-browser-artifacts:/data/browser-artifacts'
+      - 'plane-container-uploads:/data/container-uploads'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
       - 'plane-logs:/var/lib/openflare/plane-logs'
       # Backup artifacts are written by backup-runner; the plane only streams
@@ -170,7 +179,7 @@ services:
     # proxy in front.
 
   console:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     restart: unless-stopped
     depends_on: [plane]
     environment:
@@ -233,7 +242,7 @@ services:
   # socket nor plane/GitHub credentials.
   git-runner:
     profiles: ['gitdeploy']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     restart: unless-stopped
     depends_on:
       plane:
@@ -245,7 +254,7 @@ services:
       GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
       GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-/run/secrets/github_app_private_key}
-      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.14.1}
       GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
       GIT_BUILDER_CPUS: ${GIT_BUILDER_CPUS:-1}
@@ -309,7 +318,7 @@ services:
   # its own job.
   updater:
     profiles: ['update']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     restart: unless-stopped
     environment:
       UPDATER_PORT: '8790'
@@ -331,6 +340,11 @@ services:
       OPENFLARE_COSIGN_BIN: ${OPENFLARE_COSIGN_BIN:-}
       OPENFLARE_COSIGN_URL: ${OPENFLARE_COSIGN_URL:-}
       OPENFLARE_COSIGN_SHA256: ${OPENFLARE_COSIGN_SHA256:-}
+      # Same signed advisory feed and bundled keys as the plane.
+      OPENFLARE_ADVISORY_FEED_ENABLED: ${OPENFLARE_ADVISORY_FEED_ENABLED:-1}
+      OPENFLARE_ADVISORY_FEED_URL: ${OPENFLARE_ADVISORY_FEED_URL:-}
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: ${OPENFLARE_ADVISORY_PUBLIC_KEYS:-}
+      OPENFLARE_IMAGE_DIGESTS: ${OPENFLARE_IMAGE_DIGESTS:-}
     secrets:
       - openflare_updater_token
     volumes:
@@ -365,7 +379,7 @@ services:
   cell-init:
     # The init tooling ships inside the plane image; only the entrypoint
     # differs (overridden below).
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     user: '0:0'
     depends_on:
       plane:
@@ -410,7 +424,7 @@ services:
   #      the FileEnvelopePodChannel contract requires loopback readyz) ----
   of-host:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     # The provider opens this store on a read-only mount as soon as the first
     # snapshot arrives, even if that deployment has no static assets.
     entrypoint:
@@ -464,7 +478,7 @@ services:
 
   cell-controller:
     <<: *of-cell
-    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.12.0}}
+    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.14.1}}
     # Shares of-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared cell-run volume.
     network_mode: 'service:of-host'
@@ -538,7 +552,7 @@ services:
 
   of-provider:
     <<: *of-cell
-    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.12.0}}
+    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.14.1}}
     entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
     # Hyperdrive egress terminates on the pod loopback beside the workers.
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
@@ -575,7 +589,7 @@ services:
 
   of-sql:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
     volumes:
       - cell-run:/run/of:ro
@@ -602,7 +616,7 @@ services:
   of-sql-follower:
     <<: *of-cell
     profiles: ['failover']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     entrypoint: ['/usr/local/bin/of-sql', 'follower', '--config', '/etc/of-follower/follower.toml']
     volumes:
       - cell-sql-data:/data
@@ -750,7 +764,7 @@ services:
   # Joins `default` only: plane is reachable there, of-host endpoints are
   # there, and the C1 backend network must never see tenant-path traffic.
   cell-router:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     depends_on:
       plane:
         condition: service_healthy
@@ -780,7 +794,7 @@ services:
   # legitimately a database client. It has no docker socket: unlike the
   # updater there is nothing here that needs to drive the host.
   backup-runner:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     depends_on:
       plane:
         condition: service_healthy
@@ -836,7 +850,7 @@ services:
   #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
   tls-materializer:
     profiles: ['tls']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.12.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.14.1}
     restart: unless-stopped
     depends_on:
       plane:
@@ -853,6 +867,9 @@ services:
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       OF_CELL_ID: ${OF_CELL_ID:-local}
       TRAEFIK_DYNAMIC_DIR: /dynamic-out
+      # Traefik sees the same host directory at /dynamic; certificate file
+      # references in the rendered dynamic config must use that path.
+      TRAEFIK_DYNAMIC_CONTAINER_DIR: /dynamic
       TLS_MATERIALIZER_FAILURE_FILE: /tmp/openflare-tls-materializer.failed
     secrets:
       - plane_admin_token
@@ -964,8 +981,11 @@ secrets:
   # The plane's database credential is the full postgres URL assembled from
   # the persisted POSTGRES_PASSWORD. Like the Cloudflare tokens below it is
   # file-backed from the config-root secrets directory (installer-written,
-  # mode 0600), so the password never passes through environment interpolation
-  # or the rendered compose model and never lands in `docker inspect` env. A
+  # mode 0600), so the assembled URL itself never passes through environment
+  # interpolation or the rendered compose model and never lands in
+  # `docker inspect` env. POSTGRES_PASSWORD still reaches the postgres service
+  # (and backup-runner's PGPASSWORD) as environment because those upstream
+  # images require it; that is the documented remaining env exposure. A
   # missing file fails `compose up` closed.
   # Ownership contract: compose bind-mounts file secrets with host ownership
   # intact (uid/gid/mode grants are ignored outside swarm) and the plane runs
@@ -1025,6 +1045,7 @@ volumes:
   plane-bundles:
   plane-assets:
   plane-browser-artifacts:
+  plane-container-uploads:
   plane-metrics:
   plane-logs:
   cell-run:

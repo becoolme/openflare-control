@@ -13,6 +13,7 @@ export const LOCAL_NAV_ICONS = {
   Analytics:
     '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/><circle cx="7" cy="15" r="1"/><circle cx="11" cy="10" r="1"/><circle cx="14" cy="13" r="1"/><circle cx="19" cy="6" r="1"/>',
   Notifications: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  Alerts: '<path d="M12 3l10 17H2z"/><path d="M12 10v4M12 17.5v.5"/>',
 } as const
 
 /** Generated design icons plus the hand-maintained ones. */

@@ -15,6 +15,9 @@ export interface WorkerHostname {
   tlsErrorKind?: string | null
   tlsCheckedAt?: string | null
   certExpiresAt?: string | null
+  /** Persisted operator-attention marker and the sweep's next automatic retry. */
+  tlsActionRequired?: boolean
+  tlsNextRetryAt?: string | null
   tlsStale?: boolean
   kind: string
 }
@@ -70,6 +73,52 @@ export function isRoutedHostname(host: WorkerHostname) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Domain Connect one-click DNS setup                                   */
+/* ------------------------------------------------------------------ */
+
+/** Plane answer for `GET .../hostnames/:hostname/domain-connect`. */
+export interface DomainConnectOffer {
+  supported: boolean
+  applyUrl?: string
+  providerName?: string
+  reason?: string
+}
+
+/** Per-hostname detection state: still loading, or the plane's answer. */
+export type DomainConnectState = DomainConnectOffer | 'loading' | undefined
+
+/** A link is rendered only when the plane produced both a verdict and a URL. */
+export function domainConnectApplyUrl(state: DomainConnectState): string | null {
+  if (!state || state === 'loading' || !state.supported || !state.applyUrl) return null
+  // The provider host comes from tenant DNS via the plane; only ever render an
+  // https link so a plane regression cannot surface another scheme.
+  return state.applyUrl.startsWith('https://') ? state.applyUrl : null
+}
+
+/**
+ * Muted fallback text for a definitive "not available" answer. Transient
+ * failures and disabled configurations stay silent so the universal manual
+ * instructions are not framed as an error the operator caused.
+ */
+export function domainConnectFallback(state: DomainConnectState): string | null {
+  if (!state || state === 'loading' || state.supported || !state.reason) return null
+  switch (state.reason) {
+    case 'no_domain_connect':
+      return 'This domain’s DNS provider does not offer one-click setup. Add the records below manually.'
+    case 'template_not_supported':
+      return 'Your DNS provider has not enabled automatic setup for this service yet. Add the records below manually.'
+    case 'no_synchronous_flow':
+      return 'Your DNS provider does not support the synchronous Domain Connect flow. Add the records below manually.'
+    case 'apex_not_supported':
+      return 'One-click setup needs a subdomain such as www; apex domains need the manual records below.'
+    case 'unavailable':
+      return 'The DNS provider could not be reached just now. Retry later or add the records below manually.'
+    default:
+      return null
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* TLS verification lifecycle presentation                              */
 /* ------------------------------------------------------------------ */
 
@@ -91,6 +140,10 @@ export interface TlsStateView {
   stale?: boolean
   /** Compact age of the last check, e.g. "5m ago". */
   checkedAgo?: string
+  /** Persisted plane verdict needs operator remediation. */
+  actionRequired?: boolean
+  /** Compact automatic retry deadline, e.g. "retry in 8m". */
+  nextRetryLabel?: string
 }
 
 /** Certificates this close to expiry should already have renewed — the
@@ -107,6 +160,17 @@ export function relativeAge(iso: string, nowMs: number = Date.now()): string {
   if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m ago`
   if (ms < 90_000 * 60 * 24) return `${Math.round(ms / 3_600_000)}h ago`
   return `${Math.round(ms / 86_400_000)}d ago`
+}
+
+/** Compact future deadline for the automatic retry. Past timestamps mean the
+ * sweep is already due — do not render a negative duration as reassurance. */
+export function relativeDeadline(iso: string, nowMs: number = Date.now()): string {
+  const ms = new Date(iso).getTime() - nowMs
+  if (!Number.isFinite(ms) || ms <= 0) return 'retry due now'
+  if (ms < 90_000) return 'retry in 1m'
+  if (ms < 3_600_000) return `retry in ${Math.round(ms / 60_000)}m`
+  if (ms < 90_000 * 60 * 24) return `retry in ${Math.round(ms / 3_600_000)}h`
+  return `retry in ${Math.round(ms / 86_400_000)}d`
 }
 
 /** UTC-pinned: certificate instants render as their UTC date — a
@@ -174,12 +238,19 @@ export function tlsStateView(
   const nowMs = opts.nowMs ?? Date.now()
   const checkedAgo = host.tlsCheckedAt ? relativeAge(host.tlsCheckedAt, nowMs) : undefined
   const stale = host.tlsStale === true
+  const marker = {
+    ...(host.tlsActionRequired === true ? { actionRequired: true } : {}),
+    ...(host.tlsNextRetryAt
+      ? { nextRetryLabel: relativeDeadline(host.tlsNextRetryAt, nowMs) }
+      : {}),
+  }
   if (!host.tlsStatus) {
     return {
       state: 'untested',
       tone: 'neu',
       label: 'TLS not yet checked',
       ...(checkedAgo ? { checkedAgo } : {}),
+      ...marker,
     }
   }
   if (host.tlsStatus === 'ACTIVE') {
@@ -200,6 +271,7 @@ export function tlsStateView(
       ...(expiringSoon ? { expiringSoon: true } : {}),
       ...(stale ? { stale: true } : {}),
       ...(checkedAgo ? { checkedAgo } : {}),
+      ...marker,
     }
   }
   if (host.tlsStatus === 'PENDING') {
@@ -211,6 +283,7 @@ export function tlsStateView(
       hint: tlsHint(host.tlsErrorKind, 'pending', opts.edgeTarget),
       ...(stale ? { stale: true } : {}),
       ...(checkedAgo ? { checkedAgo } : {}),
+      ...marker,
     }
   }
   return {
@@ -221,5 +294,6 @@ export function tlsStateView(
     hint: tlsHint(host.tlsErrorKind, 'failed', opts.edgeTarget),
     ...(stale ? { stale: true } : {}),
     ...(checkedAgo ? { checkedAgo } : {}),
+    ...marker,
   }
 }

@@ -1,7 +1,8 @@
 # Notifications
 
 The plane can tell operators and teams when something needs attention:
-deploys, backups, certificates, cells and quotas. Events go to **channels**:
+deploys, container image builds, backups, certificates, cells and quotas.
+Events go to **channels**:
 
 - **webhook**: an HTTPS `POST` of a JSON body, signed with HMAC-SHA256;
 - **slack**: an HTTPS `POST` to a Slack incoming-webhook URL, rendered in
@@ -28,22 +29,26 @@ the management API described below.
 
 ## Events
 
-| Type                        | Scope  | Severity      | Source                                                                                                                                            |
-| --------------------------- | ------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deploy.succeeded`          | team   | info          | Git deployment reaches `SUCCEEDED` (`completeGitDeployment`).                                                                                     |
-| `deploy.failed`             | team   | error         | Git deployment reaches `FAILED`: the runner reports a failure, or the lease expires after the attempt became externally visible.                  |
-| `backup.failed`             | global | error         | The backup runner reports a job with `outcome != done` or with any failed offsite upload.                                                         |
-| `upgrade.failed`            | global | error         | **Not emitted yet.** See [Gaps](#gaps).                                                                                                           |
-| `cert.expiring`             | team   | warning       | Periodic check: a custom hostname certificate expires within `PLANE_CERT_EXPIRY_WARN_DAYS` (default 14).                                          |
-| `cert.failed`               | team   | error         | The TLS verification sweep moves a custom hostname to `FAILED`.                                                                                   |
-| `cell.offline`              | global | error         | The `cell_silent` metrics alert fires (a cell stopped reporting).                                                                                 |
-| `cell.recovered`            | global | info          | The `cell_silent` alert resolves.                                                                                                                 |
-| `quota.threshold`           | team   | warning/error | Periodic check: monthly `requests` or `cpuMs` usage crosses 80% (warning) or 100% (error) of the team quota.                                      |
-| `auth.mfa.enrolled`         | global | warning       | A console principal enrolls an authenticator app (`POST /api/v1/auth/mfa/totp/confirm`).                                                          |
-| `auth.mfa.removed`          | global | warning       | A console principal removes its authenticator app, or the admin resets a member's second factor (`DELETE /api/v1/members/:login/mfa`).            |
-| `auth.recovery_code.used`   | global | warning       | A second-factor recovery code is used (sign-in, factor removal or code regeneration). The code itself is never included.                          |
-| `auth.second_factor.locked` | global | error         | The account-wide second-factor attempt ceiling locks a console principal on every address (once per lock). Someone holds the password: rotate it. |
-| `auth.mfa.break_glass`      | global | error         | The admin's second factor is cleared with `node dist/mfaBreakGlass.js` inside the plane container.                                                |
+| Type                                   | Scope  | Severity      | Source                                                                                                                                               |
+| -------------------------------------- | ------ | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deploy.succeeded`                     | team   | info          | Git deployment reaches `SUCCEEDED` (`completeGitDeployment`).                                                                                        |
+| `deploy.failed`                        | team   | error         | Git deployment reaches `FAILED`: the runner reports a failure, or the lease expires after the attempt became externally visible.                     |
+| `container.build.failed`               | team   | error         | A container image build reaches `FAILED`: the runner reports failure, the final lease expires, or claim-time validation refuses the build.           |
+| `backup.failed`                        | global | error         | The backup runner reports a job with `outcome != done` or with any failed offsite upload.                                                            |
+| `upgrade.failed`                       | global | error         | **Not emitted yet.** See [Gaps](#gaps).                                                                                                              |
+| `cert.expiring`                        | team   | warning       | Periodic check: a custom hostname certificate expires within `PLANE_CERT_EXPIRY_WARN_DAYS` (default 14).                                             |
+| `cert.failed`                          | team   | error         | The TLS verification sweep moves a custom hostname to `FAILED`.                                                                                      |
+| `cell.offline`                         | global | error         | The `cell_silent` metrics alert fires (a cell stopped reporting).                                                                                    |
+| `cell.recovered`                       | global | info          | The `cell_silent` alert resolves.                                                                                                                    |
+| `alert.firing`                         | team   | warning       | A user-defined metric alert rule starts firing; platform-global rules fan out to global channels only.                                               |
+| `alert.resolved`                       | team   | info          | A firing user-defined alert recovers, or its rule is disabled or deleted.                                                                            |
+| `quota.threshold`                      | team   | warning/error | Periodic check: monthly `requests` or `cpuMs` usage crosses 80% (warning) or 100% (error) of the team quota.                                         |
+| `auth.mfa.enrolled`                    | global | warning       | A console principal enrolls an authenticator app or registers a passkey (with its nickname, never key material).                                     |
+| `auth.mfa.removed`                     | global | warning       | A console principal removes its authenticator app or a passkey, or the admin resets a member's second factors (`DELETE /api/v1/members/:login/mfa`). |
+| `auth.recovery_code.used`              | global | warning       | A second-factor recovery code is used (sign-in, factor removal or code regeneration). The code itself is never included.                             |
+| `auth.second_factor.locked`            | global | error         | The account-wide second-factor attempt ceiling locks a console principal on every address (once per lock). Someone holds the password: rotate it.    |
+| `auth.second_factor.repeated_failures` | global | warning       | Repeated second-factor checks (sign-in or step-up) fail for a console principal from one address, which is now locked for a while.                   |
+| `auth.mfa.break_glass`                 | global | error         | The admin's second factor is cleared with `node dist/mfaBreakGlass.js` inside the plane container.                                                   |
 
 A `test` event is sent only by the "send test" endpoint. Nobody can subscribe
 to it.
@@ -54,7 +59,8 @@ The key names the condition, for example:
 - `quota:<team>:<metric>:<month>:<level>`;
 - `cert.expiring:<hostname>:<notAfter>`;
 - `cell.offline:<cell>:<startedAt>`;
-- `deploy:<id>:<outcome>`.
+- `deploy:<id>:<outcome>`;
+- `container.build.failed:<build-id>`.
 
 ### Gaps
 
@@ -85,6 +91,29 @@ message formats instead.
   "data": { "deploymentId": "…", "worker": "api", "errorCode": "BUILD_FAILED" }
 }
 ```
+
+For `container.build.failed`, `data` is a stable per-event contract (validated by
+`containerBuildFailedDataSchema` in `apps/plane/src/imageBuildNotifications.ts`):
+
+```json
+{
+  "app": { "id": "ctr_0123456789abcdefghij", "name": "api" },
+  "deploymentId": "dep_0123456789abcdefghij",
+  "buildId": "bld_0123456789abcdef01234567",
+  "cellId": "prod-cell-1",
+  "attempt": 2,
+  "errorCode": "BUILD_LEASE_EXPIRED",
+  "errorMessage": "build runner lease expired before the attempt finished; the attempt was fenced"
+}
+```
+
+`app` is the container app identity, `attempt` is the claimed attempt that
+failed, or `0` when claim-time validation refused a queued build before any
+runner claim. `errorMessage` is the bounded terminal reason and may be `null`;
+it is not stage-log content. The event never carries `stdout`, `stderr`, stage
+logs, build metadata, build arguments, environment values, registry
+credentials or sealed build-secret values. Superseded and canceled builds do
+not produce this event.
 
 Before an event is stored in the outbox, it passes through secret redaction
 (`apps/plane/src/redaction.ts`, the same module that backs the audit log's

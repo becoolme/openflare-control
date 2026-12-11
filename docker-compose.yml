@@ -1,9 +1,14 @@
+# Plane-only smoke test: no cell executes snapshots. This stack is for
+# development and smoke testing; prefer docker-compose.all-in-one.yml for
+# evaluation.
 services:
   postgres:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     environment:
       POSTGRES_USER: of
-      POSTGRES_PASSWORD: of
+      # No committed default: derive it from the operator's environment so a
+      # dev/smoke stack never ships a known database password.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: of_plane
     # Loopback-only by default: the DB holds every worker secret in
     # `plane_secrets`, so it must never be reachable off-host. Services reach
@@ -26,29 +31,39 @@ services:
     # Cells in this compose stack use the internal network; expose off-host
     # (PLANE_BIND=0.0.0.0) only behind TLS on a trusted network.
     environment:
-      DATABASE_URL: postgresql://of:of@postgres:5432/of_plane
+      # Derived from the same required POSTGRES_PASSWORD the postgres service
+      # consumes; this compose has no file-secret wiring, so the URL stays an
+      # env value for the smoke-test shape only.
+      DATABASE_URL: 'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane'
       PLANE_ADMIN_TOKEN: ${PLANE_ADMIN_TOKEN:?set PLANE_ADMIN_TOKEN}
       PLANE_SIGNING_SECRET: ${PLANE_SIGNING_SECRET:?set PLANE_SIGNING_SECRET}
       PLANE_SECRETS_KEY: ${PLANE_SECRETS_KEY:?set PLANE_SECRETS_KEY}
       # The console's admin sign-in password: the plane verifies it on
       # POST /api/v1/auth/sign-in and issues a console session.
       CONSOLE_AUTH_PASSWORD: ${CONSOLE_AUTH_PASSWORD:?set CONSOLE_AUTH_PASSWORD}
+      # The console's origin as browsers reach it (https://console.example.com,
+      # or http://localhost:8788 locally): the passkey relying party. Empty
+      # leaves passkeys off; an invalid value stops the plane at startup.
+      CONSOLE_PUBLIC_ORIGIN: ${CONSOLE_PUBLIC_ORIGIN:-}
       PLANE_BUNDLE_DIR: /data/bundles
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
+      PLANE_CONTAINER_UPLOAD_DIR: /data/container-uploads
       PLANE_METRICS_DIR: /var/lib/openflare/plane-metrics
       PLANE_LOGS_DIR: /var/lib/openflare/plane-logs
       PLANE_LOG_RETENTION_DAYS: ${PLANE_LOG_RETENTION_DAYS:-7}
       PLANE_OPS_RETENTION_DAYS: ${PLANE_OPS_RETENTION_DAYS:-30}
       PLANE_ASSET_RETENTION_DAYS: ${PLANE_ASSET_RETENTION_DAYS:-7}
       PLANE_PUBLICATION_KEEP: ${PLANE_PUBLICATION_KEEP:-20}
-      PLANE_RETENTION_SWEEP_MS: ${PLANE_RETENTION_SWEEP_MS:-21600000}
+      PLANE_RETENTION_SWEEP_MS: ${PLANE_RETENTION_SWEEP_MS:-3600000}
+      PLANE_RETENTION_BUDGET_MS: ${PLANE_RETENTION_BUDGET_MS:-30000}
       PORT: '8787'
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
     volumes:
       - 'plane-bundles:/data/bundles'
       - 'plane-assets:/data/assets'
       - 'plane-browser-artifacts:/data/browser-artifacts'
+      - 'plane-container-uploads:/data/container-uploads'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
       - 'plane-logs:/var/lib/openflare/plane-logs'
 
@@ -75,5 +90,6 @@ volumes:
   plane-bundles:
   plane-assets:
   plane-browser-artifacts:
+  plane-container-uploads:
   plane-metrics:
   plane-logs:

@@ -24,18 +24,113 @@ finish_stage() {
   exit 0
 }
 
+
+# Trust-tier transitions change the runner flag vector. The runner hashes
+# those flags into every standalone instance spec, so a real flag change means
+# recreation on the next reconcile. Confirm after preflight (when the effective
+# fallback and quota probe are known) but before DNS, env, checkout or compose
+# mutations.
+standalone_confirm_trust_switch_or_die() {
+  [[ ${INSTALLER_RECONFIGURE:-0} == 1 ]] || return 0
+  [[ -n ${INSTALLER_STORED_TRUST_MODE:-} || -f ${OPENFLARE_ENV_FILE:-/nonexistent} ]] || return 0
+
+  local stored=${INSTALLER_STORED_TRUST_MODE:-single-owner}
+  local target=${OPENFLARE_TRUST_MODE:-single-owner}
+  [[ $stored != "$target" ]] || {
+    INSTALLER_TRUST_SWITCH=none
+    INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
+    return 0
+  }
+
+  local standalone_enabled=${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}
+  local stored_runtime=${INSTALLER_STORED_STANDALONE_RUNTIME:-runsc}
+  local stored_quota=${INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA:-0}
+  local new_flags stored_flags reply
+  new_flags=$(standalone_runner_flags_for "${OPENFLARE_STANDALONE_RUNTIME:-runsc}" "${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}")
+  stored_flags=$(standalone_runner_flags_for "$stored_runtime" "$stored_quota")
+  INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
+  [[ $new_flags == "$stored_flags" ]] && INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=1
+
+  if [[ $target == shared ]]; then
+    INSTALLER_TRUST_SWITCH=tightening
+    log_warn "trust mode change: $stored -> shared tightens Standalone container isolation"
+    if [[ $standalone_enabled != 1 ]]; then
+      log_info 'Standalone containers are disabled, so no application recreation is needed for this switch'
+    elif ((INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED)); then
+      log_info "effective runner flags already match the shared tier ($new_flags); no standalone app recreation is expected"
+    else
+      log_warn 'every standalone app will be recreated; apps with volumes will restart briefly, and images relying on kernel features gVisor lacks may fail to start'
+    fi
+  else
+    INSTALLER_TRUST_SWITCH=loosening
+    log_warn "trust mode change: $stored -> single-owner is a security downgrade"
+    log_warn 'after this switch the host is no longer safe for mutually untrusted deployers'
+    if [[ $standalone_enabled != 1 ]]; then
+      log_info 'Standalone containers are disabled, so no application recreation is needed for this switch'
+    elif ((INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED)); then
+      log_info "runsc and quota enforcement remain effective ($new_flags); runner flags do not change, so no app restarts are expected"
+    else
+      log_warn 'every standalone app will be recreated; apps with volumes will restart briefly'
+    fi
+  fi
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info 'dry-run: would require confirmation for the trust mode switch'
+    return 0
+  fi
+  if installer_is_interactive; then
+    printf 'Apply trust mode change from %s to %s? type yes: ' "$stored" "$target" >/dev/tty
+    IFS= read -r reply </dev/tty || reply=''
+    [[ $reply == yes ]] || \
+      die_input 'E_TRUST_SWITCH_CONFIRMATION' 'trust mode change was not confirmed; nothing was applied' "$INSTALLER_EXIT_NOINPUT"
+    return 0
+  fi
+  [[ ${INSTALLER_ASSUME_YES:-0} == 1 ]] || \
+    die_input 'E_TRUST_SWITCH_CONFIRMATION' 'changing --trust-mode in non-interactive mode requires --yes; nothing was applied' "$INSTALLER_EXIT_NOINPUT"
+}
+
 print_install_summary() {
   integration_gaps_fail
   printf 'Console: https://%s\n' "$OPENFLARE_CONSOLE_HOST"
   printf 'User: admin\n'
   printf 'Password variable: CONSOLE_AUTH_PASSWORD in %s\n' "$OPENFLARE_ENV_FILE"
   printf 'Worker base: *.%s\n' "$OPENFLARE_WORKER_BASE_DOMAIN"
+  printf 'Trust mode: %s\n' "${OPENFLARE_TRUST_MODE:-single-owner}"
+  if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+    printf 'Standalone runtime: %s\n' "${OPENFLARE_STANDALONE_RUNTIME:-runsc}"
+    printf 'Standalone runner flags: %s\n' "$(standalone_runner_flags_for "${OPENFLARE_STANDALONE_RUNTIME:-runsc}" "${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}")"
+    if [[ ${INSTALLER_STANDALONE_RUNTIME_FALLBACK:-0} == 1 ]]; then
+      printf 'WARNING: gVisor runsc is not registered; Standalone containers use runc without a sandbox (single-owner only).\n'
+    fi
+    if [[ ${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0} == 1 ]]; then
+      printf 'Standalone disk quota: enforced\n'
+    else
+      printf 'WARNING: Standalone container diskMb is not enforced on this Docker data root.\n'
+    fi
+    if [[ ${INSTALLER_TRUST_SWITCH:-none} == loosening ]]; then
+      printf 'WARNING: trust mode is now single-owner; this host is no longer safe for untrusted deployers.\n'
+      if [[ ${INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED:-0} == 1 ]]; then
+        printf 'Runner flags did not change; no standalone app restarts are expected from the tier switch.\n'
+      fi
+    elif [[ ${INSTALLER_TRUST_SWITCH:-none} == tightening && ${INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED:-0} == 0 ]]; then
+      printf 'Standalone apps will be recreated by the runner because the effective runtime flags changed.\n'
+    fi
+    local public_tcp_address=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
+    local public_tcp_ports=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
+    if [[ -n $public_tcp_address && $public_tcp_address != off ]]; then
+      printf 'Public TCP: %s ports %s (allow this TCP range in the host firewall / cloud security group)\n' \
+        "$public_tcp_address" "$public_tcp_ports"
+    else
+      printf 'Public TCP: off (enable with install.sh --reconfigure --standalone-public-tcp-address <address>)\n'
+    fi
+  fi
   if [[ $INSTALLER_DNS_CHECK_SKIPPED == 1 ]]; then
     printf 'DNS_CHECK_SKIPPED\n'
   fi
   if [[ ${INSTALLER_EDGE_CHECK_ORIGIN_ONLY:-0} == 1 ]]; then
     printf 'EDGE_CHECK_ORIGIN_ONLY\n'
   fi
+  print_host_change_backup_summary
   if [[ -n ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]]; then
     printf 'EDGE_PROBE_RESIDUAL: %s\n' "$INSTALLER_EDGE_PROBE_RESIDUAL"
   fi
@@ -251,6 +346,23 @@ installer_acquire_install_lock() {
   # not after the installer has already dropped a lock into it.
   ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
 
+  # A command sequence that delegates back into the installer flow (ofctl
+  # upgrade --enable-updater runs a reconfigure and then keeps mutating) must
+  # hold one lock throughout. Re-entering the acquisition while this process
+  # already owns the lock is a no-op, not contention with itself.
+  if [[ -n ${INSTALLER_LOCK_DIR:-} ]]; then
+    local held=''
+    if [[ -d $INSTALLER_LOCK_DIR ]]; then
+      held=$(cat "$INSTALLER_LOCK_DIR/pid" 2>/dev/null || printf '')
+    elif [[ -f $INSTALLER_LOCK_DIR ]]; then
+      held=$(cat "$INSTALLER_LOCK_DIR" 2>/dev/null || printf '')
+    fi
+    if [[ $held == "$$" ]]; then
+      log_verbose "install lock already held by this process: $INSTALLER_LOCK_DIR"
+      return 0
+    fi
+  fi
+
   for attempt in 1 2; do
     # Atomic publish: the hard link creation is the single operation that both
     # claims the lock and publishes the holder pid. A peer either observes the
@@ -456,29 +568,21 @@ repair_profile_present() {
 repair_compose_command() {
   local target=$1
   shift
-  local compose_file="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
-  local -a cmd=(compose --project-directory "$OPENFLARE_INSTALL_DIR" --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file")
 
-  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
-    local overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
-    [[ -f $overlay ]] || \
-      die_input 'E_REPAIR_UPDATER_COMPOSE' "Containers is enabled but the checkout has no containers overlay: $overlay"
-    cmd+=(-f "$overlay")
-    if [[ $REPAIR_STANDALONE_CONTAINERS_ENABLED == 1 ]]; then
-      local standalone_overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
-      [[ -f $standalone_overlay ]] || \
-        die_input 'E_REPAIR_UPDATER_COMPOSE' "Standalone containers is enabled but the checkout has no standalone overlay: $standalone_overlay"
-      cmd+=(-f "$standalone_overlay")
-    fi
-  fi
-  cmd+=(--profile update)
-  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
-    cmd+=(--profile containers)
-  fi
+  # Reuse the exact installation resolver the operator CLI and the updater
+  # use: base compose file, Containers/Standalone overlays in that order, and
+  # the update profile plus the Containers profile when the overlay is on.
+  INSTALLATION_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
+  INSTALLATION_ENV_FILE=$OPENFLARE_ENV_FILE
+  INSTALLATION_ENABLE_CONTAINERS=$REPAIR_CONTAINERS_ENABLED
+  INSTALLATION_ENABLE_STANDALONE_CONTAINERS=$REPAIR_STANDALONE_CONTAINERS_ENABLED
+  INSTALLATION_PROFILES=update
+  installation_resolve_overlays_or_die
+  installation_compose_argv
 
   (
     export OPENFLARE_IMAGE_TAG=$target
-    installer_controlled_environment_exec 'OPENFLARE_IMAGE_TAG' docker "${cmd[@]}" "$@"
+    installation_compose_exec 'OPENFLARE_IMAGE_TAG' "$@"
   )
 }
 
@@ -604,15 +708,63 @@ installer_repair_updater_or_die() {
   log_info "updater repaired as $image in container $container; use the normal updater release train for the rest of the upgrade"
 }
 
-installer_main() {
+# Import certificates from the operator's existing Traefik acme.json after the
+# plane is healthy. The file is streamed on stdin: it never enters the release
+# checkout, the image, or host argv. The CLI uses the plane's own database and
+# at-rest key, so the result is identical to the management API.
+installer_import_acme_json_or_die() {
+  local path=${OPENFLARE_IMPORT_ACME_JSON:-}
+  [[ -n $path ]] || return 0
+  local -a args=(exec -T plane node /app/dist/importAcmeJson.js -)
+  if [[ -n ${OPENFLARE_CONSOLE_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_CONSOLE_HOST"); fi
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_API_HOST"); fi
+  if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_GITHUB_WEBHOOK_HOST"); fi
+  if [[ -n ${OPENFLARE_BASE_DOMAIN:-} ]]; then args+=(--hostname "$OPENFLARE_BASE_DOMAIN"); fi
+  if [[ -n ${OPENFLARE_WORKER_BASE_DOMAIN:-} ]]; then args+=(--hostname "$OPENFLARE_WORKER_BASE_DOMAIN"); fi
+  if [[ ${OPENFLARE_IMPORT_ACME_JSON_DRY_RUN:-0} == 1 ]]; then
+    args+=(--dry-run)
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would stream $path into the plane and import matching certificates"
+    return 0
+  fi
+  local out="$INSTALLER_TMPDIR/acme-import.out"
+  local err="$INSTALLER_TMPDIR/acme-import.err"
+  if ! compose_command "${args[@]}" <"$path" >"$out" 2>"$err"; then
+    print_file_tail_sanitized "$err" 60 >&2 || true
+    die_unavailable 'E_ACME_IMPORT' \
+      'acme.json certificate import failed; the installation is otherwise complete — inspect the plane log and rerun with --import-acme-json'
+  fi
+  print_file_tail_sanitized "$out" 120 || true
+  log_info 'acme.json certificate import complete'
+}
+
+installer_apply_configuration_or_die() {
+  prepare_config_layout
+  # Point of no return for a runner-flag change: the backup must finish before
+  # .env is rewritten or any container restarts.
+  installer_host_change_backup_or_die
+  write_env_configuration
+}
+
+installer_run_install() {
   installer_init_core
   installer_init_defaults
   installer_parse_args "$@"
+  # A release-packaged build knows the exact release it belongs to. Use it
+  # when the operator did not pin one, so `ofctl install` from the one-line
+  # bootstrap needs no duplicated tag.
+  if [[ -z ${OPENFLARE_VERSION:-} && ${OPENFLARE_INSTALLER_RELEASE_TAG:-dev} != dev ]]; then
+    OPENFLARE_VERSION=$OPENFLARE_INSTALLER_RELEASE_TAG
+  fi
   installer_resolve_derived_paths
   # Doctor is read-only, so it runs before (and without) the install lock.
   if [[ ${INSTALLER_DOCTOR:-0} == 1 ]]; then
     installer_doctor_or_exit
   fi
+  # A Compose project with this fixed name but no installation env file is
+  # not ours. Refuse before taking the lock or touching the host.
+  installation_foreign_stack_guard_or_die
   installer_acquire_install_lock
   if [[ ${INSTALLER_REPAIR_UPDATER:-0} == 1 ]]; then
     installer_repair_updater_or_die
@@ -625,6 +777,7 @@ installer_main() {
   load_existing_cloudflare_tokens
   installer_prompt_missing_inputs
   validate_input_configuration
+  resolve_tls_bind_or_die
   assert_release_version_matches_existing_or_die
   containers_disable_guard_or_die
   preflight_platform_gate
@@ -643,10 +796,12 @@ installer_main() {
     assert_full_install_integrations
   fi
   preflight_all
+  standalone_confirm_trust_switch_or_die
   postgres_volume_recovery_guard_or_die
   installer_updater_exclusion_check
   detect_public_ipv4
   validate_public_ipv4_or_die "$OPENFLARE_PUBLIC_IPV4"
+  resolve_standalone_public_tcp_or_die
   cloudflare_validate_and_verify
   if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == configure || $INSTALLER_STAGE == install ]]; then
     cloudflare_zone_records_ssl_hook
@@ -667,8 +822,14 @@ installer_main() {
     finish_stage checkout
   fi
 
-  prepare_config_layout
-  write_env_configuration
+  # Authenticate the release evidence - and, through the signed commit
+  # binding, the checkout itself - before configuration writes, template
+  # rendering, or compose validation consume any checkout content. A
+  # clobbered tag that was never re-released dies here, before its compose
+  # model can shape the installation.
+  compose_fetch_release_image_digests_early_or_die
+
+  installer_apply_configuration_or_die
   if [[ $INSTALLER_STAGE == configure ]]; then
     finish_stage configure
   fi
@@ -681,5 +842,17 @@ installer_main() {
   cloudflare_apply_wildcard_plan_or_die
   dns_validation_hook
   compose_start_install_or_die
+  installer_import_acme_json_or_die
   print_install_summary
+}
+
+# Compatibility entrypoint for install.sh: a recognised operator subcommand
+# forwards to ofctl; the historical flag-only invocation stays the install
+# flow, so existing docs and automation keep working unchanged.
+installer_main() {
+  if installer_ofctl_subcommand "${1:-}"; then
+    ofctl_main "$@"
+    return
+  fi
+  installer_run_install "$@"
 }

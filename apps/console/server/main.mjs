@@ -19,23 +19,24 @@
  * M9: `<NAME>_FILE` takes precedence over `<NAME>` (Docker Compose secrets),
  * keeping the values out of the container environment.
  */
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
-import { extname, join, normalize, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createProxy } from './proxy.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
+import { createStaticFiles } from './staticFiles.mjs'
 import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
-  CONFIRM_PATH,
   LEGACY_BASIC_HEADER,
   SESSION_PATH,
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
+  ROTATING_PATHS,
   VERIFY_PATH,
   canonicalPath,
   clearSessionCookies,
@@ -59,6 +60,17 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
 const generated = resolve(here, '../.output/public')
 const publicDir = process.env.CONSOLE_PUBLIC_DIR ?? (existsSync(built) ? built : generated)
+/** Applied to every response (SPA shell, static assets and proxied plane
+ *  API) so another origin cannot frame the console for UI redress and the
+ *  browser never sniffs a static file into an active content type. The
+ *  console has no cross-origin embedding requirement. */
+const SECURITY_HEADERS = {
+  'x-frame-options': 'DENY',
+  'content-security-policy': "frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+}
+const { safePath, sendFile } = createStaticFiles(publicDir)
 const port = Number(process.env.PORT ?? 8788)
 const planeUrl = (process.env.PLANE_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
 const secret = (name) => {
@@ -148,47 +160,7 @@ async function legacyAdminPermitted(res) {
   return false
 }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.map': 'application/json; charset=utf-8',
-}
-
-function safePath(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0] ?? '/')
-  const rel = normalize(decoded).replace(/^(\.\.[/\\])+/, '')
-  const full = join(publicDir, rel === '/' ? 'index.html' : rel)
-  if (full !== publicDir && !full.startsWith(publicDir + sep)) return null
-  return full
-}
-
-function sendFile(req, res, file, status = 200) {
-  if (!existsSync(file) || !statSync(file).isFile()) return false
-  const type = MIME[extname(file)] ?? 'application/octet-stream'
-  const etag = `W/"${statSync(file).size.toString(16)}-${statSync(file).mtimeMs.toString(16)}"`
-  if (req.headers['if-none-match'] === etag) {
-    res.writeHead(304).end()
-    return true
-  }
-  res.writeHead(status, {
-    'content-type': type,
-    etag,
-    'cache-control': file.includes('/_nuxt/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-  })
-  createReadStream(file).pipe(res)
-  return true
-}
+// `safePath` / `sendFile` (static SPA delivery) live in ./staticFiles.mjs.
 
 // Every admin-token request in legacy Basic mode tells the plane it relays a
 // Basic browser login, so the plane can refuse it once the admin enrolled a
@@ -398,7 +370,7 @@ async function signIn(req, res) {
       retryAfter ? { 'retry-after': retryAfter } : {}
     )
   }
-  const { token, principal, session, secondFactorRequired } = result.data
+  const { token, principal, session, secondFactorRequired, secondFactorMethods } = result.data
   // Signing in again from the same browser ends the session it replaces.
   const previous = readSessionToken(req.headers.cookie, mode)
   if (previous) {
@@ -414,7 +386,16 @@ async function signIn(req, res) {
   sendJson(
     res,
     201,
-    { data: { principal, session, secondFactorRequired: secondFactorRequired === true } },
+    {
+      data: {
+        principal,
+        session,
+        secondFactorRequired: secondFactorRequired === true,
+        secondFactorMethods: Array.isArray(secondFactorMethods)
+          ? secondFactorMethods.filter((m) => typeof m === 'string')
+          : [],
+      },
+    },
     {
       // A secure sign-in also retires a leftover plain-HTTP development cookie.
       'set-cookie': [
@@ -425,22 +406,28 @@ async function signIn(req, res) {
   )
 }
 
-/** POST /api/v1/auth/verify (the second sign-in step) and POST
- *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app). The plane
- *  checks the code and replaces the session with a new one; the console swaps
- *  the cookie, and the new token never reaches the page. */
+/** POST /api/v1/auth/verify (the second sign-in step, or a step-up), POST
+ *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app) and POST
+ *  /api/v1/auth/mfa/passkeys (registering a passkey). The plane checks the
+ *  proof and replaces the session with a new one; the console swaps the
+ *  cookie, and the new token never reaches the page. WebAuthn responses are
+ *  larger than a code, hence the 16 KiB bound (the plane's own limit). */
 async function rotateSession(req, res, path) {
   if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
   const mode = cookieMode(req, trustProxy)
   const token = mode ? readSessionToken(req.headers.cookie, mode) : null
   if (!token) return sessionRequired(res)
-  const body = await readSmallBody(req, 4 * 1024)
+  const body = await readSmallBody(req, 16 * 1024)
   if (!body) {
     return sendJson(res, 413, {
       data: null,
       error: { code: 'OF_REQUEST_TOO_LARGE', message: 'verification request is too large' },
     })
   }
+  // Enrolling a factor next to an existing one can itself need a step-up;
+  // an `always` confirmation comes back as a single-use token the page
+  // sends with the retried request.
+  const stepUp = req.headers['x-openflare-step-up']
   let upstream
   try {
     upstream = await fetch(planeUrl + path, {
@@ -449,6 +436,9 @@ async function rotateSession(req, res, path) {
         authorization: `Session ${token}`,
         'content-type': 'application/json',
         'x-openflare-console-request': '1',
+        ...(typeof stepUp === 'string' && /^ofsu_[0-9a-f]{64}$/.test(stepUp)
+          ? { 'x-openflare-step-up': stepUp }
+          : {}),
       },
       body,
       redirect: 'manual',
@@ -462,6 +452,18 @@ async function rotateSession(req, res, path) {
   const result = await readBoundedResponseJson(upstream, 64 * 1024, 'verify response').catch(
     () => null
   )
+  // A step-up (`purpose: "step_up"`) renews the existing session instead of
+  // replacing it: no session token comes back, only the confirmation and,
+  // for an action in `always` mode, a short-lived single-use step-up token
+  // the page sends with the retried request. The cookie stays as it is.
+  if (
+    upstream.status === 200 &&
+    path === VERIFY_PATH &&
+    result?.data?.purpose === 'step_up' &&
+    result.data.token === undefined
+  ) {
+    return sendJson(res, 200, { data: result.data })
+  }
   if (upstream.status !== 200 || !result?.data?.token) {
     const retryAfter = upstream.headers.get('retry-after')
     return sendJson(
@@ -529,8 +531,7 @@ async function handleSessionRequest(req, res, url) {
   if (
     canonical === SIGN_IN_PATH ||
     canonical === SIGN_OUT_PATH ||
-    canonical === VERIFY_PATH ||
-    canonical === CONFIRM_PATH
+    ROTATING_PATHS.includes(canonical)
   ) {
     if (method !== 'POST') {
       return sendJson(
@@ -540,8 +541,7 @@ async function handleSessionRequest(req, res, url) {
         { allow: 'POST' }
       )
     }
-    if (canonical === VERIFY_PATH || canonical === CONFIRM_PATH)
-      return rotateSession(req, res, canonical)
+    if (ROTATING_PATHS.includes(canonical)) return rotateSession(req, res, canonical)
     return canonical === SIGN_IN_PATH ? signIn(req, res) : signOut(req, res)
   }
   const mode = cookieMode(req, trustProxy)
@@ -613,6 +613,9 @@ async function handleSessionRequest(req, res, url) {
 }
 
 const server = createServer(async (req, res) => {
+  // Set once here so every response path (sendJson, sendFile, redirects and
+  // both proxy instances) carries the same hardening headers.
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
   try {
     const url = req.url ?? '/'
     if (url === '/console-healthz') {
@@ -638,15 +641,15 @@ const server = createServer(async (req, res) => {
       await scopedProxy(req, res, path0)
       return
     }
-    // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
+    // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, VERIFY_PATH, CONFIRM_PATH].includes(
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(
       canonicalPath(new URL(url, 'http://console.local').pathname)
     )
     const bearerTarget =
       !authRoute &&
-      /^Bearer (of[wm]_[0-9a-f]{64}|ofk_[0-9a-f]{48})$/.test(authorization) &&
+      /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
       authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)
         : null

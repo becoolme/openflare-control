@@ -23,6 +23,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { releaseImageDigestsUrl } from './releaseImageDigests.mjs'
+import { readBoundedResponseBody, readBoundedResponseText } from './httpResponse.mjs'
 import {
   cosignDownloadUrl,
   cosignExpectedSha256,
@@ -41,6 +42,7 @@ export class ReleaseSignatureError extends Error {
 const COSIGN_DOWNLOAD_TIMEOUT_MS = 300_000
 const COSIGN_VERIFY_TIMEOUT_MS = 60_000
 const COSIGN_MAX_BYTES = 512 * 1024 * 1024
+export const SIGSTORE_BUNDLE_MAX_BYTES = 256 * 1024
 const BUNDLE_MEDIA_TYPES = new Set([
   'application/vnd.dev.sigstore.bundle.v0.3+json',
   'application/vnd.dev.sigstore.bundle+json',
@@ -56,7 +58,7 @@ export function validateSigstoreBundleShape(bundleText, { label = 'release evide
       `${label} sigstore bundle is missing or empty`
     )
   }
-  if (bundleText.length > 256 * 1024) {
+  if (bundleText.length > SIGSTORE_BUNDLE_MAX_BYTES) {
     throw new ReleaseSignatureError(
       'SIGNATURE_BUNDLE_MALFORMED',
       `${label} sigstore bundle exceeds the 256 KiB parser bound`
@@ -144,7 +146,16 @@ export async function acquireCosignBinary({
         `unable to download the pinned cosign verifier (${effectiveUrl}): HTTP ${response?.status ?? 'no response'}`
       )
     }
-    const buffer = Buffer.from(await response.arrayBuffer())
+    let buffer
+    try {
+      buffer = await readBoundedResponseBody(response, COSIGN_MAX_BYTES, 'cosign download')
+    } catch (error) {
+      throw new ReleaseSignatureError(
+        'COSIGN_UNAVAILABLE',
+        `unable to read the pinned cosign verifier (${effectiveUrl}): ${error instanceof Error ? error.message : String(error)}`,
+        error
+      )
+    }
     if (buffer.length === 0 || buffer.length > COSIGN_MAX_BYTES) {
       throw new ReleaseSignatureError(
         'COSIGN_UNAVAILABLE',
@@ -213,14 +224,16 @@ function classifyCosignFailure(stderr, status, { tag }) {
   )
 }
 
-/** Verify the digest evidence text against its sigstore bundle text with the
+/** Verify any release asset (bytes) against its sigstore bundle text with the
  *  pinned cosign binary. Throws typed ReleaseSignatureError on any failure;
  *  returns a verification report on success. execTextImpl injects the updater
  *  exec seam so tests drive the exact argv with a fixture cosign. */
-export async function verifyReleaseEvidenceSignature({
+export async function verifyReleaseAssetSignature({
   tag,
-  digestText,
+  artifact,
+  artifactName,
   bundleText,
+  label = 'release asset',
   workDir = null,
   execTextImpl,
   fetchImpl = fetch,
@@ -230,17 +243,20 @@ export async function verifyReleaseEvidenceSignature({
   trustedRoot = null,
 }) {
   if (typeof execTextImpl !== 'function') {
-    throw new Error('verifyReleaseEvidenceSignature requires execTextImpl')
+    throw new Error('verifyReleaseAssetSignature requires execTextImpl')
   }
-  validateSigstoreBundleShape(bundleText, { label: 'release image digest evidence' })
+  if (typeof artifactName !== 'string' || !/^[A-Za-z0-9._-]+$/.test(artifactName)) {
+    throw new Error(`invalid release asset name for signature verification: ${artifactName}`)
+  }
+  validateSigstoreBundleShape(bundleText, { label })
 
   const ownWorkDir = workDir === null
   const base = ownWorkDir ? await mkdtemp(join(tmpdir(), 'openflare-sigstore-')) : workDir
   try {
     await mkdir(base, { recursive: true, mode: 0o700 })
-    const artifactPath = join(base, 'image-digests.txt')
-    const bundlePath = join(base, 'image-digests.txt.sigstore.json')
-    await writeFile(artifactPath, digestText, { mode: 0o600 })
+    const artifactPath = join(base, artifactName)
+    const bundlePath = join(base, `${artifactName}.sigstore.json`)
+    await writeFile(artifactPath, artifact, { mode: 0o600 })
     await writeFile(bundlePath, bundleText, { mode: 0o600 })
 
     // Verifier source precedence: explicit operator pre-stage, then the
@@ -281,6 +297,38 @@ export async function verifyReleaseEvidenceSignature({
   }
 }
 
+/** Verify the digest evidence text against its sigstore bundle text. This is
+ *  the original release-evidence entrypoint; it delegates to the generic
+ *  asset verifier so the pinned-cosign path is shared with other signed
+ *  release assets such as `ofctl`. */
+export async function verifyReleaseEvidenceSignature({
+  tag,
+  digestText,
+  bundleText,
+  workDir = null,
+  execTextImpl,
+  fetchImpl = fetch,
+  cosignUrl = null,
+  cosignSha256 = null,
+  cosignBin = null,
+  trustedRoot = null,
+}) {
+  return verifyReleaseAssetSignature({
+    tag,
+    artifact: digestText,
+    artifactName: 'image-digests.txt',
+    bundleText,
+    label: 'release image digest evidence',
+    workDir,
+    execTextImpl,
+    fetchImpl,
+    cosignUrl,
+    cosignSha256,
+    cosignBin,
+    trustedRoot,
+  })
+}
+
 export const EMBEDDED_COSIGN_PATH = '/usr/local/bin/cosign'
 
 /** Download the sigstore bundle asset for the release digest evidence. The
@@ -310,7 +358,20 @@ export async function fetchReleaseSignatureBundle(tag, { fetchImpl = fetch, temp
       `unable to download release signature evidence for ${tag}: HTTP ${response?.status ?? 'no response'}`
     )
   }
-  const text = await response.text()
+  let text
+  try {
+    text = await readBoundedResponseText(
+      response,
+      SIGSTORE_BUNDLE_MAX_BYTES,
+      'release image digest evidence sigstore bundle'
+    )
+  } catch (error) {
+    throw new ReleaseSignatureError(
+      'SIGNATURE_BUNDLE_MALFORMED',
+      `unable to read release image digest evidence sigstore bundle: ${error instanceof Error ? error.message : String(error)}`,
+      error
+    )
+  }
   validateSigstoreBundleShape(text, { label: 'release image digest evidence' })
   return { url, text }
 }

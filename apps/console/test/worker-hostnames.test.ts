@@ -8,9 +8,12 @@ import Icon from '~/components/ui/Icon.vue'
 import IconButton from '~/components/ui/IconButton.vue'
 import {
   canonicalHostname,
+  domainConnectApplyUrl,
+  domainConnectFallback,
   hasObviousHostnameInputError,
   hostnameTone,
   relativeAge,
+  relativeDeadline,
   tlsStateView,
   workerUrl,
 } from '~/utils/hostnames'
@@ -195,6 +198,89 @@ describe('custom hostname DNS table', () => {
     })
     expect(wrapper.find('.dns-box').exists()).toBe(false)
   })
+
+  it('offers a one-click Domain Connect link when the provider supports it', () => {
+    const wrapper = setup({
+      hostnames: [pending],
+      defaultHostname: 'demo.example.com',
+      domainConnect: {
+        'api.example.com': {
+          supported: true,
+          providerName: 'Example DNS',
+          applyUrl: 'https://connect.example/v2/domainTemplates/providers/p/services/s/apply?sig=x',
+        },
+      },
+    })
+    const link = wrapper.get('a.dc-link')
+    expect(link.attributes('href')).toBe(
+      'https://connect.example/v2/domainTemplates/providers/p/services/s/apply?sig=x'
+    )
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    expect(link.text()).toContain('Set up DNS automatically')
+    expect(link.text()).toContain('at Example DNS')
+    // The manual records remain the fallback in the same panel.
+    expect(wrapper.find('.dns-tbl').exists()).toBe(true)
+  })
+
+  it('keeps the manual instructions with a fallback note when the provider cannot offer one-click', () => {
+    const wrapper = setup({
+      hostnames: [pending],
+      defaultHostname: 'demo.example.com',
+      domainConnect: {
+        'api.example.com': { supported: false, reason: 'template_not_supported' },
+      },
+    })
+    expect(wrapper.find('a.dc-link').exists()).toBe(false)
+    expect(wrapper.get('.dc-fallback').text()).toContain('Add the records below manually')
+    expect(wrapper.find('.dns-tbl').exists()).toBe(true)
+  })
+
+  it('shows the detection state without hiding the manual instructions', () => {
+    const wrapper = setup({
+      hostnames: [pending],
+      defaultHostname: 'demo.example.com',
+      domainConnect: { 'api.example.com': 'loading' },
+    })
+    expect(wrapper.get('.dc-state').text()).toContain('Checking for one-click DNS setup')
+    expect(wrapper.find('.dns-tbl').exists()).toBe(true)
+  })
+})
+
+describe('domainConnect helpers', () => {
+  it('renders a link only for a supported answer with an apply URL', () => {
+    expect(
+      domainConnectApplyUrl({ supported: true, applyUrl: 'https://connect.example/apply' })
+    ).toBe('https://connect.example/apply')
+    expect(domainConnectApplyUrl({ supported: true })).toBeNull()
+    expect(
+      domainConnectApplyUrl({ supported: false, applyUrl: 'https://connect.example' })
+    ).toBeNull()
+    expect(domainConnectApplyUrl('loading')).toBeNull()
+    expect(domainConnectApplyUrl(undefined)).toBeNull()
+    expect(domainConnectApplyUrl({ supported: true, applyUrl: 'javascript:alert(1)' })).toBeNull()
+    expect(
+      domainConnectApplyUrl({ supported: true, applyUrl: 'http://connect.example' })
+    ).toBeNull()
+  })
+
+  it('explains definitive fallbacks but stays quiet for transient or disabled states', () => {
+    expect(domainConnectFallback({ supported: false, reason: 'no_domain_connect' })).toContain(
+      'does not offer one-click setup'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'template_not_supported' })).toContain(
+      'has not enabled automatic setup'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'apex_not_supported' })).toContain(
+      'needs a subdomain'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'unavailable' })).toContain(
+      'could not be reached'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'not_configured' })).toBeNull()
+    expect(domainConnectFallback({ supported: false, reason: 'verification_expired' })).toBeNull()
+    expect(domainConnectFallback({ supported: true })).toBeNull()
+  })
 })
 
 describe('tlsStateView', () => {
@@ -293,6 +379,22 @@ describe('tlsStateView', () => {
     }
   })
 
+  it('carries the action-required marker and the automatic retry deadline', () => {
+    const view = tlsStateView(
+      {
+        ...base,
+        tlsStatus: 'FAILED',
+        tlsError: 'x',
+        tlsErrorKind: 'dns',
+        tlsActionRequired: true,
+        tlsNextRetryAt: '2026-01-15T12:08:00Z',
+      },
+      { nowMs: now }
+    )
+    expect(view.actionRequired).toBe(true)
+    expect(view.nextRetryLabel).toBe('retry in 8m')
+  })
+
   it('surfaces staleness without hiding the verdict', () => {
     const view = tlsStateView(
       { ...base, tlsStatus: 'ACTIVE', tlsStale: true, tlsCheckedAt: '2026-01-15T11:00:00Z' },
@@ -300,6 +402,15 @@ describe('tlsStateView', () => {
     )
     expect(view.stale).toBe(true)
     expect(view.state).toBe('active')
+  })
+})
+
+describe('relativeDeadline', () => {
+  const now = new Date('2026-01-15T12:00:00Z').getTime()
+  it('compacts future retry times and marks overdue retries honestly', () => {
+    expect(relativeDeadline('2026-01-15T12:08:00Z', now)).toBe('retry in 8m')
+    expect(relativeDeadline('2026-01-15T13:30:00Z', now)).toBe('retry in 2h')
+    expect(relativeDeadline('2026-01-15T11:59:00Z', now)).toBe('retry due now')
   })
 })
 
@@ -361,6 +472,26 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
     expect(w.text()).toContain('TLS failed')
     expect(w.text()).toContain('fallback certificate')
     expect(w.text()).toContain('HTTP-01')
+  })
+
+  it('renders action required with the next retry time and emits retry now', async () => {
+    const w = setup({
+      hostnames: [
+        {
+          ...verified,
+          tlsStatus: 'FAILED',
+          tlsErrorKind: 'dns',
+          tlsError: 'the hostname does not resolve',
+          tlsActionRequired: true,
+          tlsNextRetryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+        },
+      ],
+    })
+    expect(w.text()).toContain('action required')
+    expect(w.text()).toContain('retry in 8m')
+    const retry = w.findAll('button').find((b) => b.text() === 'Retry now')!
+    await retry.trigger('click')
+    expect(w.emitted('tlsCheck')).toEqual([['api.example.com']])
   })
 
   it('renders pending with issuance guidance', () => {

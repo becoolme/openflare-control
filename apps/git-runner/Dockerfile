@@ -5,7 +5,7 @@
 # independently opt-in high-privilege service.
 
 ARG RUST_IMAGE=rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
-ARG NODE_IMAGE=node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 ARG DOCKER_IMAGE=docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
 
 FROM ${RUST_IMAGE} AS of-build
@@ -18,6 +18,17 @@ COPY apps/git-runner/docker/build-of.sh /usr/local/libexec/openflare-build-of.sh
 RUN sh /usr/local/libexec/openflare-build-of.sh
 
 FROM ${DOCKER_IMAGE} AS dockercli
+
+FROM ${NODE_IMAGE} AS runner-deps
+WORKDIR /src
+RUN corepack enable
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/runner-core/package.json packages/runner-core/
+COPY apps/git-runner/package.json apps/git-runner/
+RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY packages/runner-core packages/runner-core
+COPY apps/git-runner apps/git-runner
+RUN pnpm --filter openflare-git-runner deploy --prod /deploy
 
 FROM ${NODE_IMAGE}
 ARG OPENFLARE_VERSION=dev
@@ -49,9 +60,10 @@ WORKDIR /app
 ENV NODE_ENV=production \
     GIT_RUNNER_OF_BIN=/usr/local/bin/of \
     GIT_RUNNER_WORKSPACE_ROOT=/workspace
-COPY apps/git-runner/package.json ./package.json
-COPY apps/git-runner/server.mjs ./server.mjs
-COPY apps/git-runner/lib ./lib
+COPY --from=runner-deps /deploy/package.json ./package.json
+COPY --from=runner-deps /deploy/server.mjs ./server.mjs
+COPY --from=runner-deps /deploy/lib ./lib
+COPY --from=runner-deps /deploy/node_modules ./node_modules
 
 RUN set -eux; \
     test -x /usr/local/bin/docker; \

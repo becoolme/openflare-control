@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NewContainerPage from '~/pages/apps/new.vue'
 import SettingsPage from '~/pages/apps/[name]/settings.vue'
 import StandalonePublicAccess from '~/components/StandalonePublicAccess.vue'
+import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import UiSegment from '~/components/ui/Segment.vue'
 import UiSegmented from '~/components/ui/Segmented.vue'
 import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
@@ -30,8 +32,10 @@ const copy = vi.fn()
 let hasStandalone = true
 let caps: Record<string, unknown> = {}
 let templateCatalog: unknown = null
+let buildSettings: unknown = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
 // `/apps/new` opens the image form only once a source is chosen.
 let routeQuery: Record<string, string> = {}
+let principalKind: 'admin' | 'member' | null = 'admin'
 
 const container = {
   name: 'api',
@@ -52,7 +56,9 @@ beforeEach(() => {
   hasStandalone = true
   caps = {}
   templateCatalog = null
+  buildSettings = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
   routeQuery = { team: 'team-1', source: 'image' }
+  principalKind = 'admin'
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -68,13 +74,27 @@ beforeEach(() => {
       has: (k: string) => k === 'standaloneContainers' && hasStandalone,
     }),
     useCopy: () => ({ copy }),
+    useConsoleAuth: () => ({
+      principal: ref(principalKind ? { kind: principalKind, login: 'test-user' } : null),
+      legacyBasicAuth: ref(false),
+      enrollmentRequired: ref(false),
+      loaded: ref(true),
+      refresh: vi.fn(),
+      signOut: vi.fn(),
+    }),
     useTeamSelection: () => ({
       activeTeam: ref('team-1'),
       teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
       refresh: vi.fn(),
     }),
     useLazyAsyncData: (key: () => string) => ({
-      data: ref(key().startsWith('container-templates') ? templateCatalog : []),
+      data: ref(
+        key().startsWith('container-templates')
+          ? templateCatalog
+          : key().startsWith('image-build-settings')
+            ? buildSettings
+            : []
+      ),
       pending: ref(false),
       error: ref(null),
       refresh: vi.fn(),
@@ -99,6 +119,21 @@ function mountPage(page: Component) {
       global: {
         components: {
           ContainerSpecForm,
+          ContainerBuildSettings: defineComponent({
+            props: { apiPath: String, teamId: String },
+            setup: (props) => () =>
+              h('div', {
+                'data-container-build-settings': '',
+                'data-api-path': props.apiPath,
+                'data-team-id': props.teamId,
+              }),
+          }),
+          ComposeImportReview: defineComponent({
+            props: { cell: String, team: String },
+            setup: () => () => h('div', { 'data-compose-review-stub': '' }),
+          }),
+          AppUploadDropZone,
+          AppUploadPanel,
           StandalonePublicAccess,
           UiBadge,
           UiBanner,
@@ -123,18 +158,58 @@ function mountPage(page: Component) {
 }
 
 describe('new app source chooser', () => {
-  it('asks for a source first and offers only an image', async () => {
+  it('asks for a source first and offers image, compose import and CLI upload', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
     expect(w.find('form').exists()).toBe(false)
     const cards = w.findAll('[data-source-chooser] [data-source]')
-    expect(cards.map((c) => c.attributes('data-source'))).toEqual(['image'])
+    expect(cards.map((c) => c.attributes('data-source'))).toEqual(['image', 'compose'])
     expect(cards[0]!.text()).toContain('Deploy an image')
     expect(JSON.parse(cards[0]!.attributes('data-to')!)).toEqual({
       path: '/apps/new',
       query: { team: 'team-1', source: 'image' },
     })
+    expect(cards[1]!.text()).toContain('Import compose')
+    expect(JSON.parse(cards[1]!.attributes('data-to')!)).toEqual({
+      path: '/apps/new',
+      query: { team: 'team-1', source: 'compose' },
+    })
+  })
+
+  it('shows the upload card with the selected cell, team and CLI fallback', async () => {
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const card = w.get('[data-upload-card]')
+    expect(card.attributes('data-builds')).toBe('enabled')
+    expect(card.text()).toContain('Upload a project')
+    expect(card.get('[data-upload-command]').text()).toBe(
+      'of apps deploy --cell cell-1 --team team-1 .'
+    )
+    expect(card.text()).toContain('team-1')
+    expect(card.find('[data-upload-drop]').exists()).toBe(true)
+  })
+
+  it('shows the disabled build state when the plane has image builds off', async () => {
+    buildSettings = { enabled: false, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const card = w.get('[data-upload-card]')
+    expect(card.attributes('data-builds')).toBe('disabled')
+    expect(card.get('[data-upload-disabled]').text()).toContain('OF_IMAGE_BUILDS_DISABLED')
+    expect(card.get('[data-upload-command]').text()).toContain('of apps deploy')
+  })
+
+  it('opens the compose review screen for ?source=compose', async () => {
+    routeQuery = { team: 'team-1', source: 'compose' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    expect(w.find('[data-compose-review-stub]').exists()).toBe(true)
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.text()).toContain('Review a compose file')
   })
 
   it('opens the image form for ?source=image', async () => {
@@ -246,7 +321,7 @@ const catalog = {
 }
 
 describe('new container from a template', () => {
-  it('posts the template body and shows the password once', async () => {
+  it('posts the template body and shows the generated password', async () => {
     templateCatalog = catalog
     api.mockImplementation(async (_path: string, opts?: { method?: string }) =>
       opts?.method === 'POST'
@@ -336,6 +411,7 @@ describe('public TCP access card', () => {
     template: {
       id: 'postgres',
       major: '18',
+      passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://postgres:***@db.internal:5432/app',
         public: null,
@@ -358,15 +434,64 @@ describe('public TCP access card', () => {
     expect(w.get('[data-internal-port="pg"]').text()).toContain('db.internal:5432')
   })
 
+  it('reveals the template password on demand and hides it again', async () => {
+    const revealed = {
+      name: 'POSTGRES_PASSWORD',
+      value: 'pw123',
+      connection: {
+        internal: 'postgres://postgres:pw123@db.internal:5432/app',
+        public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer',
+        cli: 'psql "postgres://postgres:pw123@db.internal:5432/app"',
+      },
+    }
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/secrets/POSTGRES_PASSWORD/reveal')) return revealed
+      return {}
+    })
+    const w = mountCard(db)
+    const toggle = w.get('[data-test="toggle-password"]')
+    expect(toggle.text()).toBe('Show')
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${base}/secrets/POSTGRES_PASSWORD/reveal`, { method: 'POST' })
+    expect(w.get('[data-revealed-password]').text()).toContain('pw123')
+    expect(w.get('[data-connection="internal"]').text()).toContain('postgres:pw123@db.internal')
+    expect(w.get('[data-connection="public"]').text()).toContain('postgres:pw123@203.0.113.10')
+    expect(w.get('[data-connection="cli"]').text()).toContain('psql "postgres://postgres:pw123')
+    await w.get('[data-revealed-password] button').trigger('click')
+    expect(copy).toHaveBeenCalledWith('pw123')
+
+    await w.get('[data-test="toggle-password"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-revealed-password]').exists()).toBe(false)
+    expect(w.get('[data-connection="internal"]').text()).toContain('postgres://postgres:***@')
+    expect(api).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the password reveal control for a member principal', () => {
+    principalKind = 'member'
+    const w = mountCard(db)
+    expect(w.find('[data-test="toggle-password"]').exists()).toBe(false)
+    expect(w.get('[data-connection-card]').text()).toContain('password is masked')
+  })
+
   it('requires confirmation before opening to the internet', async () => {
     caps = { standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20999] } }
     api.mockResolvedValue({})
     const w = mountCard(db)
     await w.get('[data-internal-port="pg"] button').trigger('click')
+    expect(w.text()).toContain('203.0.113.5/32')
+    expect(w.text()).toContain('/128')
+    expect(w.text()).toContain('0.0.0.0/0')
+    expect(w.text()).toMatch(/requires\s+explicit\s+confirmation/)
+    expect(w.text()).toMatch(/no\s+OpenFlare\s+edge\s+filtering/)
     await w.get('textarea[aria-label="Allowed CIDRs"]').setValue('0.0.0.0/0')
+    expect(w.text()).toContain(
+      'I understand anyone on the internet can connect directly to this port'
+    )
     const expose = () => w.findAll('button').find((b) => b.text() === 'Expose')!
     expect(expose().attributes('disabled')).toBeDefined()
-    await w.get('input[aria-label="Confirm open to internet"]').setValue(true)
+    await w.get('.csf-check input').setValue(true)
     expect(expose().attributes('disabled')).toBeUndefined()
     await expose().trigger('click')
     await flushPromises()
@@ -422,11 +547,23 @@ describe('public TCP access card', () => {
   it('disables exposing when the cell offers no public TCP', () => {
     const w = mountCard(db)
     expect(w.text()).toContain('does not offer public TCP')
+    expect(w.text()).toContain('install.sh --reconfigure --standalone-public-tcp-address <address>')
     expect(w.get('[data-internal-port="pg"] button').attributes('disabled')).toBeDefined()
   })
 })
 
 describe('standalone container settings', () => {
+  it('shows the build environment section for this app', async () => {
+    api.mockResolvedValue({ volumes: [] })
+    const w = mountPage(SettingsPage)
+    await flushPromises()
+    const section = w.get('[data-container-build-settings]')
+    expect(section.attributes('data-api-path')).toBe(
+      '/api/v1/cells/cell-1/teams/team-1/containers/api'
+    )
+    expect(section.attributes('data-team-id')).toBe('team-1')
+  })
+
   async function openDelete() {
     api.mockResolvedValue({ volumes: [] })
     const w = mountPage(SettingsPage)

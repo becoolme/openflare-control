@@ -90,6 +90,11 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
       'Is itself the second-factor check that raises a password-only session to aal 2; nothing stronger exists yet to step up with.',
   },
   {
+    route: 'POST /api/v1/auth/verify/options',
+    reason:
+      'Issues the single-use, five-minute WebAuthn challenge for a passkey check (the sign-in second factor or a factor proof); the check that follows is what counts.',
+  },
+  {
     route: 'DELETE /api/v1/auth/sessions/:id',
     reason:
       "Revokes one of the caller's own sessions. Revoking must stay possible without a second factor so a stolen session can be cut off at once.",
@@ -99,6 +104,16 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
     reason:
       "Revokes the caller's other sessions. Like a single revocation it only removes access and must work without a second factor.",
   },
+  {
+    route: 'POST /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Hides a release advisory notice for the calling principal only. Dismissal is per actor, changes no shared state and never hides the advisory from anyone else.',
+  },
+  {
+    route: 'DELETE /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Restores a release advisory notice the calling principal dismissed. Like dismissal it is scoped to the caller and only makes a notice visible again.',
+  },
 ]
 
 /** Reads that are themselves sensitive and must carry an action id. */
@@ -106,6 +121,7 @@ export const STEP_UP_SENSITIVE_READS: readonly string[] = [
   'GET /api/v1/backups/:id/download',
   'GET /api/v1/backups/volumes/:volumeId/history',
   'GET /api/v1/audit-events',
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
 ]
 
 const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
@@ -139,9 +155,19 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'auth.mfa.enroll',
       'critical',
       'Enroll a second factor (authenticator app or passkey)',
-      ['POST /api/v1/auth/mfa/totp', 'POST /api/v1/auth/mfa/totp/confirm'],
+      [
+        'POST /api/v1/auth/mfa/totp',
+        'POST /api/v1/auth/mfa/totp/confirm',
+        'POST /api/v1/auth/mfa/passkeys/options',
+        'POST /api/v1/auth/mfa/passkeys',
+      ],
     ],
-    ['auth.mfa.remove', 'critical', 'Remove a second factor', ['DELETE /api/v1/auth/mfa/totp']],
+    [
+      'auth.mfa.remove',
+      'critical',
+      'Remove a second factor',
+      ['DELETE /api/v1/auth/mfa/totp', 'DELETE /api/v1/auth/mfa/passkeys/:id'],
+    ],
     [
       'auth.recovery_codes.regenerate',
       'critical',
@@ -157,6 +183,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   identity: [
     ['members.create', 'high', 'Create a member and its credential', ['POST /api/v1/members']],
+    [
+      'auth.passkey.rename',
+      'medium',
+      'Rename a passkey (its name identifies the operator in the audit trail)',
+      ['PATCH /api/v1/auth/mfa/passkeys/:id'],
+    ],
     [
       'members.credential.rotate',
       'high',
@@ -184,6 +216,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['PATCH /api/v1/api-keys/:id'],
     ],
     ['api_keys.revoke', 'medium', 'Revoke an API key', ['DELETE /api/v1/api-keys/:id']],
+    [
+      'member_api_keys.create',
+      'critical',
+      'Create a member API key',
+      ['POST /api/v1/auth/member-api-keys'],
+    ],
+    [
+      'member_api_keys.revoke',
+      'high',
+      'Revoke a member API key',
+      ['DELETE /api/v1/auth/member-api-keys/:id', 'DELETE /api/v1/member-api-keys/:id'],
+    ],
+    [
+      'member_api_keys.policy_update',
+      'critical',
+      'Change the member API key policy',
+      ['PUT /api/v1/member-api-keys/policy'],
+    ],
     [
       'cli_auth.approve',
       'critical',
@@ -241,6 +291,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${CELL}/hyperdrive/:hyperdriveId`],
     ],
     ['containers.delete', 'critical', 'Delete a container service', [`DELETE ${CONTAINER}`]],
+    [
+      'containers.migration_cutover_confirm',
+      'critical',
+      'Confirm a container migration cutover',
+      [`POST ${CONTAINER}/migrations/:migrationId/confirm-cutover`],
+    ],
     ['pg.database.delete', 'critical', 'Delete a Postgres database', [`DELETE ${CELL}/pg/:pgId`]],
     [
       'vectorize.index.delete',
@@ -413,6 +469,21 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['GET /api/v1/backups/volumes/:volumeId/history'],
     ],
     ['audit.read', 'high', 'Read or export the audit log', ['GET /api/v1/audit-events']],
+    [
+      // The POST only reads (fixed read-only templates, no shell), but its
+      // output can be a whole database dump, so starting an operation and
+      // reading its output are one sensitive read, like a backup download.
+      'containers.exec',
+      'critical',
+      'Read container files or dump its database (mediated exec) and read the output',
+      [`POST ${CONTAINER}/exec`, `GET ${CONTAINER}/exec/:execId`],
+    ],
+    [
+      'containers.secret.reveal',
+      'critical',
+      'Reveal a template database password',
+      [`POST ${CONTAINER}/secrets/:key/reveal`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -584,6 +655,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   containers: [
     ['containers.create', 'low', 'Create a container service', [`POST ${TEAM}/containers`]],
+    [
+      'containers.upload',
+      'medium',
+      'Upload a container build context',
+      [`POST ${CONTAINER}/uploads`],
+    ],
+    [
+      'containers.compose.import',
+      'low',
+      'Review a compose file import',
+      [`POST ${TEAM}/compose/import`],
+    ],
+    [
+      'containers.compose.deploy',
+      'medium',
+      'Deploy services from a reviewed compose file',
+      [`POST ${TEAM}/compose/deploy`],
+    ],
     ['containers.update', 'medium', 'Change a container service', [`PATCH ${CONTAINER}`]],
     [
       'containers.deploy',
@@ -591,12 +680,54 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Deploy a container service',
       [`POST ${CONTAINER}/deployments`],
     ],
+    [
+      'containers.build.cancel',
+      'low',
+      'Cancel a container image build',
+      [`POST ${CONTAINER}/deployments/:deploymentId/cancel`],
+    ],
     ['containers.restart', 'low', 'Restart a container service', [`POST ${CONTAINER}/restart`]],
     [
       'containers.rollback',
       'medium',
       'Roll back a container service',
       [`POST ${CONTAINER}/rollback`],
+    ],
+    [
+      'containers.rollback_settings.set',
+      'medium',
+      'Change container rollback retention',
+      [`PUT ${CONTAINER}/rollback-settings`],
+    ],
+    [
+      'containers.git.bind',
+      'medium',
+      'Connect a container to a git repository',
+      [`PUT ${CONTAINER}/git-deploy/binding`],
+    ],
+    [
+      'containers.git.disable',
+      'medium',
+      'Disconnect a container from its git repository',
+      [`DELETE ${CONTAINER}/git-deploy/binding`],
+    ],
+    [
+      'containers.git.preview_settings.set',
+      'medium',
+      'Change standalone app preview settings',
+      [`PUT ${CONTAINER}/git-deploy/preview-settings`],
+    ],
+    [
+      'containers.build_environment.set',
+      'medium',
+      'Set the sealed container build environment',
+      [`PUT ${CONTAINER}/build-environment`],
+    ],
+    [
+      'containers.build_environment.delete',
+      'medium',
+      'Delete a sealed container build variable',
+      [`DELETE ${CONTAINER}/build-environment/:variableName`],
     ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [
@@ -622,6 +753,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Close a public container port',
       [`DELETE ${CONTAINER}/public-ports/:portName`],
+    ],
+    [
+      'containers.migration_create',
+      'medium',
+      'Plan a container cross-cell migration',
+      [`POST ${TEAM}/containers/:name/migrations`],
+    ],
+    [
+      'containers.migration_rollback',
+      'medium',
+      'Request rollback of a container migration',
+      [`POST ${CONTAINER}/migrations/:migrationId/rollback`],
     ],
   ],
   data: [
@@ -754,15 +897,33 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${CONTAINER}/domains/:hostname/verify`],
     ],
     [
+      'containers.domain.tls_check',
+      'low',
+      'Check a container custom domain certificate',
+      [`POST ${CONTAINER}/domains/:hostname/tls-check`],
+    ],
+    [
       'r2.bucket.domain.add',
       'medium',
       'Add a custom domain to an R2 bucket',
       [`POST ${CELL}/r2/buckets/:bucketName/domains`],
     ],
+    [
+      'certificates.import',
+      'high',
+      'Import certificates from an existing Traefik acme.json',
+      ['POST /api/v1/certificates/import'],
+    ],
   ],
   teams: [
     ['teams.create', 'low', 'Create a team', ['POST /api/v1/teams']],
     ['teams.update', 'medium', 'Change team settings and quotas', ['PATCH /api/v1/teams/:teamId']],
+    [
+      'analytics.settings.set',
+      'medium',
+      'Change traffic analytics settings',
+      ['PUT /api/v1/teams/:teamId/analytics/settings'],
+    ],
     ['projects.create', 'low', 'Create a project', ['POST /api/v1/teams/:teamId/projects']],
     [
       'projects.update',
@@ -841,6 +1002,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/backups/volumes/:volumeId/run'],
     ],
     [
+      'backups.volume.protect',
+      'medium',
+      'Protect or unprotect a volume backup from retention',
+      ['PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection'],
+    ],
+    [
       'backups.volume_policy.set',
       'medium',
       'Set a volume backup policy',
@@ -859,6 +1026,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/notifications/channels/:channelId/test'],
     ],
     ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
+    [
+      'metrics.alert_rule.create',
+      'low',
+      'Create a metric alert rule',
+      ['POST /api/v1/metrics/alert-rules'],
+    ],
+    [
+      'metrics.alert_rule.update',
+      'low',
+      'Change or disable a metric alert rule',
+      ['PATCH /api/v1/metrics/alert-rules/:ruleId'],
+    ],
+    [
+      'metrics.alert_rule.delete',
+      'low',
+      'Delete a metric alert rule',
+      ['DELETE /api/v1/metrics/alert-rules/:ruleId'],
+    ],
   ],
 }
 

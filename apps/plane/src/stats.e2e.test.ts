@@ -106,7 +106,7 @@ maybe('management API stats edges', () => {
     const hd = await call('POST', `${base}/hyperdrive`, {
       teamId: team,
       name: 'edge',
-      origin: 'postgres://db:5432/app',
+      origin: 'postgres://db.example.com:5432/app',
     })
     const hdId = hd.body.data.hyperdrive.hyperdrive_id as string
     expect((await call('GET', `${base}/hyperdrive/${hdId}`)).status).toBe(200)

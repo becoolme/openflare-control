@@ -6,6 +6,7 @@ import { bucketDefaults } from './config.js'
 import { sampleHost, startHostSampler, type ProcReader } from './hostSampler.js'
 import { MetricsStore } from './store.js'
 import type { BucketName } from './types.js'
+import { currentObservabilityContext, type ObservabilityContext } from '../observability.js'
 
 const stat = (idle: number, busy: number) =>
   `cpu  ${busy} 0 0 ${idle} 0 0 0 0 0 0\ncpu0 1 1 1 1 0 0 0 0 0 0\n`
@@ -121,8 +122,11 @@ describe('startHostSampler', () => {
     expect(values).toEqual([0.5])
   })
 
-  it('never throws out of the timer', () => {
-    const log = vi.fn()
+  it('never throws out of the timer and gives every tick a fresh job context', () => {
+    const contexts: ObservabilityContext[] = []
+    const log = vi.fn(() => {
+      contexts.push(currentObservabilityContext())
+    })
     const reader: ProcReader = {
       platform: 'linux',
       readFile: () => {
@@ -133,6 +137,10 @@ describe('startHostSampler', () => {
     const handle = startHostSampler(store, { intervalMs: 1000, mounts: [], reader, log })
     expect(() => vi.advanceTimersByTime(3000)).not.toThrow()
     expect(log).toHaveBeenCalledTimes(4)
+    expect(contexts).toHaveLength(4)
+    expect(contexts.every((context) => context.jobName === 'host-sampler')).toBe(true)
+    expect(new Set(contexts.map((context) => context.requestId)).size).toBe(4)
+    expect(currentObservabilityContext()).toEqual({})
     handle.stop()
   })
 })

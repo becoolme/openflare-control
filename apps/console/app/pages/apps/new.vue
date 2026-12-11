@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
+import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
   APPS_PAGE,
+  IMAGE_BUILD_SETTINGS_PATH,
   NEW_APP_PAGE,
+  appUploadCommand,
   autoDomainPreview,
   createErrors,
   createPayload,
@@ -15,6 +18,7 @@ import {
   templatePayload,
   templatesApiPath,
   type ContainerTemplateInfo,
+  type ImageBuildSettings,
   type ProjectInfo,
   type StandaloneContainer,
   type TemplateConnection,
@@ -39,6 +43,12 @@ const SOURCES = [
     description: 'Run an official template or any OCI image from a registry as a long-lived service.',
     icon: 'layers',
   },
+  {
+    id: 'compose',
+    title: 'Import compose',
+    description: 'Bring a docker-compose.yml over as apps. Review normalization, blocking issues and a per-service diff first.',
+    icon: 'file',
+  },
 ] as const
 type SourceId = (typeof SOURCES)[number]['id']
 const source = computed<SourceId | null>(() =>
@@ -49,10 +59,68 @@ const { has } = useCellCapabilities()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 
+/* ---------- image builds ----------
+ * The plane is the only authority on whether uploads are open. Read the
+ * plane-wide flag once instead of guessing from the cell capabilities: the
+ * build pipeline is a plane feature, not something a cell reports.
+ */
+const { data: buildSettings } = useLazyAsyncData(
+  () => 'image-build-settings',
+  async () => {
+    try {
+      return await consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
+    } catch {
+      return null
+    }
+  }
+)
+const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
+const buildsKnown = computed(() => buildSettings.value !== undefined)
+
+/* ---------- browser upload ----------
+ * The Upload card accepts a drop directly. Opening the panel on the same page
+ * keeps the packed bytes (and later the build logs) in memory: navigating to
+ * `?source=upload` from a drop would lose them. The query form still works as
+ * a direct entry point and simply starts with an empty drop zone. */
+const uploadOpen = ref(route.query.source === 'upload')
+const uploadItems = ref<readonly DataTransferItemLike[] | null>(null)
+const uploadFiles = ref<readonly BuildContextFileInput[] | null>(null)
+
+function openUpload() {
+  if (!buildsEnabled.value) return
+  uploadOpen.value = true
+}
+
+function droppedItems(items: DataTransferItemLike[]) {
+  if (!buildsEnabled.value) return
+  uploadItems.value = items
+  uploadFiles.value = null
+  uploadOpen.value = true
+}
+
+function pickedFiles(files: BuildContextFileInput[]) {
+  if (!buildsEnabled.value) return
+  uploadFiles.value = files
+  uploadItems.value = null
+  uploadOpen.value = true
+}
+
+function closeUpload() {
+  uploadOpen.value = false
+  uploadItems.value = null
+  uploadFiles.value = null
+  if (route.query.source === 'upload') {
+    const { source: _source, ...query } = route.query
+    void router.replace({ path: NEW_APP_PAGE, query })
+  }
+}
+
 const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
   if (!team.value) team.value = t
 })
+// Derived from the same cell/team selection the rest of the wizard submits.
+const uploadCommand = computed(() => appUploadCommand(activeCell.value, team.value ?? ''))
 onMounted(() => {
   if (!teams.value.length) void refreshTeams().catch(() => undefined)
 })
@@ -224,7 +292,8 @@ async function submit() {
       <div class="gl" style="margin-bottom: 6px">Apps</div>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-        <template v-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-if="source === 'compose'">Review a compose file before deploying its services. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
       </p>
     </div>
@@ -233,17 +302,98 @@ async function submit() {
       Cell <span class="mono">{{ activeCell || '—' }}</span> does not report support for apps. Creating one will be refused until the cell is upgraded.
     </UiBanner>
 
-    <section v-if="!source" class="nc-src-grid" aria-label="App source" data-source-chooser>
+    <section v-if="uploadOpen" class="card csf-sec" data-upload-page>
+      <div class="ch-h">
+        <span class="t">Upload a project</span>
+        <UiBadge v-if="buildsEnabled" tone="ok" dot>builds available</UiBadge>
+      </div>
+      <p class="csf-hint" style="margin-top: 0">
+        The browser packs the project, applies its <span class="mono">.dockerignore</span>, uploads it,
+        and the control plane builds the image before the app starts.
+      </p>
+      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+        Select a cell and team before uploading a project.
+      </UiBanner>
+      <AppUploadPanel
+        v-else-if="buildsEnabled"
+        :cell="activeCell"
+        :team-id="team"
+        mode="create"
+        :max-upload-bytes="buildSettings?.maxUploadBytes"
+        :initial-items="uploadItems"
+        :initial-files="uploadFiles"
+      />
+      <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
+      <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
+        Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>).
+        Use <span class="mono" data-upload-command>{{ uploadCommand }}</span> once an operator enables builds.
+      </UiBanner>
+      <div style="display: flex; justify-content: flex-start">
+        <UiButton variant="secondary" type="button" data-upload-back @click="closeUpload">Back</UiButton>
+      </div>
+    </section>
+
+    <section v-else-if="!source" class="nc-src-grid" aria-label="App source" data-source-chooser>
       <NuxtLink v-for="s in SOURCES" :key="s.id" :to="sourceLink(s.id)" class="card nc-src" :data-source="s.id">
         <UiIcon :name="s.icon" />
         <span style="font-weight: 600">{{ s.title }}</span>
         <span class="muted" style="font-size: 12.5px">{{ s.description }}</span>
       </NuxtLink>
+      <article
+        class="card nc-src nc-upload"
+        :data-builds="buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
+        data-upload-card
+      >
+        <div class="nc-upload-top">
+          <UiIcon name="upload" />
+          <span style="font-weight: 600">Upload a project</span>
+          <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>
+            {{ buildsEnabled ? 'available' : 'disabled' }}
+          </UiBadge>
+        </div>
+        <span class="muted" style="font-size: 12.5px">
+          Drop a project folder, a <span class="mono">.zip</span> or a <span class="mono">.tar.gz</span>:
+          the console packs the build context, uploads it with progress and shows the build logs.
+          Larger projects can use the CLI command below.
+        </span>
+        <AppUploadDropZone
+          compact
+          :disabled="!buildsEnabled"
+          @items="droppedItems"
+          @files="pickedFiles"
+        />
+        <div class="nc-cmd">
+          <code class="mono" data-upload-command>{{ uploadCommand }}</code>
+          <UiButton variant="secondary" size="sm" type="button" :disabled="!buildsEnabled" @click="copy(uploadCommand)">Copy</UiButton>
+        </div>
+        <p v-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
+        <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
+          Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>). The command is shown for reference but will be refused until an operator enables builds.
+        </p>
+        <p v-else class="csf-hint">
+          Runs against cell <span class="mono">{{ activeCell || '—' }}</span> and team <span class="mono">{{ team || '—' }}</span>.
+        </p>
+        <div v-if="buildsEnabled" style="display: flex; justify-content: flex-start">
+          <UiButton variant="secondary" size="sm" type="button" data-upload-open-panel @click="openUpload">
+            Open the upload panel
+          </UiButton>
+        </div>
+      </article>
+    </section>
+
+    <section v-else-if="source === 'compose'" style="display: flex; flex-direction: column; gap: 14px" data-compose-source>
+      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+        Select a cell and team before reviewing a compose file.
+      </UiBanner>
+      <ComposeImportReview v-else :cell="activeCell" :team="team" />
+      <div style="display: flex; justify-content: flex-start">
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+      </div>
     </section>
 
     <section v-else-if="created" class="card csf-sec" data-template-created>
       <div class="ch-h"><span class="t">{{ created.container.name }} created</span><UiBadge tone="ok" dot>deploying</UiBadge></div>
-      <UiBanner tone="warn" icon="lock" role="status">This password is shown <b>only once</b>. Copy it now — afterwards it can only be replaced, not read.</UiBanner>
+      <UiBanner tone="warn" icon="lock" role="status">Store this password somewhere safe. Users with write access can reveal it again later from the app overview after a second-factor confirmation.</UiBanner>
       <div class="nc-kv">
         <div v-for="sec in created.generatedSecrets ?? []" :key="sec.name" data-generated-secret>
           <span class="muted mono">{{ sec.name }}</span>
@@ -450,6 +600,31 @@ async function submit() {
 .nc-src:hover,
 .nc-src:focus-visible {
   border-color: var(--accent);
+}
+.nc-upload {
+  grid-column: 1 / -1;
+}
+.nc-upload-top,
+.nc-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nc-upload-top {
+  flex-wrap: wrap;
+}
+.nc-cmd {
+  justify-content: space-between;
+  background: var(--bg);
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.nc-cmd code {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 .nc-tpl-grid {
   display: grid;

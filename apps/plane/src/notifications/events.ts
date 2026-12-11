@@ -20,6 +20,13 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description: 'A git deployment failed (build error, runner error or lease expiry).',
   },
+  'container.build.failed': {
+    scope: 'team',
+    severity: 'error',
+    emitted: true,
+    description:
+      'A container image build reached a terminal failure before its deployment could activate.',
+  },
   'backup.failed': {
     scope: 'global',
     severity: 'error',
@@ -76,6 +83,19 @@ export const NOTIFICATION_EVENTS = {
     description:
       'A console principal hit the account-wide second-factor attempt ceiling; checks are locked on every address. Rotate its password.',
   },
+  'auth.second_factor.repeated_failures': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description:
+      'Repeated second-factor checks (sign-in or step-up) failed for a console principal from one address, which is now locked for a while.',
+  },
+  'auth.member_api_key.created': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description: 'A member created a personal member API key.',
+  },
   'auth.mfa.removed': {
     scope: 'global',
     severity: 'warning',
@@ -95,6 +115,19 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description:
       "The admin's second factor was cleared with the break-glass command inside the plane container.",
+  },
+  'alert.firing': {
+    scope: 'team',
+    severity: 'warning',
+    emitted: true,
+    description:
+      'A user-defined metric alert rule started firing. Team rules reach the team channels; platform-global rules reach only global channels.',
+  },
+  'alert.resolved': {
+    scope: 'team',
+    severity: 'info',
+    emitted: true,
+    description: 'A previously firing user-defined alert rule returned within its threshold.',
   },
 } as const satisfies Record<
   string,

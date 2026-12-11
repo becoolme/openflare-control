@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sweepPreviews } from './gitPreviews.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -59,6 +60,7 @@ maybe('pull request previews', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    const githubBinding = createGitHubBindingTestDeps()
     app = createApp({
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
@@ -69,6 +71,7 @@ maybe('pull request previews', () => {
       githubWebhookSecret: WEBHOOK_SECRET,
       gitRunnerToken: RUNNER_TOKEN,
       previewDomain: PREVIEW_DOMAIN,
+      gitBinding: githubBinding.deps,
     })
   })
 
@@ -79,6 +82,7 @@ maybe('pull request previews', () => {
   beforeEach(async () => {
     await pool.query('delete from plane_git_previews')
     await pool.query('delete from plane_git_webhook_deliveries')
+    await pool.query('delete from plane_git_commit_statuses')
     await pool.query('delete from plane_git_deployment_events')
     await pool.query('delete from plane_git_deployments')
     await pool.query('delete from plane_git_repositories')
@@ -386,6 +390,18 @@ maybe('pull request previews', () => {
     expect(opened.body.data.outcome).toBe('PREVIEW_AWAITING_APPROVAL')
     const [waiting] = await previewsOf(fixture)
     expect(waiting).toMatchObject({ status: 'AWAITING_APPROVAL', isFork: true })
+    const awaitingStatus = await pool.query(
+      `select state, context, description from plane_git_commit_statuses
+        where preview_id=$1`,
+      [waiting.previewId]
+    )
+    expect(awaitingStatus.rows).toEqual([
+      {
+        state: 'pending',
+        context: 'openflare/preview',
+        description: 'preview awaiting approval',
+      },
+    ])
     const noWorker = await pool.query('select 1 from plane_workers where id=$1', [
       `${fixture.team}:pr-9--${fixture.worker}`,
     ])
@@ -459,6 +475,18 @@ maybe('pull request previews', () => {
     const blocked = (await previewsOf(fixture)).find((p) => p.prNumber === 2)
     expect(blocked).toMatchObject({ status: 'QUOTA_BLOCKED' })
     expect(blocked.statusReason).toContain('1/1')
+    const blockedStatus = await pool.query(
+      `select state, context, description from plane_git_commit_statuses
+        where preview_id=$1`,
+      [blocked.previewId]
+    )
+    expect(blockedStatus.rows).toEqual([
+      {
+        state: 'failure',
+        context: 'openflare/preview',
+        description: 'preview blocked: team preview quota reached',
+      },
+    ])
 
     // Freeing a slot lets the maintainer retry the blocked preview.
     const first = (await previewsOf(fixture)).find((p) => p.prNumber === 1)
@@ -470,6 +498,23 @@ maybe('pull request previews', () => {
     })
     expect(retry.status).toBe(200)
     expect(retry.body.data.preview.status).toBe('ACTIVE')
+  })
+
+  it('enforces the team worker quota on preview Worker creation', async () => {
+    const fixture = await createFixture()
+    await enablePreviews(fixture)
+    const quota = await api('PATCH', `/api/v1/teams/${fixture.team}`, {
+      quotas: { workersMax: 1 },
+    })
+    expect(quota.status).toBe(200)
+
+    // The production Worker already fills the one-worker budget, so the
+    // preview must be refused instead of silently creating a second row.
+    const res = await webhook(prPayload(fixture, { action: 'opened', number: 3, sha: commitSha() }))
+    expect(res.body.data.outcome).toBe('PREVIEW_BLOCKED')
+    const blocked = (await previewsOf(fixture)).find((p) => p.prNumber === 3)
+    expect(blocked).toMatchObject({ status: 'QUOTA_BLOCKED' })
+    expect(blocked.statusReason).toContain('1/1')
   })
 
   it('keeps preview Workers plane-owned and their names reserved', async () => {

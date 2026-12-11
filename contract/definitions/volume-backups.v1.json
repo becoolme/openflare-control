@@ -115,6 +115,22 @@
         "apps/plane/src/volumeBackups.test.ts"
       ],
       "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.backups.protection.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Protect or unprotect a successful container volume backup. Protected backups survive retention pruning; both directions are audited."
     }
   ],
   "inputCoverage": [
@@ -136,6 +152,8 @@
       "path": "/api/v1/backups/volumes/policies",
       "io": "body",
       "fields": [
+        "beforeDeploy",
+        "beforeDeployMode",
         "dailyAtUtc",
         "destinationId",
         "enabled",
@@ -174,6 +192,18 @@
         "kind": "status-quo"
       },
       "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+    },
+    {
+      "operation": "backups.volumes.backups.protection.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "io": "body",
+      "fields": ["protected"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts covers protect, unprotect, a non-protectable FAILED backup and a 404 for the wrong volume."
     }
   ],
   "responseCoverage": [
@@ -238,6 +268,10 @@
         "volumes[].lastBackup.kind",
         "volumes[].lastBackup.objectKey",
         "volumes[].lastBackup.opId",
+        "volumes[].lastBackup.payloadKind",
+        "volumes[].lastBackup.protected",
+        "volumes[].lastBackup.protectedAt",
+        "volumes[].lastBackup.protectedBy",
         "volumes[].lastBackup.sha256",
         "volumes[].lastBackup.startedAt",
         "volumes[].lastBackup.status",
@@ -248,6 +282,8 @@
         "volumes[].lastSuccessAt",
         "volumes[].mountPath",
         "volumes[].name",
+        "volumes[].policy.beforeDeploy",
+        "volumes[].policy.beforeDeployMode",
         "volumes[].policy.dailyAtUtc",
         "volumes[].policy.destinationId",
         "volumes[].policy.enabled",
@@ -311,6 +347,10 @@
         "backup.kind",
         "backup.objectKey",
         "backup.opId",
+        "backup.payloadKind",
+        "backup.protected",
+        "backup.protectedAt",
+        "backup.protectedBy",
         "backup.sha256",
         "backup.startedAt",
         "backup.status",
@@ -345,6 +385,10 @@
         "backups[].kind",
         "backups[].objectKey",
         "backups[].opId",
+        "backups[].payloadKind",
+        "backups[].protected",
+        "backups[].protectedAt",
+        "backups[].protectedBy",
         "backups[].sha256",
         "backups[].startedAt",
         "backups[].status",
@@ -358,6 +402,43 @@
         "kind": "status-quo"
       },
       "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    },
+    {
+      "operation": "backups.volumes.backups.protection.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "fields": [
+        "backup.bytes",
+        "backup.cellId",
+        "backup.containerId",
+        "backup.containerName",
+        "backup.createdAt",
+        "backup.deletedAt",
+        "backup.destinationId",
+        "backup.error",
+        "backup.errorCode",
+        "backup.finishedAt",
+        "backup.id",
+        "backup.kind",
+        "backup.objectKey",
+        "backup.opId",
+        "backup.payloadKind",
+        "backup.protected",
+        "backup.protectedAt",
+        "backup.protectedBy",
+        "backup.sha256",
+        "backup.startedAt",
+        "backup.status",
+        "backup.stoppedContainer",
+        "backup.teamId",
+        "backup.volumeId",
+        "backup.volumeName"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts protects a DONE backup, proves retention skips it, unprotects it, rejects a FAILED backup, and asserts the audit rows."
     }
   ]
 }

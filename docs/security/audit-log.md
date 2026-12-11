@@ -1,27 +1,27 @@
 # Audit log
 
 The plane keeps one append-only table, `plane_audit_events`, recording every
-security-relevant event on the management API: who acted, what they did, to
+security-relevant event on the management and trusted-runner APIs: who acted, what they did, to
 which resource, from where, and whether it worked. Operators read it from the
 console (**Audit log** in the side navigation) or through
 `GET /api/v1/audit-events`.
 
 ## Event shape
 
-| Column          | Meaning                                                                                                                 |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `id`            | Monotonic `bigserial`; also the pagination cursor.                                                                      |
-| `occurred_at`   | Server time the event was written.                                                                                      |
-| `actor_kind`    | `admin`, `api_key`, `mcp`, `member`, `worker_token`, `cell`, `git_runner` or `system`.                                  |
-| `actor_id`      | Non-secret identity: `master`, an API key id, a member login, a worker-token id, an MCP client id. Empty when unknown.  |
-| `team_id`       | Team the action touched, when there is one. Kept after the team is deleted.                                             |
-| `action`        | Dotted name, e.g. `worker.deploy`, `api_key.revoke`, `team.member.grant`, `auth.failed`.                                |
-| `resource_kind` | What was acted on (`worker`, `worker.secret`, `api_key`, `member`, …).                                                  |
-| `resource_id`   | The path parameters that name it (`cell/worker/KEY`, a key id, a login), minus the team.                                |
-| `outcome`       | `success`, `denied` (403) or `failed` (401, or a 4xx/5xx on a mutation).                                                |
-| `request_id`    | The inbound `x-request-id` when well-formed, otherwise a generated one; echoed on every `/api/v1` response.             |
-| `source_ip`     | Socket address, or the first `X-Forwarded-For` hop when `PLANE_TRUST_PROXY=1`. For MCP calls, the MCP caller's address. |
-| `details`       | Small sanitized JSON: method, route template, status, error code, and handler context such as scopes or labels.         |
+| Column          | Meaning                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`            | Monotonic `bigserial`; also the pagination cursor.                                                                                          |
+| `occurred_at`   | Server time the event was written.                                                                                                          |
+| `actor_kind`    | `admin`, `api_key`, `member_key`, `mcp`, `member`, `worker_token`, `cell`, `git_runner` or `system`.                                        |
+| `actor_id`      | Non-secret identity: `master`, an API key id, a member API key id, a member login, a worker-token id, an MCP client id. Empty when unknown. |
+| `team_id`       | Team the action touched, when there is one. Kept after the team is deleted.                                                                 |
+| `action`        | Dotted name, e.g. `worker.deploy`, `api_key.revoke`, `team.member.grant`, `auth.failed`.                                                    |
+| `resource_kind` | What was acted on (`worker`, `worker.secret`, `api_key`, `member`, …).                                                                      |
+| `resource_id`   | The path parameters that name it (`cell/worker/KEY`, a key id, a login), minus the team.                                                    |
+| `outcome`       | `success`, `denied` (403) or `failed` (401, or a 4xx/5xx on a mutation).                                                                    |
+| `request_id`    | The inbound `x-request-id` when well-formed, otherwise a generated one; echoed on every `/api/v1` response.                                 |
+| `source_ip`     | Socket address, or the first `X-Forwarded-For` hop when `PLANE_TRUST_PROXY=1`. For MCP calls, the MCP caller's address.                     |
+| `details`       | Small sanitized JSON: method, route template, status, error code, and handler context such as scopes or labels.                             |
 
 ## What is recorded
 
@@ -56,33 +56,80 @@ console (**Audit log** in the side navigation) or through
 - **Second factor**: `auth.mfa.enrollment_started`, `auth.reauth.failed`
   (a wrong current password when starting enrollment; `details.purpose`
   `enroll`), `auth.mfa.enrolled` (with the number of recovery codes issued,
-  the new session's public id and the one it `replaced`), `auth.mfa.removed`
-  (`details.verifiedWith` and `sessionsRevoked`, the other sessions ended), `auth.recovery_codes.regenerated`,
+  the new session's public id and the one it `replaced`; for a member also
+  `mcpGrantsRevoked`, the MCP OAuth tokens and codes made from its credential
+  that were revoked), `auth.member_credential.refused` (a member's `ofm_`
+  credential used as a Bearer token or on the MCP authorize page after the
+  member enrolled a factor: `details.reason` `second_factor_enrolled`, and
+  `details.route` for the authorize page; capped per minute like
+  `auth.failed`), `auth.mfa.removed`
+  (`details.verifiedWith`, `lastFactor` and `sessionsRevoked`, the other
+  sessions ended, which is 0 unless the last factor went; for a member also
+  `mcpGrantsRevoked`), `auth.mfa.renamed` (a passkey's new and
+  `previousNickname`), `auth.recovery_codes.regenerated`,
   `auth.recovery_code.used`, `auth.second_factor.succeeded` (method, the new
   session's public id and the one it `replaced`) and
   `auth.second_factor.failed` (`details.method`, `details.purpose`:
   `sign_in`, `enroll`, `remove` or `regenerate`, plus `lockedForSeconds` when
-  the attempt tripped the limit), `auth.second_factor.locked` (the
+  the attempt tripped the limit; for a passkey `details.reason`:
+  `unknown_challenge`, `unknown_credential`, `user_handle_mismatch`,
+  `verification_failed` or `sign_count_regression`), `auth.second_factor.locked` (the
   account-wide attempt ceiling locked every address: `details.purpose`,
-  `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
-  the admin (with the sessions revoked) and the break-glass reset of the
+  `lockedForSeconds`, `strikes`). Step-up: `auth.step_up.succeeded`
+  (`details.method`, `stepUpAction`, `resource` and `mode`; `always` means a
+  single-use token was issued), `auth.step_up.failed` (as `auth.second_factor.failed`, with
+  `details.purpose` `step_up` and `stepUpAction`) and `auth.step_up.denied`
+  (a protected action refused with `OF_STEP_UP_REQUIRED`:
+  `details.stepUpAction`, `mode` and `reason`, one of `never_verified`,
+  `grace_expired`, `token_missing`, `token_invalid` or `member_credential`;
+  capped per minute like `auth.failed`). `auth.mfa.reset` records a member reset by
+  the admin (with the sessions revoked and `mcpGrantsRevoked`) and the break-glass reset of the
   admin (`actor_kind=system`, `actor_id=break-glass`,
-  `details.severity=high`). Codes, secrets and `otpauth://` URIs are never
-  recorded.
+  `details.severity=high`). Every passkey event carries `details.method`
+  `passkey`, the passkey's `passkeyId` and `nickname` (the admin login is
+  shared, so the nickname tells operators apart); a passkey used as proof is
+  named by `verifiedWithPasskey` or `passkeyId`. Codes, secrets,
+  `otpauth://` URIs, WebAuthn challenges, credential IDs and public keys are
+  never recorded.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
-  `git_runner`.
+  `git_runner`. Image-build completion is `container.build.complete` and
+  terminal runner-reported failure is `container.build.fail`, both with the
+  internal system actor `image-build-runner`; the completion row commits atomically
+  with the digest activation and carries no credential material. User cancellation
+  is `container.build.cancel` with the calling management principal; cancellation
+  by the disabled-feature sweeper uses the same action with system actor
+  `image-builds-disabled`.
 - **Audit exports** as `audit.export`, with the filters used.
 
 Handlers that already run in a transaction call `recordAudit(c, event, client)`
 so the event commits or rolls back with the change (containers, registry
 credentials, projects). Handlers that mint ids or know names the middleware
-cannot see call `auditHint(c, …)`: API key create/update, CLI login approve
+cannot see call `auditHint(c, …)`: API key create/update, member API key create/revoke/policy/use-denied, CLI login approve
 and exchange, member create and grants, worker create, hostname claims,
 backups, worker tokens and team creation.
 
 Calls made through the MCP server's `execute` tool are attributed to the MCP
-client (`actor_kind=mcp`, `actor_id=<client id>`) with the delegated
-principal in `details.via` and the MCP caller's address as `source_ip`.
+client (`actor_kind=mcp`, `actor_id=<client id>`). In addition to the ordinary
+mutation/403 audit events emitted by the management router, the MCP bridge
+records one `mcp.execute` row for every management request it attempts,
+including reads and requests denied before dispatch by the MCP operation
+policy. These rows use `resource_kind=management_api` and contain only the
+method, resolved route template, status, delegated principal in
+`details.principal`, `details.via=mcp` and, for pre-dispatch refusals, a
+stable reason. They never contain concrete paths, query values, request bodies
+or response bodies. The MCP caller's address is used as `source_ip`. Rows for
+pre-dispatch refusals (`operation_not_available_via_mcp`, `route_not_found`)
+share a process-wide budget of 300 per minute, like credential failures, and a
+suppressed count is logged when the budget is exceeded; dispatched requests
+are always recorded.
+
+The MCP `access-request` tool writes one `mcp.access_request` row attributed to
+the MCP client, with `resource_kind=mcp_access_request` and a generated request
+id as `resource_id`. Its details carry the delegated principal, the optional
+operation id, scope, team, resource and the agent-supplied reason, all through
+the normal redaction and size bounds. The tool never changes permissions and
+returns only the request id and a review link to the audit log. Credential-shaped
+request text is refused before the audit row is written.
 
 The console reports events that never reach the plane through
 `POST /api/v1/audit-events`, restricted to `console.*` and `update.*`
@@ -94,7 +141,7 @@ actions so it cannot forge plane history.
 - Every `details` object passes `sanitizeDetails`: keys naming credentials
   (`password`, `token`, `secret`, `apiKey`, `authorization`, `value`, `code`, …)
   are replaced by `[redacted]` unless they are identifier-shaped (`tokenId`,
-  `secretKeys`); strings shaped like OpenFlare tokens (`ofk_`/`ofm_`/`ofw_`),
+  `secretKeys`); strings shaped like OpenFlare tokens (`ofk_`/`ofm_`/`ofp_`/`ofw_`),
   `Bearer`/`Basic` headers or PEM private keys are redacted wherever they
   appear; strings are capped at 256 characters and the object at 4 KiB.
 - `audit.e2e.test.ts` writes known secret values (worker secrets, a registry

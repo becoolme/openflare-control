@@ -7,7 +7,10 @@ fi
 OPENFLARE_INSTALL_CONFIG_SH=1
 
 DOTENV_VALUE=''
-INSTALLER_SECRET_KEY_LIST=(
+# The release manifest can declare additional generated secrets. Keep the
+# built-in contract separate so a refresh never duplicates entries or loses
+# the fixed base set that the compose model always requires.
+INSTALLER_BUILTIN_SECRET_KEY_LIST=(
   PLANE_ADMIN_TOKEN
   PLANE_SIGNING_SECRET
   PLANE_SECRETS_KEY
@@ -22,10 +25,22 @@ INSTALLER_SECRET_KEY_LIST=(
   OF_R2_BINDING_ACCESS_KEY
   OF_R2_BINDING_SECRET_KEY
 )
+INSTALLER_SECRET_KEY_LIST=("${INSTALLER_BUILTIN_SECRET_KEY_LIST[@]}")
+
+# Declarations read from the checked-out release manifest. Keys are generated
+# at their declared length, and profile-gated entries are only generated when
+# that Compose profile is active. Existing assignments always win.
+INSTALLER_GENERATED_SECRET_KEYS=()
+declare -A INSTALLER_GENERATED_SECRET_LENGTHS=()
+declare -A INSTALLER_GENERATED_SECRET_PROFILES=()
+declare -A INSTALLER_GENERATED_SECRET_DECLARED=()
+declare -A INSTALLER_GENERATED_SECRET_PRESENT=()
+INSTALLER_GENERATED_SECRETS_LOADED=0
 
 INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_VERSION OPENFLARE_IMAGE_TAG OPENFLARE_INSTALL_DIR OPENFLARE_CONFIG_ROOT
   OPENFLARE_ENV_FILE OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
+  OPENFLARE_OFCTL_PATH
   OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
   OPENFLARE_ACME_EMAIL OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES
   OPENFLARE_ACME_CA_SERVER_NAME TRAEFIK_LOG_LEVEL OPENFLARE_CREATE_DNS_RECORDS
@@ -34,6 +49,8 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_ENABLE_CONTAINERS OF_CONTAINER_INTERCEPTOR_IMAGE OF_CONTAINER_RUNTIME
   OF_CONTAINER_ALLOW_RUNC_DEV OF_DOCKER_SOCKET_GID
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS OF_STANDALONE_RUNTIME
+  OF_STANDALONE_RUNTIME_FALLBACK
+  OPENFLARE_TRUST_MODE OF_STANDALONE_ENFORCE_DISK_QUOTA
   OF_STANDALONE_PUBLIC_TCP_ADDRESS OF_STANDALONE_PUBLIC_TCP_PORTS
   WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
   OF_TLS_EMAIL PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
@@ -50,7 +67,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_SIGSTORE_TRUSTED_ROOT
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
-  OF_PORT WORKERS_DNS_PORT OPENFLARE_BACKUP_AGE_RECIPIENTS
+  OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -62,6 +79,7 @@ INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST=(
   OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN WORKERS_DOMAIN
   OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
   OPENFLARE_ACME_EMAIL OF_TLS_EMAIL
+  OPENFLARE_OFCTL_PATH
   OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME
   TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
   OPENFLARE_ENABLE_UPDATER OPENFLARE_UPDATE_CHANNEL OPENFLARE_ENABLE_GIT_DEPLOY
@@ -249,10 +267,32 @@ reconfigure_load_existing_nonsecrets() {
     return 0
   fi
 
+  # Capture the previous effective runner posture before loading values into
+  # the inputs. The switch confirmation compares these stored flags with the
+  # post-preflight derivation so it can tell the operator honestly whether
+  # applications will be recreated.
+  INSTALLER_STORED_TRUST_MODE=''
+  INSTALLER_STORED_STANDALONE_RUNTIME=''
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
+  INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=0
+  if dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_TRUST_MODE; then
+    INSTALLER_STORED_TRUST_MODE=$DOTENV_VALUE
+  fi
+  if dotenv_get "$OPENFLARE_ENV_FILE" OF_STANDALONE_RUNTIME; then
+    INSTALLER_STORED_STANDALONE_RUNTIME=$DOTENV_VALUE
+  fi
+  if dotenv_get "$OPENFLARE_ENV_FILE" OF_STANDALONE_ENFORCE_DISK_QUOTA; then
+    INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=$DOTENV_VALUE
+  fi
+  if dotenv_get "$OPENFLARE_ENV_FILE" OF_STANDALONE_RUNTIME_FALLBACK && [[ $DOTENV_VALUE == 1 ]]; then
+    INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=1
+  fi
+
   reconfigure_load_env_key OPENFLARE_VERSION OPENFLARE_VERSION
   if [[ -z ${OPENFLARE_VERSION:-} ]]; then
     reconfigure_load_env_key OPENFLARE_VERSION OPENFLARE_IMAGE_TAG
   fi
+  reconfigure_load_env_key OPENFLARE_OFCTL_PATH OPENFLARE_OFCTL_PATH
   reconfigure_load_env_key OPENFLARE_BASE_DOMAIN OPENFLARE_BASE_DOMAIN
   reconfigure_load_env_key OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN
   reconfigure_load_env_key OPENFLARE_CONSOLE_HOST OPENFLARE_CONSOLE_HOST
@@ -274,7 +314,15 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_CONTAINER_RUNTIME OF_CONTAINER_RUNTIME
   reconfigure_load_env_key OPENFLARE_CONTAINER_ALLOW_RUNC_DEV OF_CONTAINER_ALLOW_RUNC_DEV
   reconfigure_load_env_key OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_ENABLE_STANDALONE_CONTAINERS
-  reconfigure_load_env_key OPENFLARE_STANDALONE_RUNTIME OF_STANDALONE_RUNTIME
+  reconfigure_load_env_key OPENFLARE_TRUST_MODE OPENFLARE_TRUST_MODE
+  # A fallback-generated runc value is not an expert runtime choice. Start
+  # from the runsc preference again so a later reconfigure can use runsc when
+  # the operator has installed it; explicit runtime input always wins.
+  if [[ $INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK == 1 ]] && ! input_is_explicit OPENFLARE_STANDALONE_RUNTIME; then
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+  else
+    reconfigure_load_env_key OPENFLARE_STANDALONE_RUNTIME OF_STANDALONE_RUNTIME
+  fi
   reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OF_STANDALONE_PUBLIC_TCP_ADDRESS
   reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS OF_STANDALONE_PUBLIC_TCP_PORTS
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
@@ -309,11 +357,13 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO_IDLE_MS OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   reconfigure_load_env_key OF_PORT OF_PORT
   reconfigure_load_env_key WORKERS_DNS_PORT WORKERS_DNS_PORT
+  reconfigure_load_env_key OF_TLS_BIND OF_TLS_BIND
 }
 
 installer_legacy_env_key_is_supported() {
   local wanted=$1
   local key
+  installer_ensure_generated_secret_declarations_loaded
   for key in "${INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST[@]}" "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     [[ $key == "$wanted" ]] && return 0
   done
@@ -595,7 +645,7 @@ legacy_migration_import_secrets() {
     fi
 
     if ((legacy_present)); then
-      minimum=$(secret_minimum_length "$key")
+      minimum=$(installer_secret_minimum_for_key "$key")
       validate_secret_material_or_die "$key" "$value" "$minimum"
       var_name="INSTALLER_LEGACY_SECRET_$key"
       printf -v "$var_name" '%s' "$value"
@@ -671,6 +721,7 @@ load_existing_cloudflare_tokens() {
 installer_env_key_is_known() {
   local wanted=$1
   local key
+  installer_ensure_generated_secret_declarations_loaded
   for key in "${INSTALLER_ENV_KNOWN_KEY_LIST[@]}" "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     [[ $key == "$wanted" ]] && return 0
   done
@@ -681,6 +732,7 @@ validate_existing_env_keys_or_die() {
   local file=$OPENFLARE_ENV_FILE
   local line key seen='|' rc=0
 
+  installer_ensure_generated_secret_declarations_loaded
   [[ -f $file ]] || return 0
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
@@ -728,14 +780,265 @@ secret_minimum_length() {
   esac
 }
 
+# Manifest-declared generated secrets follow the updater's add-only contract:
+# an existing assignment is preserved even when it predates the declaration,
+# so only non-emptiness is required. Installer-managed built-in secrets keep
+# their historical minimum length.
+installer_secret_minimum_for_key() {
+  local key=$1
+  if installer_secret_key_is_declared "$key"; then
+    printf '1'
+  else
+    secret_minimum_length "$key"
+  fi
+}
+
+installer_secret_key_is_builtin() {
+  local wanted=$1 key
+  for key in "${INSTALLER_BUILTIN_SECRET_KEY_LIST[@]}"; do
+    [[ $key == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+installer_secret_key_is_declared() {
+  local key=$1
+  [[ -n ${INSTALLER_GENERATED_SECRET_DECLARED[$key]:-} ]]
+}
+
+installer_generated_secret_profiles_active() {
+  local key=$1 profiles=${INSTALLER_GENERATED_SECRET_PROFILES[$1]:-}
+  [[ -n $profiles ]] || return 0
+  local profile
+  local IFS=','
+  for profile in $profiles; do
+    case $profile in
+      tls)
+        return 0
+        ;;
+      update)
+        [[ ${OPENFLARE_ENABLE_UPDATER:-0} == 1 ]] && return 0
+        ;;
+      gitdeploy)
+        [[ ${OPENFLARE_ENABLE_GIT_DEPLOY:-0} == 1 ]] && return 0
+        ;;
+      containers)
+        [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]] && return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+installer_generated_secret_length() {
+  local key=$1
+  printf '%s' "${INSTALLER_GENERATED_SECRET_LENGTHS[$key]:-32}"
+}
+
+installer_refresh_secret_key_lists() {
+  local key
+  INSTALLER_SECRET_KEY_LIST=("${INSTALLER_BUILTIN_SECRET_KEY_LIST[@]}")
+  for key in "${INSTALLER_GENERATED_SECRET_KEYS[@]}"; do
+    installer_secret_key_is_builtin "$key" && continue
+    INSTALLER_SECRET_KEY_LIST+=("$key")
+  done
+}
+
+# Read generatedSecrets from the checked-out release manifest. The updater
+# treats this as a strict schema extension; the installer validates the same
+# key/length bounds and profile syntax so one malformed release cannot make
+# fresh installs and upgrades disagree about a shared secret. An absent
+# manifest or field is compatible with releases that predate the extension.
+installer_load_release_generated_secrets() {
+  INSTALLER_GENERATED_SECRET_KEYS=()
+  INSTALLER_GENERATED_SECRET_LENGTHS=()
+  INSTALLER_GENERATED_SECRET_PROFILES=()
+  INSTALLER_GENERATED_SECRET_DECLARED=()
+  INSTALLER_GENERATED_SECRET_PRESENT=()
+  INSTALLER_GENERATED_SECRETS_LOADED=1
+
+  local manifest=''
+  if [[ -n ${OPENFLARE_INSTALL_DIR:-} ]]; then
+    manifest="$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json"
+  fi
+  if [[ -z $manifest ]]; then
+    installer_refresh_secret_key_lists
+    return 0
+  fi
+  if [[ ! -e $manifest && ! -L $manifest ]]; then
+    installer_refresh_secret_key_lists
+    return 0
+  fi
+  if [[ -L $manifest || ! -f $manifest || ! -r $manifest ]]; then
+    die_input 'E_RELEASE_REQUIREMENTS' \
+      "release requirements manifest is not a readable regular file: $manifest"
+  fi
+
+  local flat
+  flat=$(mktemp "${TMPDIR:-/tmp}/openflare-release-requirements.XXXXXX") || \
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'unable to create a temporary file for release requirements'
+  if ! json_flatten_file "$manifest" "$flat"; then
+    rm -f -- "$flat" 2>/dev/null || true
+    die_input 'E_RELEASE_REQUIREMENTS' \
+      "release requirements manifest is not valid JSON: $manifest"
+  fi
+
+  local root_type
+  root_type=$(json_path_type "$flat" '' 2>/dev/null || true)
+  if [[ $root_type != object ]]; then
+    rm -f -- "$flat" 2>/dev/null || true
+    die_input 'E_RELEASE_REQUIREMENTS' "release requirements manifest must be a JSON object: $manifest"
+  fi
+  if ! json_path_exists "$flat" '/generatedSecrets'; then
+    rm -f -- "$flat" 2>/dev/null || true
+    installer_refresh_secret_key_lists
+    return 0
+  fi
+  local generated_type
+  generated_type=$(json_path_type "$flat" '/generatedSecrets')
+  if [[ $generated_type != array ]]; then
+    rm -f -- "$flat" 2>/dev/null || true
+    die_input 'E_RELEASE_REQUIREMENTS' 'release requirements generatedSecrets must be an array'
+  fi
+
+  local count index entry key field length profiles profile profiles_type
+  local -a fields=()
+  count=$(json_array_count "$flat" '/generatedSecrets')
+  for ((index = 0; index < count; index++)); do
+    entry="/generatedSecrets/$index"
+    if [[ $(json_path_type "$flat" "$entry" 2>/dev/null || true) != object ]]; then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' "release requirements generatedSecrets[$index] must be an object"
+    fi
+
+    fields=()
+    while IFS= read -r field; do
+      [[ -n $field ]] && fields+=("$field")
+    done < <(awk -F '\t' -v base="$entry" '
+      index($1, base "/") == 1 {
+        rest = substr($1, length(base) + 2)
+        if (rest != "" && index(rest, "/") == 0) print rest
+      }
+    ' "$flat" | sort -u)
+    local has_key=0 has_length=0
+    for field in "${fields[@]}"; do
+      case $field in
+        key) has_key=1 ;;
+        length) has_length=1 ;;
+        profiles) ;;
+        *)
+          rm -f -- "$flat" 2>/dev/null || true
+          die_input 'E_RELEASE_REQUIREMENTS' \
+            "release requirements generatedSecrets[$index] has unknown field: $field"
+          ;;
+      esac
+    done
+    if ((has_key == 0 || has_length == 0)); then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets[$index] requires key and length"
+    fi
+
+    key=$(json_path_value "$flat" "$entry/key") || {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' "release requirements generatedSecrets[$index].key must be a string"
+    }
+    [[ $(json_path_type "$flat" "$entry/key") == string && $key =~ ^[A-Z][A-Z0-9_]*$ ]] || {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets[$index].key must be an upper-case environment key"
+    }
+    installer_secret_key_is_declared "$key" && {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements contains duplicate generatedSecrets key $key"
+    }
+
+    length=$(json_path_value "$flat" "$entry/length") || {
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' "release requirements generatedSecrets[$index].length must be an even integer between 32 and 512"
+    }
+    if [[ $(json_path_type "$flat" "$entry/length") != number || ! $length =~ ^[0-9]+$ ]] || \
+      ((10#$length < 32 || 10#$length > 512 || 10#$length % 2 != 0)); then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets[$index].length must be an even integer between 32 and 512"
+    fi
+
+    profiles=''
+    if json_path_exists "$flat" "$entry/profiles"; then
+      profiles_type=$(json_path_type "$flat" "$entry/profiles")
+      [[ $profiles_type == array ]] || {
+        rm -f -- "$flat" 2>/dev/null || true
+        die_input 'E_RELEASE_REQUIREMENTS' \
+          "release requirements generatedSecrets[$index].profiles must be an array"
+      }
+      local profile_count
+      profile_count=$(json_array_count "$flat" "$entry/profiles")
+      for ((profile = 0; profile < profile_count; profile++)); do
+        local profile_value
+        profile_value=$(json_path_value "$flat" "$entry/profiles/$profile") || profile_value=''
+        [[ $(json_path_type "$flat" "$entry/profiles/$profile" 2>/dev/null || true) == string && \
+          $profile_value =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || {
+          rm -f -- "$flat" 2>/dev/null || true
+          die_input 'E_RELEASE_REQUIREMENTS' \
+            "release requirements generatedSecrets[$index].profiles contains an invalid Compose profile"
+        }
+        case ",$profiles," in
+          *",$profile_value,"*)
+            # The updater parser de-duplicates profile names. Match that so a
+            # manifest accepted on upgrade is also accepted by the installer.
+            continue
+            ;;
+        esac
+        if [[ -z $profiles ]]; then
+          profiles=$profile_value
+        else
+          profiles+=",$profile_value"
+        fi
+      done
+    fi
+
+    if awk -F '\t' -v alias="$key" '
+      $1 ~ /^\/requiredEnv\/[0-9]+\/aliases\/[0-9]+$/ && $3 == alias {found = 1; exit}
+      END {exit(found ? 0 : 1)}
+    ' "$flat"; then
+      rm -f -- "$flat" 2>/dev/null || true
+      die_input 'E_RELEASE_REQUIREMENTS' \
+        "release requirements generatedSecrets key $key must not be a requiredEnv alias"
+    fi
+
+    INSTALLER_GENERATED_SECRET_KEYS+=("$key")
+    INSTALLER_GENERATED_SECRET_LENGTHS[$key]=$((10#$length))
+    INSTALLER_GENERATED_SECRET_PROFILES[$key]=$profiles
+    INSTALLER_GENERATED_SECRET_DECLARED[$key]=1
+  done
+
+  rm -f -- "$flat" 2>/dev/null || true
+  installer_refresh_secret_key_lists
+}
+
+installer_ensure_generated_secret_declarations_loaded() {
+  if [[ ${INSTALLER_GENERATED_SECRETS_LOADED:-0} != 1 ]]; then
+    installer_load_release_generated_secrets
+  fi
+}
+
 collect_or_generate_secrets() {
   local key var_name value minimum rc legacy_var_name legacy_value
+  local present=0 declared=0 active=1 builtin=0 chars
+  # Read the release manifest on every collection so a checkout update or a
+  # profile change is reflected, while existing env assignments remain the
+  # authority and are never rotated.
+  INSTALLER_GENERATED_SECRETS_LOADED=0
+  installer_load_release_generated_secrets
   validate_existing_env_keys_or_die
   for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     var_name="SECRET_$key"
     legacy_var_name="INSTALLER_LEGACY_SECRET_$key"
     legacy_value=${!legacy_var_name:-}
     value=''
+    present=0
 
     if [[ -f $OPENFLARE_ENV_FILE ]]; then
       [[ ! -L $OPENFLARE_ENV_FILE ]] || die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
@@ -747,6 +1050,7 @@ collect_or_generate_secrets() {
       case $rc in
         0)
           value=$DOTENV_VALUE
+          present=1
           ;;
         1)
           ;;
@@ -756,8 +1060,21 @@ collect_or_generate_secrets() {
       esac
     fi
 
+    declared=0
+    active=1
+    if installer_secret_key_is_builtin "$key"; then
+      builtin=1
+    else
+      builtin=0
+    fi
+    if installer_secret_key_is_declared "$key"; then
+      declared=1
+      ((present)) && INSTALLER_GENERATED_SECRET_PRESENT[$key]=1
+      installer_generated_secret_profiles_active "$key" || active=0
+    fi
+
     if [[ -n $legacy_value ]]; then
-      if [[ -n $value && $value != "$legacy_value" ]]; then
+      if ((present)) && [[ $value != "$legacy_value" ]]; then
         die_input 'E_LEGACY_ENV' \
           "legacy and external env files differ for secret $key; refusing to choose a value or rotate it automatically"
       fi
@@ -767,12 +1084,36 @@ collect_or_generate_secrets() {
       fi
     fi
 
-    if [[ -z $value ]]; then
-      value=$(random_hex 32)
-      log_verbose "generated missing secret: $key"
+    # A generated key for an inactive profile is never added by a fresh
+    # install, but an existing operator assignment is carried forward intact.
+    if ((declared && !active && !builtin)); then
+      if ((present)) || [[ -n $legacy_value ]]; then
+        printf -v "$var_name" '%s' "$value"
+        if [[ -n $value ]]; then
+          minimum=$(installer_secret_minimum_for_key "$key")
+          validate_secret_material_or_die "$key" "$value" "$minimum"
+          register_secret_value "$value"
+        fi
+      else
+        unset "$var_name" 2>/dev/null || true
+      fi
+      continue
     fi
 
-    minimum=$(secret_minimum_length "$key")
+    if [[ -z $value ]]; then
+      # Add-only also means an explicitly empty assignment is operator state:
+      # leave it empty so post-install requirement validation fails clearly
+      # instead of silently rotating a value the operator chose.
+      if ((declared && present)); then
+        :
+      else
+        chars=$(installer_generated_secret_length "$key")
+        value=$(random_hex $((chars / 2)))
+        log_verbose "generated missing secret: $key"
+      fi
+    fi
+
+    minimum=$(installer_secret_minimum_for_key "$key")
     validate_secret_material_or_die "$key" "$value" "$minimum"
     printf -v "$var_name" '%s' "$value"
     register_secret_value "$value"
@@ -830,6 +1171,9 @@ render_env_content() {
   content+="OPENFLARE_IMAGE_TAG=$OPENFLARE_VERSION"$'\n'
   content+="OPENFLARE_REGISTRY=$OPENFLARE_REGISTRY"$'\n'
   content+="OPENFLARE_INSTALL_DIR=$OPENFLARE_INSTALL_DIR"$'\n'
+  # The host path of the operator CLI. The updater replaces this exact file,
+  # through a one-directory mount, after a verified upgrade.
+  content+="OPENFLARE_OFCTL_PATH=$OPENFLARE_OFCTL_PATH"$'\n'
   content+="OPENFLARE_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT"$'\n'
   content+="OPENFLARE_ENV_FILE=$OPENFLARE_ENV_FILE"$'\n'
   content+="OPENFLARE_TRAEFIK_STATIC_CONFIG=$OPENFLARE_TRAEFIK_STATIC_CONFIG"$'\n'
@@ -861,6 +1205,11 @@ render_env_content() {
   content+="OPENFLARE_UPDATE_CHANNEL=$update_channel"$'\n'
   content+="OPENFLARE_UPDATER_URL=$OPENFLARE_UPDATER_URL"$'\n'
   content+="OPENFLARE_ENABLE_GIT_DEPLOY=$OPENFLARE_ENABLE_GIT_DEPLOY"$'\n'
+  case ${OPENFLARE_TRUST_MODE:-single-owner} in
+    single-owner|shared) ;;
+    *) die_input 'E_ENV_RENDER' "OPENFLARE_TRUST_MODE must be single-owner or shared, got $OPENFLARE_TRUST_MODE" ;;
+  esac
+  content+="OPENFLARE_TRUST_MODE=${OPENFLARE_TRUST_MODE:-single-owner}"$'\n'
   # Containers keys exist only when enabled: the default env stays unchanged.
   # OPENFLARE_ENABLE_CONTAINERS=1 also tells the updater and reconcile hook to
   # layer docker-compose.all-in-one.containers.yml on every compose call.
@@ -876,6 +1225,10 @@ render_env_content() {
     if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
       content+='OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1'$'\n'
       content+="OF_STANDALONE_RUNTIME=$OPENFLARE_STANDALONE_RUNTIME"$'\n'
+      if [[ ${INSTALLER_STANDALONE_RUNTIME_FALLBACK:-0} == 1 ]]; then
+        content+='OF_STANDALONE_RUNTIME_FALLBACK=1'$'\n'
+      fi
+      content+="OF_STANDALONE_ENFORCE_DISK_QUOTA=${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}"$'\n'
       # Public TCP stays off (no key) unless an address was given.
       if [[ -n ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} ]]; then
         content+="OF_STANDALONE_PUBLIC_TCP_ADDRESS=$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS"$'\n'
@@ -910,6 +1263,13 @@ render_env_content() {
   content+="OF_TLS_EMAIL=$OPENFLARE_ACME_EMAIL"$'\n'
   content+="OF_PORT=$OF_PORT"$'\n'
   content+="WORKERS_DNS_PORT=$WORKERS_DNS_PORT"$'\n'
+  # Optional edge bind override. It is deliberately absent from the default
+  # env (compose then uses its historical wildcard), but Standalone containers
+  # resolve a specific local IPv4 before rendering because their host-netns
+  # gateway must be able to bind per-environment bridge gateways on :80.
+  if [[ -n ${OF_TLS_BIND:-} ]]; then
+    content+="OF_TLS_BIND=$OF_TLS_BIND"$'\n'
+  fi
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
   # Public age recipients only; empty means backups are written unencrypted
   # (the runner and console both warn). The identity never lives on this host.
@@ -968,7 +1328,15 @@ render_env_content() {
 
   for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     var_name="SECRET_$key"
-    value=${!var_name}
+    value=${!var_name:-}
+    # A profile-gated generation that is inactive on a fresh install is not
+    # written at all. An existing assignment, including an explicit empty one,
+    # is still carried forward.
+    if ! installer_secret_key_is_builtin "$key" && installer_secret_key_is_declared "$key" && \
+      ! installer_generated_secret_profiles_active "$key" && \
+      [[ -z ${INSTALLER_GENERATED_SECRET_PRESENT[$key]:-} ]]; then
+      [[ -n $value ]] || continue
+    fi
     content+="$key=$value"$'\n'
   done
 
@@ -983,6 +1351,7 @@ validate_rendered_env_or_die() {
     OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
     OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
     OPENFLARE_ACME_EMAIL WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OF_TLS_EMAIL
+    OPENFLARE_TRUST_MODE
     OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
     OF_PORT WORKERS_DNS_PORT PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
     OPENFLARE_UPDATER_URL

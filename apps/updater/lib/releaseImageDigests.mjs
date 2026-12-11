@@ -3,6 +3,8 @@
 // that exact record and compares the local post-pull daemon evidence against
 // it. There is deliberately no fallback to mutable-tag re-resolution.
 
+import { readBoundedResponseText } from './httpResponse.mjs'
+
 const RELEASE_OWNER = 'becoolme'
 const RELEASE_REPO = 'openflare-control'
 const RELEASE_FETCH_TIMEOUT_MS = 15_000
@@ -14,8 +16,11 @@ const RELEASE_RECORD_MAX_BYTES = 64 * 1024
 // pull/evidence set must simply be present and match. Discovery is stricter
 // (see validateReleaseImageDigestTrainCompleteness below) because a missing
 // current member is indistinguishable from truncated evidence. The release
-// workflow and same-tag installer still enforce the exact twelve-image train
-// for their own release.
+// workflow and same-tag installer still enforce the exact published train for
+// their own release. This discovery set stays at the runtime images the
+// updater deploys: build-only images (for example the build-runner) are extra
+// evidence entries, which the parser deliberately accepts, and adding them
+// here would make every older release fixture look truncated.
 export const RELEASE_TRAIN_IMAGE_NAMES = Object.freeze([
   'openflare-host',
   'openflare-provider',
@@ -144,7 +149,11 @@ export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, templat
       `unable to download release image digest evidence for ${tag}: HTTP ${response?.status ?? 'no response'}`
     )
   }
-  const text = await response.text()
+  const text = await readBoundedResponseText(
+    response,
+    RELEASE_RECORD_MAX_BYTES,
+    `release image digest evidence for ${tag}`
+  )
   return {
     url,
     entries: parseReleaseImageDigestRecord(text),

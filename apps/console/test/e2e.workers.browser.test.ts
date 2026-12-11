@@ -653,26 +653,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
   /* Deployments tab                                                    */
   /* ------------------------------------------------------------------ */
 
-  it('deployments: older publications, stuck-rollout banner polling, version diff selects', async () => {
+  it('deployments: stuck-rollout banner polling, per-row compare dialog', async () => {
     const name = 'dep-w'
     await createWorker(name, depCell)
     const v1 = (await deploy(name, src('one'), depCell)).version.versionId
     const v2 = (await deploy(name, src('two'), depCell)).version.versionId
     const v3 = (await deploy(name, src('three'), depCell)).version.versionId
     const workerId = `${team}:${name}`
-    for (let i = 0; i < 55; i++) {
-      await ok('POST', `/api/v1/cells/${depCell}/publish`, {
-        cause: 'SEED',
-        workerId,
-        versionId: v3,
-      })
-    }
-    const all = await h.pool.query(
-      'select count(*)::int n from plane_publications where cell_id=$1 and worker_id=$2',
-      [depCell, workerId]
-    )
-    const total = all.rows[0].n as number
-    expect(total).toBeGreaterThan(50)
     // newest cell publication REJECTED with a tenant failure → stuck banner
     await h.pool.query(`update plane_publications set ack_status='APPLIED' where cell_id=$1`, [
       depCell,
@@ -701,7 +688,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await page.getByText('ReferenceError: x is not defined').waitFor()
     expect(await bannerBox.isVisible()).toBe(true)
 
-    // the banner polls: once the cell reports APPLIED it disappears by itself
+    // REJECTED is terminal, so that banner does not poll. A rollout still in
+    // flight (PENDING) does: once the cell reports APPLIED the banner
+    // disappears by itself.
+    await h.pool.query(
+      `update plane_publications set ack_status='PENDING', ack_reason=null, ack_tenant_failures=null
+       where cell_id=$1 and revision=(select max(revision) from plane_publications where cell_id=$1)`,
+      [depCell]
+    )
+    await page.reload()
+    const pendingBanner = page.getByText(/^Rollout pending/)
+    await pendingBanner.waitFor()
     const polled = page.waitForRequest((r) =>
       r.url().includes(`/cells/${depCell}/publications?limit=1`)
     )
@@ -709,32 +706,28 @@ describe.skipIf(!run)('workers browser e2e', () => {
       depCell,
     ])
     await polled
-    await banner.waitFor({ state: 'detached', timeout: 10_000 })
+    await pendingBanner.waitFor({ state: 'detached', timeout: 10_000 })
 
-    // publication history paginates by 50
-    const history = page.locator('details', { hasText: 'Publication history' })
-    await history.locator('summary').click()
-    const histRows = history.locator('tbody tr')
-    await expect.poll(() => histRows.count()).toBe(50)
-    await history.getByRole('button', { name: 'Older publications' }).click()
-    await expect.poll(() => histRows.count()).toBe(total)
-    expect(await history.getByRole('button', { name: 'Older publications' }).count()).toBe(0)
-
-    // version diff: defaults compare against the active version
-    const diff = page.locator('details.version-diff')
-    await diff.locator('summary').click()
+    // no detached publication history / compare panels on the page
+    expect(await page.getByText('Publication history').count()).toBe(0)
+    expect(await page.locator('details.version-diff').count()).toBe(0)
+    // the active row has no Compare; another row opens the dialog comparing
+    // the active version (From) to that row's version (To)
+    expect(
+      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Compare' }).count()
+    ).toBe(0)
+    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Compare' }).click()
+    const diff = page.getByRole('dialog', { name: 'Compare versions' })
+    await diff.waitFor()
     // Anchored, case-sensitive: the accessible name includes the selected
     // version id, so a plain 'To' substring also matches 'From v-…to…'.
     const from = diff.getByLabel(/^From\b/)
     const to = diff.getByLabel(/^To\b/)
-    expect(await to.inputValue()).toBe(v3)
-    expect([v1, v2]).toContain(await from.inputValue())
-    await from.selectOption(v2)
-    await to.selectOption(v3)
+    expect(await from.inputValue()).toBe(v3)
+    expect(await to.inputValue()).toBe(v1)
     const fieldRows = () => diff.locator('tbody th').allTextContents()
     await expect.poll(fieldRows).toContain('bundleSha256')
-    await from.selectOption(v1)
-    await to.selectOption(v1)
+    await to.selectOption(v3)
     await diff.getByText('No configuration or bundle changes').waitFor()
     await to.selectOption(v2)
     await expect.poll(fieldRows).toContain('bundleSha256')

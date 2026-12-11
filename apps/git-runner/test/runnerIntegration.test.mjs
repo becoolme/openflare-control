@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { GitArtifactPipeline } from '../lib/artifactPipeline.mjs'
 import { PlaneClient } from '../lib/planeClient.mjs'
-import { Redactor } from '../lib/redaction.mjs'
+import { Redactor } from 'openflare-runner-core'
 import { GitRunnerService } from '../lib/runner.mjs'
 import { writeArtifactFixture } from './artifactFixture.mjs'
 import {

@@ -1,0 +1,63 @@
+name: Template image manifests
+
+# Resolve every container template image through the registry manifest API
+# (no layer pulls) and compare it with templates/manifest-lock.json. When an
+# image disappears, a digest changes, or a new image is not recorded, this
+# opens one issue instead of silently accepting drift.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  manifests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Check template image manifests
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/templates/check-manifests.mjs --json \
+            | tee "$RUNNER_TEMP/template-manifest-report.json"
+      - name: Open or keep the failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/template-manifest-report.json"
+          body="$RUNNER_TEMP/template-manifest-issue.md"
+          {
+            echo 'The nightly container template image manifest check failed.'
+            echo
+            if [ -s "$report" ]; then
+              echo '```json'
+              cat "$report"
+              echo '```'
+            else
+              echo 'The check failed before producing a report; see the workflow log.'
+            fi
+            echo
+            echo 'Confirm the change is expected, then run `pnpm templates:check-manifests --write` and commit `templates/manifest-lock.json`.'
+          } > "$body"
+          existing="$(gh issue list --state open \
+            --search '"[templates] image manifest check failed" in:title' \
+            --json number -q '.[0].number')"
+          if [ -z "$existing" ]; then
+            gh issue create \
+              --title '[templates] image manifest check failed' \
+              --body-file "$body"
+          else
+            echo "Keeping existing issue #$existing"
+          fi

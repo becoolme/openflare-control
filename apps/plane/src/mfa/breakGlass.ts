@@ -5,6 +5,7 @@ import { clearSecondFactors } from './store.js'
 
 export interface BreakGlassResult {
   totpRemoved: boolean
+  passkeysRemoved: number
   recoveryCodesDeleted: number
   sessionsRevoked: number
 }
@@ -28,6 +29,7 @@ export async function breakGlassResetAdmin(pool: Pool): Promise<BreakGlassResult
     )
     const result: BreakGlassResult = {
       totpRemoved: cleared.totp,
+      passkeysRemoved: cleared.passkeys,
       recoveryCodesDeleted: cleared.recoveryCodes,
       sessionsRevoked: revoked.rowCount ?? 0,
     }

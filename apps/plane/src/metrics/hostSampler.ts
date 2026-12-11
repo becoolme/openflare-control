@@ -8,6 +8,7 @@ import { readFileSync, statfsSync } from 'node:fs'
 import { metricsDir } from './index.js'
 import type { MetricsStore } from './store.js'
 import type { Point } from './types.js'
+import { runWithJobContext } from '../observability.js'
 
 export interface ProcReader {
   readFile(path: string): string | null
@@ -109,26 +110,29 @@ export function startHostSampler(
     node?: string
     reader?: ProcReader
     log?: (msg: string, extra?: object) => void
+    reportError?: (error: unknown) => void
   } = {}
 ): { stop(): void } {
   const reader = opts.reader ?? nodeProcReader
   const mounts = [...new Set(opts.mounts ?? ['/', metricsDir()])]
   let prev: CpuSample | null = null
-  const tick = () => {
-    try {
-      const { points, cpu } = sampleHost(reader, prev, mounts, opts.node)
-      prev = cpu
-      const ts = Date.now()
-      if (points.length > 0) {
-        store.write(
-          'host',
-          points.map((p) => ({ ...p, ts }))
-        )
+  const tick = () =>
+    runWithJobContext('host-sampler', () => {
+      try {
+        const { points, cpu } = sampleHost(reader, prev, mounts, opts.node)
+        prev = cpu
+        const ts = Date.now()
+        if (points.length > 0) {
+          store.write(
+            'host',
+            points.map((p) => ({ ...p, ts }))
+          )
+        }
+      } catch (err) {
+        if (opts.reportError) opts.reportError(err)
+        else opts.log?.('host sampler failed', { error: String(err) })
       }
-    } catch (err) {
-      opts.log?.('host sampler failed', { error: String(err) })
-    }
-  }
+    })
   tick()
   const timer = setInterval(tick, opts.intervalMs ?? 60_000)
   timer.unref()
