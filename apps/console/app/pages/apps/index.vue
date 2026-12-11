@@ -159,9 +159,7 @@ const splitImage = splitContainerImage
                     c.git.status
                   }}</UiBadge>
                 </template>
-                <UiBadge v-else tone="neu" :data-source="appSource(c)">{{
-                  SOURCE_LABEL[appSource(c)]
-                }}</UiBadge>
+                <UiBadge v-else tone="neu">{{ SOURCE_LABEL[appSource(c)] }}</UiBadge>
               </td>
               <td>
                 <template v-if="c.image">
