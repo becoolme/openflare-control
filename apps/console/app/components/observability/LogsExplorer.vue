@@ -255,24 +255,31 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 const summary = computed(() => {
   const rows = drawer.value?.logs ?? []
-  const head = rows.find((row) => row.method || row.url) ?? rows[0]
-  if (!head) return null
-  const headers = (head.meta?.headers ?? {}) as Record<string, unknown>
-  const geo = (head.meta?.geo ?? {}) as Record<string, unknown>
+  const requestRow = rows.find((row) => row.method || row.url) ?? rows[0]
+  // The final outcome row carries the response status and total duration; the
+  // request row carries the request metadata. Prefer each field's owner and
+  // fall back to the other row when a runtime version omits it.
+  const outcomeRow = [...rows].reverse().find((row) => row.outcome != null)
+  const pick = <K extends keyof LogRow>(key: K): LogRow[K] =>
+    (outcomeRow?.[key] ?? requestRow?.[key]) as LogRow[K]
+  if (!requestRow) return null
+  const metaRow = (outcomeRow?.meta ? outcomeRow : requestRow) as LogRow
+  const headers = (metaRow.meta?.headers ?? {}) as Record<string, unknown>
+  const geo = (metaRow.meta?.geo ?? {}) as Record<string, unknown>
   const header = (name: string) =>
     typeof headers[name] === 'string' && headers[name] ? String(headers[name]) : null
   return {
-    method: head.method,
-    path: head.url,
-    status: head.status ?? head.outcome,
-    duration: head.wallMs,
-    cpu: head.cpuMs,
-    version: head.scriptVersion,
-    trigger: head.trigger,
-    clientIp: head.clientIp,
-    country: head.country,
+    method: pick('method'),
+    path: pick('url'),
+    status: pick('status') ?? pick('outcome'),
+    duration: pick('wallMs'),
+    cpu: pick('cpuMs'),
+    version: pick('scriptVersion'),
+    trigger: pick('trigger'),
+    clientIp: pick('clientIp'),
+    country: pick('country'),
     city: typeof geo.city === 'string' ? geo.city : null,
-    asn: head.asn,
+    asn: pick('asn'),
     userAgent: header('user-agent'),
     referer: header('referer'),
     contentType: header('content-type'),

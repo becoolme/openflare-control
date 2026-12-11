@@ -124,7 +124,7 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
     const text = await drawer(page).innerText()
     expect(text).toContain('GET')
     expect(text).toContain('/checkout')
-    expect(text).toContain('200')
+    expect(text).toContain('502')
     expect(text).toContain('12ms')
     expect(text).toContain('203.0.113.9')
     expect(text).toContain('DE · Berlin')
