@@ -90,6 +90,9 @@ services:
       # assets), and it rebuilds from fresh cell reports after a restore.
       PLANE_METRICS_DIR: /var/lib/openflare/plane-metrics
       PLANE_LOGS_DIR: /var/lib/openflare/plane-logs
+      # Instance kill switch for opt-in masked request body capture:
+      # `allow` honours the per-worker setting, `off` strips bodies at ingest.
+      PLANE_LOGS_REQUEST_BODY: ${PLANE_LOGS_REQUEST_BODY:-allow}
       # Plane's own host sampling (node=plane). Off by default.
       PLANE_HOST_METRICS: ${PLANE_HOST_METRICS:-off}
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token

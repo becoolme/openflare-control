@@ -1125,6 +1125,22 @@ controlled by `PLANE_LOGS_CLIENT_IP=full|truncate|off` (default `full`);
 `truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. IP and country fields
 are present only when the cell ingress forwards them.
 
+A worker may opt in to masked request body capture with the version setting
+`observability.requestBodyCapture` (default off, with optional
+`observability.requestBodyMaxBytes` between 1 and 16384 and
+`observability.requestBodyMaskContact`). The runtime masks bodies on the
+host before the outcome record leaves the worker and attaches the result as
+`meta.requestBody` (`{contentType, size, truncated, captured, masked, body}`
+when captured, or `{contentType, size, captured: false, reason}` when not).
+At ingest the plane validates that shape, enforces the 16 KiB body cap, and
+re-runs the masking pass server-side before storing, so an unmasked secret
+never persists even if a record arrives unmasked; unknown shapes are
+dropped. The instance-wide kill switch `PLANE_LOGS_REQUEST_BODY=off|allow`
+(default `allow`) overrides every worker setting at ingest. Toggling the
+per-worker setting writes a `worker.request_body_capture.set` audit event.
+`GET /api/v1/observability/settings` returns the read-only instance values
+(`requestBody`, `logRetentionDays`) the console surfaces.
+
 The stable query surface is under `/api/v1/observability`:
 
 | Endpoint                                     | Purpose                                                                                                                                                                                                                                                                                    |
@@ -1134,6 +1150,7 @@ The stable query surface is under `/api/v1/observability`:
 | `GET /api/v1/observability/invocations/{id}` | Every stored record for one invocation in chronological order.                                                                                                                                                                                                                             |
 | `GET /api/v1/observability/logs/stats`       | Time-bucketed counts with `groupBy` (including `fields.<path>`) and `interval`; the top 20 groups are retained and the rest fold into `_other`.                                                                                                                                            |
 | `GET /api/v1/observability/fields`           | Structured-field keys observed in the last `hours` (maximum 7 days), sampled from at most 10,000 rows.                                                                                                                                                                                     |
+| `GET /api/v1/observability/settings`         | Read-only instance observability settings: the `PLANE_LOGS_REQUEST_BODY` kill switch (`allow`/`off`) and `logRetentionDays`.                                                                                                                                                               |
 | `GET /api/v1/observability/tail`             | Server-sent event live tail with server-side `workers`, `level` and `q` filters. Events are `log` and `dropped`; the per-connection limit is 200 records/second, each team may hold at most 5 connections, and `Last-Event-ID` resumes after the referenced row when it is still retained. |
 
 Structured filters use repeated or comma-separated `where` values in the form

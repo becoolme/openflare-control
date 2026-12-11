@@ -138,6 +138,40 @@
       },
       "evidence": "apps/plane/src/adminRoutes.test.ts exercises enriched ingest and real observability query, invocation, stats and fields endpoints against Postgres plus the SQLite logstore",
       "io": "query"
+    },
+    {
+      "operation": "worker.requestBodyCapture",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "fields": [
+        "observability.requestBodyCapture",
+        "observability.requestBodyMaskContact",
+        "observability.requestBodyMaxBytes"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/workerVersionSchemas.ts"
+      },
+      "evidence": "packages/control/test/bindingParity.test.ts asserts the wire fields are emitted only at non-defaults and bounds-checked; apps/plane/src/versionFields.e2e.test.ts exercises the version body schema",
+      "io": "body"
+    },
+    {
+      "operation": "worker.requestBodyCapture",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+      "fields": [
+        "observability.requestBodyCapture",
+        "observability.requestBodyMaskContact",
+        "observability.requestBodyMaxBytes"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/workerVersionSchemas.ts"
+      },
+      "evidence": "packages/control/test/bindingParity.test.ts asserts the wire fields are emitted only at non-defaults and bounds-checked; apps/plane/src/versionFields.e2e.test.ts exercises the version body schema",
+      "io": "body"
     }
   ],
   "responseCoverage": [
@@ -200,6 +234,18 @@
         "ref": "apps/plane/src/admin/observability.ts"
       },
       "evidence": "apps/plane/src/adminRoutes.test.ts asserts the real response shape through the management API"
+    },
+    {
+      "operation": "observability.settings",
+      "method": "GET",
+      "path": "/api/v1/observability/settings",
+      "fields": ["logRetentionDays", "requestBody"],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/adminRoutes.test.ts exercises the settings endpoint against the SQLite logstore; apps/plane/src/logstore.test.ts covers the env parsing"
     }
   ]
 }

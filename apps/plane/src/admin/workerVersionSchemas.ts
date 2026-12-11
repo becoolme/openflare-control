@@ -52,6 +52,13 @@ export const versionBody = z
         logsEnabled: z.boolean(),
         invocationLogs: z.boolean(),
         headSamplingRatePpm: z.number().int().min(0).max(1_000_000),
+        // Opt-in masked request body capture (`logs.requestBody`): off by
+        // default. The field names match the runtime wire fields
+        // (`ObservabilityDesired.requestBodyCapture` etc.); absent means
+        // the runtime defaults (off, 8 KiB bound, contact masking on).
+        requestBodyCapture: z.boolean().optional(),
+        requestBodyMaxBytes: z.number().int().min(1).max(16_384).nullable().optional(),
+        requestBodyMaskContact: z.boolean().optional(),
       })
       .strict()
       .nullable()

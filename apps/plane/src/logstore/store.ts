@@ -13,6 +13,7 @@ import type {
   LogStatsBucket,
   LogWhereClause,
   LogWriteRecord,
+  RequestBodyMode,
   WrittenLogRecord,
 } from './types.js'
 
@@ -299,10 +300,19 @@ export class LogStore {
       clientIpMode?: ClientIpMode
       retentionDays?: number
       maxBytes?: number
+      requestBodyMode?: RequestBodyMode
       now?: () => number
     } = {}
   ) {
     mkdirSync(dir, { recursive: true })
+  }
+
+  /** Read-only instance observability settings surfaced to the console. */
+  observabilitySettings(): { requestBody: RequestBodyMode; logRetentionDays: number } {
+    return {
+      requestBody: this.opts.requestBodyMode ?? 'allow',
+      logRetentionDays: this.opts.retentionDays ?? 7,
+    }
   }
 
   private open(day: string): DatabaseSync {

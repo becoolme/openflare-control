@@ -2,6 +2,11 @@
 
 export type ClientIpMode = 'full' | 'truncate' | 'off'
 
+/** Instance-wide request body capture kill switch
+ * (`PLANE_LOGS_REQUEST_BODY`): `allow` honours the per-worker setting,
+ * `off` strips every captured body at ingest. */
+export type RequestBodyMode = 'allow' | 'off'
+
 export interface LogWriteRecord {
   workerId: string
   teamId: string
