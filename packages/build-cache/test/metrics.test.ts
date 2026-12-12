@@ -144,7 +144,7 @@ describe('owner cardinality bound', () => {
     const aggregated = aggregateBuildCacheOwnerSizes(entries, 2)
     // team-m (20) and team-a (10, alphabetically first of the tie) survive.
     expect(aggregated.map((entry) => entry.owner.teamId)).toEqual(['other', 'team-a', 'team-m'])
-    expect(aggregated[0].sizeBytes).toBe(10)
+    expect(aggregated[0]?.sizeBytes).toBe(10)
   })
 
   it('aggregates everything into other at a zero cap', () => {
