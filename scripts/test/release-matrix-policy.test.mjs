@@ -13,9 +13,12 @@ const load = () =>
   )
 const commands = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n')
 const needs = (job) => [job.needs ?? []].flat()
-function mandatory(job, label) {
+function mandatory(job, label, allowedIf) {
   assert.ok(job, `${label} missing`)
-  assert.equal(job.if, undefined, `${label} must not be conditional`)
+  // A job either has no condition at all, or exactly the one ref guard the
+  // caller passed in (npm publication is main-only, #828). Any other
+  // condition could silently skip the gate or the publication admission.
+  assert.equal(job.if, allowedIf, `${label} must not be conditional`)
   assert.equal(job['continue-on-error'], undefined, `${label} must block failures`)
 }
 function checkPolicy(workflows) {
@@ -130,9 +133,12 @@ function checkPolicy(workflows) {
   const gate = workflows['release-security'].jobs['resource-matrix']
   mandatory(gate, 'release matrix caller')
   assert.equal(gate.uses, './.github/workflows/release-matrix.yml')
-  for (const [name, target] of [
-    ['release-images', 'prepare'],
-    ['release-npm', 'publish'],
+  for (const [name, target, allowedIf] of [
+    ['release-images', 'prepare', undefined],
+    // npm publication is main-only (#828): the exact ref guard is the one
+    // condition the gate and admission jobs may carry, and the dedicated
+    // release-authorization policy test pins it.
+    ['release-npm', 'publish', "github.ref == 'refs/heads/main'"],
   ]) {
     const publisher = workflows[name]
     assert.equal(
@@ -145,9 +151,9 @@ function checkPolicy(workflows) {
       undefined,
       'publishers must not consume matrix dispatch events'
     )
-    mandatory(publisher.jobs.security, `${name} gate`)
+    mandatory(publisher.jobs.security, `${name} gate`, allowedIf)
     assert.equal(publisher.jobs.security.uses, './.github/workflows/release-security.yml')
-    mandatory(publisher.jobs[target], `${name} publication admission`)
+    mandatory(publisher.jobs[target], `${name} publication admission`, allowedIf)
     assert.ok(needs(publisher.jobs[target]).includes('security'), `${name} must wait for full gate`)
   }
 }
