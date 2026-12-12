@@ -633,6 +633,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/r2PublicDomains.e2e.test.ts",
+      "owner": "r2",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because hostname claim uniqueness, pending/verified transitions and snapshot publication are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/scale/scale.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres-seeded-scale",

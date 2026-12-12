@@ -10146,6 +10146,65 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify": {
+      "post": {
+        "operationId": "post_cells_by_cellId_r2_buckets_by_bucketName_domains_by_hostname_verify",
+        "summary": "Create verify",
+        "tags": [
+          "cells",
+          "r2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bucketName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hostname",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "domains:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "domains:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
     "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops": {
       "get": {
         "operationId": "get_cells_by_cellId_r2_buckets_by_bucketName_ops",

@@ -6476,6 +6476,11 @@
           "typed": false
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
           "schema": null,
           "typed": false
@@ -6620,6 +6625,11 @@
           "repo": "control",
           "id": "integrated-metrics",
           "source": "contract/definitions/integrated-metrics.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "r2-public-domains",
+          "source": "contract/definitions/r2-public-domains.v1.json"
         }
       ],
       "bindingScenarios": [],

@@ -21,11 +21,12 @@ to `409 OF_HOSTNAME_TAKEN`.
 
 There are two kinds of claim:
 
-- Platform-managed names (`<name>.<defaultWorkerDomain>`, R2 public domains)
-  are inserted `VERIFIED` directly, with no DNS proof.
-- Custom names are inserted `PENDING` with a per-claim `_openflare.<host>` TXT
-  token that is valid for 24h. They become `VERIFIED` only through the verify
-  endpoint.
+- Platform-managed names (`<name>.<defaultWorkerDomain>` and the automatic
+  `<bucket>.<defaultWorkerDomain>` name of an R2 public bucket) are inserted
+  `VERIFIED` directly, with no DNS proof.
+- Custom names (including an operator-supplied R2 public bucket domain) are
+  inserted `PENDING` with a per-claim `_openflare.<host>` TXT token that is
+  valid for 24h. They become `VERIFIED` only through the verify endpoint.
 
 Only `VERIFIED` and `route_enabled` rows reach a cell's signed snapshot or the
 edge route index.

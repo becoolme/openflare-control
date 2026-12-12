@@ -970,6 +970,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${CELL}/r2/buckets/:bucketName/domains`],
     ],
     [
+      'r2.bucket.domain.verify',
+      'low',
+      'Verify an R2 bucket custom domain',
+      [`POST ${CELL}/r2/buckets/:bucketName/domains/:hostname/verify`],
+    ],
+    [
       'certificates.import',
       'high',
       'Import certificates from an existing Traefik acme.json',

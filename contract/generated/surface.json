@@ -1208,6 +1208,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops"
     },
     {
