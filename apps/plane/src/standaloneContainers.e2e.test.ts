@@ -1939,9 +1939,17 @@ maybe('standalone containers e2e', () => {
     expect(overridden.body.data.generatedSecrets).toEqual([])
     expect(JSON.stringify(overridden.body.data.container)).not.toContain('user-chosen-secret')
 
+    const missingRequired = await call('POST', base, {
+      name: 'ct-payments-missing',
+      template: { source: 'catalog', id: 'acme-payments' },
+    })
+    expect(missingRequired.status).toBe(400)
+    expect(JSON.stringify(missingRequired.body)).toContain('STRIPE_API_KEY')
+
     const payments = await call('POST', base, {
       name: 'ct-payments',
       template: { source: 'catalog', id: 'acme-payments' },
+      templateInput: { values: { STRIPE_API_KEY: 'sk_test_123' } },
     })
     expect(payments.status, JSON.stringify(payments.body)).toBe(201)
     expect(payments.body.data.container.spec.env).toEqual(
