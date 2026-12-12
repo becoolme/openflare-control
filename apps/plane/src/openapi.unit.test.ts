@@ -194,6 +194,21 @@ describe('OpenAPI management spec', () => {
         'x-openflare-master-only': true,
         security: [{ adminToken: [] }],
       })
+    // Secrets stored for a team are consumed by that team's Workers, so team
+    // management scopes never reach the secrets-store routes.
+    const secrets = '/api/v1/cells/:cellId/teams/:teamId/secrets-store'
+    for (const [method, path] of [
+      ['GET', secrets],
+      ['GET', `${secrets}/:storeId/:secretName/references`],
+      ['PUT', `${secrets}/:storeId/:secretName`],
+      ['DELETE', `${secrets}/:storeId/:secretName`],
+    ] as const)
+      expect(op(method, path), `${method} ${path}`).toMatchObject({
+        'x-openflare-scope': [],
+        'x-openflare-scope-check': 'master-only',
+        'x-openflare-master-only': true,
+        security: [{ adminToken: [] }],
+      })
     expect(op('GET', '/api/v1/identity')).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', OPENAPI_PATH)).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', '/api/v1/cells/:cellId/ops/:id')).toMatchObject({
