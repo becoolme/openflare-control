@@ -702,6 +702,47 @@
             "kind": "status-quo"
           },
           "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName",
+            "resumed"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The app resume route calls resumeAppPreview in apps/plane/src/gitPreviews.ts, which flips the retained container and preview rows back to ACTIVE and publishes the stopped field removal. apps/plane/src/appPreviewLifecycle.e2e.test.ts idle-stops an active preview through the sweep, resumes it through this route, and asserts the same deployment runs again."
         }
       ],
       "file": "app-preview-lifecycle.v1.json"
@@ -336541,6 +336582,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "4052427482e351a5f77129f56331787f66cd0e15c615d5892610591853e4567f",
-  "planDigest": "5fa4b25b6d7fc7ed9abaf0e34af38bb089df51c5e659f1532a83601bb45982ba"
+  "definitionsDigest": "9e0a2a8f2275af07f9c63269d1f34dff86596e8b815c1f2d68fb6bc3b110f289",
+  "planDigest": "ebb0508ef8b56dcc44f28668648744e264ff8ed456122022a36873e2a6d6dc8c"
 }

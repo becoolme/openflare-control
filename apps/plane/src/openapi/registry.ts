@@ -2776,6 +2776,15 @@ export const contracts: Record<string, OperationContract> = {
       preview: Preview.nullable(),
     }),
   },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/resume`]: {
+    summary: 'Wake an idle-stopped standalone app preview',
+    description:
+      'Starts the retained deployment again when the preview was stopped after its idle period. A preview without an active deployment has nothing to start.',
+    response: z.looseObject({
+      preview: Preview.nullable(),
+      resumed: z.boolean(),
+    }),
+  },
   [`GET ${C}/git-deploy/installations`]: {
     summary: 'List GitHub App installations usable by the team for an app source',
     description:

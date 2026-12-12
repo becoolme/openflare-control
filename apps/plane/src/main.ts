@@ -804,10 +804,11 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
       'preview-sweep',
       async () => {
         const report = await sweepPreviews({ pool, signing })
-        if (report.marked || report.tornDown || report.failed) {
+        if (report.marked || report.idleStopped || report.tornDown || report.failed) {
           logPlaneEvent('info', 'preview sweep', {
             details: {
               marked: report.marked,
+              idleStopped: report.idleStopped,
               tornDown: report.tornDown,
               failed: report.failed,
             },

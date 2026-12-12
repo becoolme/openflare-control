@@ -19,7 +19,12 @@ import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { processGitWebhook } from './gitDeployments.js'
-import { createPreviewHandler, sweepPreviews, teardownPreviews } from './gitPreviews.js'
+import {
+  createPreviewHandler,
+  sweepPreviews,
+  teardownPreviews,
+  wakeAppPreviews,
+} from './gitPreviews.js'
 import { sealBuildEnvironment } from './gitBuildEnvironment.js'
 
 const url = process.env.DATABASE_URL
@@ -155,7 +160,18 @@ maybe('standalone app pull request preview lifecycle', () => {
   }
 
   async function dispatch(event: ReturnType<typeof prEvent>) {
-    return processGitWebhook(pool, event, { previews: previewHandler() })
+    const result = await processGitWebhook(pool, event, { previews: previewHandler() })
+    // Mirror the webhook route's post-commit wake hook.
+    if (result.previewWakeIds?.length) {
+      await wakeAppPreviews(
+        {
+          pool,
+          signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
+        },
+        result.previewWakeIds
+      )
+    }
+    return result
   }
 
   async function previewRow(previewId: string) {
@@ -417,7 +433,7 @@ maybe('standalone app pull request preview lifecycle', () => {
     const createdCell = await call('POST', '/api/v1/cells', { cellId: cell })
     expect(createdCell.status).toBe(201)
     await pool.query(
-      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb where cell_id=$1`,
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"containerStoppedState":true}'::jsonb where cell_id=$1`,
       [cell]
     )
     await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'preview'])
@@ -866,6 +882,161 @@ maybe('standalone app pull request preview lifecycle', () => {
       [hiddenEnvironmentId]
     )
     expect(env.rows[0].n).toBe(0)
+  })
+
+  it('idle-stops an app preview and starts the same deployment again on the next push', async () => {
+    const prNumber = 52
+    const previewName = `pr-${prNumber}--${containerName}`
+    const opened = await openPreview(prNumber, COMMIT_1)
+    const previewId = opened.previewId
+    const previewContainerId = String(opened.row.preview_container_id)
+    try {
+      const { buildId } = await runCheckout(previewName, opened.result.deploymentId!, COMMIT_1)
+      const job = await claimBuild(buildId)
+      expect((await completeBuild(buildId, job.attempt, previewName)).status).toBe(200)
+      const activeDeployment = (
+        await pool.query(
+          'select active_deployment_id, status from plane_containers where container_id=$1',
+          [previewContainerId]
+        )
+      ).rows[0]
+      expect(activeDeployment.status).toBe('ACTIVE')
+
+      await pool.query(
+        `update plane_git_preview_settings set idle_stop_after_seconds=900 where binding_id=$1`,
+        [bindingId]
+      )
+      // Fresh activity keeps the preview running.
+      await sweepPreviews({
+        pool,
+        signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
+      })
+      expect((await previewRow(previewId)).status).toBe('ACTIVE')
+      await pool.query(
+        `update plane_git_previews
+            set last_activity_at=now() - interval '1 hour 1 minute'
+          where preview_id=$1`,
+        [previewId]
+      )
+      const sweep = await sweepPreviews({
+        pool,
+        signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
+      })
+      expect(sweep.idleStopped).toBeGreaterThanOrEqual(1)
+      expect(sweep.failed).toBe(0)
+
+      const stopped = await previewRow(previewId)
+      expect(stopped.status).toBe('IDLE_STOPPED')
+      const stoppedContainer = (
+        await pool.query(
+          'select status, active_deployment_id from plane_containers where container_id=$1',
+          [previewContainerId]
+        )
+      ).rows[0]
+      expect(stoppedContainer.status).toBe('STOPPED')
+      expect(stoppedContainer.active_deployment_id).toBe(activeDeployment.active_deployment_id)
+      const stopPublication = (
+        await pool.query(
+          `select cause from plane_publications
+            where cell_id=$1 order by revision desc limit 1`,
+          [cell]
+        )
+      ).rows[0]
+      expect(stopPublication.cause).toBe('CONTAINER_STOP')
+
+      // The next push refreshes the preview and wakes the retained deployment
+      // immediately; the new head builds into a separate deployment.
+      const next = await dispatch(prEvent(prNumber, COMMIT_2, 'upsert'))
+      expect(next.outcome).toBe('PREVIEW_ENQUEUED')
+      expect(next.previewWakeIds).toEqual([previewId])
+      const woken = await previewRow(previewId)
+      expect(woken).toMatchObject({ status: 'ACTIVE', head_sha: COMMIT_2 })
+      const wokenContainer = (
+        await pool.query(
+          'select status, active_deployment_id from plane_containers where container_id=$1',
+          [previewContainerId]
+        )
+      ).rows[0]
+      expect(wokenContainer).toEqual({
+        status: 'ACTIVE',
+        active_deployment_id: activeDeployment.active_deployment_id,
+      })
+      const wakePublication = (
+        await pool.query(
+          `select cause from plane_publications
+            where cell_id=$1 order by revision desc limit 1`,
+          [cell]
+        )
+      ).rows[0]
+      expect(wakePublication.cause).toBe('CONTAINER_START')
+    } finally {
+      await deleteLivePreviews()
+      await pool.query(
+        `update plane_git_preview_settings set idle_stop_after_seconds=86400 where binding_id=$1`,
+        [bindingId]
+      )
+    }
+  })
+
+  it('resumes an idle-stopped app preview through the API', async () => {
+    const prNumber = 53
+    const previewName = `pr-${prNumber}--${containerName}`
+    const opened = await openPreview(prNumber, COMMIT_1)
+    const previewId = opened.previewId
+    const previewContainerId = String(opened.row.preview_container_id)
+    try {
+      const { buildId } = await runCheckout(previewName, opened.result.deploymentId!, COMMIT_1)
+      const job = await claimBuild(buildId)
+      expect((await completeBuild(buildId, job.attempt, previewName)).status).toBe(200)
+      await pool.query(
+        `update plane_git_preview_settings set idle_stop_after_seconds=900 where binding_id=$1`,
+        [bindingId]
+      )
+      await pool.query(
+        `update plane_git_previews
+            set last_activity_at=now() - interval '1 hour 1 minute'
+          where preview_id=$1`,
+        [previewId]
+      )
+      await sweepPreviews({
+        pool,
+        signing: resolvePlaneSigningKey('app-preview-life-signing-secret-1'),
+      })
+      expect((await previewRow(previewId)).status).toBe('IDLE_STOPPED')
+
+      const resumed = await call('POST', `${previewsPath()}/${previewId}/resume`, {})
+      expect(resumed.status).toBe(200)
+      expect(resumed.body.data).toMatchObject({
+        resumed: true,
+        preview: { previewId, status: 'ACTIVE' },
+      })
+      const container = (
+        await pool.query(
+          'select status, active_deployment_id from plane_containers where container_id=$1',
+          [previewContainerId]
+        )
+      ).rows[0]
+      expect(container.status).toBe('ACTIVE')
+      expect(container.active_deployment_id).not.toBeNull()
+      const publication = (
+        await pool.query(
+          `select cause from plane_publications
+            where cell_id=$1 order by revision desc limit 1`,
+          [cell]
+        )
+      ).rows[0]
+      expect(publication.cause).toBe('CONTAINER_START')
+
+      const alreadyRunning = await call('POST', `${previewsPath()}/${previewId}/resume`, {})
+      expect(alreadyRunning.status).toBe(200)
+      expect(alreadyRunning.body.data.resumed).toBe(false)
+    } finally {
+      await deleteLivePreviews()
+      await pool.query(
+        `update plane_git_preview_settings set idle_stop_after_seconds=86400 where binding_id=$1`,
+        [bindingId]
+      )
+    }
   })
 
   it('reports app preview pending and success with the preview URL', async () => {
