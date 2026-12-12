@@ -26,6 +26,8 @@ test('configuration has safe defaults and reads the scoped token file first', as
     assert.equal(config.cacheMode, 'off')
     assert.equal(config.cacheWorkerIdleMs, 600_000)
     assert.equal(config.cacheLeaseMs, 120_000)
+    assert.equal(config.cacheMetricsPort, 9496)
+    assert.equal(config.cacheMetricsMaxOwnerLabels, 100)
     assert.match(config.cacheRoot, /openflare-build-cache$/)
     assert.equal(config.networkImage, null)
     assert.deepEqual(config.dnsServers, [...DEFAULT_DNS_SERVERS])
@@ -50,6 +52,33 @@ test('cache configuration reads the documented environment variables', () => {
   assert.equal(config.cacheConfig.workerIdleMs, 5_000)
   assert.equal(config.cacheConfig.capBytes > 0, true)
   assert.equal(config.cacheConfig.targetBytes <= config.cacheConfig.capBytes, true)
+})
+
+test('cache metrics settings parse the loopback port and owner-label cap', () => {
+  const config = loadConfig({
+    BUILD_RUNNER_TOKEN: TOKEN,
+    BUILD_CACHE_METRICS_PORT: '19500',
+    BUILD_CACHE_METRICS_MAX_OWNER_LABELS: '25',
+  })
+  assert.equal(config.cacheMetricsPort, 19_500)
+  assert.equal(config.cacheMetricsMaxOwnerLabels, 25)
+  assert.equal(
+    loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_METRICS_PORT: '0' }).cacheMetricsPort,
+    0
+  )
+  assert.equal(
+    loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_METRICS_MAX_OWNER_LABELS: '0' })
+      .cacheMetricsMaxOwnerLabels,
+    0
+  )
+  assert.throws(
+    () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_METRICS_PORT: '65536' }),
+    /BUILD_CACHE_METRICS_PORT must be between 0 and 65535/
+  )
+  assert.throws(
+    () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_METRICS_MAX_OWNER_LABELS: '-1' }),
+    /BUILD_CACHE_METRICS_MAX_OWNER_LABELS must be an integer/
+  )
 })
 
 test('cache policy settings parse caps, TTL, per-owner ceiling and interval', () => {

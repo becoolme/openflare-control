@@ -113,7 +113,11 @@ jobs:
   # runner, verifies the digest-pinned deployment serves, then exercises
   # the oversized-upload, failed-build and canceled-build refusals (each
   # with its documented error code, previous deployment kept) and a
-  # no-rebuild rollback. Stays out of daily CI like the other real matrices.
+  # no-rebuild rollback. It also proves the per-owner build cache
+  # (docs/build-cache.md §13.3: cold build, unchanged-rebuild hit ratio 1.0,
+  # one-file partial reuse, build-arg cold start, secret-sentinel absence
+  # from history/layers and the loopback metrics endpoint). Stays out of
+  # daily CI like the other real matrices.
   e2e-build-pipeline:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

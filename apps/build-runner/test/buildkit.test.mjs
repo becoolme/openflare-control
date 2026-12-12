@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { BuildCacheMetrics } from 'openflare-build-cache'
 import { Redactor, RunnerError } from 'openflare-runner-core'
 import {
   assertBuildKitDaemonSpecIsolated,
@@ -1812,7 +1813,12 @@ test('two builds for the same owner reuse the slot worker and keep its state', a
   const renewals = []
   /** @type {{ stage: string, stdout: string, stderr: string, outputTruncated: boolean }[]} */
   const logs = []
-  const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
+  const cacheMetrics = new BuildCacheMetrics()
+  const exec = executor(processes, {
+    cacheSlots: slots,
+    runnerCacheKey: RUNNER_CACHE_KEY,
+    cacheMetrics,
+  })
   try {
     await exec.execute(executeInput({ processes, workspace, claim, renewals, logs }))
     const firstSequence = processes.calls.map(callKind)
@@ -1924,6 +1930,13 @@ test('two builds for the same owner reuse the slot worker and keep its state', a
       assert.equal(entry.stdout.includes(identity.storageId), false)
       assert.equal(entry.stdout.includes(identity.metadata.secretGeneration), false)
     }
+    // Metrics mirror the same two solves: the first build starts cold, the
+    // unchanged rebuild attaches the state and hits every step.
+    const metricsText = cacheMetrics.render()
+    assert.match(metricsText, /openflare_build_cache_builds_total\{cache="cold"\} 1/)
+    assert.match(metricsText, /openflare_build_cache_builds_total\{cache="hit"\} 1/)
+    assert.match(metricsText, /openflare_build_cache_steps_total\{result="hit"\} 2/)
+    assert.match(metricsText, /openflare_build_cache_steps_total\{result="miss"\} 2/)
 
     const callsBeforeClose = processes.calls.length
     await slots.close()
@@ -2385,7 +2398,12 @@ test('a cache-off claim stays on the per-build daemon even when slots exist', as
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   })
   const processes = fakeProcesses()
-  const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
+  const cacheMetrics = new BuildCacheMetrics()
+  const exec = executor(processes, {
+    cacheSlots: slots,
+    runnerCacheKey: RUNNER_CACHE_KEY,
+    cacheMetrics,
+  })
   /** @type {{ stage: string, stdout: string, stderr: string, outputTruncated: boolean }[]} */
   const logs = []
   try {
@@ -2394,6 +2412,7 @@ test('a cache-off claim stays on the per-build daemon even when slots exist', as
       logs.find((entry) => entry.stage === 'build')?.stdout ?? '',
       /cache: skipped \(cache disabled\)/
     )
+    assert.match(cacheMetrics.render(), /openflare_build_cache_builds_total\{cache="skipped"\} 1/)
     const run = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'run')
     assert.ok(run)
     assert.ok(run.args.includes(`--name=${CONTAINER}`))
