@@ -113,7 +113,11 @@ jobs:
   # runner, verifies the digest-pinned deployment serves, then exercises
   # the oversized-upload, failed-build and canceled-build refusals (each
   # with its documented error code, previous deployment kept) and a
-  # no-rebuild rollback. Stays out of daily CI like the other real matrices.
+  # no-rebuild rollback. The lane then runs the framework fixture matrix
+  # (#548) with the `gitdeploy` profile: every fixture builds without a
+  # Dockerfile through upload, and one fixture per template family builds
+  # from the fixture GitHub source. Stays out of daily CI like the other
+  # real matrices.
   e2e-build-pipeline:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
