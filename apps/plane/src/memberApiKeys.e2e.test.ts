@@ -13,6 +13,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { TailHub, testLogStore, type LogStore } from './logstore/index.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 
 const url = process.env.DATABASE_URL
@@ -34,6 +35,7 @@ type Headers = Record<string, string>
 maybe('member api keys e2e', () => {
   let app: ReturnType<typeof createApp>
   let pool: Pool
+  let logstore: LogStore
   const suffix = Date.now().toString(36)
   const teamA = `mk-a-${suffix}`.slice(0, 40)
   const teamB = `mk-b-${suffix}`.slice(0, 40)
@@ -116,6 +118,7 @@ maybe('member api keys e2e', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    logstore = testLogStore()
     app = createApp({
       store: createPlaneStore(pool),
       pool,
@@ -125,6 +128,8 @@ maybe('member api keys e2e', () => {
       secrets: createSecretsCipher('member-key-secrets-key-00000000000001'),
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
+      logstore,
+      tailHub: new TailHub(),
     })
     await master('POST', '/api/v1/teams', { teamId: teamA, name: teamA })
     await master('POST', '/api/v1/teams', { teamId: teamB, name: teamB })
@@ -144,6 +149,7 @@ maybe('member api keys e2e', () => {
   })
 
   afterAll(async () => {
+    logstore?.close()
     await pool?.end()
   })
 
@@ -255,6 +261,83 @@ maybe('member api keys e2e', () => {
     expect(denied.rows.length).toBeGreaterThan(0)
     expect(denied.rows[0].actor_kind).toBe('member_key')
     expect(JSON.stringify(denied.rows[0].details)).not.toContain(token)
+  })
+
+  it('bounds observability reads to the key team subset', async () => {
+    const member = await createMember('obs-scope')
+    const signed = await signIn(member.login, member.credential)
+    const created = await createKey(signed.token, {
+      label: 'team a observability',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['observability:read'],
+    })
+    const token = created.body.data.key.token as string
+
+    const write = (team: string, name: string, invocationId: string, field: string) =>
+      ({
+        workerId: `${team}:${name}`,
+        teamId: team,
+        bootId: 'boot-obs',
+        seq: 1,
+        tsMs: Date.now(),
+        level: 'info',
+        kind: 'outcome',
+        message: `obs-${name}-message`,
+        outcome: 'ok',
+        status: 200,
+        code: null,
+        truncated: false,
+        invocationId,
+        meta: null,
+        fields: { [field]: 'x' },
+      }) as never
+    logstore.writeBatch(cell, 'boot-obs', [
+      write(teamA, 'alpha', 'inv-obs-a', 'obsFieldA'),
+      write(teamB, 'beta', 'inv-obs-b', 'obsFieldB'),
+    ])
+
+    // The member belongs to team B, but the key subset does not: naming it
+    // is refused, and omitting `team` is bounded to the subset.
+    const outside = await call('GET', `/api/v1/observability/logs?team=${teamB}`, bearer(token))
+    expect(outside.status).toBe(403)
+    expect(outside.body.error.code).toBe('OF_MEMBER_API_KEY_SCOPE')
+    expect(outside.text).not.toContain('obs-beta-message')
+
+    const unfiltered = await call('GET', '/api/v1/observability/logs', bearer(token))
+    expect(unfiltered.status, unfiltered.text).toBe(200)
+    expect(unfiltered.body.data.logs.map((row: any) => row.teamId)).toEqual([teamA])
+    expect(unfiltered.text).not.toContain('obs-beta-message')
+
+    expect(
+      (await call('GET', `/api/v1/observability/logs?team=${teamA}`, bearer(token))).status
+    ).toBe(200)
+    expect(
+      (await call('GET', `/api/v1/observability/fields?team=${teamB}`, bearer(token))).status
+    ).toBe(403)
+    const fields = await call('GET', '/api/v1/observability/fields', bearer(token))
+    expect(fields.status).toBe(200)
+    expect(fields.body.data.fields).toContain('obsFieldA')
+    expect(fields.body.data.fields).not.toContain('obsFieldB')
+    expect(
+      (
+        await call(
+          'GET',
+          `/api/v1/observability/invocations/inv-obs-b?team=${teamB}`,
+          bearer(token)
+        )
+      ).status
+    ).toBe(403)
+
+    // The member session itself is not narrowed by the key.
+    const sessionRead = await call(
+      'GET',
+      `/api/v1/observability/logs?team=${teamB}`,
+      session(signed.token)
+    )
+    expect(sessionRead.status).toBe(200)
+    expect(sessionRead.text).toContain('obs-beta-message')
   })
 
   it('throttles member key last-used writes within one minute', async () => {

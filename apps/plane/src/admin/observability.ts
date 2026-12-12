@@ -157,6 +157,7 @@ async function scopeFor(c: Context, deps: AdminDeps, input: { team?: unknown; wo
   const requestedWorkers = names(input.workers)
   const workerToken = c.get('workerToken')
   if (workerToken) return { teamIds: undefined, workerIds: [workerToken.workerId] }
+  const keyTeams = c.get('memberApiKey')?.teams
   const member = c.get('member')
   if (member) {
     const teams = await memberTeams(deps, member.login)
@@ -164,7 +165,46 @@ async function scopeFor(c: Context, deps: AdminDeps, input: { team?: unknown; wo
     if (requestedTeams.some((team) => !teams.includes(team))) {
       throw new OfControlError(403, 'Membership does not grant this team')
     }
+    // A member API key may narrow the member's teams to a subset. Intersect
+    // it here (as the metrics handlers do): the authorizer's path-based team
+    // check cannot see the `team`/`workers` query filters on these routes,
+    // and an empty intersection must deny rather than fall through to an
+    // unbounded logstore filter.
+    if (keyTeams) {
+      if (requestedTeams.some((team) => !keyTeams.includes(team))) {
+        throw new OfControlError(
+          403,
+          'Member API key does not include this team',
+          'OF_MEMBER_API_KEY_SCOPE'
+        )
+      }
+      const allowedTeams = teams.filter((team) => keyTeams.includes(team))
+      if (!allowedTeams.length) {
+        throw new OfControlError(
+          403,
+          'Member API key does not include this team',
+          'OF_MEMBER_API_KEY_SCOPE'
+        )
+      }
+      return {
+        teamIds: requestedTeams.length ? requestedTeams : allowedTeams,
+        workerIds: requestedWorkers,
+      }
+    }
     return { teamIds: requestedTeams.length ? requestedTeams : teams, workerIds: requestedWorkers }
+  }
+  if (keyTeams) {
+    if (requestedTeams.some((team) => !keyTeams.includes(team)) || !keyTeams.length) {
+      throw new OfControlError(
+        403,
+        'Member API key does not include this team',
+        'OF_MEMBER_API_KEY_SCOPE'
+      )
+    }
+    return {
+      teamIds: requestedTeams.length ? requestedTeams : keyTeams,
+      workerIds: requestedWorkers,
+    }
   }
   return {
     teamIds: requestedTeams.length ? requestedTeams : undefined,
