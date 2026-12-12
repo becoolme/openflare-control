@@ -687,13 +687,84 @@ maybe('MCP OAuth and meta-tools', () => {
     expect(wrongSecret.status).toBe(400)
     expect((await mcp(victim.token.access_token, 'ping')).status).toBe(200)
 
+    // Rotation must not let another client revoke the family through the
+    // ancestor row the victim client still owns.
+    const refreshed = await postForm('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: victim.client.client_id,
+      refresh_token: victim.token.refresh_token,
+    })
+    expect(refreshed.status).toBe(200)
+    const rotated = (await refreshed.json()) as any
+    const crossFamily = await postForm('/oauth/revoke', {
+      client_id: attacker.client.client_id,
+      token: victim.token.refresh_token,
+    })
+    expect(crossFamily.status).toBe(400)
+    expect((await mcp(rotated.access_token, 'ping')).status).toBe(200)
+
     const own = await postForm('/oauth/revoke', {
       client_id: victim.client.client_id,
       token: victim.token.access_token,
     })
     expect(own.status).toBe(200)
     expect((await mcp(victim.token.access_token, 'ping')).status).toBe(401)
+    expect((await mcp(rotated.access_token, 'ping')).status).toBe(401)
   })
+
+  it.each(['access_token', 'refresh_token'] as const)(
+    'revoking a rotated ancestor by its %s revokes the attacker descendant family',
+    async (presented) => {
+      const victim = await completeOAuthFlow(ADMIN_TOKEN)
+      const unrelated = await completeOAuthFlow(ADMIN_TOKEN)
+
+      // The attacker holds a stolen token pair and rotates it before the
+      // victim notices. Rotation revokes the ancestor row and inserts the
+      // descendant that the attacker now uses.
+      const refreshed = await postForm('/oauth/token', {
+        grant_type: 'refresh_token',
+        client_id: victim.client.client_id,
+        refresh_token: victim.token.refresh_token,
+      })
+      expect(refreshed.status).toBe(200)
+      const rotated = (await refreshed.json()) as any
+      expect((await mcp(rotated.access_token, 'ping')).status).toBe(200)
+
+      // The victim revokes the token they know about.
+      const revoke = await postForm('/oauth/revoke', {
+        client_id: victim.client.client_id,
+        token: victim.token[presented],
+      })
+      expect(revoke.status).toBe(200)
+
+      // Neither the rotated access token nor its refresh token may survive.
+      expect((await mcp(rotated.access_token, 'ping')).status).toBe(401)
+      const reuse = await postForm('/oauth/token', {
+        grant_type: 'refresh_token',
+        client_id: victim.client.client_id,
+        refresh_token: rotated.refresh_token,
+      })
+      expect(reuse.status).toBe(400)
+      expect(((await reuse.json()) as any).error).toBe('invalid_grant')
+
+      // Revocation stays inside the presented grant family.
+      expect((await mcp(unrelated.token.access_token, 'ping')).status).toBe(200)
+
+      const hashes = [victim.token.access_token, rotated.access_token].map((accessToken) =>
+        createHash('sha256').update(accessToken).digest('hex')
+      )
+      const {
+        rows: [state],
+      } = await pool.query(
+        `select count(*)::int as total,
+                count(*) filter (where revoked_at is not null)::int as revoked,
+                count(*) filter (where principal_credential is null)::int as without_credential
+         from plane_oauth_tokens where access_token_hash=any($1::text[])`,
+        [hashes]
+      )
+      expect(state).toEqual({ total: 2, revoked: 2, without_credential: 2 })
+    }
+  )
 
   it('revokes the complete descendant grant family after long-chain refresh reuse', async () => {
     const { client, token } = await completeOAuthFlow(ADMIN_TOKEN)
