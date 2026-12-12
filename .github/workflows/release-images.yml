@@ -2,9 +2,11 @@ name: Release images
 
 on:
   push:
-    # Cutting a v* tag publishes the matching image set with no further
-    # operator action: ghcr.io/<owner>/openflare-{host,provider,sql,
+    # Cutting a v* tag starts the matching image train:
+    # ghcr.io/<owner>/openflare-{host,provider,sql,
     # cell-controller,container-agent,plane,console,updater,git-runner,git-builder,cell-router,backup-runner,build-runner}:<tag>.
+    # Nothing is published until the protected `release-publish`
+    # environment approves the run (see the release-authorization job).
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -53,10 +55,84 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Release authorization is a separate, read-only gate job by design: it
+  # runs before the security workflow checks out or executes any code from
+  # the tag/dispatch ref, and it holds no publishing credential. Approval
+  # of the deployment to the protected `release-publish` environment
+  # (required reviewers, deployment refs restricted to `main` and `v*`
+  # tags — see docs/security/release-authorization.md) is the release
+  # approval; the step below re-checks the triggering actor and ref
+  # in-workflow as defense in depth and fails closed. Every publishing
+  # job needs this job directly or transitively (security -> prepare ->
+  # images/manifests -> release-assets), so no chain in this workflow can
+  # publish without the approval. Because the gate job signs and
+  # publishes nothing, the OIDC identity of the signing jobs is unchanged.
+  release-authorization:
+    runs-on: ubuntu-24.04
+    environment: release-publish
+    permissions:
+      contents: read
+    steps:
+      - name: Verify the release actor and ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          case "$EVENT_NAME" in
+            push)
+              if [ "$REF_TYPE" != 'tag' ]; then
+                echo "::error::release images publish only from a tag push, got ref '$REF'"
+                exit 1
+              fi
+              case "$REF_NAME" in
+                v*) ;;
+                *)
+                  echo "::error::release tag must match v*, got '$REF_NAME'"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            workflow_dispatch)
+              case "$REF" in
+                refs/heads/main|refs/tags/v*) ;;
+                *)
+                  echo "::error::manual release-image runs must come from main or a v* tag, got '$REF'"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error::refusing to authorize release images for event '$EVENT_NAME'"
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "$ACTOR" | grep -Eq '^[A-Za-z0-9-]+$'; then
+            echo "::error::refusing to authorize release images for actor '$ACTOR'"
+            exit 1
+          fi
+          if ! role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq '.role_name // .permission'); then
+            echo "::error::cannot read repository permission for actor '$ACTOR'; refusing to authorize"
+            exit 1
+          fi
+          case "$role" in
+            admin|maintain) ;;
+            *)
+              echo "::error::actor '$ACTOR' has repository role '$role'; release authorization requires admin or maintain"
+              exit 1
+              ;;
+          esac
+          echo "release authorized for actor $ACTOR from $REF"
+
   # Security is a release precondition, not a parallel advisory scan:
   # no release coordinate is resolved and no image is published unless the
   # reusable release-security matrix passes.
   security:
+    needs: release-authorization
     permissions:
       contents: read
     uses: ./.github/workflows/release-security.yml
