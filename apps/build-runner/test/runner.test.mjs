@@ -144,6 +144,35 @@ test('stage logs and failure reports never carry a build or push secret', async 
   assert.equal(serializedFailure.includes('[redacted]'), true)
 })
 
+test('a BUILD_SECRET_LEAK failure never reports a digest', async () => {
+  const executor = new FakeBuildExecutor({
+    mode: 'fail',
+    errorCode: 'BUILD_SECRET_LEAK',
+    errorMessage: `the pushed image metadata contains a build secret ${BUILD_SECRET}`,
+    metadata: {
+      secretLeak: {
+        matches: 1,
+        fields: ['env'],
+        encodings: ['plain'],
+        truncated: false,
+        candidateTagDeleted: true,
+        cacheQuarantined: true,
+      },
+    },
+  })
+  const { plane, runner } = service({ executor })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_SECRET_LEAK')
+  assert.equal(result.failureReported, true)
+  assert.deepEqual(plane.completions, [])
+  assert.equal(plane.failures.length, 1)
+  assert.equal(plane.failures[0].failure.errorCode, 'BUILD_SECRET_LEAK')
+  assert.equal(JSON.stringify(plane.failures).includes(BUILD_SECRET), false)
+})
+
 test('a claim with missing limits is refused before any workspace or executor work', async () => {
   let executed = false
   const executor = {
