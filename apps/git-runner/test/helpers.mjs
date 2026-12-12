@@ -68,6 +68,8 @@ export function testConfig(overrides = {}) {
       pidsLimit: 128,
       timeoutMs: 1000,
       outputLimitBytes: 4096,
+      workspaceLimitBytes: 64 * 1024 * 1024,
+      workspaceLimitEntries: 10_000,
       networkEgress: 'internal',
       user: '1000:1000',
     },

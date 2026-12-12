@@ -733,6 +733,9 @@ refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
 with `{value}` stores an encrypted team-level secret; `GET` lists names and
 `DELETE` removes one (409 while any retained version references it).
+These routes are master-only: the values are consumed by the team's Workers,
+so scoped API keys, member keys and worker tokens are refused even with the
+`teams:read`/`teams:write` or `*` scope.
 `SECRETS_STORE` bindings carry `storeId`/`secretName`; `render-inputs` exposes
 the value under `secrets-store:{storeId}:{secretName}`. The cell must
 advertise the `secretsStore` capability. Secret deletion scans versions and
@@ -1207,7 +1210,10 @@ resets carry no rate and never produce negative spikes).
 Scoping: platform-global rules (`teamId: null`) need the master admin token.
 Team rules are written by team deployers, are limited to the `container` and
 `tenant` buckets, and have the team label forced into `match` server-side so
-a member can neither escape to another team nor evaluate cell-wide. Members
+a member can neither escape to another team nor evaluate cell-wide. Every
+create and update re-applies that label (an update that omits it is
+normalized, one that names another team answers `400`), and evaluation forces
+it again so a stored row cannot read across teams. Members
 read their own teams' rules, the admin token reads all of them, and API keys
 are refused like the rest of the metrics surface. Rule identity —
 `bucket`/`metric`/`denominatorMetric` — is immutable after creation (`400`);
