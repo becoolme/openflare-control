@@ -5,8 +5,10 @@ import type { Pool } from 'pg'
 import { join } from 'node:path'
 import {
   createAlertRule,
+  effectiveMatch,
   evaluateRule,
   evaluateUserRules,
+  patchAlertRule,
   validateRuleSemantics,
   type AlertRule,
 } from './userRules.js'
@@ -156,8 +158,26 @@ describe('evaluateRule', () => {
     const candidates = evaluateRule(store, rule(), NOW)
     expect(candidates).toHaveLength(1)
     expect(candidates[0]!.subject).toBe('container:team-a:ctr-1:i-0')
-    const wide = evaluateRule(store, rule({ match: {} }), NOW)
+    // A global rule has no forced team label, so it sees both teams.
+    const wide = evaluateRule(store, rule({ teamId: null, match: {} }), NOW)
     expect(wide).toHaveLength(2)
+  })
+
+  it('keeps a team rule bounded to its team even when the stored match lost the label', () => {
+    // Rows written before the patch path normalized the match, or rows
+    // tampered with directly, must still not read another team's series.
+    writeMemRatio(6, 0.95)
+    writeMemRatio(6, 0.95, { ...ctrLabels, team_id: 'team-b', container_id: 'ctr-2' })
+    const stripped = rule({ match: {} })
+    expect(effectiveMatch(stripped)).toEqual({ team_id: 'team-a' })
+    const candidates = evaluateRule(store, stripped, NOW)
+    expect(candidates).toHaveLength(1)
+    expect(candidates[0]!.subject).toBe('container:team-a:ctr-1:i-0')
+    expect(candidates[0]!.detail).not.toHaveProperty('team_id', 'team-b')
+    // A foreign pin left in the row is overridden, never allowed to widen.
+    const foreign = evaluateRule(store, rule({ match: { team_id: 'team-b' } }), NOW)
+    expect(foreign).toHaveLength(1)
+    expect(foreign[0]!.subject).toBe('container:team-a:ctr-1:i-0')
   })
 
   it('evaluates plain lt rules without a denominator', () => {
@@ -410,5 +430,69 @@ describe('createAlertRule', () => {
     expect(fake.sql[1]).toBe('select pg_advisory_xact_lock(hashtext($1))')
     expect(fake.sql.at(-1)).toBe('commit')
     expect(fake.released()).toBe(1)
+  })
+})
+
+describe('patchAlertRule', () => {
+  function fakePool(current: AlertRule) {
+    const updates: unknown[][] = []
+    const pool = {
+      query: async (text: string, params: unknown[] = []) => {
+        if (text.startsWith('select * from plane_alert_rules'))
+          return { rows: [dbRow(current)], rowCount: 1 }
+        if (text.includes('update plane_alert_rules')) {
+          updates.push(params)
+          return {
+            rows: [
+              dbRow({
+                ...current,
+                name: params[1] as string,
+                match: JSON.parse(params[2] as string),
+                groupBy: JSON.parse(params[3] as string),
+                comparison: params[4] as 'gt' | 'lt',
+                threshold: params[5] as number,
+              }),
+            ],
+            rowCount: 1,
+          }
+        }
+        return { rows: [], rowCount: 0 }
+      },
+    }
+    return { pool: pool as unknown as Pick<Pool, 'query'>, updates }
+  }
+
+  it('stores the team label validateRuleSemantics forces, so a patch cannot drop it', async () => {
+    const fake = fakePool(rule())
+    const patched = await patchAlertRule(fake.pool, 'ar_test', { match: {}, threshold: 0.5 })
+    expect(fake.updates).toHaveLength(1)
+    expect(JSON.parse(fake.updates[0]![2] as string)).toEqual({ team_id: 'team-a' })
+    expect(patched.match).toEqual({ team_id: 'team-a' })
+    expect(patched.threshold).toBe(0.5)
+  })
+
+  it('forces the tenant label the same way for tenant rules', async () => {
+    const fake = fakePool(
+      rule({ bucket: 'tenant', metric: 'cpu_seconds', denominatorMetric: null, match: {} })
+    )
+    const patched = await patchAlertRule(fake.pool, 'ar_test', { match: {} })
+    expect(patched.match).toEqual({ tenant_id: 'team-a' })
+    expect(JSON.parse(fake.updates[0]![2] as string)).toEqual({ tenant_id: 'team-a' })
+  })
+
+  it('refuses a patch that re-points the team label and writes nothing', async () => {
+    const fake = fakePool(rule())
+    await expect(
+      patchAlertRule(fake.pool, 'ar_test', { match: { team_id: 'team-b' } })
+    ).rejects.toMatchObject({ status: 400 })
+    expect(fake.updates).toHaveLength(0)
+  })
+
+  it('uses a complete match from the caller when it carries the rule team', async () => {
+    const fake = fakePool(rule())
+    const patched = await patchAlertRule(fake.pool, 'ar_test', {
+      match: { team_id: 'team-a', cell: 'c9' },
+    })
+    expect(patched.match).toEqual({ team_id: 'team-a', cell: 'c9' })
   })
 })
