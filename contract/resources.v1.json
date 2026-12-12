@@ -463,6 +463,15 @@
       "runtimeSchemas": []
     },
     {
+      "id": "installation",
+      "owner": "installation",
+      "api": ["POST /api/v1/system/update/start"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "k2",
       "owner": "k2",
       "api": [
@@ -1044,7 +1053,8 @@
       "system-advisories": ["system-advisories"],
       "member-api-keys": ["member-api-keys"],
       "traffic-analytics": ["traffic-analytics"],
-      "observability-api": ["observability"]
+      "observability-api": ["observability"],
+      "installation-update": ["installation"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

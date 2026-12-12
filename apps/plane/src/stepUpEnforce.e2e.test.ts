@@ -539,6 +539,81 @@ maybe('step-up enforcement e2e', () => {
     expect(JSON.stringify([...denied, ...succeeded])).not.toMatch(/ofsu_/)
   })
 
+  it('enforces installation.update.start on the console updater proxy hook', async () => {
+    const since = await dbNow()
+    const { secret, token } = await adminWithTotp()
+    await setPolicy({
+      actions: { 'installation.update.start': 'always', 'auth.policy.update': 'always' },
+    })
+    const hook = '/api/v1/system/update/start'
+    const start = (stepUpToken?: string, as = token) =>
+      call('POST', hook, session(as, stepUpToken ? { 'x-openflare-step-up': stepUpToken } : {}))
+
+    // `always`: a fresh factor proof alone is not enough.
+    const missing = await start()
+    expect(missing.status, missing.text).toBe(403)
+    expect(missing.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'installation.update.start',
+      label: 'Start an installation upgrade or rollback',
+      mode: 'always',
+      resource: hook,
+    })
+
+    // A token minted for another action is not this request's to spend.
+    const elsewhere = await stepUp(token, 'admin', 'admin', secret, {
+      action: 'auth.policy.update',
+      resource: '/api/v1/auth/step-up/policy',
+    })
+    expect(elsewhere.status, elsewhere.text).toBe(200)
+    expect(elsewhere.body.data.stepUpToken).toMatch(/^ofsu_[0-9a-f]{64}$/)
+    expect((await start(elsewhere.body.data.stepUpToken)).status).toBe(403)
+
+    const minted = await stepUp(token, 'admin', 'admin', secret, {
+      action: 'installation.update.start',
+      resource: hook,
+    })
+    expect(minted.status, minted.text).toBe(200)
+    expect(minted.body.data).toMatchObject({
+      purpose: 'step_up',
+      action: 'installation.update.start',
+    })
+    const forStart = minted.body.data.stepUpToken as string
+    expect(forStart).toMatch(/^ofsu_[0-9a-f]{64}$/)
+
+    // Not for another session.
+    const other = await verifiedSession('admin', 'admin', PASSWORD, secret)
+    expect((await start(forStart, other)).status).toBe(403)
+
+    const accepted = await start(forStart)
+    expect(accepted.status, accepted.text).toBe(200)
+    expect(accepted.body.data).toEqual({ authorized: true })
+    // Single use.
+    expect((await start(forStart)).status).toBe(403)
+
+    // Recommended (`grace`): an expired window asks, a fresh proof opens it
+    // without a token.
+    await setPolicy({ actions: { 'installation.update.start': 'grace' } })
+    await expireGrace(token)
+    const stale = await start()
+    expect(stale.status, stale.text).toBe(403)
+    expect(stale.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'installation.update.start',
+      mode: 'grace',
+      resource: hook,
+    })
+    expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
+    expect((await start()).status).toBe(200)
+
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+      (e) => e.details.stepUpAction === 'installation.update.start'
+    )
+    expect(denied.map((e) => e.details.reason)).toEqual(
+      expect.arrayContaining(['token_missing', 'token_invalid', 'grace_expired'])
+    )
+  })
+
   it('verify refuses step-up bindings it cannot honour', async () => {
     const since = await dbNow()
     const { login, credential } = await newMember('binding')

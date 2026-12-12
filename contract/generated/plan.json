@@ -5675,6 +5675,46 @@
     },
     {
       "schemaVersion": 1,
+      "id": "installation-update",
+      "version": 1,
+      "owner": "installation",
+      "operations": [
+        {
+          "id": "installation-update.start",
+          "method": "POST",
+          "path": "/api/v1/system/update/start",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "installation-update.start",
+          "method": "POST",
+          "path": "/api/v1/system/update/start",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        }
+      ],
+      "file": "installation-update.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "integrated-metrics",
       "version": 1,
       "owner": "metrics",
@@ -9519,6 +9559,22 @@
         "apps/plane/src/tlsMaterializer.test.ts"
       ],
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    },
+    {
+      "id": "installation-update.start",
+      "method": "POST",
+      "path": "/api/v1/system/update/start",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
     },
     {
       "id": "member-api-keys.self.list",
@@ -341535,6 +341591,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "953d0795a4809e2f873132d30986535bf09ab4a6f2cddc444a0e42ae3d30997e",
-  "planDigest": "f0df807a4fee29a4f4c0481d9a3426f9cc632638ca0b964d074eef4960848981"
+  "definitionsDigest": "ba6e3a5c60f8dec89b2eb86bec56e44cd4840e53bd25b3cbf59477aa7eba84f5",
+  "planDigest": "92510e71cfcf2fa20382c8bb8c3fea81de243a8219bef1fd3868d8a31bba556e"
 }

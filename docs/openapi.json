@@ -31416,6 +31416,33 @@
         "x-mcp": true
       }
     },
+    "/api/v1/system/update/start": {
+      "post": {
+        "operationId": "post_system_update_start",
+        "summary": "Create start",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": false
+      }
+    },
     "/api/v1/teams": {
       "get": {
         "operationId": "get_teams",
