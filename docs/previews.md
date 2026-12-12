@@ -152,7 +152,10 @@ app-specific concurrent quota enforcement, the small default instance shape,
 TTL renewal on accepted heads and expiry teardown landed in #529. App-preview
 commit statuses land in #530: blocking states, checkout progress and the
 terminal image-build outcome are written to the durable outbox under the
-`openflare/app-preview` context. Idle stop and wake and preview-route hiding
+`openflare/app-preview` context. Idle stop landed in #549: the sweeper stops
+an app preview after its configured idle period with the first-class stopped
+container state, and the next push or the manual `resume` route starts the
+retained deployment again. Router-reported activity and preview-route hiding
 of plane-owned containers remain follow-up work.
 
 Here **app** means one standalone container (`plane_containers` row). It does
@@ -746,8 +749,10 @@ The implementation's test matrix must prove at least:
 - Preview variable names follow the build-environment naming rules.
 - The installer does not yet prompt for `PLANE_PREVIEW_DOMAIN`; without it,
   previews use the default Worker domain.
-- App previews build, tear down and report pull request statuses, but idle
-  stop/wake, hiding preview containers and their hidden environments from the
-  ordinary container and project APIs, and the console app-preview views are
-  follow-up work. Until they land, preview containers can be reached through
-  the normal container routes and activity does not extend their lifetime.
+- App previews build, tear down, report pull request statuses and idle-stop
+  after the configured period. The idle timer is refreshed by an accepted head
+  and by a successful wake; routers do not yet report request activity, so
+  serving traffic without a push does not extend the idle window. Hiding
+  preview containers and their hidden environments from the ordinary container
+  and project APIs remains follow-up work, so preview containers can still be
+  reached through the normal container routes.

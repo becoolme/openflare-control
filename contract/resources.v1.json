@@ -228,6 +228,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover",

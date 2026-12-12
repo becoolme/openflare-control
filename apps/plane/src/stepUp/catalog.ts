@@ -767,6 +767,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
     ],
     [
+      'containers.git.preview.resume',
+      'low',
+      'Wake an idle-stopped standalone app preview',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/resume`],
+    ],
+    [
       'containers.git.preview.delete',
       'low',
       'Delete a standalone app preview',

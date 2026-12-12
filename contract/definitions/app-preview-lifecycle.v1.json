@@ -435,6 +435,47 @@
         "kind": "status-quo"
       },
       "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
+      "fields": [
+        "preview.accessMode",
+        "preview.approvedSha",
+        "preview.baseContainerId",
+        "preview.baseContainerName",
+        "preview.baseWorkerId",
+        "preview.bindingId",
+        "preview.cellId",
+        "preview.closedAt",
+        "preview.createdAt",
+        "preview.expiresAt",
+        "preview.headBranch",
+        "preview.headSha",
+        "preview.hostname",
+        "preview.isFork",
+        "preview.lastDeploymentId",
+        "preview.portName",
+        "preview.prNumber",
+        "preview.previewContainerId",
+        "preview.previewContainerName",
+        "preview.previewId",
+        "preview.provider",
+        "preview.status",
+        "preview.statusReason",
+        "preview.targetType",
+        "preview.teamId",
+        "preview.updatedAt",
+        "preview.url",
+        "preview.workerName",
+        "resumed"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The app resume route calls resumeAppPreview in apps/plane/src/gitPreviews.ts, which flips the retained container and preview rows back to ACTIVE and publishes the stopped field removal. apps/plane/src/appPreviewLifecycle.e2e.test.ts idle-stops an active preview through the sweep, resumes it through this route, and asserts the same deployment runs again."
     }
   ]
 }

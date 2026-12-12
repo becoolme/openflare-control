@@ -158,6 +158,8 @@ interface PreviewStep {
   previewId: string | null
   deploymentId: string | null
   supersededIds: string[]
+  /** Live app preview to wake after the webhook transaction commits. */
+  wakePreviewId?: string | null
 }
 
 const OUTCOME_RANK: GitWebhookOutcome[] = [
@@ -452,6 +454,17 @@ async function upsertAppPreview(
     ).rows[0] as SqlRow | undefined
   let live = await readLive()
 
+  // An idle-stopped preview keeps its row and container; the next accepted
+  // head starts the retained deployment again after the webhook commits.
+  let containerStopped = false
+  if (live && nullableText(live.preview_container_id) != null) {
+    const container = await client.query(
+      'select status from plane_containers where container_id=$1 and deleted_at is null',
+      [nullableText(live.preview_container_id)]
+    )
+    containerStopped = text(container.rows[0]?.status) === 'STOPPED'
+  }
+
   if (live && text(live.status) === 'TEARDOWN_PENDING') {
     return {
       outcome: 'PREVIEW_IGNORED',
@@ -466,11 +479,24 @@ async function upsertAppPreview(
     text(live.head_sha) === pr.headSha &&
     nullableText(live.preview_container_id) != null
   ) {
+    if (containerStopped) {
+      await client.query(
+        `update plane_containers set status='ACTIVE', updated_at=now()
+          where container_id=$1 and status='STOPPED'`,
+        [nullableText(live.preview_container_id)]
+      )
+      await client.query(
+        `update plane_git_previews set last_activity_at=now(), updated_at=now()
+          where preview_id=$1`,
+        [text(live.preview_id)]
+      )
+    }
     return {
       outcome: 'PREVIEW_DEDUPLICATED',
       previewId: text(live.preview_id),
       deploymentId: nullableText(live.last_deployment_id),
       supersededIds: [],
+      ...(containerStopped ? { wakePreviewId: text(live.preview_id) } : {}),
     }
   }
 
@@ -663,6 +689,7 @@ async function upsertAppPreview(
             last_deployment_id=$6, preview_container_id=$7,
             hidden_environment_id=coalesce($8, hidden_environment_id),
             port_name=coalesce($9, port_name),
+            last_activity_at=now(),
             expires_at=now() + make_interval(secs => $10), updated_at=now()
       where preview_id=$1`,
     [
@@ -678,11 +705,22 @@ async function upsertAppPreview(
       ttlSeconds,
     ]
   )
+  if (containerStopped) {
+    // The webhook transaction records the intent to run again; the
+    // post-commit wake publishes it, and a later build activation publishes
+    // the same state even if the wake call failed.
+    await client.query(
+      `update plane_containers set status='ACTIVE', updated_at=now()
+        where container_id=$1 and status='STOPPED'`,
+      [previewContainerId]
+    )
+  }
   return {
     outcome: job.outcome === 'ENQUEUED' ? 'PREVIEW_ENQUEUED' : 'PREVIEW_DEDUPLICATED',
     previewId,
     deploymentId: job.deploymentId,
     supersededIds: job.supersededIds,
+    ...(containerStopped ? { wakePreviewId: previewId } : {}),
   }
 }
 
@@ -730,6 +768,12 @@ async function createAppPreviewResources(
   const capabilities = (base.capabilities ?? {}) as Record<string, unknown>
   if (capabilities.standaloneContainers !== true) {
     return blocked('Cell lacks capability: standaloneContainers')
+  }
+  // Idle stop is part of the app-preview cost model. Without the stopped
+  // desired state an idle preview could never be parked, so creation fails
+  // closed instead of running an unmanaged preview forever.
+  if (capabilities.containerStoppedState !== true) {
+    return blocked('Cell lacks capability: containerStoppedState')
   }
   const baseSpec = (base.active_spec ?? null) as ContainerSpec | null
   if (!baseSpec) return blocked('OF_APP_PREVIEW_NO_BASE_DEPLOYMENT')
@@ -1055,6 +1099,7 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
           deploymentIds: [],
           supersededDeploymentIds: [],
           teardownIds,
+          wakeIds: [],
         }
       }
 
@@ -1072,6 +1117,7 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
           deploymentIds: [],
           supersededDeploymentIds: [],
           teardownIds: [],
+          wakeIds: [],
         }
       }
 
@@ -1116,6 +1162,7 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
         deploymentIds: steps.flatMap((s) => (s.deploymentId ? [s.deploymentId] : [])),
         supersededDeploymentIds: steps.flatMap((s) => s.supersededIds),
         teardownIds: [],
+        wakeIds: steps.flatMap((s) => (s.wakePreviewId ? [s.wakePreviewId] : [])),
       }
     },
   }
@@ -1372,6 +1419,266 @@ export async function teardownPreviews(
   return { tornDown, failed }
 }
 
+export type AppPreviewResumeOutcome = 'RESUMED' | 'UNCHANGED' | 'SKIPPED'
+
+/**
+ * Start the retained deployment of an idle-stopped app preview again. The
+ * same deployment, hostname, image and volumes are kept; only the container
+ * status and preview status move back to ACTIVE. The mutation and the signed
+ * publication commit together, so the cell never sees the preview marked
+ * awake without the matching desired state.
+ *
+ * Wake is idempotent: a preview that is already running stays running (and
+ * its activity time is refreshed), a terminal or tearing-down preview is
+ * skipped, and a preview without an active deployment has nothing to start.
+ */
+export async function resumeAppPreview(
+  deps: PreviewTeardownDeps,
+  previewId: string,
+  opts: { bindingId?: string } = {}
+): Promise<{ outcome: AppPreviewResumeOutcome; revision: number | null }> {
+  const found = await deps.pool.query(
+    `select preview_id, cell_id, team_id, preview_container_id
+       from plane_git_previews
+      where preview_id=$1 and target_type='app'
+        ${opts.bindingId === undefined ? '' : 'and binding_id=$2'}`,
+    opts.bindingId === undefined ? [previewId] : [previewId, opts.bindingId]
+  )
+  const row = found.rows[0] as SqlRow | undefined
+  const containerId = nullableText(row?.preview_container_id)
+  if (!row || !containerId) return { outcome: 'SKIPPED', revision: null }
+  const cellId = text(row.cell_id)
+  const teamId = text(row.team_id)
+  const outcome = await mutateCellAndPublish(
+    deps,
+    {
+      cellId,
+      cause: 'CONTAINER_START',
+      target: { workerId: containerId, requestTeamId: teamId },
+      beforeCellLock: async (client) => {
+        await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+          `plane-preview-container:${containerId}`,
+        ])
+      },
+    },
+    async (client) => {
+      const preview = (
+        await client.query('select * from plane_git_previews where preview_id=$1 for update', [
+          previewId,
+        ])
+      ).rows[0] as SqlRow | undefined
+      if (!preview || text(preview.target_type) !== 'app') return 'SKIPPED'
+      if (
+        text(preview.status) === 'TEARDOWN_PENDING' ||
+        (PREVIEW_TERMINAL_STATUSES as readonly string[]).includes(text(preview.status))
+      ) {
+        return 'SKIPPED'
+      }
+      const container = (
+        await client.query(
+          `select status, active_deployment_id
+             from plane_containers
+            where container_id=$1 and cluster_id=$2 and deleted_at is null
+            for update`,
+          [containerId, cellId]
+        )
+      ).rows[0] as SqlRow | undefined
+      if (!container || container.active_deployment_id == null) return 'UNCHANGED'
+      const wasStopped = text(container.status) === 'STOPPED'
+      const wasIdle = text(preview.status) === 'IDLE_STOPPED'
+      if (wasStopped) {
+        await client.query(
+          `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,
+          [containerId]
+        )
+      }
+      await client.query(
+        `update plane_git_previews
+            set status='ACTIVE', status_reason=null, last_activity_at=now(), updated_at=now()
+          where preview_id=$1`,
+        [previewId]
+      )
+      return wasStopped || wasIdle ? 'RESUMED' : 'UNCHANGED'
+    }
+  )
+  return { outcome: outcome.result, revision: outcome.revision }
+}
+
+/** Best-effort wake of several app previews after a webhook commit. */
+export async function wakeAppPreviews(
+  deps: PreviewTeardownDeps,
+  previewIds: readonly string[]
+): Promise<{ resumed: number; failed: number }> {
+  let resumed = 0
+  let failed = 0
+  for (const id of previewIds) {
+    try {
+      if ((await resumeAppPreview(deps, id)).outcome === 'RESUMED') resumed++
+    } catch (error) {
+      failed++
+      console.error(
+        '[openflare-plane] preview wake failed:',
+        id,
+        error instanceof Error ? error.message : 'unknown error'
+      )
+    }
+  }
+  return { resumed, failed }
+}
+
+/**
+ * Stop app previews whose last accepted activity is older than their
+ * configured idle period. The retained deployment keeps the preview record,
+ * hostname, image and volumes; activity only flips the container to the
+ * stopped desired state and the preview to IDLE_STOPPED.
+ *
+ * Candidates are selected cheaply, then re-read and re-checked under the
+ * per-preview/container lock so a push or wake that committed first cannot be
+ * overwritten by a stop decision based on a stale activity time.
+ */
+export async function stopIdleAppPreviews(
+  deps: PreviewTeardownDeps,
+  opts: { limit?: number } = {}
+): Promise<{ stopped: number; failed: number }> {
+  const candidates = await deps.pool.query(
+    `select p.preview_id, p.cell_id, p.team_id, p.preview_container_id
+       from plane_git_previews p
+       join plane_git_preview_settings s on s.binding_id=p.binding_id
+       join plane_containers c on c.container_id=p.preview_container_id
+      where p.target_type='app' and p.status='ACTIVE'
+        and s.enabled and s.idle_stop_after_seconds is not null
+        and coalesce(p.last_activity_at, p.created_at)
+              <= now() - make_interval(secs => s.idle_stop_after_seconds)
+        and p.expires_at > now()
+        and c.status='ACTIVE' and c.deleted_at is null
+        and c.active_deployment_id is not null
+        and exists (
+          select 1 from plane_container_deployments d
+           where d.deployment_id=c.active_deployment_id and d.status='ACTIVE'
+        )
+        and not exists (
+          select 1 from plane_git_deployments gd
+           where gd.target_type='app' and gd.container_id=c.container_id
+             and gd.status in ('QUEUED','CLONING','PACKING','UPLOADING')
+        )
+        and not exists (
+          select 1 from plane_image_builds ib
+           where ib.container_id=c.container_id
+             and ib.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+        )
+      order by coalesce(p.last_activity_at, p.created_at) asc
+      limit $1`,
+    [opts.limit ?? 50]
+  )
+  let stopped = 0
+  let failed = 0
+  for (const candidate of candidates.rows as SqlRow[]) {
+    const previewId = text(candidate.preview_id)
+    const candidateContainerId = nullableText(candidate.preview_container_id)
+    try {
+      if (!candidateContainerId) continue
+      const result = await mutateCellAndPublish(
+        deps,
+        {
+          cellId: text(candidate.cell_id),
+          cause: 'CONTAINER_STOP',
+          target: { workerId: candidateContainerId, requestTeamId: text(candidate.team_id) },
+          beforeCellLock: async (client) => {
+            await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+              `plane-preview-container:${candidateContainerId}`,
+            ])
+          },
+        },
+        async (client) => {
+          const preview = (
+            await client.query(
+              `select p.*, s.enabled, s.idle_stop_after_seconds
+                 from plane_git_previews p
+                 left join plane_git_preview_settings s on s.binding_id=p.binding_id
+                where p.preview_id=$1
+                for update of p`,
+              [previewId]
+            )
+          ).rows[0] as SqlRow | undefined
+          const containerId = nullableText(preview?.preview_container_id)
+          if (
+            !preview ||
+            text(preview.target_type) !== 'app' ||
+            text(preview.status) !== 'ACTIVE' ||
+            preview.enabled !== true ||
+            preview.idle_stop_after_seconds == null ||
+            containerId == null
+          ) {
+            return 'UNCHANGED'
+          }
+          const container = (
+            await client.query(
+              `select status, active_deployment_id
+                 from plane_containers
+                where container_id=$1 and cluster_id=$2 and deleted_at is null
+                for update`,
+              [containerId, text(preview.cell_id)]
+            )
+          ).rows[0] as SqlRow | undefined
+          if (
+            !container ||
+            text(container.status) !== 'ACTIVE' ||
+            !container.active_deployment_id
+          ) {
+            return 'UNCHANGED'
+          }
+          const stillIdle = (
+            await client.query(
+              `select coalesce(last_activity_at, created_at)
+                      <= now() - make_interval(secs => $2)
+                      and expires_at > now() as idle
+                 from plane_git_previews where preview_id=$1`,
+              [previewId, Number(preview.idle_stop_after_seconds)]
+            )
+          ).rows[0] as { idle: boolean } | undefined
+          if (stillIdle?.idle !== true) return 'UNCHANGED'
+          const pending = (
+            await client.query(
+              `select 1
+                 from plane_git_deployments gd
+                where gd.target_type='app' and gd.container_id=$1
+                  and gd.status in ('QUEUED','CLONING','PACKING','UPLOADING')
+                union all
+               select 1 from plane_image_builds ib
+                where ib.container_id=$1
+                  and ib.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+                limit 1`,
+              [containerId]
+            )
+          ).rows.length
+          if (pending) return 'UNCHANGED'
+          await client.query(
+            `update plane_containers set status='STOPPED', updated_at=now()
+              where container_id=$1`,
+            [containerId]
+          )
+          await client.query(
+            `update plane_git_previews
+                set status='IDLE_STOPPED', status_reason=null, updated_at=now()
+              where preview_id=$1`,
+            [previewId]
+          )
+          return 'STOPPED'
+        }
+      )
+      if (result.result === 'STOPPED') stopped++
+    } catch (error) {
+      failed++
+      console.error(
+        '[openflare-plane] preview idle stop failed:',
+        previewId,
+        error instanceof Error ? error.message : 'unknown error'
+      )
+    }
+  }
+  return { stopped, failed }
+}
+
 /**
  * Orphan sweep: expire previews past their TTL, orphan those whose project
  * binding was deleted, delete those whose project disabled previews, then
@@ -1380,7 +1687,7 @@ export async function teardownPreviews(
 export async function sweepPreviews(
   deps: PreviewTeardownDeps,
   opts: { limit?: number } = {}
-): Promise<{ marked: number; tornDown: number; failed: number }> {
+): Promise<{ marked: number; idleStopped: number; tornDown: number; failed: number }> {
   const marked = await deps.pool.query(
     `update plane_git_previews p
         set status='TEARDOWN_PENDING', updated_at=now(),
@@ -1401,6 +1708,9 @@ export async function sweepPreviews(
              or not exists (select 1 from plane_git_preview_settings s
                              where s.binding_id=p.binding_id and s.enabled))`
   )
+  // Idle stop runs after expiry/disablement marking, so a preview that is
+  // both expired and idle is torn down instead of being parked first.
+  const idle = await stopIdleAppPreviews(deps, { limit: opts.limit })
   const pending = await deps.pool.query(
     `select preview_id from plane_git_previews
       where status='TEARDOWN_PENDING' order by updated_at asc limit $1`,
@@ -1410,7 +1720,12 @@ export async function sweepPreviews(
     deps,
     (pending.rows as SqlRow[]).map((r) => text(r.preview_id))
   )
-  return { marked: marked.rowCount ?? 0, ...result }
+  return {
+    marked: marked.rowCount ?? 0,
+    idleStopped: idle.stopped,
+    tornDown: result.tornDown,
+    failed: result.failed + idle.failed,
+  }
 }
 
 export interface PreviewDto {
