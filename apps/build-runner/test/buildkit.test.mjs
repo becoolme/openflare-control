@@ -413,7 +413,7 @@ test('the daemon pins the registry host and mounts only the registry CA file rea
   assert.throws(() => validateRegistryCaFile('/run/secrets/a,b.pem'), /absolute path/)
 })
 
-test('runsc replaces the runc security relaxations but keeps the rest of the boundary', () => {
+test('runsc keeps only the seccomp relaxation rootlesskit needs and the rest of the boundary', () => {
   const spec = createBuildKitDaemonSpec({
     claim: buildClaim(),
     image: DEFAULT_BUILDKIT_IMAGE,
@@ -423,11 +423,10 @@ test('runsc replaces the runc security relaxations but keeps the rest of the bou
   })
   const args = buildKitDaemonRunArguments(spec)
   assert.ok(args.includes('--runtime=runsc'))
-  for (const relaxation of [
-    'seccomp=unconfined',
-    'apparmor=unconfined',
-    'systempaths=unconfined',
-  ]) {
+  // rootlesskit cannot create its user namespace under the engine's default
+  // seccomp profile, inside gVisor too.
+  assert.ok(args.includes('--security-opt=seccomp=unconfined'))
+  for (const relaxation of ['apparmor=unconfined', 'systempaths=unconfined']) {
     assert.equal(args.join('\n').includes(relaxation), false)
   }
   assert.ok(args.includes('--user=1000:1000'))
@@ -1124,7 +1123,8 @@ test('runsc is detected and applied when the host offers it', async () => {
     )
     assert.ok(run)
     assert.ok(run.args.includes('--runtime=runsc'))
-    assert.equal(run.args.join('\n').includes('seccomp=unconfined'), false)
+    assert.ok(run.args.includes('--security-opt=seccomp=unconfined'))
+    assert.equal(run.args.join('\n').includes('apparmor=unconfined'), false)
   } finally {
     await cleanup()
   }

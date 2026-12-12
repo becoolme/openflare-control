@@ -340,6 +340,13 @@ the only client.**
   gVisor ignores setuid bits by default, so without it rootlesskit cannot run
   `newuidmap`/`newgidmap` and the BuildKit daemon exits at startup. The flag
   only honors setuid bits inside the sandbox; it grants nothing on the host.
+- rootlesskit creates a user namespace, which the container engine's default
+  seccomp profile refuses without `CAP_SYS_ADMIN`. The daemon therefore runs
+  with `seccomp=unconfined` on both runtimes. Under `runsc` that profile would
+  only filter syscalls inside the gVisor sandbox; the host kernel keeps
+  gVisor's own filter, and AppArmor and the masked `/proc` paths are not
+  relaxed. Under the host runtime the AppArmor and `/proc` relaxations are also
+  required.
 - All capabilities are dropped except `SETUID`/`SETGID`. Those two are part of
   the container engine's default capability set and are required by the
   sandbox mechanism itself: without them the setuid `newuidmap`/`newgidmap`

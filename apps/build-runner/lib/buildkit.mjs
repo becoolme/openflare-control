@@ -481,11 +481,15 @@ export function buildKitDaemonRunArguments(spec) {
     '--cap-drop=ALL',
     '--cap-add=SETUID',
     '--cap-add=SETGID',
-    // runc needs these relaxations for rootlesskit's user namespaces and the
-    // per-step /proc mounts. gVisor already interposes on those syscalls, so
-    // the stronger runsc path does not weaken the host filters.
+    // rootlesskit creates a user namespace, which the engine's default
+    // seccomp profile refuses without CAP_SYS_ADMIN, so both runtimes run the
+    // daemon without that profile. Under runsc the profile would only filter
+    // syscalls inside the gVisor sandbox: the host kernel keeps gVisor's own
+    // filter, and AppArmor and the masked /proc paths stay in place. runc
+    // additionally needs the AppArmor and /proc relaxations for rootlesskit and
+    // the per-step /proc mounts.
     ...(spec.runtime === 'runsc'
-      ? []
+      ? ['--security-opt=seccomp=unconfined']
       : [
           '--security-opt=seccomp=unconfined',
           '--security-opt=apparmor=unconfined',
