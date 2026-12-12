@@ -1861,25 +1861,61 @@ test_restore_verifies_archive_checksum() {
     digest=$(shasum -a 256 -- "$archive" | awk '{print $1}')
   fi
 
-  # match: sidecar in sha256sum format (as backup-runner writes it)
+  # A matching sidecar alone refuses: the sidecar is stored next to
+  # the archive (offsite copies share its S3 credentials and prefix), so it
+  # can be replaced together with a substituted archive and is not a trust
+  # gate by default.
   printf '%s  %s\n' "$digest" "$(basename -- "$archive")" >"$archive.sha256"
   status=0
   bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
-  assert_eq 0 "$status" 'matching sidecar verifies' || { cat "$out" >&2; return 1; }
-  grep -Fq "archive sha256 verified ($digest" "$out" || { test_fail 'missing verified line'; return 1; }
+  assert_eq 1 "$status" 'matching sidecar alone refuses' || { cat "$out" >&2; return 1; }
+  grep -Fq 'refusing to trust the adjacent checksum sidecar' "$out" || {
+    test_fail 'sidecar refusal must be reported'
+    cat "$out" >&2
+    return 1
+  }
+
+  # Explicit trust downgrades the sidecar to a labelled corruption-only check.
+  status=0
+  bash "$restore" "$archive" --verify-only --trust-adjacent-sidecar >"$out" 2>&1 || status=$?
+  assert_eq 0 "$status" 'trusted sidecar verifies as corruption check' || { cat "$out" >&2; return 1; }
+  grep -Fq 'matches the adjacent sidecar only' "$out" || { test_fail 'sidecar-only result must be labelled'; return 1; }
+  grep -Fq 'CORRUPTION-ONLY CHECK' "$out" || { test_fail 'corruption-only warning missing'; return 1; }
+
+  # Substituted archive with a rewritten sidecar: the plane-recorded digest
+  # (--sha256) still refuses it.
+  printf 'substituted bytes\n' >"$archive"
+  local substituted_digest
+  if command -v sha256sum >/dev/null 2>&1; then
+    substituted_digest=$(sha256sum -- "$archive" | awk '{print $1}')
+  else
+    substituted_digest=$(shasum -a 256 -- "$archive" | awk '{print $1}')
+  fi
+  printf '%s  %s\n' "$substituted_digest" "$(basename -- "$archive")" >"$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only --sha256 "$digest" >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'plane-recorded digest refuses substituted archive' || { cat "$out" >&2; return 1; }
+  grep -Fq 'checksum MISMATCH' "$out" || { test_fail 'substitution mismatch must be reported'; return 1; }
+  printf 'not really a tarball\n' >"$archive"
 
   # match via --sha256 (uppercase accepted) even with no sidecar
   rm -f -- "$archive.sha256"
   status=0
   bash "$restore" "$archive" --verify-only --sha256 "$(printf '%s' "$digest" | tr 'a-f' 'A-F')" >"$out" 2>&1 || status=$?
   assert_eq 0 "$status" '--sha256 verifies' || { cat "$out" >&2; return 1; }
+  grep -Fq "archive sha256 verified ($digest, from --sha256" "$out" || { test_fail 'missing independently-supplied verified line'; return 1; }
 
-  # mismatch: refuses, and --skip-verify does not override a present checksum
+  # mismatch: refuses, --skip-verify does not override a present checksum,
+  # and --skip-verify does not authorize trusting the sidecar either
   printf '%064d  %s\n' 0 "$(basename -- "$archive")" >"$archive.sha256"
   status=0
-  bash "$restore" "$archive" --verify-only --skip-verify >"$out" 2>&1 || status=$?
-  assert_eq 1 "$status" 'mismatching sidecar refuses' || return 1
+  bash "$restore" "$archive" --verify-only --skip-verify --trust-adjacent-sidecar >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'mismatching trusted sidecar refuses' || return 1
   grep -Fq 'checksum MISMATCH' "$out" || { test_fail 'mismatch must be reported'; return 1; }
+  status=0
+  bash "$restore" "$archive" --verify-only --skip-verify >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'skip-verify does not authorize sidecar trust' || return 1
+  grep -Fq 'refusing to trust the adjacent checksum sidecar' "$out" || { test_fail 'skip-verify sidecar refusal must be reported'; return 1; }
   status=0
   bash "$restore" "$archive" --verify-only --sha256 "${digest%?}x" >"$out" 2>&1 || status=$?
   assert_eq 1 "$status" 'malformed --sha256 refuses' || return 1
@@ -7933,10 +7969,24 @@ test_ofctl_restore_prepare_and_confirm() {
   mkdir -p "$root"
   local sha plan="$root/plan.json"
   sha=$(write_restore_fixture_archive "$root")
+  # The fixture's adjacent sidecar matches the archive bytes, but prepare
+  # must refuse it as a trust gate by default: the sidecar can be replaced
+  # together with a substituted archive in the same storage.
+  expect_failure_with 'refusing to trust the adjacent checksum sidecar' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  [[ ! -e $plan ]] || {
+    test_fail 'sidecar-only prepare wrote a plan'
+    return 1
+  }
   local out
   out=$(
     exec 2>&1
-    ofctl_cmd_restore --prepare "$root/backup.tar.gz" --plan-out "$plan" \
+    ofctl_cmd_restore --prepare "$root/backup.tar.gz" --sha256 "$sha" --plan-out "$plan" \
       --config-root "$root/newconfig"
   )
   [[ -f $plan ]] || {
@@ -7955,6 +8005,28 @@ test_ofctl_restore_prepare_and_confirm() {
     test_fail 'plan does not record the verified archive digest'
     return 1
   }
+  grep -Fq '"checksumSource": "sha256-flag"' "$plan" || {
+    test_fail 'plan does not record the independently supplied checksum source'
+    return 1
+  }
+
+  # Explicit sidecar trust prepares successfully but is labelled
+  # corruption-only in both the output and the plan, never as verified.
+  local sidecar_plan="$root/plan-sidecar.json"
+  out=$(
+    exec 2>&1
+    ofctl_cmd_restore --prepare "$root/backup.tar.gz" --trust-adjacent-sidecar \
+      --plan-out "$sidecar_plan" --config-root "$root/newconfig"
+  )
+  grep -Fq '"checksumSource": "adjacent-sidecar"' "$sidecar_plan" || {
+    test_fail 'sidecar-trusted plan does not record the adjacent-sidecar source'
+    cat "$out" >&2
+    return 1
+  }
+  if [[ $out != *'authenticity NOT established'* ]]; then
+    test_fail "sidecar-trusted prepare did not label the corruption-only check: $out"
+    return 1
+  fi
 
   local fake="$root/fake-restore.sh" applied="$root/applied"
   cat >"$fake" <<'EOF'
@@ -7978,7 +8050,7 @@ EOF
     for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
-    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --trust-adjacent-sidecar --plan-out "$2/plan.json" --config-root "$2/newconfig"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
 
   # The plan is bound to the exact archive bytes.
@@ -8026,7 +8098,7 @@ EOF
     for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
-    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --trust-adjacent-sidecar --plan-out "$2/plan.json" --config-root "$2/newconfig"
   ' _ "$INSTALLER_ROOT" "$badmagic" || return 1
 
   # A non-empty target is refused before anything is staged or applied.
@@ -8050,7 +8122,7 @@ EOF
     for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
-    ofctl_cmd_restore --prepare "$2/backup.tar.gz.age" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz.age" --trust-adjacent-sidecar --plan-out "$2/plan.json" --config-root "$2/newconfig"
   ' _ "$INSTALLER_ROOT" "$aged" || return 1
 }
 

@@ -201,6 +201,32 @@ test('refuses without a checksum and on a mismatch, before touching docker', () 
   }
 })
 
+test('an adjacent sidecar is not trusted by default; --trust-adjacent-sidecar downgrades it to a labelled corruption check', () => {
+  const f = fixture()
+  try {
+    // A sidecar that matches the (possibly substituted) archive bytes must
+    // not act as the integrity gate on its own: it can be replaced together
+    // with the archive in the same storage.
+    writeFileSync(`${f.archive}.sha256`, `${f.sha}  vbk.tar.zst.age\n`)
+    let r = f.run([f.archive, '--identity', f.identity, '--volume-id', 'vol_1', '--prepare'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /refusing to trust the adjacent checksum sidecar/)
+    assert.equal(r.calls, '')
+
+    r = f.run([f.archive, '--trust-adjacent-sidecar', '--verify-only'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /matches the adjacent sidecar only/)
+    assert.match(r.stderr, /CORRUPTION-ONLY CHECK — authenticity NOT established/)
+
+    writeFileSync(`${f.archive}.sha256`, `${'0'.repeat(64)}  vbk.tar.zst.age\n`)
+    r = f.run([f.archive, '--trust-adjacent-sidecar', '--verify-only'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /MISMATCH/)
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('--verify-only checks the digest and the age header only', () => {
   const f = fixture()
   try {
