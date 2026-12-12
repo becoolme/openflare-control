@@ -18,6 +18,7 @@ import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
+import { normalizeBuildRegistrySettings } from './buildRegistryCredentialIssuer.js'
 import {
   DEFAULT_RETENTION_BOOT_DELAY_MS,
   DEFAULT_RETENTION_BUDGET_MS,
@@ -419,6 +420,16 @@ const imageBuilds = {
   // Validated unconditionally: a bad limit must fail startup even while the
   // image-build flag is off, before an operator can flip it on.
   limits: parseBuildLimits(process.env),
+  buildRegistry: undefined as
+    import('./buildRegistryCredentialIssuer.js').BuildRegistrySettings | undefined,
+}
+if (imageBuilds.enabled) {
+  const registry = process.env.PLANE_BUILD_REGISTRY_HOST?.trim()
+  if (!registry) throw new Error('PLANE_BUILD_REGISTRY_HOST is required when PLANE_IMAGE_BUILDS=1')
+  imageBuilds.buildRegistry = normalizeBuildRegistrySettings({
+    registry,
+    credentialSecret: requireEnvSecret('PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET'),
+  })
 }
 const d1TransferArtifactMaxBytes = Number(
   process.env.PLANE_D1_TRANSFER_MAX_BYTES ?? 256 * 1024 * 1024

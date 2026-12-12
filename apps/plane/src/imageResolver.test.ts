@@ -4,6 +4,7 @@ import {
   createImageDigestResolver,
   imageIdentity,
   normalizeRegistryHost,
+  registryAddressGuard,
 } from './imageResolver.js'
 
 const credential = {
@@ -44,6 +45,26 @@ describe('image resolver credential scope', () => {
     expect(() => assertCredentialScope('ghcr.io/other/api:1', credential)).toThrow(/scope/)
     expect(() => assertCredentialScope('quay.io/acme/api:1', credential)).toThrow(/scope/)
     expect(() => assertCredentialScope('ghcr.io/acmecorp/api:1', credential)).toThrow(/scope/)
+  })
+
+  it('allows private addresses only for the configured manifest registry host', () => {
+    const allowed = registryAddressGuard('registry.example.test', ['registry.example.test'])
+    expect(allowed('10.0.0.5')).toBe(true)
+    expect(allowed('192.168.1.7')).toBe(true)
+    expect(allowed('169.254.169.254')).toBe(false)
+
+    // An arbitrary private host named by a user image keeps the strict guard,
+    // even when a different host is allowlisted.
+    const arbitrary = registryAddressGuard('user.internal', ['registry.example.test'])
+    expect(arbitrary('10.0.0.5')).toBe(false)
+    expect(arbitrary('203.0.113.10')).toBe(false)
+    expect(arbitrary('8.8.8.8')).toBe(true)
+
+    // Host comparison is normalized (case, Docker Hub aliases, default ports
+    // are not part of a registry host).
+    expect(
+      registryAddressGuard('REGISTRY.example.test', ['registry.example.test'])('10.0.0.5')
+    ).toBe(true)
   })
 
   it('checks scope before short-circuiting digest-pinned images', async () => {

@@ -63,6 +63,10 @@ import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { assertBuildRunnerTokenIsDistinct } from '../buildRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 import { normalizeImageBuildLeaseMs } from '../imageBuilds.js'
+import {
+  createBuildRegistryPushCredentialProvider,
+  createBuildRegistryReadCredentialProvider,
+} from '../buildRegistryCredentialIssuer.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
 import { registerStepUp } from './stepUp.js'
@@ -89,17 +93,37 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // per-request 500 or as inconsistently interpreted hostnames.
   assertGitRunnerTokenIsDistinct(deps)
   assertBuildRunnerTokenIsDistinct(deps)
+  const configuredImageBuilds = deps.imageBuilds
+    ? {
+        ...deps.imageBuilds,
+        leaseMs: normalizeImageBuildLeaseMs(deps.imageBuilds.leaseMs),
+      }
+    : deps.imageBuilds
+  const imageBuilds = configuredImageBuilds?.buildRegistry
+    ? {
+        ...configuredImageBuilds,
+        pushCredentialProvider:
+          configuredImageBuilds.pushCredentialProvider ??
+          createBuildRegistryPushCredentialProvider(
+            deps.pool,
+            deps.secrets,
+            configuredImageBuilds.buildRegistry
+          ),
+        readCredentialProvider:
+          configuredImageBuilds.readCredentialProvider ??
+          createBuildRegistryReadCredentialProvider(
+            deps.pool,
+            deps.secrets,
+            configuredImageBuilds.buildRegistry
+          ),
+      }
+    : configuredImageBuilds
   const normalizedDeps: AdminDeps = {
     ...deps,
     gitRunnerToken: deps.gitRunnerToken === '' ? undefined : deps.gitRunnerToken,
     buildRunnerToken: deps.buildRunnerToken === '' ? undefined : deps.buildRunnerToken,
     gitRunnerLeaseMs: normalizeGitDeploymentLeaseMs(deps.gitRunnerLeaseMs),
-    imageBuilds: deps.imageBuilds
-      ? {
-          ...deps.imageBuilds,
-          leaseMs: normalizeImageBuildLeaseMs(deps.imageBuilds.leaseMs),
-        }
-      : deps.imageBuilds,
+    imageBuilds,
     defaultWorkerDomain:
       deps.defaultWorkerDomain === undefined
         ? undefined

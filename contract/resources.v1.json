@@ -1011,6 +1011,7 @@
       "container-build-strategy": ["containers"],
       "container-build-environment": ["containers"],
       "container-build-logs": ["containers"],
+      "container-build-registry-credentials": ["containers", "registry-credentials"],
       "container-build-quotas": ["containers", "teams"],
       "container-rollback": ["containers"],
       "container-secret-reveal": ["containers"],

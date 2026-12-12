@@ -1402,6 +1402,11 @@
         },
         {
           "repo": "control",
+          "id": "container-build-registry-credentials",
+          "source": "contract/definitions/container-build-registry-credentials.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "container-build-strategy",
           "source": "contract/definitions/container-build-strategy.v1.json"
         },
@@ -6685,7 +6690,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "container-build-registry-credentials",
+          "source": "contract/definitions/container-build-registry-credentials.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": []
     },

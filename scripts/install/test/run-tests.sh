@@ -6476,6 +6476,7 @@ test_doctor_reports_builds_profile() {
 PLANE_IMAGE_BUILDS=1
 PLANE_BUILD_REGISTRY_HOST=registry.example.com
 PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
+PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret
 OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token
 OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret
 OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert
@@ -6502,6 +6503,7 @@ EOF_BUILDS
   assert_eq 1 "$DOCTOR_TEST_RC" "builds-missing doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^FAIL  builds +PLANE_BUILD_REGISTRY_HOST is empty' || return 1
   doctor_test_expect_line '^FAIL  builds +PLANE_IMAGE_BUILDS is not 1' || return 1
+  doctor_test_expect_line 'PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE does not point at /run/secrets/build_registry_credential_secret' || return 1
   doctor_test_expect_line 'OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE does not point at a non-empty secret file' || return 1
   doctor_test_expect_line 'OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE does not point at a non-empty TLS file' || return 1
 

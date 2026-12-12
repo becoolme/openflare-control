@@ -728,6 +728,21 @@ plumbing is not audited per request, but credential failures are rate-limited
 audit events. The behavior and negative credential matrix are pinned by
 `imageBuilds.e2e.test.ts` and `imageBuilds.test.ts`.
 
+## System build-registry credentials
+
+The plane mints one hidden `build_registry_pull` row per team in
+`plane_registry_credentials`, scoped to `<teamId>/`. It is not a new route:
+`GET /api/v1/teams/:teamId/registry-credentials` filters it out, and
+`GET`/`PATCH`/`DELETE .../registry-credentials/:ref` answer the same
+`404 OF_REGISTRY_CREDENTIAL_NOT_FOUND` as a missing row. A container deployment
+may still name the hidden ref in `imageCredentialRef`; the ownership lookup is
+team-scoped, so another team's ref is `422 OF_REGISTRY_CREDENTIAL_NOT_FOUND`
+and a team credential can never pull another team's repository. The push
+credential is returned only by the trusted-runner `/api/internal/image-builds`
+claim, never by the management API, and is derived from the same revision.
+Pinned by `authz.e2e.test.ts`, `imageBuilds.e2e.test.ts` and
+`standaloneContainers.e2e.test.ts`.
+
 ## Container build cancellation
 
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`

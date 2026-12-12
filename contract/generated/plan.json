@@ -1658,6 +1658,32 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-build-registry-credentials",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/teams/{teamId}/registry-credentials",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/registry-credentials",
+          "fields": [
+            "credentials[].credentialRef",
+            "credentials[].name",
+            "credentials[].registry",
+            "credentials[].repositoryPrefix",
+            "credentials[].revision"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/imageBuilds.e2e.test.ts completes a real fake-runner build with the first-party registry configured, asserts the hidden build_registry_pull row and its team repository prefix, and checks that the member-facing list stays empty. apps/plane/src/authz.e2e.test.ts inserts a system row directly and proves list/get/patch/delete never expose or mutate it for a viewer, the master token or another team. apps/plane/src/standaloneContainers.e2e.test.ts keeps the ordinary user credential list and render-input projection covered."
+        }
+      ],
+      "file": "container-build-registry-credentials.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-build-strategy",
       "version": 1,
       "owner": "containers",
@@ -336541,6 +336567,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "4052427482e351a5f77129f56331787f66cd0e15c615d5892610591853e4567f",
-  "planDigest": "5fa4b25b6d7fc7ed9abaf0e34af38bb089df51c5e659f1532a83601bb45982ba"
+  "definitionsDigest": "bbbc239dccf308aaf0a1da72fe3c9237cf84ccf39e3ff26bfefc6d142cab47de",
+  "planDigest": "7accee882397d1e11315990ea4d750cd6c6893c3019266ce053e76f109048f97"
 }

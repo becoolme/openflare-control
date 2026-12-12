@@ -1,0 +1,290 @@
+/**
+ * Plane-side first-party build-registry credential issuer
+ * (docs/image-build-pipeline.md §7.3).
+ *
+ * The plane mints one hidden read credential per team and stores it in
+ * `plane_registry_credentials` with kind `build_registry_pull`, scoped to
+ * `<teamId>/`. Render-inputs publishes it like any other team credential, so a
+ * successful build deployment names it in `imageCredentialRef`. The
+ * credential is invisible to the member-facing credential API.
+ *
+ * Push credentials are derived on demand from the same revision and the shared
+ * secret and are only ever delivered to a trusted runner in a claim response;
+ * they are never stored on the job row.
+ *
+ * Rotation is a revision bump: when the configured registry host or the shared
+ * secret no longer matches the stored row, the row is rewritten with
+ * `revision + 1` and a freshly derived password. Callers that own a cell
+ * publication (build completion) publish in the same transaction, so the
+ * changed `credentialRevision` reaches cells with the new render fingerprint.
+ */
+import { randomBytes } from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
+import {
+  buildRegistryCredential,
+  type BuildRegistryCredential,
+  type BuildRegistryPurpose,
+} from './buildRegistryCredentials.js'
+import { normalizeRegistryHost } from './imageResolver.js'
+import type { ImageBuildPushCredentialProvider } from './imageBuilds.js'
+import type { SecretsCipher } from './secretsCipher.js'
+
+export const BUILD_REGISTRY_PULL_CREDENTIAL_KIND = 'build_registry_pull'
+export const BUILD_REGISTRY_PULL_CREDENTIAL_NAME = '__build_registry_pull'
+const CREDENTIAL_LOCK_PREFIX = 'registry-credentials:'
+const MAX_REVISION = 1_000_000
+
+export interface BuildRegistrySettings {
+  /** Normalized registry host[:port]. */
+  registry: string
+  /** Shared HMAC secret also loaded by the registry auth shim. */
+  credentialSecret: string
+}
+
+export interface BuildRegistryPullCredential {
+  credentialRef: string
+  registry: string
+  username: string
+  password: string
+  repositoryPrefix: string
+  revision: number
+  /** True when this call rewrote an existing row with `revision + 1`. */
+  rotated: boolean
+  /** True when this call inserted the team's first hidden credential. */
+  created: boolean
+}
+
+const newCredentialRef = () => 'rc_' + randomBytes(12).toString('hex')
+
+/** Validate and normalize the operator-provided build-registry settings. */
+export function normalizeBuildRegistrySettings(input: {
+  registry: string
+  credentialSecret: string
+}): BuildRegistrySettings {
+  const registry = normalizeRegistryHost(input.registry)
+  if (!registry)
+    throw new Error('build registry host must be a bare host[:port] without a scheme or path')
+  if (input.credentialSecret.length < 32)
+    throw new Error('build registry credential secret must be at least 32 characters')
+  return { registry, credentialSecret: input.credentialSecret }
+}
+
+function credentialLockKey(teamId: string): string {
+  return `${CREDENTIAL_LOCK_PREFIX}${teamId}`
+}
+
+async function lockTeamCredentialRows(client: PoolClient, teamId: string): Promise<void> {
+  // The same advisory lock serializes user credential create/patch and the
+  // hidden minter, so the reserved name and the one-row-per-kind guarantee
+  // cannot race.
+  await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    credentialLockKey(teamId),
+  ])
+}
+
+function derived(
+  settings: BuildRegistrySettings,
+  purpose: BuildRegistryPurpose,
+  teamId: string,
+  revision: number
+): BuildRegistryCredential {
+  return buildRegistryCredential(settings.credentialSecret, { purpose, teamId, revision })
+}
+
+interface StoredCredentialRow {
+  credential_ref: string
+  registry: string
+  username: string
+  password: string
+  repository_prefix: string
+  revision: string | number
+  kind: string
+}
+
+function nextRevision(current: number): number {
+  if (current >= MAX_REVISION)
+    throw new Error('build registry pull credential revision limit reached')
+  return current + 1
+}
+
+/**
+ * Ensure the team's hidden read credential exists and matches the configured
+ * registry and shared secret. The caller must hold the team credential
+ * advisory lock (see `ensureBuildRegistryPullCredentialInTransaction`).
+ */
+export async function ensureBuildRegistryPullCredentialWithClient(
+  client: PoolClient,
+  secrets: SecretsCipher,
+  settings: BuildRegistrySettings,
+  teamId: string
+): Promise<BuildRegistryPullCredential> {
+  const { rows } = await client.query(
+    `select credential_ref, registry, username, password, repository_prefix, revision, kind
+       from plane_registry_credentials
+      where team_id=$1 and kind=$2
+      for update`,
+    [teamId, BUILD_REGISTRY_PULL_CREDENTIAL_KIND]
+  )
+  const row = rows[0] as StoredCredentialRow | undefined
+  const repositoryPrefix = `${teamId}/`
+
+  if (!row) {
+    const revision = 1
+    const credential = derived(settings, 'pull', teamId, revision)
+    const credentialRef = newCredentialRef()
+    await client.query(
+      `insert into plane_registry_credentials
+         (credential_ref, team_id, name, registry, username, password, repository_prefix, revision, kind)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        credentialRef,
+        teamId,
+        BUILD_REGISTRY_PULL_CREDENTIAL_NAME,
+        settings.registry,
+        credential.username,
+        secrets.encrypt(credential.password),
+        repositoryPrefix,
+        revision,
+        BUILD_REGISTRY_PULL_CREDENTIAL_KIND,
+      ]
+    )
+    return {
+      credentialRef,
+      registry: settings.registry,
+      username: credential.username,
+      password: credential.password,
+      repositoryPrefix,
+      revision,
+      rotated: false,
+      created: true,
+    }
+  }
+
+  const revision = Number(row.revision)
+  const expected = derived(settings, 'pull', teamId, revision)
+  let storedPassword: string
+  try {
+    storedPassword = secrets.decrypt(String(row.password))
+  } catch {
+    // A row sealed with a different PLANE_SECRETS_KEY cannot be reused. Rotate
+    // it in place instead of failing every build for the team.
+    storedPassword = ''
+  }
+  if (
+    String(row.registry) === settings.registry &&
+    String(row.username) === expected.username &&
+    storedPassword === expected.password &&
+    String(row.repository_prefix) === repositoryPrefix
+  ) {
+    return {
+      credentialRef: String(row.credential_ref),
+      registry: settings.registry,
+      username: expected.username,
+      password: expected.password,
+      repositoryPrefix,
+      revision,
+      rotated: false,
+      created: false,
+    }
+  }
+
+  const rotatedRevision = nextRevision(revision)
+  const rotated = derived(settings, 'pull', teamId, rotatedRevision)
+  await client.query(
+    `update plane_registry_credentials
+        set registry=$3, username=$4, password=$5, repository_prefix=$6,
+            revision=$7, updated_at=now()
+      where credential_ref=$1 and team_id=$2`,
+    [
+      String(row.credential_ref),
+      teamId,
+      settings.registry,
+      rotated.username,
+      secrets.encrypt(rotated.password),
+      repositoryPrefix,
+      rotatedRevision,
+    ]
+  )
+  return {
+    credentialRef: String(row.credential_ref),
+    registry: settings.registry,
+    username: rotated.username,
+    password: rotated.password,
+    repositoryPrefix,
+    revision: rotatedRevision,
+    rotated: true,
+    created: false,
+  }
+}
+
+/** Ensure the hidden credential inside an existing transaction. */
+export async function ensureBuildRegistryPullCredentialInTransaction(
+  client: PoolClient,
+  secrets: SecretsCipher,
+  settings: BuildRegistrySettings,
+  teamId: string
+): Promise<BuildRegistryPullCredential> {
+  await lockTeamCredentialRows(client, teamId)
+  return ensureBuildRegistryPullCredentialWithClient(client, secrets, settings, teamId)
+}
+
+/** Ensure the hidden credential on a standalone pool connection. */
+export async function ensureBuildRegistryPullCredential(
+  pool: Pool,
+  secrets: SecretsCipher,
+  settings: BuildRegistrySettings,
+  teamId: string
+): Promise<BuildRegistryPullCredential> {
+  const client = await pool.connect()
+  try {
+    await client.query('begin')
+    const credential = await ensureBuildRegistryPullCredentialInTransaction(
+      client,
+      secrets,
+      settings,
+      teamId
+    )
+    await client.query('commit')
+    return credential
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+/** Claim-time push credential issuer. A build claim fails closed when this
+ * provider cannot mint a credential, so it deliberately does not fall back to
+ * an ambient registry login. */
+export function createBuildRegistryPushCredentialProvider(
+  pool: Pool,
+  secrets: SecretsCipher,
+  settings: BuildRegistrySettings
+): ImageBuildPushCredentialProvider {
+  return async (input) => {
+    const pull = await ensureBuildRegistryPullCredential(pool, secrets, settings, input.teamId)
+    const push = derived(settings, 'push', input.teamId, pull.revision)
+    return {
+      registry: settings.registry,
+      username: push.username,
+      password: push.password,
+    }
+  }
+}
+
+/** Completion-time read credential issuer used for manifest verification. */
+export function createBuildRegistryReadCredentialProvider(
+  pool: Pool,
+  secrets: SecretsCipher,
+  settings: BuildRegistrySettings
+) {
+  return async (input: { teamId: string }) => {
+    const pull = await ensureBuildRegistryPullCredential(pool, secrets, settings, input.teamId)
+    return {
+      registry: pull.registry,
+      username: pull.username,
+      password: pull.password,
+    }
+  }
+}

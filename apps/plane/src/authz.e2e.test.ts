@@ -1453,6 +1453,51 @@ maybe('authorization negative matrix e2e', () => {
       expect(await workerExists('authz-a', 'app')).toBe(true)
     })
 
+    it('hides system build-registry credentials from members and other teams', async () => {
+      const ref = 'rc_' + 'a'.repeat(24)
+      await pool.query(
+        `insert into plane_registry_credentials
+           (credential_ref, team_id, name, registry, username, password, repository_prefix, kind)
+         values ($1,'authz-a','__build_registry_pull','registry.example.test','of1.pull.authz-a.1',
+                 'derived-password','authz-a/','build_registry_pull')
+         on conflict (credential_ref) do nothing`,
+        [ref]
+      )
+      try {
+        const path = `/api/v1/teams/authz-a/registry-credentials`
+        const listed = await call('GET', path, viewerA)
+        expect(listed.status).toBe(200)
+        expect(listed.body.data.credentials.some((entry: any) => entry.credentialRef === ref)).toBe(
+          false
+        )
+        expect(JSON.stringify(listed.body)).not.toContain('derived-password')
+        expect((await call('GET', `${path}/${ref}`, viewerA)).status).toBe(404)
+        // A viewer is refused before the route can even look the row up; the
+        // audit row above shows the read path hides it.
+        expect((await call('PATCH', `${path}/${ref}`, viewerA, { password: 'pwned' })).status).toBe(
+          403
+        )
+        expect((await call('DELETE', `${path}/${ref}`, viewerA)).status).toBe(403)
+        // Even the master token and another team cannot address the hidden row
+        // through the credential routes.
+        expect((await call('GET', `${path}/${ref}`, admin)).status).toBe(404)
+        expect((await call('PATCH', `${path}/${ref}`, admin, { password: 'pwned' })).status).toBe(
+          404
+        )
+        expect((await call('DELETE', `${path}/${ref}`, admin)).status).toBe(404)
+        expect(
+          (await call('GET', `/api/v1/teams/authz-b/registry-credentials/${ref}`, admin)).status
+        ).toBe(404)
+        const stored = await pool.query(
+          'select password from plane_registry_credentials where credential_ref=$1',
+          [ref]
+        )
+        expect(stored.rows[0].password).toBe('derived-password')
+      } finally {
+        await pool.query('delete from plane_registry_credentials where credential_ref=$1', [ref])
+      }
+    })
+
     it('a member credential cannot step up: protected actions are refused with no methods', async () => {
       await pool.query(
         'update plane_teams set allow_member_container_deploy=true where team_id=$1',
