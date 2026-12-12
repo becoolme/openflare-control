@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BuildCacheMetrics } from 'openflare-build-cache'
@@ -647,15 +647,19 @@ test('secret files are written with mode 0600 in a 0700 directory', async () => 
   }
 })
 
-test('the effective Dockerfile is capped and must be valid UTF-8', async () => {
+test('the effective Dockerfile is capped before reading and must be valid UTF-8', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ofbk-dockerfile-'))
   try {
     const oversized = join(root, 'big')
     await mkdir(oversized, { recursive: true })
-    await writeFile(join(oversized, 'Dockerfile'), Buffer.alloc(EFFECTIVE_DOCKERFILE_BYTES + 1, 65))
+    const oversizedFile = join(oversized, 'Dockerfile')
+    await writeFile(oversizedFile, Buffer.alloc(EFFECTIVE_DOCKERFILE_BYTES + 1, 65))
+    await chmod(oversizedFile, 0)
     await assert.rejects(
       () => readEffectiveDockerfile(oversized, 'Dockerfile'),
-      (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED')
+      (error) =>
+        isRunnerError(error, 'BUILD_LIMIT_EXCEEDED') &&
+        error.metadata.dockerfileBytes === EFFECTIVE_DOCKERFILE_BYTES + 1
     )
     const invalid = join(root, 'invalid')
     await mkdir(invalid, { recursive: true })
@@ -668,6 +672,29 @@ test('the effective Dockerfile is capped and must be valid UTF-8', async () => {
     await mkdir(valid, { recursive: true })
     await writeFile(join(valid, 'Dockerfile'), 'FROM scratch\n')
     assert.equal(await readEffectiveDockerfile(valid, 'Dockerfile'), 'FROM scratch\n')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('the effective Dockerfile must be a regular file, never a symlink', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ofbk-dockerfile-type-'))
+  try {
+    const linked = join(root, 'linked')
+    await mkdir(linked, { recursive: true })
+    await writeFile(join(linked, 'real'), 'FROM scratch\n')
+    await symlink('real', join(linked, 'Dockerfile'))
+    await assert.rejects(
+      () => readEffectiveDockerfile(linked, 'Dockerfile'),
+      (error) => isRunnerError(error, 'BUILD_INPUT_INVALID') && /regular file/.test(error.message)
+    )
+
+    const directory = join(root, 'directory')
+    await mkdir(join(directory, 'Dockerfile'), { recursive: true })
+    await assert.rejects(
+      () => readEffectiveDockerfile(directory, 'Dockerfile'),
+      (error) => isRunnerError(error, 'BUILD_INPUT_INVALID') && /regular file/.test(error.message)
+    )
   } finally {
     await rm(root, { recursive: true, force: true })
   }
