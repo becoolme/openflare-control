@@ -9150,6 +9150,29 @@
         }
       ],
       "file": "volume-backups.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "worker-binding-sizes",
+      "version": 1,
+      "owner": "workers",
+      "responseCoverage": [
+        {
+          "operation": "worker.bindings.sizes",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes",
+          "fields": [
+            "sizes.*",
+            "versionId"
+          ],
+          "evidence": "apps/plane/src/admin/bindingSizes.test.ts covers D1/DO/workflow/R2 observation mapping, cross-team omission, missing observations and per-kind failure isolation; apps/console/test/e2e.workers.browser.test.ts asserts the real HTTP response through the Bindings table and exact tooltips",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "workers"
+        }
+      ],
+      "file": "worker-binding-sizes.v1.json"
     }
   ],
   "operations": [
@@ -337098,6 +337121,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "07e9899641091766bb58543a64393fc17b1743523e25c239982c03f6ce503b54",
-  "planDigest": "69c1aba125ffc2666fdb70fd59c040e1f6981f13a9ffa755a64babc496c4845d"
+  "definitionsDigest": "f5f14a0572227cab2f32341002c0e046f0b4af29d4be6dcfdb0f3e38d8ad9c11",
+  "planDigest": "589832bc3f0876715c2db667d9c73c4e5c488ca622120ea87f24a0b8855771fd"
 }
