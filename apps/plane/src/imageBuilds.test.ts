@@ -21,6 +21,7 @@ import {
   normalizeProtectedOwners,
 } from './imageBuilds.js'
 import {
+  createImageBuildManifestDeleter,
   createImageBuildManifestVerifier,
   validateImageBuildCompletionReference,
 } from './imageBuildCompletion.js'
@@ -399,5 +400,102 @@ describe('image build completion validation and manifest verifier', () => {
     await expect(mismatch(verifierInput)).rejects.toMatchObject({
       buildErrorCode: 'BUILD_DIGEST_MISMATCH',
     })
+  })
+
+  it('reports the fetched manifest declared blobs for the storage quota', async () => {
+    const layer = 'sha256:' + 'a'.repeat(64)
+    const config = 'sha256:' + 'b'.repeat(64)
+    const seen: { image?: string; credential?: unknown } = {}
+    const verifier = createImageBuildManifestVerifier({
+      readCredentialProvider: () => ({
+        registry: 'registry.example.test',
+        username: 'read-user',
+        password: 'read-password',
+      }),
+      resolveImageManifest: async (image, options) => {
+        seen.image = image
+        seen.credential = options?.credential
+        return {
+          digestRef: `registry.example.test/team-a/app-one@${digest}`,
+          digest,
+          body: JSON.stringify({
+            config: { digest: config, size: 10 },
+            layers: [
+              { digest: layer, size: 200 },
+              { digest: layer, size: 200 },
+            ],
+          }),
+        }
+      },
+    })
+    await expect(verifier(verifierInput)).resolves.toEqual({
+      declaredBlobs: [
+        { digest: config, size: 10 },
+        { digest: layer, size: 200 },
+      ],
+    })
+    expect(seen.image).toBe(coordinates.imageRef)
+    expect(seen.credential).toMatchObject({ repositoryPrefix: 'team-a/' })
+
+    const mismatch = createImageBuildManifestVerifier({
+      readCredentialProvider: () => ({
+        registry: 'registry.example.test',
+        username: 'read-user',
+        password: 'read-password',
+      }),
+      resolveImageManifest: async () => ({
+        digestRef: `registry.example.test/team-a/app-one@${digest}`,
+        digest: 'sha256:' + 'c'.repeat(64),
+        body: '{}',
+      }),
+    })
+    await expect(mismatch(verifierInput)).rejects.toMatchObject({
+      buildErrorCode: 'BUILD_DIGEST_MISMATCH',
+    })
+
+    // Neither a digest resolver nor a manifest fetcher fails closed.
+    const noResolver = createImageBuildManifestVerifier({
+      readCredentialProvider: () => ({
+        registry: 'registry.example.test',
+        username: 'read-user',
+        password: 'read-password',
+      }),
+    })
+    await expect(noResolver(verifierInput)).rejects.toMatchObject({
+      buildErrorCode: 'BUILD_MANIFEST_UNRESOLVED',
+    })
+  })
+
+  it('deletes a refused manifest by digest with the team push credential', async () => {
+    const seen: { image?: string; credential?: unknown } = {}
+    const deleter = createImageBuildManifestDeleter({
+      pushCredentialProvider: () => ({
+        registry: 'registry.example.test',
+        username: 'push-user',
+        password: 'push-password',
+      }),
+      deleteImageManifest: async (image, options) => {
+        seen.image = image
+        seen.credential = options?.credential
+      },
+    })
+    await deleter(verifierInput)
+    expect(seen.image).toBe(`registry.example.test/team-a/app-one@${digest}`)
+    expect(seen.credential).toEqual({
+      registry: 'registry.example.test',
+      username: 'push-user',
+      password: 'push-password',
+      repositoryPrefix: 'team-a/',
+    })
+
+    // A missing credential refuses without calling the registry at all.
+    let calls = 0
+    const unavailable = createImageBuildManifestDeleter({
+      deleteImageManifest: async () => {
+        calls += 1
+      },
+    })
+    await expect(unavailable(verifierInput)).rejects.toThrow(/push credential is unavailable/)
+    expect(calls).toBe(0)
   })
 })

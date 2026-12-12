@@ -24,6 +24,7 @@
  * logs are deleted with their build row.
  */
 import type { Pool, PoolClient } from 'pg'
+import { forgetTeamImageBlobs } from './imageBuildQuotas.js'
 import { resolveBatchedDeleteOptions, type BatchedDeleteOptions } from './retentionBatch.js'
 import {
   normalizeImageBuildRegistryCredentials,
@@ -346,6 +347,13 @@ export async function pruneBuildImageTags(
         candidate.buildId,
       ]
     )
+    // The collected image no longer holds storage the image quota counts;
+    // drop its ledger rows so the ledger stays bounded.
+    await forgetTeamImageBlobs(pool, {
+      registry: validated.registry,
+      repository: validated.repository,
+      digest: validated.digest,
+    })
     if (outcome === 'deleted') report.buildImagesDeleted += 1
     else report.buildImagesAlreadyGone += 1
   }
@@ -499,6 +507,58 @@ export async function isBuildImageCollected(
 }
 
 /** A newly activated build of this digest supersedes an earlier collection. */
+/**
+ * True when another deployment of the container in the same registry
+ * repository, or another succeeded build, still names `digest`. The completion refusal path checks this before it
+ * deletes a refused manifest: a rebuild can reproduce the digest an existing
+ * (possibly serving or rollback-able) deployment runs, and deleting the
+ * manifest by digest would break that deployment.
+ */
+export async function isBuildImageDigestReferenced(
+  db: Queryable,
+  input: {
+    containerId: string
+    deploymentId: string
+    buildId: string
+    registry: string
+    repository: string
+    digest: string
+  }
+): Promise<boolean> {
+  // A manifest delete is scoped to one registry repository, so only a
+  // deployment whose image lives in that repository can share it; the same
+  // digest under another repository is a different manifest entry.
+  const { rows } = await db.query(
+    `select (
+       exists (
+         select 1 from plane_container_deployments d
+          where d.container_id = $1
+            and d.deployment_id <> $2
+            and ${DEPLOYMENT_DIGEST_SQL} = $4
+            and regexp_replace(
+                  regexp_replace(coalesce(d.spec->>'image', ''), '@sha256:[0-9a-f]{64}$', ''),
+                  ':[^:/]+$', ''
+                ) = $5
+       )
+       or exists (
+         select 1 from plane_image_builds b
+          where b.container_id = $1
+            and b.build_id <> $3
+            and b.status = 'SUCCEEDED'
+            and b.digest = $4
+       )
+     ) as referenced`,
+    [
+      input.containerId,
+      input.deploymentId,
+      input.buildId,
+      input.digest,
+      `${input.registry}/${input.repository}`,
+    ]
+  )
+  return rows[0]?.referenced === true
+}
+
 export async function clearCollectedBuildImage(
   db: Queryable,
   ref: CollectedBuildImageRef

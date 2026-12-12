@@ -14653,6 +14653,13 @@
           "defaulted": false
         },
         {
+          "path": "teams[].quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "teams[].quotas.previewsMax",
           "type": "number",
           "optional": true,
@@ -14766,6 +14773,13 @@
           "path": "team.quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -18415,6 +18429,21 @@
           }
         },
         {
+          "path": "quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "quotas.previewsMax",
           "type": "number",
           "optional": true,
@@ -18537,6 +18566,13 @@
           "path": "team.quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -35825,6 +35861,13 @@
           "path": "team.quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },

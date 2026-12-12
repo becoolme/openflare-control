@@ -476,6 +476,10 @@ packing a context.
 - `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
   platform-default upload-storage quota. A team's `uploadStorageBytes` quota
   overrides it; `null` means this default and `0` disables uploads for the team.
+- `PLANE_IMAGE_STORAGE_BYTES` (default `10737418240`, 10 GiB): platform-default
+  image-storage quota. A team's `imageStorageBytes` quota overrides it; `null`
+  means this default and `0` disables the plane-side completion check for the
+  team (the registry shim's own quota still applies).
 
 The upload bytes are operational data, not static assets. They are not part of
 the asset store and are not exposed through the management API. The only download
@@ -544,10 +548,32 @@ default and `0` disables builds for that team:
   (`claimed_at` to `finished_at`) of terminal build rows, plus one estimated
   minute per 10 MiB of compressed context at enqueue. A build superseded or
   canceled before a runner claimed it uses no minutes.
+- `imageStorageBytes` (default 10 GiB): unique image blob bytes retained for
+  the team, checked at build completion before activation. `null` uses the
+  platform default (`PLANE_IMAGE_STORAGE_BYTES`); `0` disables the plane-side
+  completion check.
 
 Monthly usage is derived from terminal build rows on every request, so it
 survives a plane restart and a lost replica. An over-quota enqueue returns
 `429 OF_BUILD_QUOTA_EXCEEDED` and names the limiting dimension.
+
+At completion the plane fetches the pushed manifest and charges only the
+declared digests (config, layers, child manifests) the team's retained images
+do not already reference in `plane_team_image_blobs` (images the build image
+GC collected and images of deleted containers do not count; the GC drops a
+collected image's rows); the comparison, the blob insert and
+the activation commit in one transaction under the per-team build quota
+lock, so a layer shared by two of the team's images is charged once and
+concurrent completions cannot spend the same remaining bytes twice. An
+over-quota completion fails the build terminally with
+`BUILD_STORAGE_QUOTA_EXCEEDED`, answers `429 OF_BUILD_QUOTA_EXCEEDED` naming
+`imageStorageBytes`, deletes the pushed manifest by digest (best effort and
+skipped when another deployment or succeeded build of the container names the
+digest; the registry GC reclaims any leftover), and leaves the previous
+deployment active. A completion that adds no new bytes is never refused, so
+a lowered quota cannot block a rebuild of an already-stored image. A verifier without declared blob sizes (an injected digest-only
+resolver) skips the plane-side check; the registry shim's quota still
+applies at push time.
 
 Cancellation and supersede are plane-side fences as well as runner signals.
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`

@@ -74,19 +74,20 @@ maybe('build registry against a real Distribution registry', () => {
   const pushBlob = async (
     repository: string,
     data: Buffer,
+    credential: { username: string; password: string } = pushA,
     base: string = shimBase
   ): Promise<string> => {
     const digest = digestOf(data)
     const started = await fetch(`${base}/v2/${repository}/blobs/uploads/`, {
       method: 'POST',
-      headers: { authorization: basic(pushA) },
+      headers: { authorization: basic(credential) },
     })
     expect(started.status, 'blob upload start').toBe(202)
     const location = withDigest(started.headers.get('location') ?? '', digest, base)
     const put = await fetch(location, {
       method: 'PUT',
       body: new Uint8Array(data),
-      headers: { authorization: basic(pushA) },
+      headers: { authorization: basic(credential) },
     })
     expect(put.status, 'blob upload put').toBe(201)
     return digest
@@ -251,17 +252,17 @@ maybe('build registry against a real Distribution registry', () => {
       const oldConfig = Buffer.alloc(10, 7)
       const oldLayer = Buffer.alloc(20, 8)
       const oldBody = manifestBody(
-        await pushBlob('team-a/api', oldConfig, gcBase),
+        await pushBlob('team-a/api', oldConfig, pushA, gcBase),
         oldConfig.length,
-        await pushBlob('team-a/api', oldLayer, gcBase),
+        await pushBlob('team-a/api', oldLayer, pushA, gcBase),
         oldLayer.length
       )
       const keepConfig = Buffer.alloc(10, 9)
       const keepLayer = Buffer.alloc(20, 10)
       const keepBody = manifestBody(
-        await pushBlob('team-a/api', keepConfig, gcBase),
+        await pushBlob('team-a/api', keepConfig, pushA, gcBase),
         keepConfig.length,
-        await pushBlob('team-a/api', keepLayer, gcBase),
+        await pushBlob('team-a/api', keepLayer, pushA, gcBase),
         keepLayer.length
       )
       expect((await putManifest('team-a/api', oldTag, oldBody, pushA, gcBase)).status).toBe(201)
@@ -362,6 +363,40 @@ maybe('build registry against a real Distribution registry', () => {
       headers: { authorization: basic(pullA), accept: MANIFEST_ACCEPT },
     })
     expect(stored.status).toBe(404)
+  }, 60_000)
+
+  it('deletes a manifest by digest with the push credential only', async () => {
+    // The plane deletes a quota-refused push by digest (image-build pipeline
+    // §13.3): the pull credential may not delete, the push credential does,
+    // and afterwards neither the digest nor the tag resolves. This runs
+    // before the other team-b push below so team-b still has quota headroom.
+    const configData = Buffer.alloc(4, 7)
+    const layerData = Buffer.alloc(4, 8)
+    const configDigest = await pushBlob('team-b/api', configData, pushB)
+    const layerDigest = await pushBlob('team-b/api', layerData, pushB)
+    const body = manifestBody(configDigest, configData.length, layerDigest, layerData.length)
+    const manifestDigest = digestOf(Buffer.from(body))
+    const pushed = await putManifest('team-b/api', 'build-delete-check', body, pushB)
+    expect(pushed.status).toBe(201)
+
+    const pullDelete = await fetch(`${shimBase}/v2/team-b/api/manifests/${manifestDigest}`, {
+      method: 'DELETE',
+      headers: { authorization: basic(pullB) },
+    })
+    expect(pullDelete.status).toBe(403)
+
+    const deleted = await fetch(`${shimBase}/v2/team-b/api/manifests/${manifestDigest}`, {
+      method: 'DELETE',
+      headers: { authorization: basic(pushB) },
+    })
+    expect(deleted.status).toBe(202)
+
+    for (const ref of [manifestDigest, 'build-delete-check']) {
+      const res = await fetch(`${shimBase}/v2/team-b/api/manifests/${ref}`, {
+        headers: { authorization: basic(pullB), accept: MANIFEST_ACCEPT },
+      })
+      expect(res.status, ref).toBe(404)
+    }
   }, 60_000)
 
   it('keeps a same-team push working for a second team when it fits', async () => {
