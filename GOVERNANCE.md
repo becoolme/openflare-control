@@ -54,7 +54,11 @@ control-plane repository.
 
 - Releases are cut from `main` by a maintainer. Tags matching `v*` publish the
   release image train; `openflare-control` is published to npm from a release
-  commit by a maintainer with publish rights.
+  commit by a maintainer with publish rights. Both publish paths require
+  approval in the protected `release-publish` environment and verify the
+  release actor in-workflow; see
+  [docs/security/release-authorization.md](docs/security/release-authorization.md)
+  for the required environment and tag-ruleset settings.
 - A release candidate tag (`vX.Y.Z-rc.N`) may be cut for validation. A final
   release is not required to have one.
 - Every release runs the release security gate before any artifact is

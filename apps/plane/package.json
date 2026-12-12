@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && cp src/schema.sql dist/schema.sql && cp ../../docs/management-api.md dist/mcp/management-api.md",
+    "build": "tsc -p tsconfig.json && cp src/schema.sql dist/schema.sql && cp src/appCatalog.default.v1.json dist/appCatalog.default.v1.json && cp ../../docs/management-api.md dist/mcp/management-api.md",
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",

@@ -9,6 +9,7 @@ import { browserRunPayloadForCell } from '../browserRunPayload.js'
 import { readJson } from '../requestJson.js'
 import { DEFAULT_D1_TRANSFER_MAX_BYTES, d1TransferExportRef } from '../d1TransferArtifacts.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
+import { VOLUME_RESTORE_OP_KIND, markVolumeRestoreOpsDelivered } from '../volumeRestores.js'
 import {
   CONTAINER_EXEC_OP_KIND,
   expireContainerExecs,
@@ -21,6 +22,11 @@ import {
   verifyVolumeBackupDone,
   volumeBackupDoneRef,
 } from '../cellVolumeBackups.js'
+import {
+  applyVolumeRestoreAck,
+  verifyVolumeRestoreDone,
+  volumeRestoreDoneRef,
+} from '../cellVolumeRestores.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -65,6 +71,8 @@ export function registerCellOpsReadRoutes(
           [volumeOps]
         )
       }
+      const restoreOps = rows.filter((r) => r.kind === VOLUME_RESTORE_OP_KIND).map((r) => r.id)
+      if (restoreOps.length) await markVolumeRestoreOpsDelivered(deps.pool, restoreOps)
       const execOps = rows.filter((r) => r.kind === CONTAINER_EXEC_OP_KIND).map((r) => r.id)
       if (execOps.length) {
         await deps.pool.query(
@@ -181,6 +189,16 @@ export function registerCellOpsAckRoutes(
           malformed++
           continue
         }
+        // Staged volume restore: DONE must name the exact restore, phase,
+        // validation and staging identity. It is never enough for the cell
+        // merely to report success.
+        const isVolumeRestore = pendingLifecycle?.kind === VOLUME_RESTORE_OP_KIND
+        const restoreRef =
+          isVolumeRestore && status === 'DONE' ? volumeRestoreDoneRef(ack.result) : null
+        if (isVolumeRestore && status === 'DONE' && !restoreRef) {
+          malformed++
+          continue
+        }
         // Mediated exec output is inline, so DONE is accepted only with the
         // strict bounded result shape. A malformed result must never reach
         // the team-facing operation row.
@@ -235,6 +253,13 @@ export function registerCellOpsAckRoutes(
               await tx.query('rollback')
               return -1
             }
+            if (
+              restoreRef &&
+              !(await verifyVolumeRestoreDone(tx, pendingLifecycle!.id, restoreRef))
+            ) {
+              await tx.query('rollback')
+              return -1
+            }
             const r = await tx.query(
               `update plane_cell_ops
                  set status=$1, result=$2, error=$3,
@@ -257,6 +282,16 @@ export function registerCellOpsAckRoutes(
                 done.id,
                 status,
                 volumeRef,
+                volumeAckError(ack.error, ack.result)
+              )
+            }
+            if (done?.kind === VOLUME_RESTORE_OP_KIND) {
+              await applyVolumeRestoreAck(
+                tx,
+                cellId,
+                done.id,
+                status,
+                restoreRef,
                 volumeAckError(ack.error, ack.result)
               )
             }
