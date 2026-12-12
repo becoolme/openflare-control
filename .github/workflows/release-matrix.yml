@@ -184,8 +184,13 @@ jobs:
       # the `up` below only builds and starts.
       - name: Pull third-party images (with retries)
         run: |
+          # Skip services that build or reuse a locally built `:local` image
+          # (contract-upstream runs openflare-plane:local without a build key).
+          mapfile -t services < <(docker compose config --format json \
+            | jq -r '.services | to_entries[] | select(.value.build == null and ((.value.image // "") | test(":local$") | not)) | .key')
+          [ "${#services[@]}" -gt 0 ] || exit 0
           for attempt in 1 2 3 4 5; do
-            docker compose pull --ignore-buildable && exit 0
+            docker compose pull "${services[@]}" && exit 0
             echo "image pull attempt $attempt failed; retrying" >&2
             sleep $((attempt * 20))
           done

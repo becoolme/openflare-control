@@ -1945,6 +1945,13 @@
           "op": "metric",
           "endpoint": "hostMetrics",
           "path": "/api/v1/metrics/host",
+          "select": {
+            "path": "series",
+            "key": "labels.cell",
+            "value": {
+              "$ref": "cellIdentity.cellId"
+            }
+          },
           "assertions": [
             {
               "path": "nodes",
