@@ -211,7 +211,7 @@ The claim response contains only what the runner needs for one attempt:
     "outputLimitBytes": 2097152,
     "maxImageBytes": 5368709120
   },
-  "cachePolicy": { "mode": "off" },
+  "cachePolicy": { "mode": "per-project" },
   "protectedOwners": [
     {
       "teamId": "team-...",
@@ -240,9 +240,11 @@ Rules:
   secrets. `projectId` and `environmentId` are `null` for a legacy container
   without an environment; a claim with any null owner id is a cache-off build
   and the runner must never invent an owner (§12).
-- `cachePolicy` is the policy recorded on the job row at enqueue. It is `off`
-  until the per-owner worker exists (§15 step 2); a missing or malformed
-  recorded policy also reads as `off` at claim time.
+- `cachePolicy` is the policy recorded on the job row at enqueue: new jobs
+  record `per-project`. A missing or malformed recorded policy reads as
+  `off` at claim time, and a claim without a complete owner tuple is forced
+  to `off`. Recording `per-project` does not enable caching by itself: a
+  runner with `BUILD_CACHE_MODE=off` still runs the build uncached.
 - `protectedOwners` is the bounded queued-owner snapshot (§8.4): the distinct
   cache owners with a `QUEUED`, `PREPARING`, `BUILDING` or `PUSHING` build on
   the claimed build's cell, including the claimed owner, sorted by owner

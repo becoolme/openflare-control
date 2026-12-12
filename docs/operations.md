@@ -701,6 +701,12 @@ plus the lease-release request completes before SIGKILL.
   crashed runner's expired lease is cleared by the startup sweep. Eviction also
   protects every owner in the latest claim's bounded queued-owner snapshot, and
   falls back to leases and running workers only when no snapshot is available.
+- `BUILD_CACHE_METRICS_PORT` (default `9496`): loopback-only Prometheus
+  endpoint (`127.0.0.1`, `GET /metrics`) with the build-cache series from
+  the build-cache design §9.2. Set `0` to disable it.
+- `BUILD_CACHE_METRICS_MAX_OWNER_LABELS` (default `100`): owner label sets
+  exported individually in `openflare_build_cache_size_bytes`; owners beyond
+  the cap aggregate into the `other` label set.
 
 ### First-party build registry (builds profile)
 

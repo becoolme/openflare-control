@@ -868,6 +868,7 @@ export class BuildKitExecutor {
    *   cacheSlots?: import('./cacheSlots.mjs').BuildCacheSlotManager | null,
    *   runnerCacheKey?: Uint8Array | null,
    *   cacheAdmission?: { admitNewWrites(): boolean } | null,
+   *   cacheMetrics?: import('openflare-build-cache').BuildCacheMetrics | null,
    *   logger?: { info(message: string): void, warn(message: string): void, error(message: string): void },
    * }} [options]
    */
@@ -884,6 +885,7 @@ export class BuildKitExecutor {
     this.cacheSlots = options.cacheSlots ?? null
     this.runnerCacheKey = options.runnerCacheKey ?? null
     this.cacheAdmission = options.cacheAdmission ?? null
+    this.cacheMetrics = options.cacheMetrics ?? null
     this.logger = options.logger ?? { info: () => {}, warn: () => {}, error: () => {} }
     if (this.cacheSlots !== null && this.runnerCacheKey === null) {
       throw new Error('BuildKitExecutor cache slots require the runner cache key')
@@ -973,6 +975,42 @@ export class BuildKitExecutor {
   }
 
   /**
+   * Count one completed cache solve in the §9.2 counters. Classification
+   * follows the slot attachment decision: no cache identity is `skipped`,
+   * an attached pre-existing state is a `hit` (even when a source change
+   * misses its dependent steps), and a fresh state is `cold`. Step counts
+   * come from the raw progress parse; an unavailable parse contributes
+   * zeros instead of guessed numbers.
+   *
+   * @param {{
+   *   cacheIdentity: import('./cacheIdentity.mjs').DerivedCacheIdentity | null,
+   *   slotHandle: import('./cacheSlots.mjs').BuildCacheSlotHandle | null,
+   *   stats: import('openflare-build-cache').BuildKitCacheProgressResult,
+   * }} input
+   */
+  recordCacheMetrics(input) {
+    if (this.cacheMetrics === null) return
+    try {
+      const outcome =
+        input.cacheIdentity === null
+          ? 'skipped'
+          : input.slotHandle?.cacheValidation.attached === true
+            ? 'hit'
+            : 'cold'
+      const unavailable = input.stats.cacheStatsUnavailable === true
+      this.cacheMetrics.recordBuild({
+        outcome,
+        hitSteps: unavailable ? 0 : input.stats.hitSteps,
+        missSteps: unavailable ? 0 : input.stats.missSteps,
+      })
+    } catch (error) {
+      // Metrics are observability only: a broken counter must never fail a
+      // build whose cache solve already succeeded.
+      this.logger.warn(`build cache metrics could not be recorded: ${this.describeError(error)}`)
+    }
+  }
+
+  /**
    * Scan the just-pushed candidate image for a claimed secret before its
    * digest can be reported (docs/build-cache.md §6.3). A match deletes the
    * candidate tag, quarantines the owner's current cache state through the
@@ -985,6 +1023,7 @@ export class BuildKitExecutor {
    *   digest: string,
    *   slotHandle: import('./cacheSlots.mjs').BuildCacheSlotHandle | null,
    *   signal: AbortSignal,
+   *   cacheSizeBytes?: number | null,
    * }} input
    * @returns {Promise<void>}
    */
@@ -1049,6 +1088,23 @@ export class BuildKitExecutor {
     if (input.slotHandle !== null && this.cacheSlots !== null) {
       try {
         await this.cacheSlots.quarantineStorageState(input.slotHandle)
+        if (this.cacheMetrics !== null) {
+          try {
+            this.cacheMetrics.recordEvictions([
+              {
+                reason: 'secret_leak',
+                sizeBytes:
+                  input.cacheSizeBytes !== null && input.cacheSizeBytes !== undefined
+                    ? input.cacheSizeBytes
+                    : 0,
+              },
+            ])
+          } catch (metricsError) {
+            this.logger.warn(
+              `build ${input.claim.buildId} secret-leak eviction could not be recorded: ${this.describeError(metricsError)}`
+            )
+          }
+        }
       } catch (error) {
         cacheQuarantined = false
         this.logger.warn(
@@ -2212,6 +2268,7 @@ export class BuildKitExecutor {
       buildLogOutput.stdout = `${buildLogOutput.stdout}${buildLogOutput.stdout.length === 0 || buildLogOutput.stdout.endsWith('\n') ? '' : '\n'}${cacheSummary}\n`
       await input.recordOutput('build', buildLogOutput)
       this.assertBuildctlOutcome(buildLogOutput, 'build', 'buildctl build')
+      this.recordCacheMetrics({ cacheIdentity, slotHandle, stats: cacheStats })
 
       input.assertActive('push')
       await input.enterPhase('PUSHING', { step: 'push', message: 'image push started' })
@@ -2248,6 +2305,7 @@ export class BuildKitExecutor {
         digest,
         slotHandle,
         signal,
+        cacheSizeBytes,
       })
       if (slotHandle !== null && this.cacheSlots !== null) {
         // Cache bookkeeping is deliberately best-effort: the image digest is

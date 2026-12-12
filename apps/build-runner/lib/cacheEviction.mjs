@@ -208,6 +208,7 @@ export class BuildCacheEvictionManager {
    *   } | null,
    *   clock?: import('openflare-runner-core').RunnerClock,
    *   logger?: { info(message: string): void, warn(message: string): void, error(message: string): void },
+   *   metrics?: import('openflare-build-cache').BuildCacheMetrics | null,
    *   leaseGraceMs?: number,
    *   measureMaxEntries?: number,
    *   measureTimeoutMs?: number,
@@ -240,6 +241,7 @@ export class BuildCacheEvictionManager {
       'measureTimeoutMs'
     )
     this.slots = options.slots ?? null
+    this.metrics = options.metrics ?? null
     this.clock = options.clock ?? systemClock
     this.logger = options.logger ?? { info: () => {}, warn: () => {}, error: () => {} }
 
@@ -408,12 +410,19 @@ export class BuildCacheEvictionManager {
     let freedBytes = 0
     let deleted = 0
     let failed = 0
+    /** @type {{ reason: import('openflare-build-cache').BuildCacheEvictionMetricReason, sizeBytes: number }[]} */
+    const deletedEvictions = []
+    /** @type {Set<string>} */
+    const deletedStorageIds = new Set()
     for (const eviction of plan.evictions) {
       try {
         const outcome = await this.deleteStorage(eviction.storageId, protectedStorageIds)
         if (outcome.deleted) {
           deleted += 1
           freedBytes += eviction.sizeBytes
+          deletedStorageIds.add(eviction.storageId)
+          // The planner's ttl/lru/corrupt reasons are the §9.2 reasons.
+          deletedEvictions.push({ reason: eviction.reason, sizeBytes: eviction.sizeBytes })
         } else {
           failed += 1
         }
@@ -450,6 +459,50 @@ export class BuildCacheEvictionManager {
         `freed ${freedBytes} bytes, remaining ${remainingBytes}, protected ${plan.protectedBytes}, ` +
         `over capacity: ${overCapacity}, degraded: ${degraded}`
     )
+
+    if (this.metrics !== null) {
+      try {
+        if (deletedEvictions.length > 0) this.metrics.recordEvictions(deletedEvictions)
+        if (overCapacity) this.metrics.recordOverCapacityPass()
+        // Protection for the gauge mirrors the planner: attached or leased
+        // storage ids, plus every remaining state of snapshot-queued owners.
+        /** @type {Set<string>} */
+        const protectedSnapshotIds = new Set(protectedStorageIds)
+        if (this.protectedOwnersAvailable) {
+          for (const entry of entries) {
+            if (
+              !deletedStorageIds.has(entry.storageId) &&
+              this.protectedOwners.some((owner) => sameOwner(owner, entry.owner)) &&
+              entry.metadataValid
+            ) {
+              protectedSnapshotIds.add(entry.storageId)
+            }
+          }
+        }
+        const remainingEntries = entries.filter((entry) => !deletedStorageIds.has(entry.storageId))
+        this.metrics.setSnapshot({
+          // Corrupt entries have no trustworthy owner (their placeholder
+          // embeds a storage id fragment) and must never become metric
+          // labels; they still count towards the total entry gauge.
+          entries: remainingEntries
+            .filter((entry) => entry.metadataValid)
+            .map((entry) => ({
+              owner: {
+                teamId: entry.owner.teamId,
+                projectId: entry.owner.projectId,
+                containerId: entry.owner.containerId,
+              },
+              sizeBytes: entry.sizeBytes,
+            })),
+          protectedEntries: remainingEntries.filter((entry) =>
+            protectedSnapshotIds.has(entry.storageId)
+          ).length,
+          totalEntries: remainingEntries.length,
+        })
+      } catch (error) {
+        this.logger.warn(`cache eviction metrics could not be recorded: ${this.describe(error)}`)
+      }
+    }
 
     return {
       reason,
