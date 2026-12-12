@@ -1,23 +1,30 @@
 # Release-matrix-only overlay for the real image build pipeline lane
-# (scripts/e2e-build-pipeline.mjs, issue #495). Layered after the dev
-# source-build overlay by the release-matrix `e2e-build-pipeline` job:
+# (scripts/e2e-build-pipeline.mjs, issue #495; framework fixtures, issue #548).
+# Layered after the dev source-build overlay by the release-matrix
+# `e2e-build-pipeline` job:
 #
 #   docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:
 #   docker-compose.all-in-one.standalone-containers.yml:
 #   docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:
 #   .github/docker-compose.build-pipeline.yml
 #
-# with COMPOSE_PROFILES=containers,builds. It only carries test-lane
+# with COMPOSE_PROFILES=containers,builds,gitdeploy. It only carries test-lane
 # wiring that must never ship in a stock install:
 #
-#   * the plane trusts the lane's minted registry CA for manifest
+#   * the plane trusts the lane's minted CA for registry manifest
 #     resolution (NODE_EXTRA_CA_CERTS), and refuses oversized test
 #     uploads at a 1 MiB cap (the plane's own config minimum) so the
 #     oversized-upload case stays small;
 #   * the build-runner mounts the same CA file at the identical host path
 #     and pins it into the BuildKit daemon via
 #     BUILD_RUNNER_REGISTRY_CA_FILE, so the daemon can push to the
-#     lane's private-CA registry.
+#     lane's private-CA registry;
+#   * the git-runner trusts the same CA for the fixture GitHub double, and
+#     the fixture service answers api.github.com and github.com on the
+#     gitdeploy network so the real GitHub App client path is exercised
+#     without a live App;
+#   * the plane uses a local redirect origin for the console-managed App
+#     install callback the fixture lane drives.
 #
 # OPENFLARE_BUILD_PIPELINE_CA_SOURCE is the absolute host path of the CA
 # file the workflow mints under OPENFLARE_CONFIG_ROOT.
@@ -26,10 +33,57 @@ services:
     environment:
       NODE_EXTRA_CA_CERTS: /run/build-pipeline-ca/ca.crt
       PLANE_CONTAINER_UPLOAD_MAX_BYTES: '1048576'
+      # The fixture lane drives the console-managed App install callback and
+      # only checks the redirect location; a loopback origin keeps the passkey
+      # validation valid without a public hostname.
+      CONSOLE_PUBLIC_ORIGIN: http://localhost:3000
     volumes:
       - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:/run/build-pipeline-ca/ca.crt:ro'
+
   build-runner:
     environment:
       BUILD_RUNNER_REGISTRY_CA_FILE: '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}'
     volumes:
       - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:ro'
+
+  git-runner:
+    # The runner's clone helper builds a minimal child environment and does not
+    # forward GIT_SSL_CAINFO, so install the lane CA into the image's system
+    # bundle before handing off to the real entrypoint. Node already reads
+    # NODE_EXTRA_CA_CERTS; this covers git's libcurl trust store.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - update-ca-certificates >/dev/null 2>&1 || true; exec node server.mjs
+    environment:
+      # The App REST client runs on Node, and git's HTTPS transport reads the
+      # CA from GIT_SSL_CAINFO; both point at the lane CA that also signs the
+      # fixture GitHub certificate.
+      NODE_EXTRA_CA_CERTS: /run/build-pipeline-ca/ca.crt
+      GIT_SSL_CAINFO: /run/build-pipeline-ca/ca.crt
+      # The fixture double does not model commit statuses as a graded signal.
+      GIT_RUNNER_COMMIT_STATUS: '0'
+    volumes:
+      - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:/run/build-pipeline-ca/ca.crt:ro'
+      - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:/usr/local/share/ca-certificates/openflare-lane-ca.crt:ro'
+
+  # Test-only GitHub REST and git smart-HTTP double. It joins the narrow
+  # plane<->git-runner network under the two GitHub hostnames, so the real
+  # clients keep their production URLs and TLS verification.
+  fixture-github:
+    build:
+      context: .
+      dockerfile: .github/fixture-github/Dockerfile
+    restart: unless-stopped
+    environment:
+      FIXTURE_GITHUB_TLS_CERT: /run/fixture-github/tls.crt
+      FIXTURE_GITHUB_TLS_KEY: /run/fixture-github/tls.key
+      FIXTURE_GITHUB_APP_ID: '${OPENFLARE_GITHUB_APP_ID:?set OPENFLARE_GITHUB_APP_ID for the fixture lane}'
+      FIXTURE_GITHUB_OWNER: OpenFlare-Test
+      FIXTURE_GITHUB_INSTALLATION_ID: '98765'
+    volumes:
+      - '${OPENFLARE_FIXTURE_GITHUB_TLS_CERT_SOURCE:?set OPENFLARE_FIXTURE_GITHUB_TLS_CERT_SOURCE to the fixture GitHub certificate}:/run/fixture-github/tls.crt:ro'
+      - '${OPENFLARE_FIXTURE_GITHUB_TLS_KEY_SOURCE:?set OPENFLARE_FIXTURE_GITHUB_TLS_KEY_SOURCE to the fixture GitHub key}:/run/fixture-github/tls.key:ro'
+    networks:
+      gitdeploy:
+        aliases: ['api.github.com', 'github.com']
