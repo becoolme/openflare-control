@@ -19,6 +19,8 @@ export interface GitWebhookPreviewDeps {
   handler: GitWebhookPreviewHandler
   /** Best effort; the preview sweeper retries anything left pending. */
   teardown: (previewIds: string[]) => Promise<unknown>
+  /** Best effort; the next push also activates the new deployment. */
+  wake?: (previewIds: string[]) => Promise<unknown>
 }
 
 export interface GitHubWebhookDeps {
@@ -101,6 +103,11 @@ export function registerGitProviderWebhook(
       // After commit, outside the receipt transaction: a failure leaves the
       // previews TEARDOWN_PENDING for the sweeper instead of failing delivery.
       await deps.previews.teardown(result.previewTeardownIds).catch(() => {})
+    }
+    if (deps.previews?.wake && result.previewWakeIds?.length) {
+      // A stopped preview has no publication of its own on push; start the
+      // retained deployment now. A failure still lets the new build activate.
+      await deps.previews.wake(result.previewWakeIds).catch(() => {})
     }
     const accepted =
       result.outcome === 'ENQUEUED' ||

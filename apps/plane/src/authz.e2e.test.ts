@@ -945,6 +945,8 @@ maybe('authorization negative matrix e2e', () => {
           headSha: 'a'.repeat(40),
         })
         expect(approve.status, `${who} approve`).toBe(403)
+        const resume = await call('POST', `${preview('authz-a')}/resume`, auth, {})
+        expect(resume.status, `${who} resume`).toBe(403)
         const teardown = await call('DELETE', preview('authz-a'), auth)
         expect(teardown.status, `${who} delete`).toBe(403)
       }
@@ -966,6 +968,8 @@ maybe('authorization negative matrix e2e', () => {
         headSha: 'a'.repeat(40),
       })
       expect(viewerApprove.status).toBe(403)
+      const viewerResume = await call('POST', `${preview('authz-a')}/resume`, viewerA, {})
+      expect(viewerResume.status).toBe(403)
 
       const reader = await key(['containers:read'])
       const readerRead = await call('GET', path('authz-a'), reader)
@@ -978,6 +982,8 @@ maybe('authorization negative matrix e2e', () => {
         headSha: 'a'.repeat(40),
       })
       expect(readerApprove.status).toBe(403)
+      const readerResume = await call('POST', `${preview('authz-a')}/resume`, reader, {})
+      expect(readerResume.status).toBe(403)
 
       const writer = await key(['containers:write'])
       const writerRead = await call('GET', path('authz-a'), writer)

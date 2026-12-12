@@ -166,8 +166,8 @@ export async function ensureBuildRegistryPullCredentialWithClient(
   try {
     storedPassword = secrets.decrypt(String(row.password))
   } catch {
-    // A row sealed with a different PLANE_SECRETS_KEY cannot be reused. Rotate
-    // it in place instead of failing every build for the team.
+    // ignore: a row sealed with a different PLANE_SECRETS_KEY cannot be reused,
+    // so it is rotated in place below instead of failing every team build
     storedPassword = ''
   }
   if (

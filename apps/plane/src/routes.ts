@@ -13,7 +13,7 @@ import {
   readRouteIndexVersion,
   routeIndexEtag,
 } from './edgeRouteIndex.js'
-import { createPreviewHandler, teardownPreviews } from './gitPreviews.js'
+import { createPreviewHandler, teardownPreviews, wakeAppPreviews } from './gitPreviews.js'
 import { ifNoneMatchMatches } from './httpCache.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
@@ -326,6 +326,8 @@ export function createApp(deps: AppDeps): Hono {
     }),
     teardown: (ids: string[]) =>
       teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+    wake: (ids: string[]) =>
+      wakeAppPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
   }
   registerGitHubWebhook(app, {
     pool: deps.pool,

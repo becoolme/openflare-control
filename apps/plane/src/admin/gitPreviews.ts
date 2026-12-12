@@ -16,6 +16,7 @@ import {
   PREVIEW_TOKEN_PARAM,
   approvePreview,
   mapPreview,
+  resumeAppPreview,
   teardownPreviews,
   type PreviewDeps,
 } from '../gitPreviews.js'
@@ -609,6 +610,39 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
         outcome: step.outcome,
         deploymentId: step.deploymentId,
         preview: row ? mapPreview(row) : null,
+      },
+    })
+  })
+
+  app.post(`${appBase}/previews/:previewId/resume`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    const [existing] = await rows(
+      deps,
+      'select status from plane_git_previews where preview_id=$1 and binding_id=$2',
+      [previewId, bindingId]
+    )
+    if (!existing) throw new OfControlError(404, 'Preview not found', 'OF_PREVIEW_NOT_FOUND')
+    if (!['ACTIVE', 'IDLE_STOPPED'].includes(String(existing.status))) {
+      throw new OfControlError(
+        409,
+        `Preview is ${existing.status}; only a live preview can be resumed`,
+        'OF_PREVIEW_INVALID_STATE'
+      )
+    }
+    const resumed = await resumeAppPreview(
+      { pool: deps.pool, signing: deps.signing ?? null },
+      previewId,
+      { bindingId }
+    )
+    const [row] = await rows(deps, 'select * from plane_git_previews where preview_id=$1', [
+      previewId,
+    ])
+    return c.json({
+      data: {
+        preview: row ? mapPreview(row) : null,
+        resumed: resumed.outcome === 'RESUMED',
       },
     })
   })

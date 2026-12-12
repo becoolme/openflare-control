@@ -438,8 +438,9 @@ and non-`git-deploy` keys get 403; a read key cannot write) and
 `GET` and `PUT
 /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings`
 and the sibling `previews`, `previews/:previewId`,
-`previews/:previewId/link`, `previews/:previewId/approve` and `DELETE
-previews/:previewId` routes sit under the `containers` API-key resource: reads
+`previews/:previewId/link`, `previews/:previewId/approve`,
+`previews/:previewId/resume` and `DELETE previews/:previewId` routes sit under
+the `containers` API-key resource: reads
 need `containers:read` or `containers:write`, and a mutation needs
 `containers:write`. Members follow the existing container rule: any team grant
 reads, and a `deployer` writes only when the team sets
