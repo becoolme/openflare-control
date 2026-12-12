@@ -58,6 +58,7 @@ import {
   type TerminalCollector,
 } from './imageBuilds.js'
 import { enqueueAppPreviewBuildCommitStatus } from './gitCommitStatuses.js'
+import { clearCollectedBuildImage, isBuildImageDigestReferenced } from './imageBuildGc.js'
 import { emitImageBuildTerminals } from './metrics/imageBuilds.js'
 import { publishCell, publishCellInTransaction } from './publish.js'
 import { runPlaneCellClientTransaction } from './store.js'
@@ -672,8 +673,21 @@ async function activateImageBuild(
       }
       await pruneDeploymentHistory(client, coordinates.containerId)
       if (declaredBlobs) {
-        await recordTeamImageBlobs(client, coordinates.teamId, declaredBlobs)
+        await recordTeamImageBlobs(
+          client,
+          coordinates.teamId,
+          { registry: reference.registry, repository: reference.repository, digest: input.digest },
+          declaredBlobs
+        )
       }
+      // This activation proves the registry serves the digest again: a
+      // collection recorded for an earlier identical build no longer
+      // describes it, so rollbacks to this digest are valid once more.
+      await clearCollectedBuildImage(client, {
+        registry: reference.registry,
+        repository: reference.repository,
+        digest: input.digest,
+      })
       const buildRows = await client.query(
         `update plane_image_builds
             set status='SUCCEEDED', digest=$2, image_ref=$3,
@@ -825,6 +839,21 @@ async function deleteRefusedManifest(
           })
         : null)
     if (!deleter) return
+    // Never delete a digest another deployment or build still names: the
+    // registry manifest is shared by digest, so deleting it would break a
+    // serving or rollback-able deployment that reproduced the same image.
+    if (
+      await isBuildImageDigestReferenced(deps.pool, {
+        containerId: coordinates.containerId,
+        deploymentId: coordinates.deploymentId,
+        buildId: coordinates.buildId,
+        registry: reference.registry,
+        repository: reference.repository,
+        digest: input.digest,
+      })
+    ) {
+      return
+    }
     await deleter({
       ...coordinates,
       attempt: input.attempt,
@@ -834,9 +863,15 @@ async function deleteRefusedManifest(
       repository: reference.repository,
       tag: reference.tag,
     })
-  } catch {
-    // ignore: deletion after a terminal quota failure is best effort; the
-    // typed refusal below is the contract the runner observes.
+  } catch (error) {
+    // Deletion after a terminal quota failure is best effort; the typed
+    // refusal is the contract the runner observes. Log only the error name so
+    // no registry credential can reach the log.
+    console.warn(
+      `image build ${coordinates.buildId}: refused manifest delete failed (${
+        error instanceof Error ? error.name : 'unknown error'
+      })`
+    )
   }
 }
 

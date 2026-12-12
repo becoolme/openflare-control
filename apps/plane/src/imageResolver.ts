@@ -444,3 +444,103 @@ export function createImageManifestDeleter(
     )
   }
 }
+
+/**
+ * Delete one manifest tag from the first-party build registry (image build
+ * pipeline §12.2): `DELETE /v2/<repository>/manifests/<tag>` over the same
+ * pinned HTTPS transport and address guard as manifest resolution, so only
+ * the configured registry host may resolve to a private address. The
+ * caller supplies a push-purpose credential, which the registry contract
+ * scopes to tag deletion inside its own team's prefix. A Basic credential
+ * that the registry answers with a Bearer challenge is exchanged at the
+ * token endpoint for a `delete`-scoped token, mirroring the resolver
+ * flow above. Resolves `'gone'` for a missing tag and throws a
+ * credential-free error for every other failure so the GC can retry.
+ */
+export function createBuildRegistryTagDeleter(
+  opts: {
+    resolve?: McpDnsLookup
+    timeoutMs?: number
+    /** Exact registry hosts allowed to resolve to a private address. */
+    allowedPrivateRegistryHosts?: readonly string[]
+  } = {}
+): (input: {
+  registry: string
+  repository: string
+  tag: string
+  username: string
+  password: string
+}) => Promise<'deleted' | 'gone'> {
+  const resolve = opts.resolve ?? (dnsLookup as unknown as McpDnsLookup)
+  const timeoutMs = opts.timeoutMs ?? 10_000
+  const allowedPrivateRegistryHosts = opts.allowedPrivateRegistryHosts ?? []
+  const guardFor = (url: URL): AddressGuard =>
+    registryAddressGuard(url.host, allowedPrivateRegistryHosts)
+  return async (input) => {
+    const registry = normalizeRegistryHost(input.registry)
+    if (!registry) throw new Error('build registry hostname is invalid')
+    const failure = (why: string) => new Error(`Could not delete build registry tag (${why})`)
+    const basic =
+      'Basic ' + Buffer.from(`${input.username}:${input.password}`, 'utf8').toString('base64')
+    let url: URL
+    try {
+      url = new URL(
+        `https://${registry}/v2/${input.repository}/manifests/${encodeURIComponent(input.tag)}`
+      )
+    } catch {
+      throw failure('invalid registry path')
+    }
+    try {
+      let res = await pinnedHttps(
+        url,
+        'DELETE',
+        { authorization: basic },
+        resolve,
+        timeoutMs,
+        guardFor(url)
+      )
+      if (res.status === 401) {
+        const header = String(res.headers['www-authenticate'] ?? '')
+        const challenge = parseBearerChallenge(header || undefined)
+        if (!challenge) throw failure('registry rejected the credential')
+        const tokenUrl = new URL(challenge.realm!)
+        if (challenge.service) tokenUrl.searchParams.set('service', challenge.service)
+        tokenUrl.searchParams.set(
+          'scope',
+          challenge.scope ?? `repository:${input.repository}:delete`
+        )
+        const tokenRes = await pinnedHttps(
+          tokenUrl,
+          'GET',
+          { authorization: basic },
+          resolve,
+          timeoutMs,
+          guardFor(tokenUrl)
+        )
+        if (tokenRes.status === 401 || tokenRes.status === 403)
+          throw failure('registry rejected the credential')
+        if (tokenRes.status !== 200) throw failure('registry token request failed')
+        const token = JSON.parse(tokenRes.body) as { token?: string; access_token?: string }
+        const bearer = token.token ?? token.access_token
+        if (!bearer) throw failure('registry token missing')
+        res = await pinnedHttps(
+          url,
+          'DELETE',
+          { authorization: `Bearer ${bearer}` },
+          resolve,
+          timeoutMs,
+          guardFor(url)
+        )
+      }
+      if (res.status === 200 || res.status === 202 || res.status === 204) return 'deleted'
+      if (res.status === 404) return 'gone'
+      if (res.status === 401 || res.status === 403)
+        throw failure('registry rejected the credential')
+      throw failure(`registry status ${res.status}`)
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Could not delete build registry tag'))
+        throw error
+      throw failure(error instanceof Error ? error.message : 'network error')
+    }
+  }
+}

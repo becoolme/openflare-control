@@ -244,8 +244,47 @@ function executor(processes, options = {}) {
     hostEnv: { PATH: '/usr/bin:/bin', HOME: '/home/tester' },
     networkImage: 'openflare-build-runner:test',
     redactor,
+    registryClient: fakeRegistryClient().client,
     ...options,
   })
+}
+
+/**
+ * Fake registry used by the executor tests. The default reports a clean
+ * image; leak tests replace the configuration or the methods.
+ *
+ * @param {{ imageConfig?: unknown, deleteResult?: 'tag' | 'digest' | null, readError?: Error, deleteError?: Error }} [options]
+ */
+function fakeRegistryClient(options = {}) {
+  /** @type {Record<string, unknown>[]} */
+  const reads = []
+  /** @type {Record<string, unknown>[]} */
+  const deletes = []
+  const client = {
+    /** @param {Record<string, unknown>} input */
+    async readImageConfiguration(input) {
+      reads.push(input)
+      if (options.readError) throw options.readError
+      return {
+        imageConfig: options.imageConfig ?? {
+          architecture: 'amd64',
+          os: 'linux',
+          config: { Env: ['PATH=/usr/bin'], Labels: {} },
+          history: [],
+        },
+        manifest: { schemaVersion: 2, config: { digest: DIGEST } },
+        configDigest: DIGEST,
+        manifestDigest: DIGEST,
+      }
+    },
+    /** @param {Record<string, unknown>} input */
+    async deleteCandidateTag(input) {
+      deletes.push(input)
+      if (options.deleteError) throw options.deleteError
+      return options.deleteResult === undefined ? 'tag' : options.deleteResult
+    },
+  }
+  return { client, reads, deletes }
 }
 
 test('the daemon argv is the exact hardened rootless boundary', () => {
@@ -2062,6 +2101,173 @@ test('a cache build that fails before acquiring its slot leaves the shared worke
       assert.equal(call.args[1], `docker-container://${slotName}`)
     }
     await slots.close()
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
+test('a secret in ENV, a label or history fails BUILD_SECRET_LEAK and never reports a digest', async () => {
+  const cases = [
+    {
+      name: 'ENV',
+      imageConfig: {
+        architecture: 'amd64',
+        os: 'linux',
+        config: { Env: [`NPM_TOKEN=${BUILD_SECRET}`], Labels: {} },
+        history: [],
+      },
+      field: 'env',
+    },
+    {
+      name: 'label',
+      imageConfig: {
+        architecture: 'amd64',
+        os: 'linux',
+        config: {
+          Env: [],
+          Labels: { 'com.example.token': Buffer.from(BUILD_SECRET, 'utf8').toString('base64') },
+        },
+        history: [],
+      },
+      field: 'labels',
+    },
+    {
+      name: 'history',
+      imageConfig: {
+        architecture: 'amd64',
+        os: 'linux',
+        config: { Env: [], Labels: {} },
+        history: [{ created_by: `RUN echo ${encodeURIComponent(BUILD_SECRET)}` }],
+      },
+      field: 'history',
+    },
+  ]
+  for (const entry of cases) {
+    const { workspace, cleanup } = await fixture()
+    const processes = fakeProcesses()
+    const registry = fakeRegistryClient({ imageConfig: entry.imageConfig })
+    try {
+      await assert.rejects(
+        () =>
+          executor(processes, { registryClient: registry.client }).execute(
+            executeInput({ processes, workspace })
+          ),
+        (error) => {
+          assert.ok(isRunnerError(error, 'BUILD_SECRET_LEAK'), entry.name)
+          assert.equal(error.message.includes(BUILD_SECRET), false, entry.name)
+          assert.equal(JSON.stringify(error.metadata).includes(BUILD_SECRET), false, entry.name)
+          const secretLeak = /** @type {{ fields: string[], candidateTagDeleted: boolean }} */ (
+            error.metadata.secretLeak
+          )
+          assert.deepEqual(secretLeak.fields, [entry.field], entry.name)
+          assert.equal(secretLeak.candidateTagDeleted, true, entry.name)
+          return true
+        }
+      )
+      assert.equal(registry.deletes.length, 1, entry.name)
+      assert.equal(registry.deletes[0].tag, `build-${BUILD_ID}`, entry.name)
+      assert.equal(registry.deletes[0].digest, DIGEST, entry.name)
+    } finally {
+      await cleanup()
+    }
+  }
+})
+
+test('a leak keeps the build failed even when the candidate tag cannot be deleted', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  const registry = fakeRegistryClient({
+    imageConfig: {
+      architecture: 'amd64',
+      os: 'linux',
+      config: { Env: [`NPM_TOKEN=${BUILD_SECRET}`], Labels: {} },
+      history: [],
+    },
+    deleteResult: null,
+  })
+  try {
+    await assert.rejects(
+      () =>
+        executor(processes, { registryClient: registry.client }).execute(
+          executeInput({ processes, workspace })
+        ),
+      (error) => {
+        assert.ok(isRunnerError(error, 'BUILD_SECRET_LEAK'))
+        const secretLeak = /** @type {{ candidateTagDeleted: boolean }} */ (
+          error.metadata.secretLeak
+        )
+        assert.equal(secretLeak.candidateTagDeleted, false)
+        assert.equal(JSON.stringify(error.metadata).includes(BUILD_SECRET), false)
+        return true
+      }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('an unreadable pushed image configuration fails closed before reporting a digest', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  const registry = fakeRegistryClient({
+    readError: new Error(`registry denied ${BUILD_SECRET}`),
+  })
+  try {
+    await assert.rejects(
+      () =>
+        executor(processes, { registryClient: registry.client }).execute(
+          executeInput({ processes, workspace })
+        ),
+      (error) => {
+        assert.ok(isRunnerError(error, 'BUILD_SECRET_SCAN_FAILED'))
+        assert.equal(error.message.includes(BUILD_SECRET), false)
+        assert.equal(JSON.stringify(error.metadata).includes(BUILD_SECRET), false)
+        return true
+      }
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a leak quarantines the owner cache state through the scoped deletion path', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-leak-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    workerIdleMs: 600_000,
+    leaseMs: 120_000,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
+  const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  const stateDir = join(cacheRoot, 'state', identity.storageId)
+  const metadataPath = join(cacheRoot, 'meta', `${identity.storageId}.json`)
+  const processes = fakeProcesses()
+  const registry = fakeRegistryClient({
+    imageConfig: {
+      architecture: 'amd64',
+      os: 'linux',
+      config: { Env: [`NPM_TOKEN=${BUILD_SECRET}`], Labels: {} },
+      history: [],
+    },
+  })
+  const exec = executor(processes, {
+    cacheSlots: slots,
+    runnerCacheKey: RUNNER_CACHE_KEY,
+    registryClient: registry.client,
+  })
+  try {
+    await slots.initialize()
+    await assert.rejects(
+      () => exec.execute(executeInput({ processes, workspace, claim })),
+      (error) => isRunnerError(error, 'BUILD_SECRET_LEAK')
+    )
+    await assert.rejects(() => stat(stateDir))
+    await assert.rejects(() => stat(metadataPath))
+    assert.equal(slots.runningWorkerCount(), 0)
   } finally {
     await slots.close().catch(() => {})
     await cleanup()

@@ -18,6 +18,7 @@ import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 import { processGitWebhook } from './gitDeployments.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
+import { evaluateTeamImageStorageQuota, forgetTeamImageBlobs } from './imageBuildQuotas.js'
 import { sweepStuckJobs } from './jobSweeper.js'
 import { jsonbTextByteLength } from './jsonbText.js'
 import { BUILD_REGISTRY_PULL_CREDENTIAL_KIND } from './buildRegistryCredentialIssuer.js'
@@ -2095,8 +2096,9 @@ maybe('internal image-build runner queue e2e', () => {
       expect(refused.status).toBe(429)
       expect(refused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
       expect(refused.body.error.message).toContain('151/150')
-      expect(deleted).toHaveLength(1)
-      expect(deleted[0]).toMatchObject({ tag: `build-${secondJob.buildId}` })
+      // The refused rebuild reproduced the digest the first deployment
+      // serves, so the manifest shared by that digest must not be deleted.
+      expect(deleted).toHaveLength(0)
       const container = await pool.query(
         'select active_deployment_id from plane_containers where container_id=$1',
         [fixture.created.container.containerId]
@@ -2107,6 +2109,59 @@ maybe('internal image-build runner queue e2e', () => {
         [team]
       )
       expect(Number(after.rows[0].total)).toBe(150)
+
+      // Ledger rows name the image that references them; once the build
+      // image GC collects that image its blobs stop counting, and forgetting
+      // the image drops its rows.
+      const ledger = await pool.query(
+        'select distinct registry, repository, image_digest from plane_team_image_blobs where team_id=$1',
+        [team]
+      )
+      expect(ledger.rows).toHaveLength(1)
+      const image = {
+        registry: String(ledger.rows[0].registry),
+        repository: String(ledger.rows[0].repository),
+        digest: String(ledger.rows[0].image_digest),
+      }
+      expect(image.repository).toBe(`${team}/${name}`)
+      expect(image.digest).toBe(IMAGE_DIGEST)
+      const usageOf = async () => {
+        const client = await pool.connect()
+        try {
+          return (await evaluateTeamImageStorageQuota(client, team, [], 150)).usageBytes
+        } finally {
+          client.release()
+        }
+      }
+      expect(await usageOf()).toBe(150)
+      await pool.query(
+        `insert into plane_collected_build_images
+           (registry, repository, digest, tag, team_id, container_id, build_id)
+         values ($1,$2,$3,$4,$5,$6,$7)`,
+        [
+          image.registry,
+          image.repository,
+          image.digest,
+          `build-${job.buildId}`,
+          team,
+          fixture.created.container.containerId,
+          job.buildId,
+        ]
+      )
+      try {
+        expect(await usageOf()).toBe(0)
+      } finally {
+        await pool.query(
+          'delete from plane_collected_build_images where registry=$1 and repository=$2 and digest=$3',
+          [image.registry, image.repository, image.digest]
+        )
+      }
+      await forgetTeamImageBlobs(pool, image)
+      const forgotten = await pool.query(
+        'select count(*)::int as n from plane_team_image_blobs where team_id=$1',
+        [team]
+      )
+      expect(forgotten.rows[0].n).toBe(0)
     } finally {
       await pool.query('update plane_team_quotas set image_storage_bytes=null where team_id=$1', [
         team,

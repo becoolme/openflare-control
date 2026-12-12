@@ -11,7 +11,7 @@
  * and a lost replica. The image storage quota at the bottom of this module
  * is the completion-time dual: unique blob bytes recorded at activation.
  */
-import type { PoolClient } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import type { DeclaredBlob } from './buildRegistryQuota.js'
 
@@ -264,7 +264,9 @@ export async function assertBuildClaimQuota(
 /**
  * Per-team image storage quota (§13.1, §13.3), checked at build completion
  * before activation. Usage is the sum of the unique blob sizes the plane
- * recorded for the team's activated images in `plane_team_image_blobs`, so a
+ * recorded for the team's retained activated images in
+ * `plane_team_image_blobs` (collected images and deleted containers do not
+ * count), so a
  * layer shared by two of the team's images is charged once — the same
  * accounting the registry shim applies at push time. A completion is charged
  * only for declared digests the team does not already reference. The caller
@@ -307,7 +309,11 @@ export function evaluateImageStorageQuota(input: {
   newBytes: number
 }): BuildQuotaDecision {
   const projected = input.usageBytes + input.newBytes
-  if (input.quotaBytes > 0 && projected > input.quotaBytes) {
+  // A completion that adds no new blob bytes cannot grow retained storage,
+  // so it is never refused: refusing it would delete a manifest whose every
+  // blob the team already stores (a reproducible rebuild of the serving
+  // image, for example) while freeing nothing.
+  if (input.quotaBytes > 0 && input.newBytes > 0 && projected > input.quotaBytes) {
     return deny('imageStorageBytes', input.quotaBytes, projected)
   }
   return allow(input.quotaBytes, projected)
@@ -328,8 +334,27 @@ export async function evaluateTeamImageStorageQuota(
     [teamId]
   )
   const quotaBytes = effectiveImageStorageBytes(quotaRows.rows[0] as BuildQuotaRow, platformDefault)
+  // Only images the team still retains count: an image the build image GC
+  // collected (`plane_collected_build_images`) or one whose container was
+  // deleted no longer holds storage the plane accounts for, so its blobs
+  // stop counting unless another retained image shares them.
   const usageRows = await client.query(
-    'select digest, bytes from plane_team_image_blobs where team_id=$1',
+    `select distinct on (b.digest) b.digest, b.bytes
+       from plane_team_image_blobs b
+      where b.team_id = $1
+        and not exists (
+          select 1 from plane_collected_build_images g
+           where g.registry = b.registry
+             and g.repository = b.repository
+             and g.digest = b.image_digest
+        )
+        and exists (
+          select 1 from plane_containers c
+           where c.team_id = b.team_id
+             and b.repository = c.team_id || '/' || c.name
+             and c.deleted_at is null
+        )
+      order by b.digest`,
     [teamId]
   )
   const known = new Map<string, number>()
@@ -356,14 +381,24 @@ export async function evaluateTeamImageStorageQuota(
   }
 }
 
+/** The registry image (manifest) an activated build's blobs belong to. */
+export interface TeamImageRef {
+  registry: string
+  repository: string
+  /** Manifest digest of the activated image. */
+  digest: string
+}
+
 /**
- * Record an activated image's blobs for future completions. Digests the team
- * already references keep their first recorded size (content-addressed blobs
- * cannot change size under one digest).
+ * Record an activated image's blobs for future completions, keyed by the
+ * image that references them so usage can drop an image once the build
+ * image GC collects it. Re-recording the same image is a no-op
+ * (content-addressed blobs cannot change size under one digest).
  */
 export async function recordTeamImageBlobs(
   client: PoolClient,
   teamId: string,
+  image: TeamImageRef,
   declared: readonly DeclaredBlob[]
 ): Promise<void> {
   const seen = new Set<string>()
@@ -371,10 +406,26 @@ export async function recordTeamImageBlobs(
     if (seen.has(blob.digest)) continue
     seen.add(blob.digest)
     await client.query(
-      `insert into plane_team_image_blobs (team_id, digest, bytes)
-       values ($1,$2,$3)
-       on conflict (team_id, digest) do nothing`,
-      [teamId, blob.digest, blob.size]
+      `insert into plane_team_image_blobs
+         (team_id, registry, repository, image_digest, digest, bytes)
+       values ($1,$2,$3,$4,$5,$6)
+       on conflict (team_id, registry, repository, image_digest, digest) do nothing`,
+      [teamId, image.registry, image.repository, image.digest, blob.digest, blob.size]
     )
   }
+}
+
+/**
+ * Drop the ledger rows of an image the build image GC collected. Usage
+ * already ignores collected images; this keeps the ledger bounded. A later
+ * activation of the same digest records its blobs again.
+ */
+export async function forgetTeamImageBlobs(
+  db: Pick<Pool, 'query'> | PoolClient,
+  image: TeamImageRef
+): Promise<void> {
+  await db.query(
+    'delete from plane_team_image_blobs where registry=$1 and repository=$2 and image_digest=$3',
+    [image.registry, image.repository, image.digest]
+  )
 }

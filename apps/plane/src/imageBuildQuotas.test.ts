@@ -164,6 +164,15 @@ describe('team image storage quota', () => {
     ).toBe(true)
   })
 
+  it('never refuses a completion that adds no new bytes, even over quota', () => {
+    // Usage can exceed the quota after an operator lowers it; a rebuild that
+    // reuses only recorded blobs frees nothing by being refused, and the
+    // refusal path would delete a manifest the team may already serve.
+    expect(
+      evaluateImageStorageQuota({ quotaBytes: 100, usageBytes: 500, newBytes: 0 })
+    ).toMatchObject({ allowed: true, dimension: null })
+  })
+
   it('treats a zero quota as disabled', () => {
     expect(
       evaluateImageStorageQuota({ quotaBytes: 0, usageBytes: 10_000, newBytes: 10_000 }).allowed

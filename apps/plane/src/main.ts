@@ -20,7 +20,11 @@ import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
 import { DEFAULT_IMAGE_STORAGE_BYTES } from './imageBuildQuotas.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
-import { normalizeBuildRegistrySettings } from './buildRegistryCredentialIssuer.js'
+import {
+  createBuildRegistryPushCredentialProvider,
+  normalizeBuildRegistrySettings,
+} from './buildRegistryCredentialIssuer.js'
+import { createBuildRegistryTagDeleter } from './imageResolver.js'
 import {
   DEFAULT_RETENTION_BOOT_DELAY_MS,
   DEFAULT_RETENTION_BUDGET_MS,
@@ -694,6 +698,7 @@ console.log(
     `bundles=${retention.bundleRetentionDays}d ` +
     `git=${retention.gitDeploymentKeep}/worker+${retention.gitDeploymentRetentionDays}d ` +
     `webhooks=${retention.gitWebhookIgnoredRetentionDays}d/${retention.gitWebhookRetentionDays}d ` +
+    `buildImages=${retention.buildImageKeep} buildRows=${retention.buildRetentionDays}d ` +
     `audit=${retention.auditRetentionDays}d ` +
     `traffic=${retention.trafficMinuteHours}h/${retention.trafficDayDays}d ` +
     `sweep=${retention.sweepMs}ms budget=${retention.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS}ms`
@@ -785,7 +790,28 @@ const retentionSweeper = startRetentionSweeper({
           browserRunArtifactStore,
           d1TransferArtifactStore,
           containerUploadStore,
-          { metrics, bundleStore }
+          {
+            metrics,
+            bundleStore,
+            // Periodic build-image GC (§12.2): tag deletion runs only
+            // against the configured first-party registry, with the same
+            // per-team push credentials claims use and the manifest
+            // resolver's private-host allowlist for that host only.
+            ...(imageBuilds.buildRegistry
+              ? {
+                  buildImages: {
+                    registry: imageBuilds.buildRegistry.registry,
+                    pushCredentialProvider: createBuildRegistryPushCredentialProvider(
+                      pool,
+                      imageBuilds.buildRegistry
+                    ),
+                    deleteTag: createBuildRegistryTagDeleter({
+                      allowedPrivateRegistryHosts: [imageBuilds.buildRegistry.registry],
+                    }),
+                  },
+                }
+              : {}),
+          }
         ),
       { intervalMs: retention.sweepMs }
     )) ?? emptyRetentionReport(),

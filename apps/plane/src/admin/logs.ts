@@ -2,6 +2,8 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows } from './context.js'
 import { pruneRetention, retentionFromEnv } from '../retention.js'
+import { createBuildRegistryPushCredentialProvider } from '../buildRegistryCredentialIssuer.js'
+import { createBuildRegistryTagDeleter } from '../imageResolver.js'
 import { LOG_CURSOR_PATTERN } from '../logstore/index.js'
 
 const logId = z
@@ -168,7 +170,26 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
       deps.browserRunArtifactStore,
       deps.d1TransferArtifactStore,
       deps.containerUploadStore,
-      { metrics: deps.metrics, bundleStore: deps.bundleStore }
+      {
+        metrics: deps.metrics,
+        bundleStore: deps.bundleStore,
+        ...(deps.imageBuilds?.buildRegistry
+          ? {
+              buildImages: {
+                registry: deps.imageBuilds.buildRegistry.registry,
+                pushCredentialProvider:
+                  deps.imageBuilds.pushCredentialProvider ??
+                  createBuildRegistryPushCredentialProvider(
+                    deps.pool,
+                    deps.imageBuilds.buildRegistry
+                  ),
+                deleteTag: createBuildRegistryTagDeleter({
+                  allowedPrivateRegistryHosts: [deps.imageBuilds.buildRegistry.registry],
+                }),
+              },
+            }
+          : {}),
+      }
     )
     return c.json({ data: result })
   })
