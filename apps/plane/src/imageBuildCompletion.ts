@@ -17,11 +17,24 @@ import {
 } from './containerRollbackState.js'
 import {
   assertCredentialScope,
-  createImageDigestResolver,
+  createImageManifestDeleter,
+  createImageManifestResolver,
   normalizeRegistryHost,
   parseImageReference,
+  type DeleteImageManifest,
   type ResolveImageDigest,
+  type ResolveImageManifest,
 } from './imageResolver.js'
+import { declaredBlobsFromManifest, type DeclaredBlob } from './buildRegistryQuota.js'
+import {
+  BUILD_STORAGE_QUOTA_ERROR_CODE,
+  DEFAULT_IMAGE_STORAGE_BYTES,
+  buildQuotaError,
+  evaluateTeamImageStorageQuota,
+  lockTeamBuildQuota,
+  recordTeamImageBlobs,
+  type ImageStorageQuotaEvaluation,
+} from './imageBuildQuotas.js'
 import {
   ensureBuildRegistryPullCredential,
   ensureBuildRegistryPullCredentialInTransaction,
@@ -39,12 +52,13 @@ import {
   supersedeRequested,
   type ImageBuildAttemptView,
   type ImageBuildMutationInput,
+  type ImageBuildPushCredentialProvider,
   type ImageBuildReadCredentialProvider,
   type ImageBuildRegistryCredentials,
   type TerminalCollector,
 } from './imageBuilds.js'
 import { enqueueAppPreviewBuildCommitStatus } from './gitCommitStatuses.js'
-import { clearCollectedBuildImage } from './imageBuildGc.js'
+import { clearCollectedBuildImage, isBuildImageDigestReferenced } from './imageBuildGc.js'
 import { emitImageBuildTerminals } from './metrics/imageBuilds.js'
 import { publishCell, publishCellInTransaction } from './publish.js'
 import { runPlaneCellClientTransaction } from './store.js'
@@ -81,12 +95,58 @@ export interface ImageBuildManifestVerificationInput {
   tag: string
 }
 
+export interface ImageBuildManifestVerification {
+  /**
+   * Blobs the verified manifest declares (config, layers, child manifests).
+   * Completion charges the image storage quota from this list and records it
+   * at activation. Undefined when the verifier did not report sizes (the
+   * HEAD-only digest path): the plane-side storage check is then skipped and
+   * only the registry-side quota applies.
+   */
+  declaredBlobs?: DeclaredBlob[]
+}
+
 /** Injectable completion proof. It returns normally only when the pushed tag's
  * registry manifest was read with the team's pull credential and its digest is
  * exactly the reported digest. */
 export type ImageBuildManifestVerifier = (
   input: ImageBuildManifestVerificationInput
+) => Promise<ImageBuildManifestVerification | void>
+
+/** Deletes a pushed manifest whose completion the storage quota refused. The
+ * input carries the same coordinates as verification; implementations delete
+ * by digest so the build tag no longer resolves. */
+export type ImageBuildManifestDeleter = (
+  input: ImageBuildManifestVerificationInput
 ) => Promise<void>
+
+class ImageStorageQuotaExceeded extends Error {
+  readonly evaluation: ImageStorageQuotaEvaluation
+  constructor(evaluation: ImageStorageQuotaEvaluation) {
+    super('image storage quota exceeded')
+    this.name = 'ImageStorageQuotaExceeded'
+    this.evaluation = evaluation
+  }
+}
+
+const BLOB_DIGEST = /^sha256:[0-9a-f]{64}$/
+
+/** Sanitize verifier-reported blobs the way the registry shim sanitizes a
+ * manifest: valid digests with non-negative sizes, deduplicated by digest.
+ * A malformed report yields undefined (unknown sizes), never a guess. */
+function normalizeVerificationBlobs(value: unknown): DeclaredBlob[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const into = new Map<string, number>()
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const blob = entry as { digest?: unknown; size?: unknown }
+    if (typeof blob.digest !== 'string' || !BLOB_DIGEST.test(blob.digest)) continue
+    if (typeof blob.size !== 'number' || !Number.isSafeInteger(blob.size) || blob.size < 0) continue
+    const known = into.get(blob.digest)
+    if (known === undefined || blob.size > known) into.set(blob.digest, blob.size)
+  }
+  return [...into.entries()].map(([digest, size]) => ({ digest, size }))
+}
 
 export class ImageBuildManifestVerificationError extends Error {
   constructor(
@@ -180,9 +240,13 @@ function verificationMessage(error: unknown): string {
 
 /** Default verifier seam: the existing SSRF-pinned OCI resolver, authenticated
  * with the team-scoped read credential supplied by the registry credential
- * issuer. The credential itself is never persisted or logged here. */
+ * issuer. The credential itself is never persisted or logged here. When a
+ * manifest fetcher is supplied it reads the manifest body and reports the
+ * declared blobs for the storage quota; with only a digest resolver it keeps
+ * the HEAD-only proof and reports no sizes. */
 export function createImageBuildManifestVerifier(options: {
-  resolveImageDigest: ResolveImageDigest
+  resolveImageDigest?: ResolveImageDigest
+  resolveImageManifest?: ResolveImageManifest
   readCredentialProvider?: ImageBuildReadCredentialProvider
 }): ImageBuildManifestVerifier {
   const readCredentialProvider =
@@ -218,35 +282,95 @@ export function createImageBuildManifestVerifier(options: {
         'Team registry read credential is unavailable for the build registry'
       )
     }
-    let resolved: string
-    try {
-      resolved = await options.resolveImageDigest(input.imageRef, {
-        credential: {
-          registry: credentialRegistry,
-          username: credentials.username,
-          password: credentials.password,
-          repositoryPrefix: `${input.teamId}/`,
-        },
-      })
-    } catch (error) {
+    const credential = {
+      registry: credentialRegistry,
+      username: credentials.username,
+      password: credentials.password,
+      repositoryPrefix: `${input.teamId}/`,
+    }
+    const unresolved = (error: unknown): ImageBuildManifestVerificationError => {
       let detail = verificationMessage(error)
       if (credentials.password) {
         detail = detail
           .replaceAll(credentials.password, '[redacted]')
           .replaceAll(encodeURIComponent(credentials.password), '[redacted]')
       }
-      throw new ImageBuildManifestVerificationError(
+      return new ImageBuildManifestVerificationError(
         'BUILD_MANIFEST_UNRESOLVED',
         `Build manifest could not be resolved with the team read credential: ${detail}`
       )
     }
-    const manifestDigest = resolved.match(/@(sha256:[0-9a-f]{64})$/)?.[1]
-    if (manifestDigest !== input.digest) {
-      throw new ImageBuildManifestVerificationError(
+    const mismatch = () =>
+      new ImageBuildManifestVerificationError(
         'BUILD_DIGEST_MISMATCH',
         'Build manifest digest does not match the reported digest; the tag moved or the report is incorrect'
       )
+    if (options.resolveImageManifest) {
+      let fetched: Awaited<ReturnType<ResolveImageManifest>>
+      try {
+        fetched = await options.resolveImageManifest(input.imageRef, { credential })
+      } catch (error) {
+        throw unresolved(error)
+      }
+      if (fetched.digest !== input.digest) throw mismatch()
+      return { declaredBlobs: declaredBlobsFromManifest(fetched.body) }
     }
+    if (!options.resolveImageDigest) {
+      throw new ImageBuildManifestVerificationError(
+        'BUILD_MANIFEST_UNRESOLVED',
+        'Team registry read credential is unavailable for the build registry'
+      )
+    }
+    let resolved: string
+    try {
+      resolved = await options.resolveImageDigest(input.imageRef, { credential })
+    } catch (error) {
+      throw unresolved(error)
+    }
+    const manifestDigest = resolved.match(/@(sha256:[0-9a-f]{64})$/)?.[1]
+    if (manifestDigest !== input.digest) throw mismatch()
+    return {}
+  }
+}
+
+/** Default deleter seam: delete the refused manifest by digest with the
+ * team's push credential (the only purpose the registry shim lets delete).
+ * The credential is re-derived for this attempt and never persisted. */
+export function createImageBuildManifestDeleter(options: {
+  deleteImageManifest: DeleteImageManifest
+  pushCredentialProvider?: ImageBuildPushCredentialProvider
+}): ImageBuildManifestDeleter {
+  return async (input) => {
+    let issuedCredentials: ImageBuildRegistryCredentials | null = null
+    try {
+      issuedCredentials = await (options.pushCredentialProvider ?? (async () => null))({
+        buildId: input.buildId,
+        deploymentId: input.deploymentId,
+        teamId: input.teamId,
+        cellId: input.cellId,
+        containerId: input.containerId,
+        containerName: input.containerName,
+        attempt: input.attempt,
+      })
+    } catch {
+      // Issuer detail can carry credential material; it never leaves here.
+      throw new Error('Team registry push credential is unavailable for the build registry')
+    }
+    const credentials = normalizeImageBuildRegistryCredentials(issuedCredentials)
+    const credentialRegistry = credentials
+      ? (normalizeRegistryHost(credentials.registry) ?? credentials.registry)
+      : null
+    if (!credentials || credentialRegistry !== input.registry) {
+      throw new Error('Team registry push credential is unavailable for the build registry')
+    }
+    await options.deleteImageManifest(`${input.registry}/${input.repository}@${input.digest}`, {
+      credential: {
+        registry: credentialRegistry,
+        username: credentials.username,
+        password: credentials.password,
+        repositoryPrefix: `${input.teamId}/`,
+      },
+    })
   }
 }
 
@@ -383,7 +507,8 @@ async function activateImageBuild(
   c: Context,
   coordinates: BuildCoordinates,
   input: ImageBuildCompleteInput,
-  reference: ImageBuildCompletionReference
+  reference: ImageBuildCompletionReference,
+  declaredBlobs: DeclaredBlob[] | undefined
 ): Promise<ImageBuildCompleteResult> {
   // Terminal transitions are emitted only after the cell transaction commits,
   // so a rolled-back activation never counts as a success.
@@ -440,6 +565,24 @@ async function activateImageBuild(
           'Container has no base deployment spec for the build activation',
           'OF_BUILD_BASE_SPEC_UNAVAILABLE'
         )
+      }
+
+      // Storage quota (§13.3), decided under the team lock taken before the
+      // cell lock: the usage snapshot, this decision and the blob insert
+      // below commit or roll back together, so concurrent completions for
+      // one team cannot both spend the same remaining bytes. A refusal
+      // rolls the transaction back before anything was mutated; the caller
+      // then fails the build terminally and deletes the pushed manifest.
+      let storageImageBytes: number | undefined
+      if (declaredBlobs) {
+        const evaluation = await evaluateTeamImageStorageQuota(
+          client,
+          coordinates.teamId,
+          declaredBlobs,
+          deps.imageBuilds?.imageStorageBytes ?? DEFAULT_IMAGE_STORAGE_BYTES
+        )
+        storageImageBytes = evaluation.imageBytes
+        if (!evaluation.decision.allowed) throw new ImageStorageQuotaExceeded(evaluation)
       }
 
       // A built image is pulled by the cell with the team's hidden read
@@ -529,6 +672,14 @@ async function activateImageBuild(
         throw new OfControlError(409, 'Container no longer exists', 'OF_CONTAINER_NOT_FOUND')
       }
       await pruneDeploymentHistory(client, coordinates.containerId)
+      if (declaredBlobs) {
+        await recordTeamImageBlobs(
+          client,
+          coordinates.teamId,
+          { registry: reference.registry, repository: reference.repository, digest: input.digest },
+          declaredBlobs
+        )
+      }
       // This activation proves the registry serves the digest again: a
       // collection recorded for an earlier identical build no longer
       // describes it, so rollbacks to this digest are valid once more.
@@ -564,6 +715,7 @@ async function activateImageBuild(
           deploymentId: coordinates.deploymentId,
           digest: input.digest,
           imageRef: reference.tagRef,
+          ...(storageImageBytes === undefined ? {} : { imageBytes: storageImageBytes }),
           ...(publicationRevision === null ? {} : { publicationRevision }),
         },
       })
@@ -589,6 +741,7 @@ async function activateImageBuild(
             strategyVersion: text(build.strategy_version),
             digest: input.digest,
             imageRef: reference.tagRef,
+            ...(storageImageBytes === undefined ? {} : { imageBytes: storageImageBytes }),
             ...(publicationRevision === null ? {} : { publicationRevision }),
           },
         },
@@ -615,11 +768,18 @@ async function activateImageBuild(
       }
     },
     {
-      beforeCellLock: containerLock(
-        coordinates.teamId,
-        coordinates.cellId,
-        coordinates.containerName
-      ),
+      // Same order as build enqueue (container lock, then the team build
+      // quota lock) so the storage decision inside cannot deadlock against
+      // an enqueue waiting for the cell lock. Only completions that know
+      // the image's declared blobs take the team lock.
+      beforeCellLock: async (client) => {
+        await containerLock(
+          coordinates.teamId,
+          coordinates.cellId,
+          coordinates.containerName
+        )(client)
+        if (declaredBlobs) await lockTeamBuildQuota(client, coordinates.teamId)
+      },
     }
   )
   emitImageBuildTerminals(deps.metrics, terminal)
@@ -649,6 +809,69 @@ async function publishRotatedBuildRegistryCredential(
       workerId: cellId === coordinates.cellId ? coordinates.containerId : null,
       requestTeamId: coordinates.teamId,
     })
+  }
+}
+
+/**
+ * Delete the manifest a storage-quota refusal rejected, best effort: the
+ * build is already terminally failed, so a registry outage must not turn the
+ * refusal back into a retryable error. A leftover manifest is reclaimed by
+ * the registry's own GC. Without a deleter or a push credential there is
+ * nothing plane-side to call, and the refusal stands on its own.
+ */
+async function deleteRefusedManifest(
+  deps: AdminDeps,
+  coordinates: BuildCoordinates,
+  input: ImageBuildCompleteInput,
+  reference: ImageBuildCompletionReference
+): Promise<void> {
+  try {
+    const deleter =
+      deps.imageBuilds?.manifestDeleter ??
+      (deps.imageBuilds?.pushCredentialProvider
+        ? createImageBuildManifestDeleter({
+            deleteImageManifest: createImageManifestDeleter({
+              allowedPrivateRegistryHosts: deps.imageBuilds?.buildRegistry
+                ? [deps.imageBuilds.buildRegistry.registry]
+                : [],
+            }),
+            pushCredentialProvider: deps.imageBuilds.pushCredentialProvider,
+          })
+        : null)
+    if (!deleter) return
+    // Never delete a digest another deployment or build still names: the
+    // registry manifest is shared by digest, so deleting it would break a
+    // serving or rollback-able deployment that reproduced the same image.
+    if (
+      await isBuildImageDigestReferenced(deps.pool, {
+        containerId: coordinates.containerId,
+        deploymentId: coordinates.deploymentId,
+        buildId: coordinates.buildId,
+        registry: reference.registry,
+        repository: reference.repository,
+        digest: input.digest,
+      })
+    ) {
+      return
+    }
+    await deleter({
+      ...coordinates,
+      attempt: input.attempt,
+      digest: input.digest,
+      imageRef: reference.tagRef,
+      registry: reference.registry,
+      repository: reference.repository,
+      tag: reference.tag,
+    })
+  } catch (error) {
+    // Deletion after a terminal quota failure is best effort; the typed
+    // refusal is the contract the runner observes. Log only the error name so
+    // no registry credential can reach the log.
+    console.warn(
+      `image build ${coordinates.buildId}: refused manifest delete failed (${
+        error instanceof Error ? error.name : 'unknown error'
+      })`
+    )
   }
 }
 
@@ -693,23 +916,29 @@ export async function completeImageBuild(
     }
   }
 
+  // Only the configured first-party registry host may resolve to a private
+  // address, and only in this completion/manifest-resolution path (§7.4).
+  // User image deploys keep the strict resolver. An injected digest resolver
+  // (tests and embedders) keeps the HEAD-only proof, which reports no blob
+  // sizes and therefore skips the plane-side storage check; the default
+  // fetches the manifest body so completion can charge the quota (§13.3).
   const verifier =
     deps.imageBuilds?.manifestVerifier ??
     createImageBuildManifestVerifier({
-      resolveImageDigest:
-        deps.resolveImageDigest ??
-        createImageDigestResolver({
-          // Only the configured first-party registry host may resolve to a
-          // private address, and only in this completion/manifest-resolution
-          // path (§7.4). User image deploys keep the strict resolver.
-          allowedPrivateRegistryHosts: deps.imageBuilds?.buildRegistry
-            ? [deps.imageBuilds.buildRegistry.registry]
-            : [],
-        }),
       readCredentialProvider: deps.imageBuilds?.readCredentialProvider,
+      ...(deps.resolveImageDigest
+        ? { resolveImageDigest: deps.resolveImageDigest }
+        : {
+            resolveImageManifest: createImageManifestResolver({
+              allowedPrivateRegistryHosts: deps.imageBuilds?.buildRegistry
+                ? [deps.imageBuilds.buildRegistry.registry]
+                : [],
+            }),
+          }),
     })
+  let declaredBlobs: DeclaredBlob[] | undefined
   try {
-    await verifier({
+    const verification = await verifier({
       ...coordinates,
       attempt: input.attempt,
       digest: input.digest,
@@ -718,6 +947,7 @@ export async function completeImageBuild(
       repository: reference.repository,
       tag: reference.tag,
     })
+    declaredBlobs = normalizeVerificationBlobs(verification?.declaredBlobs)
   } catch (error) {
     const failure = asVerificationError(error)
     try {
@@ -752,5 +982,48 @@ export async function completeImageBuild(
     )
   }
 
-  return activateImageBuild(deps, c, coordinates, input, reference)
+  try {
+    return await activateImageBuild(deps, c, coordinates, input, reference, declaredBlobs)
+  } catch (error) {
+    if (!(error instanceof ImageStorageQuotaExceeded)) throw error
+    // The activation transaction rolled back before mutating anything, so
+    // the previous deployment is still active. Fail this attempt terminally
+    // with the typed quota code, delete the pushed manifest so its tag no
+    // longer resolves, and answer with the same typed refusal enqueue uses.
+    const { evaluation } = error
+    const quotaError = buildQuotaError(evaluation.decision)
+    try {
+      await failImageBuild(
+        deps.pool,
+        input.buildId,
+        {
+          runnerId: input.runnerId,
+          attempt: input.attempt,
+          errorCode: BUILD_STORAGE_QUOTA_ERROR_CODE,
+          errorMessage: quotaError.message,
+          step: 'storage-quota',
+          message: quotaError.message,
+          metadata: {
+            attempt: input.attempt,
+            reason: 'storage-quota',
+            dimension: 'imageStorageBytes',
+            quotaBytes: evaluation.quotaBytes,
+            usageBytes: evaluation.usageBytes,
+            newBytes: evaluation.newBytes,
+            imageBytes: evaluation.imageBytes,
+          },
+        },
+        { metrics: deps.metrics }
+      )
+    } catch (failureError) {
+      // Same race as a verification failure: a concurrent exact completion
+      // may have activated while this one was being refused. The durable
+      // successful result wins when it exists.
+      const replay = await completedResult(deps.pool, input, reference)
+      if (replay) return replay
+      throw failureError
+    }
+    await deleteRefusedManifest(deps, coordinates, input, reference)
+    throw quotaError
+  }
 }

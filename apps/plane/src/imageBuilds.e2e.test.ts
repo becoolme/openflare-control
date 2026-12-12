@@ -18,6 +18,7 @@ import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 import { processGitWebhook } from './gitDeployments.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
+import { evaluateTeamImageStorageQuota, forgetTeamImageBlobs } from './imageBuildQuotas.js'
 import { sweepStuckJobs } from './jobSweeper.js'
 import { jsonbTextByteLength } from './jsonbText.js'
 import { BUILD_REGISTRY_PULL_CREDENTIAL_KIND } from './buildRegistryCredentialIssuer.js'
@@ -116,6 +117,7 @@ maybe('internal image-build runner queue e2e', () => {
       pushProvider?: boolean
       buildRunnerToken?: string
       manifestVerifier?: import('./imageBuildCompletion.js').ImageBuildManifestVerifier
+      manifestDeleter?: import('./imageBuildCompletion.js').ImageBuildManifestDeleter
       buildRegistry?: import('./buildRegistryCredentialIssuer.js').BuildRegistrySettings
     } = {}
   ) {
@@ -139,6 +141,7 @@ maybe('internal image-build runner queue e2e', () => {
         leaseMs: 30_000,
         ...(options.buildRegistry ? { buildRegistry: options.buildRegistry } : {}),
         ...(options.manifestVerifier ? { manifestVerifier: options.manifestVerifier } : {}),
+        ...(options.manifestDeleter ? { manifestDeleter: options.manifestDeleter } : {}),
         ...(options.pushProvider === false
           ? {}
           : {
@@ -1940,6 +1943,231 @@ maybe('internal image-build runner queue e2e', () => {
     expect(retried.status).toBe(200)
     expect(retried.body.data.replayed).toBe(true)
     expect(calls).toBe(1)
+  })
+
+  it('refuses an over-quota completion before activation, deletes the pushed manifest and keeps the previous deployment serving', async () => {
+    const name = 'complete-storage-quota'
+    const deleted: any[] = []
+    const quotaApp = makeApp(true, {
+      manifestVerifier: async () => ({
+        declaredBlobs: [
+          { digest: 'sha256:' + 'a'.repeat(64), size: 100 },
+          { digest: 'sha256:' + 'b'.repeat(64), size: 50 },
+        ],
+      }),
+      manifestDeleter: async (input) => {
+        deleted.push(input)
+      },
+    })
+    await pool.query('delete from plane_team_image_blobs where team_id=$1', [team])
+    const fixture = await uploadAndEnqueue(name)
+    const activeBefore = fixture.created.container.activeDeploymentId
+    try {
+      expect(
+        (
+          await call(quotaApp, 'PATCH', `/api/v1/teams/${team}`, {
+            quotas: { imageStorageBytes: 120 },
+          })
+        ).status
+      ).toBe(200)
+      const claimed = await claim(quotaApp)
+      expect(claimed.status).toBe(200)
+      const job = claimed.body.data.job
+      expect(job.buildId).toBe(fixture.build.buildId)
+      for (const state of ['BUILDING', 'PUSHING']) {
+        const transition = await runnerCall(
+          'POST',
+          `/api/internal/image-builds/jobs/${job.buildId}/state`,
+          { runnerId: 'runner-one', attempt: job.attempt, state },
+          quotaApp
+        )
+        expect(transition.status).toBe(200)
+      }
+
+      const completed = await complete(job, name, {}, quotaApp)
+      expect(completed.status).toBe(429)
+      expect(completed.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+      expect(completed.body.error.message).toContain('imageStorageBytes')
+      expect(completed.body.error.message).toContain('150/120')
+      expect(deleted).toHaveLength(1)
+      expect(deleted[0]).toMatchObject({
+        teamId: team,
+        repository: `${team}/${name}`,
+        tag: `build-${job.buildId}`,
+        digest: IMAGE_DIGEST,
+      })
+
+      const rows = await pool.query(
+        `select b.status as build_status, b.error_code as build_error,
+                d.status as deployment_status, c.active_deployment_id
+           from plane_image_builds b
+           join plane_container_deployments d on d.build_id=b.build_id
+           join plane_containers c on c.container_id=b.container_id
+          where b.build_id=$1`,
+        [job.buildId]
+      )
+      expect(rows.rows[0]).toMatchObject({
+        build_status: 'FAILED',
+        build_error: 'BUILD_STORAGE_QUOTA_EXCEEDED',
+        deployment_status: 'FAILED',
+        active_deployment_id: activeBefore,
+      })
+      // The refused image recorded no blobs, so the team's usage is unchanged.
+      const blobs = await pool.query(
+        'select count(*)::int as n from plane_team_image_blobs where team_id=$1',
+        [team]
+      )
+      expect(blobs.rows[0].n).toBe(0)
+      expectBuildFailureFanout(await buildFailureNotifications(job.buildId))
+    } finally {
+      await pool.query('update plane_team_quotas set image_storage_bytes=null where team_id=$1', [
+        team,
+      ])
+      await pool.query('delete from plane_team_image_blobs where team_id=$1', [team])
+    }
+  })
+
+  it('records activated image blobs and charges only new digests on the next completion', async () => {
+    const name = 'complete-storage-record'
+    const blobA = 'sha256:' + 'a'.repeat(64)
+    const blobB = 'sha256:' + 'b'.repeat(64)
+    const blobC = 'sha256:' + 'c'.repeat(64)
+    let declared = [
+      { digest: blobA, size: 100 },
+      { digest: blobB, size: 50 },
+    ]
+    const deleted: any[] = []
+    const recordApp = makeApp(true, {
+      manifestVerifier: async () => ({ declaredBlobs: declared }),
+      manifestDeleter: async (input) => {
+        deleted.push(input)
+      },
+    })
+    await pool.query('delete from plane_team_image_blobs where team_id=$1', [team])
+    try {
+      expect(
+        (
+          await call(recordApp, 'PATCH', `/api/v1/teams/${team}`, {
+            quotas: { imageStorageBytes: 150 },
+          })
+        ).status
+      ).toBe(200)
+      const fixture = await uploadAndEnqueue(name)
+      const claimed = await claim(recordApp)
+      const job = claimed.body.data.job
+      expect(job.buildId).toBe(fixture.build.buildId)
+      for (const state of ['BUILDING', 'PUSHING']) {
+        const transition = await runnerCall(
+          'POST',
+          `/api/internal/image-builds/jobs/${job.buildId}/state`,
+          { runnerId: 'runner-one', attempt: job.attempt, state },
+          recordApp
+        )
+        expect(transition.status).toBe(200)
+      }
+      const completed = await complete(job, name, {}, recordApp)
+      expect(completed.status).toBe(200)
+      const blobRows = await pool.query(
+        'select digest, bytes from plane_team_image_blobs where team_id=$1 order by digest',
+        [team]
+      )
+      expect(blobRows.rows.map((row: any) => [row.digest, Number(row.bytes)])).toEqual([
+        [blobA, 100],
+        [blobB, 50],
+      ])
+
+      // A second image sharing both layers fits the same quota; one new byte
+      // of layer does not. The first activation stays in place.
+      declared = [...declared, { digest: blobC, size: 1 }]
+      const second = await enqueueBuildForContainer(name)
+      const secondClaim = await claim(recordApp)
+      const secondJob = secondClaim.body.data.job
+      expect(secondJob.buildId).toBe(second.build.buildId)
+      for (const state of ['BUILDING', 'PUSHING']) {
+        const transition = await runnerCall(
+          'POST',
+          `/api/internal/image-builds/jobs/${secondJob.buildId}/state`,
+          { runnerId: 'runner-one', attempt: secondJob.attempt, state },
+          recordApp
+        )
+        expect(transition.status).toBe(200)
+      }
+      const refused = await complete(secondJob, name, {}, recordApp)
+      expect(refused.status).toBe(429)
+      expect(refused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+      expect(refused.body.error.message).toContain('151/150')
+      // The refused rebuild reproduced the digest the first deployment
+      // serves, so the manifest shared by that digest must not be deleted.
+      expect(deleted).toHaveLength(0)
+      const container = await pool.query(
+        'select active_deployment_id from plane_containers where container_id=$1',
+        [fixture.created.container.containerId]
+      )
+      expect(container.rows[0].active_deployment_id).toBe(fixture.deployment.deploymentId)
+      const after = await pool.query(
+        'select coalesce(sum(bytes),0)::bigint as total from plane_team_image_blobs where team_id=$1',
+        [team]
+      )
+      expect(Number(after.rows[0].total)).toBe(150)
+
+      // Ledger rows name the image that references them; once the build
+      // image GC collects that image its blobs stop counting, and forgetting
+      // the image drops its rows.
+      const ledger = await pool.query(
+        'select distinct registry, repository, image_digest from plane_team_image_blobs where team_id=$1',
+        [team]
+      )
+      expect(ledger.rows).toHaveLength(1)
+      const image = {
+        registry: String(ledger.rows[0].registry),
+        repository: String(ledger.rows[0].repository),
+        digest: String(ledger.rows[0].image_digest),
+      }
+      expect(image.repository).toBe(`${team}/${name}`)
+      expect(image.digest).toBe(IMAGE_DIGEST)
+      const usageOf = async () => {
+        const client = await pool.connect()
+        try {
+          return (await evaluateTeamImageStorageQuota(client, team, [], 150)).usageBytes
+        } finally {
+          client.release()
+        }
+      }
+      expect(await usageOf()).toBe(150)
+      await pool.query(
+        `insert into plane_collected_build_images
+           (registry, repository, digest, tag, team_id, container_id, build_id)
+         values ($1,$2,$3,$4,$5,$6,$7)`,
+        [
+          image.registry,
+          image.repository,
+          image.digest,
+          `build-${job.buildId}`,
+          team,
+          fixture.created.container.containerId,
+          job.buildId,
+        ]
+      )
+      try {
+        expect(await usageOf()).toBe(0)
+      } finally {
+        await pool.query(
+          'delete from plane_collected_build_images where registry=$1 and repository=$2 and digest=$3',
+          [image.registry, image.repository, image.digest]
+        )
+      }
+      await forgetTeamImageBlobs(pool, image)
+      const forgotten = await pool.query(
+        'select count(*)::int as n from plane_team_image_blobs where team_id=$1',
+        [team]
+      )
+      expect(forgotten.rows[0].n).toBe(0)
+    } finally {
+      await pool.query('update plane_team_quotas set image_storage_bytes=null where team_id=$1', [
+        team,
+      ])
+      await pool.query('delete from plane_team_image_blobs where team_id=$1', [team])
+    }
   })
 
   it('serializes concurrent duplicate completion so exactly one activation publishes', async () => {

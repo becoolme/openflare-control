@@ -165,7 +165,8 @@ function pinnedHttps(
   headers: Record<string, string>,
   resolve: McpDnsLookup,
   timeoutMs: number,
-  addressGuard: AddressGuard
+  addressGuard: AddressGuard,
+  maxBytes = 64 * 1024
 ): Promise<HttpResult> {
   return new Promise((done, fail) => {
     if (url.protocol !== 'https:') {
@@ -185,7 +186,7 @@ function pinnedHttps(
         let total = 0
         res.on('data', (chunk: Buffer) => {
           total += chunk.byteLength
-          if (total > 64 * 1024) res.destroy(new Error('response too large'))
+          if (total > maxBytes) res.destroy(new Error('response too large'))
           else chunks.push(chunk)
         })
         res.on('end', () =>
@@ -219,102 +220,155 @@ const MANIFEST_ACCEPT = [
   'application/vnd.docker.distribution.manifest.v2+json',
 ].join(', ')
 
-export function createImageDigestResolver(
-  opts: {
-    resolve?: McpDnsLookup
-    timeoutMs?: number
-    /** Exact registry hosts allowed to resolve to a private address for
-     * manifest resolution only (first-party build registry, §7.4). */
-    allowedPrivateRegistryHosts?: readonly string[]
-  } = {}
-): ResolveImageDigest {
-  const resolve = opts.resolve ?? (dnsLookup as unknown as McpDnsLookup)
-  const timeoutMs = opts.timeoutMs ?? 10_000
-  const allowedPrivateRegistryHosts = opts.allowedPrivateRegistryHosts ?? []
+/** Largest manifest body a fetch buffers; mirrors the registry shim's cap. */
+export const IMAGE_MANIFEST_MAX_BYTES = 16 * 1024 * 1024
+
+type ManifestMethod = 'GET' | 'HEAD' | 'DELETE'
+
+export interface ResolvedImageManifest {
+  digestRef: string
+  digest: string
+  body: string
+}
+
+/** Fetch one manifest body (`GET`, never short-circuited by a digest ref). */
+export type ResolveImageManifest = (
+  image: string,
+  opts?: { credentialRef?: string; credential?: RegistryCredential }
+) => Promise<ResolvedImageManifest>
+
+/** Delete one manifest by the reference the caller passes (a digest ref). */
+export type DeleteImageManifest = (
+  image: string,
+  opts?: { credentialRef?: string; credential?: RegistryCredential }
+) => Promise<void>
+
+/** Token scope for one manifest request: reads pull, deletes delete. */
+export function imageManifestTokenScope(repository: string, method: ManifestMethod): string {
+  return `repository:${repository}:${method === 'DELETE' ? 'delete' : 'pull'}`
+}
+
+interface ManifestResolverOptions {
+  resolve?: McpDnsLookup
+  timeoutMs?: number
+  /** Exact registry hosts allowed to resolve to a private address for
+   * manifest resolution only (first-party build registry, §7.4). */
+  allowedPrivateRegistryHosts?: readonly string[]
+}
+
+/**
+ * One authenticated manifest request shared by digest resolution, manifest
+ * fetch and manifest deletion: pinned DNS, the Basic fallback and the Bearer
+ * token challenge run identically for every method, and the fallback token
+ * scope follows the action the method needs. Failures throw plain Errors
+ * with a short reason; each public wrapper shapes its own typed error.
+ */
+async function requestImageManifest(
+  image: string,
+  credential: RegistryCredential | undefined,
+  method: ManifestMethod,
+  opts: Required<Pick<ManifestResolverOptions, 'resolve' | 'timeoutMs'>> & {
+    allowedPrivateRegistryHosts: readonly string[]
+    maxBytes: number
+  }
+): Promise<HttpResult> {
+  const parsed = parseImageReference(image)
+  const basic = credential
+    ? 'Basic ' +
+      Buffer.from(`${credential.username}:${credential.password}`, 'utf8').toString('base64')
+    : undefined
+  const manifestUrl = new URL(
+    `https://${parsed.registry}/v2/${parsed.repository}/manifests/${parsed.reference}`
+  )
+  const headers: Record<string, string> = { accept: MANIFEST_ACCEPT }
   const guardFor = (url: URL): AddressGuard =>
-    registryAddressGuard(url.host, allowedPrivateRegistryHosts)
+    registryAddressGuard(url.host, opts.allowedPrivateRegistryHosts)
+  const call = (
+    target: URL,
+    callMethod: 'GET' | 'HEAD' | 'DELETE',
+    callHeaders: Record<string, string>,
+    maxBytes = 64 * 1024
+  ) =>
+    pinnedHttps(
+      target,
+      callMethod,
+      callHeaders,
+      opts.resolve,
+      opts.timeoutMs,
+      guardFor(target),
+      maxBytes
+    )
+  let res = await call(manifestUrl, method, headers, opts.maxBytes)
+  if (res.status === 401) {
+    const header = String(res.headers['www-authenticate'] ?? '')
+    const challenge = parseBearerChallenge(header || undefined)
+    if (!challenge && basic && /^basic(\s|$)/i.test(header)) {
+      res = await call(manifestUrl, method, { ...headers, authorization: basic }, opts.maxBytes)
+      if (res.status === 401 || res.status === 403)
+        throw new Error('registry rejected the credential')
+    } else if (!challenge) throw new Error('registry requires credentials')
+  }
+  if (res.status === 401) {
+    const challenge = parseBearerChallenge(
+      String(res.headers['www-authenticate'] ?? '') || undefined
+    )
+    if (!challenge) throw new Error('registry requires credentials')
+    const tokenUrl = new URL(challenge.realm!)
+    if (challenge.service) tokenUrl.searchParams.set('service', challenge.service)
+    tokenUrl.searchParams.set(
+      'scope',
+      challenge.scope ?? imageManifestTokenScope(parsed.repository, method)
+    )
+    const tokenRes = await call(tokenUrl, 'GET', basic ? { authorization: basic } : {})
+    if (basic && (tokenRes.status === 401 || tokenRes.status === 403))
+      throw new Error('registry rejected the credential')
+    if (tokenRes.status !== 200) throw new Error('registry token request failed')
+    const token = JSON.parse(tokenRes.body) as { token?: string; access_token?: string }
+    const bearer = token.token ?? token.access_token
+    if (!bearer) throw new Error('registry token missing')
+    res = await call(
+      manifestUrl,
+      method,
+      { ...headers, authorization: `Bearer ${bearer}` },
+      opts.maxBytes
+    )
+  }
+  return res
+}
+
+function manifestResolverOptions(opts: ManifestResolverOptions) {
+  return {
+    resolve: opts.resolve ?? (dnsLookup as unknown as McpDnsLookup),
+    timeoutMs: opts.timeoutMs ?? 10_000,
+    allowedPrivateRegistryHosts: opts.allowedPrivateRegistryHosts ?? [],
+  }
+}
+
+function manifestStatusFailure(status: number, credential: RegistryCredential | undefined): string {
+  if (status === 401 || status === 403)
+    return credential ? 'registry rejected the credential' : 'registry requires credentials'
+  if (status === 404) return 'not found'
+  return `registry status ${status}`
+}
+
+export function createImageDigestResolver(opts: ManifestResolverOptions = {}): ResolveImageDigest {
+  const resolved = manifestResolverOptions(opts)
   return async (image, resolveOpts) => {
     const credential = resolveOpts?.credential
     if (credential) assertCredentialScope(image, credential)
     if (validContainerImageDigestRef(image)) return image
-    const parsed = parseImageReference(image)
-    const basic = credential
-      ? 'Basic ' +
-        Buffer.from(`${credential.username}:${credential.password}`, 'utf8').toString('base64')
-      : undefined
     const failure = (why: string) =>
       new OfControlError(
         422,
         `Could not resolve image '${image}' to a digest (${why}); pass an @sha256: digest`,
         'OF_IMAGE_UNRESOLVED'
       )
-    const manifestUrl = new URL(
-      `https://${parsed.registry}/v2/${parsed.repository}/manifests/${parsed.reference}`
-    )
-    const headers: Record<string, string> = { accept: MANIFEST_ACCEPT }
     try {
-      let res = await pinnedHttps(
-        manifestUrl,
-        'HEAD',
-        headers,
-        resolve,
-        timeoutMs,
-        guardFor(manifestUrl)
-      )
-      if (res.status === 401) {
-        const header = String(res.headers['www-authenticate'] ?? '')
-        const challenge = parseBearerChallenge(header || undefined)
-        if (!challenge && basic && /^basic(\s|$)/i.test(header)) {
-          res = await pinnedHttps(
-            manifestUrl,
-            'HEAD',
-            { ...headers, authorization: basic },
-            resolve,
-            timeoutMs,
-            guardFor(manifestUrl)
-          )
-          if (res.status === 401 || res.status === 403)
-            throw failure('registry rejected the credential')
-        } else if (!challenge) throw failure('registry requires credentials')
-      }
-      if (res.status === 401) {
-        const challenge = parseBearerChallenge(
-          String(res.headers['www-authenticate'] ?? '') || undefined
-        )
-        if (!challenge) throw failure('registry requires credentials')
-        const tokenUrl = new URL(challenge.realm!)
-        if (challenge.service) tokenUrl.searchParams.set('service', challenge.service)
-        tokenUrl.searchParams.set(
-          'scope',
-          challenge.scope ?? `repository:${parsed.repository}:pull`
-        )
-        const tokenRes = await pinnedHttps(
-          tokenUrl,
-          'GET',
-          basic ? { authorization: basic } : {},
-          resolve,
-          timeoutMs,
-          guardFor(tokenUrl)
-        )
-        if (basic && (tokenRes.status === 401 || tokenRes.status === 403))
-          throw failure('registry rejected the credential')
-        if (tokenRes.status !== 200) throw failure('registry token request failed')
-        const token = JSON.parse(tokenRes.body) as { token?: string; access_token?: string }
-        const bearer = token.token ?? token.access_token
-        if (!bearer) throw failure('registry token missing')
-        res = await pinnedHttps(
-          manifestUrl,
-          'HEAD',
-          { ...headers, authorization: `Bearer ${bearer}` },
-          resolve,
-          timeoutMs,
-          guardFor(manifestUrl)
-        )
-      }
-      if (res.status === 401 || res.status === 403)
-        throw failure(basic ? 'registry rejected the credential' : 'registry requires credentials')
-      if (res.status === 404) throw failure('not found')
-      if (res.status !== 200) throw failure(`registry status ${res.status}`)
+      const res = await requestImageManifest(image, credential, 'HEAD', {
+        ...resolved,
+        maxBytes: 64 * 1024,
+      })
+      if (res.status !== 200) throw failure(manifestStatusFailure(res.status, credential))
       const digest = String(res.headers['docker-content-digest'] ?? '')
       if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw failure('registry returned no digest')
       return digestRef(image, digest)
@@ -322,6 +376,72 @@ export function createImageDigestResolver(
       if (error instanceof OfControlError) throw error
       throw failure(error instanceof Error ? error.message : 'network error')
     }
+  }
+}
+
+/**
+ * Fetch a manifest body with the same SSRF-pinned, credential-scoped lookup
+ * as digest resolution. Build completion uses it to read the declared blob
+ * sizes the image storage quota charges (§13.3).
+ */
+export function createImageManifestResolver(
+  opts: ManifestResolverOptions = {}
+): ResolveImageManifest {
+  const resolved = manifestResolverOptions(opts)
+  return async (image, resolveOpts) => {
+    const credential = resolveOpts?.credential
+    if (credential) assertCredentialScope(image, credential)
+    let res: HttpResult
+    try {
+      res = await requestImageManifest(image, credential, 'GET', {
+        ...resolved,
+        maxBytes: IMAGE_MANIFEST_MAX_BYTES,
+      })
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'network error'
+      throw new OfControlError(
+        422,
+        `Could not fetch manifest for image '${image}' (${detail})`,
+        'OF_IMAGE_UNRESOLVED'
+      )
+    }
+    if (res.status !== 200)
+      throw new OfControlError(
+        422,
+        `Could not fetch manifest for image '${image}' (${manifestStatusFailure(res.status, credential)})`,
+        'OF_IMAGE_UNRESOLVED'
+      )
+    const digest = String(res.headers['docker-content-digest'] ?? '')
+    if (!/^sha256:[0-9a-f]{64}$/.test(digest))
+      throw new OfControlError(
+        422,
+        `Could not fetch manifest for image '${image}' (registry returned no digest)`,
+        'OF_IMAGE_UNRESOLVED'
+      )
+    return { digestRef: digestRef(image, digest), digest, body: res.body }
+  }
+}
+
+/**
+ * Delete a manifest by digest reference (the OCI delete form). A manifest
+ * that is already gone counts as deleted. Used to remove a pushed image
+ * whose completion the storage quota refuses, so its tag no longer resolves.
+ */
+export function createImageManifestDeleter(
+  opts: ManifestResolverOptions = {}
+): DeleteImageManifest {
+  const resolved = manifestResolverOptions(opts)
+  return async (image, resolveOpts) => {
+    const credential = resolveOpts?.credential
+    if (credential) assertCredentialScope(image, credential)
+    const res = await requestImageManifest(image, credential, 'DELETE', {
+      ...resolved,
+      maxBytes: 64 * 1024,
+    })
+    if (res.status === 200 || res.status === 202 || res.status === 204 || res.status === 404) return
+    throw new Error(
+      `could not delete manifest for image '${image}' (${manifestStatusFailure(res.status, credential)})`
+    )
   }
 }
 

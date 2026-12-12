@@ -39,6 +39,7 @@ describe('bounded build labels', () => {
       'BUILD_FAILED',
       'BUILD_LEASE_EXPIRED',
       'BUILD_LIMIT_EXCEEDED',
+      'BUILD_STORAGE_QUOTA_EXCEEDED',
       'BUILD_TIMEOUT',
     ]) {
       expect(boundedBuildErrorCode(code)).toBe(code)

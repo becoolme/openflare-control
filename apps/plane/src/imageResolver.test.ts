@@ -3,6 +3,7 @@ import {
   assertCredentialScope,
   createImageDigestResolver,
   imageIdentity,
+  imageManifestTokenScope,
   normalizeRegistryHost,
   registryAddressGuard,
 } from './imageResolver.js'
@@ -65,6 +66,14 @@ describe('image resolver credential scope', () => {
     expect(
       registryAddressGuard('REGISTRY.example.test', ['registry.example.test'])('10.0.0.5')
     ).toBe(true)
+  })
+
+  it('scopes manifest tokens by method: reads pull, deletes delete', () => {
+    expect(imageManifestTokenScope('team-a/app-one', 'HEAD')).toBe('repository:team-a/app-one:pull')
+    expect(imageManifestTokenScope('team-a/app-one', 'GET')).toBe('repository:team-a/app-one:pull')
+    expect(imageManifestTokenScope('team-a/app-one', 'DELETE')).toBe(
+      'repository:team-a/app-one:delete'
+    )
   })
 
   it('checks scope before short-circuiting digest-pinned images', async () => {
