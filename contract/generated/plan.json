@@ -1624,13 +1624,14 @@
           "fields": [
             "quotas.buildConcurrency",
             "quotas.buildsMonth",
-            "quotas.buildMinutesMonth"
+            "quotas.buildMinutesMonth",
+            "quotas.imageStorageBytes"
           ],
           "owner": "teams",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts validates non-negative nullable limits and stores them on plane_team_quotas. apps/plane/src/containerUploads.e2e.test.ts patches explicit numbers, null platform defaults and zero-disabled values through the real HTTP route."
+          "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts validates non-negative nullable limits and stores them on plane_team_quotas. apps/plane/src/containerUploads.e2e.test.ts patches explicit numbers, null platform defaults and zero-disabled values through the real HTTP route. apps/plane/src/containerUploads.e2e.test.ts also round-trips quotas.imageStorageBytes as an explicit value, null platform default and zero disabled through the real HTTP route."
         }
       ],
       "responseCoverage": [
@@ -1641,13 +1642,14 @@
           "fields": [
             "teams[].quotas.buildConcurrency",
             "teams[].quotas.buildsMonth",
-            "teams[].quotas.buildMinutesMonth"
+            "teams[].quotas.buildMinutesMonth",
+            "teams[].quotas.imageStorageBytes"
           ],
           "owner": "teams",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+          "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
         },
         {
           "operation": "GET /api/v1/teams/{teamId}",
@@ -1656,13 +1658,14 @@
           "fields": [
             "team.quotas.buildConcurrency",
             "team.quotas.buildsMonth",
-            "team.quotas.buildMinutesMonth"
+            "team.quotas.buildMinutesMonth",
+            "team.quotas.imageStorageBytes"
           ],
           "owner": "teams",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+          "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
         },
         {
           "operation": "PATCH /api/v1/teams/{teamId}",
@@ -1671,13 +1674,14 @@
           "fields": [
             "team.quotas.buildConcurrency",
             "team.quotas.buildsMonth",
-            "team.quotas.buildMinutesMonth"
+            "team.quotas.buildMinutesMonth",
+            "team.quotas.imageStorageBytes"
           ],
           "owner": "teams",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches every build quota field and verifies the returned quota mapping."
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches every build quota field and verifies the returned quota mapping. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
         },
         {
           "operation": "POST /api/v1/teams",
@@ -1686,13 +1690,14 @@
           "fields": [
             "team.quotas.buildConcurrency",
             "team.quotas.buildsMonth",
-            "team.quotas.buildMinutesMonth"
+            "team.quotas.buildMinutesMonth",
+            "team.quotas.imageStorageBytes"
           ],
           "owner": "teams",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates the quota teams through the real route; a new quota row keeps all three columns null so the platform defaults apply."
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates the quota teams through the real route; a new quota row keeps all three columns null so the platform defaults apply. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
         }
       ],
       "file": "container-build-quotas.v1.json"
@@ -10071,7 +10076,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 3964,
+    "generatedCases": 3971,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -83783,6 +83788,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -83830,6 +83836,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -83877,6 +83884,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -83931,6 +83939,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -83985,6 +83994,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84039,6 +84049,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84092,6 +84103,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84145,6 +84157,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84196,6 +84209,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84247,6 +84261,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84301,6 +84316,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84355,6 +84371,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84409,6 +84426,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84462,6 +84480,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84515,6 +84534,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84566,6 +84586,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84617,6 +84638,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84675,6 +84697,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84733,6 +84756,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84791,6 +84815,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84848,6 +84873,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84905,6 +84931,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -84960,6 +84987,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85015,6 +85043,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85073,6 +85102,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85131,6 +85161,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85189,6 +85220,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85246,6 +85278,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85303,6 +85336,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85358,6 +85392,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85413,6 +85448,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85471,6 +85507,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85529,6 +85566,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85587,6 +85625,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85644,6 +85683,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85701,6 +85741,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85756,6 +85797,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85811,6 +85853,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85869,6 +85912,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85927,6 +85971,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -85985,6 +86030,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86042,6 +86088,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86099,6 +86146,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86154,6 +86202,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86209,6 +86258,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86267,6 +86317,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86325,6 +86376,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86383,6 +86435,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86440,6 +86493,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86497,6 +86551,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86552,6 +86607,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86607,6 +86663,412 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.imageStorageBytes.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.imageStorageBytes",
+      "derivedField": {
+        "path": "quotas.imageStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 9007199254740992,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.imageStorageBytes.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.imageStorageBytes",
+      "derivedField": {
+        "path": "quotas.imageStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.imageStorageBytes.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.imageStorageBytes",
+      "derivedField": {
+        "path": "quotas.imageStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 9007199254740991
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 9007199254740991
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.imageStorageBytes.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.imageStorageBytes",
+      "derivedField": {
+        "path": "quotas.imageStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.imageStorageBytes.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.imageStorageBytes",
+      "derivedField": {
+        "path": "quotas.imageStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.imageStorageBytes.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.imageStorageBytes",
+      "derivedField": {
+        "path": "quotas.imageStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.imageStorageBytes.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.imageStorageBytes",
+      "derivedField": {
+        "path": "quotas.imageStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86665,6 +87127,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86723,6 +87186,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86781,6 +87245,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86838,6 +87303,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86895,6 +87361,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -86950,6 +87417,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87005,6 +87473,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87063,6 +87532,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87121,6 +87591,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87179,6 +87650,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87236,6 +87708,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87293,6 +87766,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87348,6 +87822,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87403,6 +87878,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87461,6 +87937,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87519,6 +87996,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87577,6 +88055,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87634,6 +88113,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87691,6 +88171,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87746,6 +88227,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87801,6 +88283,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87859,6 +88342,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87917,6 +88401,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -87975,6 +88460,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -88032,6 +88518,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -88089,6 +88576,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -88144,6 +88632,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -88199,6 +88688,7 @@
           "buildMinutesMonth": 0,
           "buildsMonth": 0,
           "cpuMsMonth": 0,
+          "imageStorageBytes": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
           "uploadStorageBytes": 0,
@@ -336608,6 +337098,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "00507c058cd3c92e4f94f177e3d26d33dac6ffc6b62068d90bd49736131a1798",
-  "planDigest": "9d080b68945374dc0fb507a6d19756144c7a790974d699c92142380f002504ea"
+  "definitionsDigest": "07e9899641091766bb58543a64393fc17b1743523e25c239982c03f6ce503b54",
+  "planDigest": "69c1aba125ffc2666fdb70fd59c040e1f6981f13a9ffa755a64babc496c4845d"
 }

@@ -1455,6 +1455,7 @@ export type Team = {
     buildConcurrency?: number | null
     buildsMonth?: number | null
     buildMinutesMonth?: number | null
+    imageStorageBytes?: number | null
   }
 }
 

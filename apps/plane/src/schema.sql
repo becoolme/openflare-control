@@ -3488,6 +3488,22 @@ alter table plane_team_quotas
 alter table plane_team_quotas
   add column if not exists build_minutes_month integer check (build_minutes_month >= 0);
 
+-- Image storage quota (§13.1). NULL means the platform default; zero disables
+-- the completion check, mirroring the registry-side opt-out.
+alter table plane_team_quotas
+  add column if not exists image_storage_bytes bigint check (image_storage_bytes >= 0);
+
+-- Unique image blobs the team references through activated build images.
+-- Completion records the declared manifest blobs here so the image storage
+-- quota charges a shared layer once per team, not once per image (§13.3).
+-- The plane records digests and sizes only; layer bytes stay in the registry.
+create table if not exists plane_team_image_blobs (
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  digest text not null check (digest ~ '^sha256:[0-9a-f]{64}$'),
+  bytes bigint not null check (bytes >= 0),
+  primary key (team_id, digest)
+);
+
 -- One row per pull request preview lifetime. Terminal rows (CLOSED, EXPIRED,
 -- DELETED, ORPHANED) are kept for history; at most one live row exists per
 -- (binding, pull request). The preview Worker/container and its hostname are

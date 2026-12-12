@@ -561,6 +561,27 @@ maybe('container upload intake e2e', () => {
     ).toBe(200)
   })
 
+  it('round-trips the image storage quota as explicit, null default and zero disabled', async () => {
+    expect(await setBuildQuotas(monthlyBuildTeam, { imageStorageBytes: 4242 })).toMatchObject({
+      imageStorageBytes: 4242,
+    })
+    const read = await call(app, 'GET', `/api/v1/teams/${monthlyBuildTeam}`)
+    expect(read.status).toBe(200)
+    expect(read.body.data.team.quotas).toMatchObject({ imageStorageBytes: 4242 })
+
+    expect(await setBuildQuotas(monthlyBuildTeam, { imageStorageBytes: 0 })).toMatchObject({
+      imageStorageBytes: 0,
+    })
+    expect(await setBuildQuotas(monthlyBuildTeam, { imageStorageBytes: null })).toMatchObject({
+      imageStorageBytes: null,
+    })
+
+    const negative = await call(app, 'PATCH', `/api/v1/teams/${monthlyBuildTeam}`, {
+      quotas: { imageStorageBytes: -1 },
+    })
+    expect(negative.status).toBe(400)
+  })
+
   it('validates deployment source exclusivity and upload build input', async () => {
     const name = 'build-validation'
     await createContainer(name)

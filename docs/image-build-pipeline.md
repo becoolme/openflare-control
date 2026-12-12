@@ -1019,6 +1019,13 @@ The checks are:
   minimum of one minute, and adds that estimate to the terminal-row minutes.
 - Concurrent enqueue is serialized on a per-team transaction advisory lock, so
   two requests cannot both observe the last free concurrency slot.
+- Image storage usage is the sum of unique blob sizes the plane recorded for
+  the team's activated images (`plane_team_image_blobs`, digests and sizes
+  only). Completion fetches the pushed manifest, charges only declared
+  digests the team does not already reference, and records the new blobs in
+  the activation transaction under the same team lock, so the decision and
+  the accounting commit together. A quota of `0` disables the plane-side
+  check, mirroring the registry-side opt-out in §7.5.
 
 ### 13.2 Per-build limits
 
@@ -1032,7 +1039,10 @@ deployment cannot widen the platform sandbox.
 
 The registry enforces a storage quota per team repository. The plane also
 checks the quota before activation so the user sees a typed failure instead of
-a registry-side `507`.
+a registry-side `507`: an over-quota completion fails the build with
+`BUILD_STORAGE_QUOTA_EXCEEDED` (HTTP `429 OF_BUILD_QUOTA_EXCEEDED` naming
+`imageStorageBytes`), deletes the pushed manifest by digest, and leaves the
+previous deployment active.
 
 ## 14. Security model
 

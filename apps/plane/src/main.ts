@@ -18,6 +18,7 @@ import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
+import { DEFAULT_IMAGE_STORAGE_BYTES } from './imageBuildQuotas.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
 import { normalizeBuildRegistrySettings } from './buildRegistryCredentialIssuer.js'
 import {
@@ -415,6 +416,14 @@ const imageBuilds = {
     'PLANE_CONTAINER_UPLOAD_STORAGE_BYTES',
     5 * 1024 * 1024 * 1024,
     1024 * 1024,
+    1024 * 1024 * 1024 * 1024
+  ),
+  // Platform default for the per-team image storage quota (§13.1). Zero
+  // disables the plane-side completion check for teams on the default.
+  imageStorageBytes: intEnv(
+    'PLANE_IMAGE_STORAGE_BYTES',
+    DEFAULT_IMAGE_STORAGE_BYTES,
+    0,
     1024 * 1024 * 1024 * 1024
   ),
   leaseMs: buildRunnerLeaseMs,

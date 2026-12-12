@@ -501,6 +501,13 @@ export const Team = named(
           .describe(
             'Build minutes per UTC month including the enqueue estimate; null uses the platform default, zero disables builds.'
           ),
+        imageStorageBytes: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Unique referenced image blob bytes retained for the team, checked at build completion before activation; null uses the platform default, zero disables the completion check.'
+          ),
       })
       .optional(),
   })
@@ -1817,7 +1824,8 @@ export const contracts: Record<string, OperationContract> = {
       '`previewsMax` is a hard limit on concurrent live previews (Worker and app). ' +
       '`appPreviewsMax` is the lower app-only cap (zero disables app previews). ' +
       '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads). ' +
-      '`buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension.',
+      '`buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension. ' +
+      '`imageStorageBytes` is checked at build completion before activation (`null` uses the platform default; zero disables the check); an over-quota completion fails the build with 429 `OF_BUILD_QUOTA_EXCEEDED` naming `imageStorageBytes`, deletes the pushed manifest, and leaves the previous deployment active.',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },

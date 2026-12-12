@@ -3,11 +3,14 @@ import {
   DEFAULT_BUILD_CONCURRENCY,
   DEFAULT_BUILD_MINUTES_MONTH,
   DEFAULT_BUILDS_MONTH,
+  DEFAULT_IMAGE_STORAGE_BYTES,
   buildQuotaError,
   effectiveBuildQuotaLimits,
+  effectiveImageStorageBytes,
   estimateBuildMinutes,
   evaluateBuildClaimQuota,
   evaluateBuildEnqueueQuota,
+  evaluateImageStorageQuota,
 } from './imageBuildQuotas.js'
 
 const defaults = {
@@ -119,5 +122,51 @@ describe('team build quotas', () => {
       allowed: false,
       dimension: 'buildConcurrency',
     })
+  })
+})
+
+describe('team image storage quota', () => {
+  it('maps a nullable column to the platform default and preserves zero as disabled', () => {
+    expect(effectiveImageStorageBytes(undefined)).toBe(DEFAULT_IMAGE_STORAGE_BYTES)
+    expect(effectiveImageStorageBytes({})).toBe(DEFAULT_IMAGE_STORAGE_BYTES)
+    expect(effectiveImageStorageBytes({ image_storage_bytes: null })).toBe(
+      DEFAULT_IMAGE_STORAGE_BYTES
+    )
+    expect(effectiveImageStorageBytes({ image_storage_bytes: '4096' })).toBe(4096)
+    expect(effectiveImageStorageBytes({ image_storage_bytes: 0 })).toBe(0)
+    // An invalid platform default falls back to the documented default.
+    expect(effectiveImageStorageBytes({}, -1)).toBe(DEFAULT_IMAGE_STORAGE_BYTES)
+    expect(effectiveImageStorageBytes({}, 2048)).toBe(2048)
+  })
+
+  it('allows a completion that exactly fills the quota and refuses one byte over', () => {
+    expect(
+      evaluateImageStorageQuota({ quotaBytes: 250, usageBytes: 100, newBytes: 150 })
+    ).toMatchObject({ allowed: true, dimension: null })
+    const refused = evaluateImageStorageQuota({ quotaBytes: 250, usageBytes: 100, newBytes: 151 })
+    expect(refused).toMatchObject({
+      allowed: false,
+      dimension: 'imageStorageBytes',
+      limit: 250,
+      used: 251,
+    })
+    expect(buildQuotaError(refused).status).toBe(429)
+    expect(buildQuotaError(refused).errorCode).toBe('OF_BUILD_QUOTA_EXCEEDED')
+    expect(buildQuotaError(refused).message).toContain('imageStorageBytes')
+    expect(buildQuotaError(refused).message).toContain('251/250')
+  })
+
+  it('charges nothing for digests the team already references', () => {
+    // The caller derives newBytes from the recorded blobs; a re-push of the
+    // same layers adds zero and fits even a full quota.
+    expect(
+      evaluateImageStorageQuota({ quotaBytes: 100, usageBytes: 100, newBytes: 0 }).allowed
+    ).toBe(true)
+  })
+
+  it('treats a zero quota as disabled', () => {
+    expect(
+      evaluateImageStorageQuota({ quotaBytes: 0, usageBytes: 10_000, newBytes: 10_000 }).allowed
+    ).toBe(true)
   })
 })
