@@ -128,7 +128,7 @@ function automaticPublicHostname(deps: AdminDeps, bucketName: string): string | 
       deps.reservedWorkerLabels
     ).hostname
   } catch {
-    // A reserved bucket name cannot take the automatic hostname; an
+    // ignore: a reserved bucket name cannot take the automatic hostname; an
     // operator-supplied custom name can still be attached and verified.
     return null
   }
