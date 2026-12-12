@@ -650,8 +650,9 @@ checks the member's `plane_team_members` row for that team: any grant lists
 the team's rules, `deployer` creates, updates and deletes them. A rule of
 another team, or a global rule, answers `404` on update and delete so its
 existence does not leak. Team rules are limited to the `container` and
-`tenant` buckets, and the team label is forced into `match` server-side, so a
-team rule can only ever evaluate that team's series.
+`tenant` buckets, and the team label is forced into `match` server-side on
+create and update (and again at evaluation), so a team rule can only ever
+evaluate that team's series.
 
 Creating a rule is capped at 50 rules per team (global rules count as one
 scope; `409 OF_ALERT_RULE_LIMIT`). The mutations are step-up actions
