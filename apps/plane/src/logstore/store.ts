@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { applyClientIpMode } from './clientIp.js'
+import { applyClientIpMode, applyClientIpModeToMeta } from './clientIp.js'
 import { PRAGMAS, SCHEMA } from './schema.js'
 import type {
   ClientIpMode,
@@ -101,8 +101,10 @@ export function metaColumns(meta: Record<string, unknown> | null, clientIpMode: 
   }
 }
 
-function rowToLog(row: RawRow, day: string): WrittenLogRecord {
-  const meta = parseJsonObject(row.meta)
+function rowToLog(row: RawRow, day: string, clientIpMode: ClientIpMode): WrittenLogRecord {
+  // Rows written before the meta scrub, or while the mode was `full`, may
+  // still hold the raw address; apply the current mode on the way out too.
+  const meta = applyClientIpModeToMeta(parseJsonObject(row.meta), clientIpMode)
   const fields = parseJsonObject(row.fields)
   return {
     id: `${day}:${row.id}`,
@@ -341,6 +343,7 @@ export class LogStore {
     if (!records.length) return []
     const written: WrittenLogRecord[] = []
     const byDay = new Map<string, LogWriteRecord[]>()
+    const clientIpMode = this.opts.clientIpMode ?? 'full'
     for (const record of records) {
       const day = dayForTs(record.tsMs)
       const list = byDay.get(day) ?? []
@@ -360,7 +363,11 @@ export class LogStore {
       db.exec('begin immediate')
       try {
         for (const record of rows) {
-          const columns = metaColumns(record.meta, this.opts.clientIpMode ?? 'full')
+          // The same address reaches disk through the meta JSON and its
+          // allowlisted headers, so the privacy mode has to run on that
+          // object as well as on the dedicated column.
+          const meta = applyClientIpModeToMeta(record.meta, clientIpMode)
+          const columns = metaColumns(meta, clientIpMode)
           const inserted = insert.get(
             cellId,
             record.workerId,
@@ -385,12 +392,15 @@ export class LogStore {
             columns.clientIp,
             columns.country,
             columns.asn,
-            record.meta ? JSON.stringify(record.meta) : null,
+            meta ? JSON.stringify(meta) : null,
             record.fields ? JSON.stringify(record.fields) : null
           ) as { id: number } | undefined
           if (!inserted) continue
           written.push({
             ...record,
+            // The live tail publishes this object, so it must carry the same
+            // scrubbed meta that went to disk.
+            meta,
             id: `${day}:${inserted.id}`,
             rowId: inserted.id,
             day,
@@ -472,7 +482,7 @@ export class LogStore {
            limit ?`
         )
         .all(...params) as unknown as RawRow[]
-      out.push(...rows.map((row) => rowToLog(row, day)))
+      out.push(...rows.map((row) => rowToLog(row, day, this.opts.clientIpMode ?? 'full')))
       if (out.length > q.limit) break
     }
     const hasMore = out.length > q.limit
