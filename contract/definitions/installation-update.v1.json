@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "installation-update",
+  "version": 1,
+  "owner": "installation",
+  "operations": [
+    {
+      "id": "installation-update.start",
+      "method": "POST",
+      "path": "/api/v1/system/update/start",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "installation-update.start",
+      "method": "POST",
+      "path": "/api/v1/system/update/start",
+      "fields": ["authorized"],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+    }
+  ]
+}

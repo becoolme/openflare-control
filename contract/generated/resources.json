@@ -4055,6 +4055,32 @@
       ]
     },
     {
+      "id": "installation",
+      "owner": "installation",
+      "api": [
+        {
+          "key": "POST /api/v1/system/update/start",
+          "schema": null,
+          "typed": false
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "installation-update",
+          "source": "contract/definitions/installation-update.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": []
+    },
+    {
       "id": "k2",
       "owner": "k2",
       "api": [

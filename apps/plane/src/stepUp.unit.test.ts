@@ -184,7 +184,11 @@ describe('step-up action catalog', () => {
       expect(stepUpAction(id)?.routes.length, id).toBeGreaterThan(0)
     expect(stepUpAction('auth.policy.update')?.routes).toEqual(['PUT /api/v1/auth/step-up/policy'])
     const reserved = STEP_UP_ACTIONS.filter((a) => a.routes.length === 0).map((a) => a.id)
-    expect(reserved.sort()).toEqual(['backups.restore', 'installation.update.start'].sort())
+    expect(reserved.sort()).toEqual(['backups.restore'])
+    // The console's updater proxy is not a plane route; its step-up hook is.
+    expect(stepUpAction('installation.update.start')?.routes).toEqual([
+      'POST /api/v1/system/update/start',
+    ])
   })
 
   it('resolves ids from the matched route template, never from parameter values', async () => {

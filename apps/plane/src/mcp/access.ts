@@ -197,6 +197,13 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/system/advisories': reviewedAllowed,
   'POST /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
   'DELETE /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
+  // The console's updater proxy is not a management operation; this hook only
+  // enforces the installation.update.start step-up policy before the console
+  // calls the privileged updater sidecar.
+  'POST /api/v1/system/update/start': {
+    available: false,
+    reason: 'installation updates run outside the management API through the console updater proxy',
+  },
 
   // Credential-looking operations reviewed as write-only secret configuration.
   // They neither mint a control-plane credential nor return secret material.

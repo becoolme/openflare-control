@@ -413,8 +413,10 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'installation.update.start',
       'critical',
       'Start an installation upgrade or rollback',
-      // Served by the console server's updater proxy, not a plane route.
-      [],
+      // Served by the console server's updater proxy, not a plane route. The
+      // plane route below is the step-up hook the console calls before it
+      // takes the pre-upgrade backup and asks the updater to start.
+      ['POST /api/v1/system/update/start'],
     ],
     ['backups.restore', 'critical', 'Restore a backup', []],
     ['backups.delete', 'high', 'Delete a backup', ['DELETE /api/v1/backups/:id']],
