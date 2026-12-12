@@ -297,33 +297,51 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
   // the totals hold still, so nothing can be first-seen inside the counted
   // window. Positivity is judged against a pre-prime read, so seed traffic
   // already in the 24h totals cannot satisfy it.
-  const prime0 = await reportMetrics(team, workerA)
-  await hitSeed(hostA, { path: '/ok-small', status: 200 })
-  await hitSeed(hostA, { path: '/ok-large', status: 200 })
-  await hitSeed(hostA, { path: '/echo', method: 'POST', upload: 'seed2', status: 200 })
-  await hitSeed(hostA, { path: '/throw', status: 500 })
-  await hitSeed(hostA, { path: '/missing', status: 404 })
-  await hitSeed(hostA, { path: '/kv', status: 200 })
+  // A shape whose series is first seen inside a prime round still yields 0,
+  // so the prime is driven in rounds: a round that does not show every shape
+  // within PRIME_ROUND_MS is re-driven against a fresh pre-round read.
+  const PRIME_KEYS = ['requests', 'errors', 'exceptions', 'requestBytes', 'responseBytes']
+  const PRIME_ROUND_MS = 60000
+  const drivePrime = async (round) => {
+    await hitSeed(hostA, { path: '/ok-small', status: 200 })
+    await hitSeed(hostA, { path: '/ok-large', status: 200 })
+    await hitSeed(hostA, {
+      path: '/echo',
+      method: 'POST',
+      upload: `seed-prime-${round}`,
+      status: 200,
+    })
+    await hitSeed(hostA, { path: '/throw', status: 500 })
+    await hitSeed(hostA, { path: '/missing', status: 404 })
+    await hitSeed(hostA, { path: '/kv', status: 200 })
+  }
+  let primeRound = 0
+  let primeBase = await reportMetrics(team, workerA)
+  await drivePrime(primeRound)
+  let primeRoundStarted = Date.now()
   let lastPrimeSnapshot = ''
   await waitFor(
     async () => {
       const d = await reportMetrics(team, workerA)
-      const primed = ['requests', 'errors', 'exceptions', 'requestBytes', 'responseBytes'].every(
-        (k) => num(d[k]) > num(prime0[k])
-      )
-      const snapshot = JSON.stringify([
-        d.requests,
-        d.errors,
-        d.exceptions,
-        d.requestBytes,
-        d.responseBytes,
-      ])
-      const stable = primed && snapshot === lastPrimeSnapshot
+      const lagging = PRIME_KEYS.filter((k) => !(num(d[k]) > num(primeBase[k])))
+      if (lagging.length > 0) {
+        const detail = lagging.map((k) => `${k}=${num(d[k])}/${num(primeBase[k])}`).join(',')
+        if (Date.now() - primeRoundStarted > PRIME_ROUND_MS) {
+          primeRound += 1
+          primeBase = d
+          await drivePrime(primeRound)
+          primeRoundStarted = Date.now()
+          lastPrimeSnapshot = ''
+        }
+        throw new Error(`prime round ${primeRound} lagging: ${detail}`)
+      }
+      const snapshot = JSON.stringify(PRIME_KEYS.map((k) => d[k]))
+      const stable = snapshot === lastPrimeSnapshot
       lastPrimeSnapshot = snapshot
       return stable
     },
     'worker A report series baselined for every counted shape',
-    180000,
+    420000,
     5000
   )
 
