@@ -250,9 +250,9 @@ const containersSchema = z
   .array(
     z
       .object({
-        containerId: z.string(),
-        teamId: z.string(),
-        instance: z.string(),
+        containerId: z.string().max(256),
+        teamId: z.string().max(256),
+        instance: z.string().max(256),
         sampledAtMs: z.number().int(),
         cpuSeconds: z.number().min(0).optional(),
         memoryBytes: count.optional(),
@@ -266,6 +266,25 @@ const containersSchema = z
   )
   .max(2000)
 
+function nulPath(value: unknown, path: Array<string | number> = []): Array<string | number> | null {
+  if (typeof value === 'string') return value.includes('\u0000') ? path : null
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const found = nulPath(value[i], [...path, i])
+      if (found) return found
+    }
+    return null
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      if (key.includes('\u0000')) return [...path, key]
+      const found = nulPath(item, [...path, key])
+      if (found) return found
+    }
+  }
+  return null
+}
+
 export const cellReportSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -278,6 +297,12 @@ export const cellReportSchema = z
     containers: containersSchema.optional(),
   })
   .strict()
+  .superRefine((report, ctx) => {
+    const path = nulPath(report)
+    if (path) {
+      ctx.addIssue({ code: 'custom', path, message: 'NUL characters are not allowed' })
+    }
+  })
 
 export type CellReport = z.output<typeof cellReportSchema>
 export type CellReportResources = z.output<typeof resourcesSchema>

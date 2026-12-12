@@ -12,7 +12,12 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { pgAlertStateStore, type AlertEvent } from './metrics/alerts.js'
+import {
+  ALERT_SUBJECT_MAX_BYTES,
+  ALERT_TEAM_ID_MAX_BYTES,
+  pgAlertStateStore,
+  type AlertEvent,
+} from './metrics/alerts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -90,6 +95,34 @@ maybe('metric alerts e2e', () => {
     expect(row.resolved_at).not.toBeNull()
     expect(row.last_notified_at).not.toBeNull()
     await pool.query('delete from plane_metric_alerts')
+  })
+
+  it('persists a sanitized byte-bounded identity for malformed alert text', async () => {
+    const state = pgAlertStateStore(pool)
+    const malformed = event({
+      rule: 'user:ar_malformed',
+      subject: `container:bad\u0000${'界'.repeat(800)}`,
+      teamId: `${teamA}\u0000${'x'.repeat(300)}`,
+      detail: { instance: 'i\u0000zero' },
+    })
+    try {
+      await state.save(malformed)
+      const loaded = [...(await state.load()).values()].find(
+        (alert) => alert.rule === 'user:ar_malformed'
+      )
+      expect(loaded).toBeDefined()
+      expect(loaded?.subject).not.toContain('\u0000')
+      expect(Buffer.byteLength(loaded?.subject ?? '', 'utf8')).toBeLessThanOrEqual(
+        ALERT_SUBJECT_MAX_BYTES
+      )
+      expect(loaded?.teamId).not.toContain('\u0000')
+      expect(Buffer.byteLength(loaded?.teamId ?? '', 'utf8')).toBeLessThanOrEqual(
+        ALERT_TEAM_ID_MAX_BYTES
+      )
+      expect(loaded?.detail.instance).toBe('izero')
+    } finally {
+      await pool.query('delete from plane_metric_alerts where rule=$1', ['user:ar_malformed'])
+    }
   })
 
   it('prunes only resolved alerts older than the cutoff', async () => {
