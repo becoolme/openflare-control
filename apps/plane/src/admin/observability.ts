@@ -160,20 +160,50 @@ async function scopeFor(c: Context, deps: AdminDeps, input: { team?: unknown; wo
   const requestedWorkers = names(input.workers)
   const workerToken = c.get('workerToken')
   if (workerToken) return { teamIds: undefined, workerIds: [workerToken.workerId] }
+  const keyTeams = c.get('memberApiKey')?.teams
   const member = c.get('member')
   if (member) {
     const teams = await memberTeams(deps, member.login)
+    if (!teams.length) throw new OfControlError(403, 'Membership does not grant this operation')
     // A member API key narrows the member's teams to its recorded subset; the
-    // intersection is the same one per-request authorization applies.
-    const keyTeams = c.get('memberApiKey')?.teams
-    const allowedTeams = keyTeams ? teams.filter((team) => keyTeams.includes(team)) : teams
-    if (!allowedTeams.length)
-      throw new OfControlError(403, 'Membership does not grant this operation')
-    if (requestedTeams.some((team) => !allowedTeams.includes(team))) {
+    // intersection is the same one per-request authorization applies. The
+    // authorizer's path-based team check cannot see the `team`/`workers`
+    // query filters on these routes, so a team outside the key, or an empty
+    // intersection, must deny here rather than fall through to an unbounded
+    // logstore filter.
+    if (keyTeams && requestedTeams.some((team) => !keyTeams.includes(team))) {
+      throw new OfControlError(
+        403,
+        'Member API key does not include this team',
+        'OF_MEMBER_API_KEY_SCOPE'
+      )
+    }
+    if (requestedTeams.some((team) => !teams.includes(team))) {
       throw new OfControlError(403, 'Membership does not grant this team')
+    }
+    const allowedTeams = keyTeams ? teams.filter((team) => keyTeams.includes(team)) : teams
+    if (!allowedTeams.length) {
+      throw new OfControlError(
+        403,
+        'Member API key does not include this team',
+        'OF_MEMBER_API_KEY_SCOPE'
+      )
     }
     return {
       teamIds: requestedTeams.length ? requestedTeams : allowedTeams,
+      workerIds: requestedWorkers,
+    }
+  }
+  if (keyTeams) {
+    if (requestedTeams.some((team) => !keyTeams.includes(team)) || !keyTeams.length) {
+      throw new OfControlError(
+        403,
+        'Member API key does not include this team',
+        'OF_MEMBER_API_KEY_SCOPE'
+      )
+    }
+    return {
+      teamIds: requestedTeams.length ? requestedTeams : keyTeams,
       workerIds: requestedWorkers,
     }
   }
