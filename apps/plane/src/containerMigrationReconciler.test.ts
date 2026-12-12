@@ -13,7 +13,7 @@ import type {
 const migrationStore = {} as ContainerMigrationStore
 const executors: Pick<
   ContainerMigrationStepExecutors,
-  'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+  'quiescing' | 'deploying' | 'verifying' | 'cutover' | 'rolling-back'
 > = {}
 
 function poolReturning(migrationIds: string[]): Pool {
@@ -73,8 +73,9 @@ describe('container migration reconciler', () => {
     expect(report.outcomes).toEqual([pendingOutcome('verifying')])
   })
 
-  it('scans cutover and rolling-back by default, never earlier states', () => {
+  it('scans quiesce, deploy/verify, cutover and rolling-back by default', () => {
     expect(CONTAINER_MIGRATION_RECONCILED_STATES).toEqual([
+      'quiescing',
       'deploying',
       'verifying',
       'cutover',

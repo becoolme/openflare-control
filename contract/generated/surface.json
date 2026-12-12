@@ -6198,14 +6198,16 @@
               "manual",
               "scheduled",
               "pre-deploy",
-              "host-change"
+              "host-change",
+              "migration"
             ]
           },
           "values": [
             "manual",
             "scheduled",
             "pre-deploy",
-            "host-change"
+            "host-change",
+            "migration"
           ]
         },
         {
@@ -6590,14 +6592,16 @@
               "manual",
               "scheduled",
               "pre-deploy",
-              "host-change"
+              "host-change",
+              "migration"
             ]
           },
           "values": [
             "manual",
             "scheduled",
             "pre-deploy",
-            "host-change"
+            "host-change",
+            "migration"
           ]
         },
         {
@@ -22327,14 +22331,16 @@
               "manual",
               "scheduled",
               "pre-deploy",
-              "host-change"
+              "host-change",
+              "migration"
             ]
           },
           "values": [
             "manual",
             "scheduled",
             "pre-deploy",
-            "host-change"
+            "host-change",
+            "migration"
           ]
         },
         {
@@ -39328,14 +39334,16 @@
               "manual",
               "scheduled",
               "pre-deploy",
-              "host-change"
+              "host-change",
+              "migration"
             ]
           },
           "values": [
             "manual",
             "scheduled",
             "pre-deploy",
-            "host-change"
+            "host-change",
+            "migration"
           ]
         },
         {

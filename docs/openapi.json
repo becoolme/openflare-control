@@ -4143,7 +4143,8 @@
                                   "manual",
                                   "scheduled",
                                   "pre-deploy",
-                                  "host-change"
+                                  "host-change",
+                                  "migration"
                                 ]
                               },
                               "status": {
@@ -41818,7 +41819,8 @@
               "manual",
               "scheduled",
               "pre-deploy",
-              "host-change"
+              "host-change",
+              "migration"
             ]
           },
           "status": {

@@ -5832,9 +5832,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
           },
-          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
         },
         {
           "path": "volumes[].lastBackup.objectKey",
@@ -6194,9 +6194,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
           },
-          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
         },
         {
           "path": "backups[].objectKey",
@@ -21025,9 +21025,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
           },
-          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
         },
         {
           "path": "backup.objectKey",
@@ -36938,9 +36938,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
           },
-          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
         },
         {
           "path": "backup.objectKey",

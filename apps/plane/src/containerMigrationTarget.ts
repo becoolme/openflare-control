@@ -143,7 +143,12 @@ export async function loadFrozenEvidence(
     [migration.migrationId]
   )
   if (!row) throw new EvidenceError('MIGRATION_NOT_FOUND', 'migration row is missing')
-  if (row.deleted_at != null || String(row.container_status ?? 'ACTIVE') !== 'ACTIVE')
+  // A migration stops the source during quiescing and keeps it stopped until
+  // cutover or rollback, so stopped is a valid status for every later target
+  // step. Planning refuses a manually stopped container, so STOPPED here can
+  // only be the migration's own quiesced source.
+  const containerStatus = String(row.container_status ?? 'ACTIVE')
+  if (row.deleted_at != null || !['ACTIVE', 'STOPPED'].includes(containerStatus))
     throw new EvidenceError(
       'MIGRATION_CONTAINER_INACTIVE',
       'the migrated container is deleted or inactive'
@@ -696,6 +701,8 @@ export interface RuntimeRow {
   deploymentId: string
   desiredReplicas: number
   readyReplicas: number
+  /** Runner-confirmed stopped desired state from its latest status push. */
+  stopped: boolean
   error: string | null
 }
 
@@ -707,7 +714,7 @@ export async function runtimeForCell(
 ): Promise<RuntimeRow | null> {
   const [row] = await queryRows(
     pool,
-    `select deployment_id, desired_replicas, ready_replicas, error
+    `select deployment_id, desired_replicas, ready_replicas, stopped, error
        from plane_container_runtime
       where container_id=$1 and cluster_id=$2`,
     [containerId, cellId]
@@ -717,6 +724,7 @@ export async function runtimeForCell(
         deploymentId: String(row.deployment_id),
         desiredReplicas: Number(row.desired_replicas),
         readyReplicas: Number(row.ready_replicas),
+        stopped: row.stopped === true,
         error: row.error == null ? null : String(row.error),
       }
     : null

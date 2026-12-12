@@ -1,0 +1,505 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Quiesce executor for cross-cell container migration. The test drives the
+ * real executor against PostgreSQL and simulates only cell-side evidence:
+ * desired-state acknowledgements, runner status pushes and the final upload
+ * metadata a cell reports for a volume backup.
+ */
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import {
+  canonicalControlPlaneSnapshotV2,
+  type BundleStore,
+  type SnapshotSigningContext,
+} from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { driveContainerMigrationOnce } from './containerMigrationDriver.js'
+import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
+import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
+import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'container-migration-quiesce-e2e-token'
+const DIGEST_HEX = 'c'.repeat(64)
+const DIGEST = `sha256:${DIGEST_HEX}`
+const RECIPIENT = 'age1' + 'q'.repeat(58)
+const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('container migration quiesce e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  let store: ReturnType<typeof createPlaneStore>
+  let signing: SnapshotSigningContext
+  let migrationStore: ReturnType<typeof createPostgresContainerMigrationStore>
+  let executors: ReturnType<typeof createContainerMigrationQuiesceExecutors> &
+    ReturnType<typeof createContainerMigrationCutoverExecutors> &
+    ReturnType<typeof createContainerMigrationTargetExecutors>
+  const cipher = createSecretsCipher('migration-quiesce-secrets-key-0001')
+  const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`
+  const team = `migq-team-${suffix}`
+  const source = `migq-src-${suffix}`
+  const target = `migq-tgt-${suffix}`
+  const destinationId = `migq-dest-${suffix}`
+
+  async function call(method: string, path: string, body?: unknown) {
+    const res = await app.request(path, {
+      method,
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+  }
+
+  async function drive(migrationId: string) {
+    return driveContainerMigrationOnce(migrationStore, migrationId, executors, {
+      retryBackoffMs: 0,
+    })
+  }
+
+  async function advanceToQuiescing(migrationId: string) {
+    await pool.query(
+      `update plane_container_migrations set state='quiescing' where migration_id=$1`,
+      [migrationId]
+    )
+  }
+
+  async function publicationByCausePrefix(cellId: string, prefix: string) {
+    const { rows } = await pool.query(
+      `select revision, payload_digest, ack_status, cause, envelope
+         from plane_publications where cell_id=$1 and cause like $2 order by revision desc`,
+      [cellId, `${prefix}%`]
+    )
+    return rows as any[]
+  }
+
+  async function latestPublication(cellId: string) {
+    const { rows } = await pool.query(
+      `select revision, payload_digest, ack_status, cause, envelope
+         from plane_publications where cell_id=$1 order by revision desc limit 1`,
+      [cellId]
+    )
+    expect(rows).toHaveLength(1)
+    return rows[0] as any
+  }
+
+  async function ackPublication(cellId: string, publication: any) {
+    const envelopeDigest = sha256(canonicalControlPlaneSnapshotV2(publication.envelope))
+    const ack = await call('POST', `/api/internal/clusters/${cellId}/of/desired/ack`, {
+      revision: Number(publication.revision),
+      payloadDigest: publication.payload_digest,
+      envelopeDigest,
+      fenceRevision: Number(publication.revision),
+      status: 'APPLIED',
+    })
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200)
+  }
+
+  async function pushRuntime(
+    cellId: string,
+    containerId: string,
+    deploymentId: string,
+    opts: { stopped?: boolean } = {}
+  ) {
+    const observedAtMs = Date.now()
+    const pushed = await call('POST', `/api/internal/clusters/${cellId}/of/containers/status`, {
+      observedAtMs,
+      revision: Number((await latestPublication(cellId)).revision),
+      containers: [
+        {
+          tenantId: team,
+          containerId,
+          deploymentId,
+          desiredReplicas: opts.stopped ? 0 : 1,
+          readyReplicas: opts.stopped ? 0 : 1,
+          ...(opts.stopped ? { stopped: true } : {}),
+          instances: opts.stopped
+            ? []
+            : [{ id: `${containerId}-0`, deploymentId, state: 'ready', restarts: 0 }],
+        },
+      ],
+    })
+    expect(pushed.status, JSON.stringify(pushed.body)).toBe(200)
+    expect(pushed.body.data.accepted).toBe(1)
+  }
+
+  async function createFixture(name: string) {
+    const created = await call('POST', `/api/v1/cells/${source}/teams/${team}/containers`, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+      env: [{ name: 'MODE', value: 'prod' }],
+      secrets: [{ name: 'DB_PASSWORD', value: 'quiesce-secret-value-0001', asFile: true }],
+      volumes: [
+        { name: 'data', mountPath: '/data', sizeGb: 1 },
+        { name: 'cache', mountPath: '/cache', sizeGb: 1 },
+      ],
+      healthCheck: { kind: 'http', portName: 'http', path: '/healthz' },
+      autoDomain: true,
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const container = created.body.data.container
+    await pushRuntime(
+      source,
+      container.containerId as string,
+      container.activeDeploymentId as string
+    )
+    const migration = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${name}/migrations`,
+      { targetCellId: target, callerKey: `${name}-migration` }
+    )
+    expect(migration.status, JSON.stringify(migration.body)).toBe(201)
+    return {
+      name,
+      containerId: container.containerId as string,
+      deploymentId: container.activeDeploymentId as string,
+      migrationId: migration.body.data.migration.migrationId as string,
+    }
+  }
+
+  async function quiesceUntilBackupsAreMinted(fixture: {
+    containerId: string
+    deploymentId: string
+    migrationId: string
+  }) {
+    await advanceToQuiescing(fixture.migrationId)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'quiescing',
+    })
+    const [publication] = await publicationByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_QUIESCE:${fixture.migrationId}:`
+    )
+    expect(publication).toBeTruthy()
+    await ackPublication(source, publication)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'quiescing',
+    })
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId, { stopped: true })
+    const minted = await drive(fixture.migrationId)
+    expect(minted).toMatchObject({ kind: 'pending', stepKey: 'quiescing' })
+    return publication
+  }
+
+  async function migrationBackups(migrationId: string) {
+    const { rows } = await pool.query(
+      `select id, volume_id, status, protected, protected_by
+         from plane_volume_backups
+        where kind='migration'
+          and container_id=(select container_id from plane_container_migrations where migration_id=$1)
+        order by volume_id`,
+      [migrationId]
+    )
+    return rows as any[]
+  }
+
+  async function completeBackups(migrationId: string) {
+    const backups = await migrationBackups(migrationId)
+    for (const [index, backup] of backups.entries()) {
+      await pool.query(
+        `update plane_volume_backups
+            set status='DONE', object_key=$2, bytes=$3, sha256=$4,
+                upload_completed_at=now(), finished_at=now(), stopped_container=false
+          where id=$1`,
+        [
+          backup.id,
+          `migrations/${migrationId}/${backup.id}.tar.zst.age`,
+          1024 * (index + 1),
+          sha256(`${migrationId}:${backup.id}`),
+        ]
+      )
+    }
+    return backups
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    store = createPlaneStore(pool)
+    signing = resolvePlaneSigningKey('migration-quiesce-signing-secret-01')
+    app = createApp({
+      store,
+      pool,
+      adminToken: TOKEN,
+      signing,
+      secrets: cipher,
+      bundleStore: new NoBundles(),
+      metrics: testMetricsStore(),
+      containerUploadStore: new MemoryContainerUploadStore(),
+      defaultWorkerDomain: 'apps.example.test',
+      backupAgeRecipients: [RECIPIENT],
+      resolveImageDigest: async (image) =>
+        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`,
+    })
+    for (const cellId of [source, target]) {
+      await pool.query(
+        `insert into plane_cells (cell_id, cluster_id, capabilities)
+         values ($1,$1,$2::jsonb) on conflict (cell_id) do nothing`,
+        [
+          cellId,
+          JSON.stringify({
+            standaloneContainers: true,
+            containerTcpPorts: true,
+            containerExec: true,
+            containerStoppedState: true,
+            containerVolumeBackup: true,
+          }),
+        ]
+      )
+      await pool.query(
+        `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+           on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+        [cellId, sha256(TOKEN)]
+      )
+    }
+    await pool.query(
+      'insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2::jsonb) on conflict do nothing',
+      [target, JSON.stringify(['192.0.2.30:443'])]
+    )
+    await pool.query(
+      `insert into plane_backup_destinations
+         (id, name, endpoint, bucket, access_key, secret_key, region)
+       values ($1,$1,'https://s3.example.test','migq','key',$2,'auto')
+       on conflict (id) do nothing`,
+      [destinationId, cipher.encrypt('migration-quiesce-s3-secret')]
+    )
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
+    migrationStore = createPostgresContainerMigrationStore(pool)
+    const deps = {
+      pool,
+      store,
+      secrets: cipher,
+      signing,
+      backupAgeRecipients: [RECIPIENT],
+    }
+    executors = {
+      ...createContainerMigrationQuiesceExecutors(deps),
+      ...createContainerMigrationTargetExecutors(deps),
+      ...createContainerMigrationCutoverExecutors(deps),
+    }
+  }, 60_000)
+
+  afterAll(async () => {
+    // The destination list is global state that other e2e suites assert on.
+    await pool
+      .query('delete from plane_backup_destinations where id=$1', [destinationId])
+      .catch(() => undefined)
+    await pool.end()
+  })
+
+  it('stops the source, takes one protected final backup per volume and resumes without duplicates', async () => {
+    const fixture = await createFixture(`qok${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+
+    const first = await drive(fixture.migrationId)
+    expect(first).toMatchObject({ kind: 'pending', stepKey: 'quiescing' })
+    expect(
+      (
+        await pool.query('select status from plane_containers where container_id=$1', [
+          fixture.containerId,
+        ])
+      ).rows[0].status
+    ).toBe('STOPPED')
+    const stoppedPublications = await publicationByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_QUIESCE:${fixture.migrationId}:`
+    )
+    expect(stoppedPublications).toHaveLength(1)
+    const stoppedContainer = stoppedPublications[0].envelope.payload.tenants
+      .find((tenant: any) => tenant.tenantId === team)
+      .standaloneContainers.find((container: any) => container.containerId === fixture.containerId)
+    expect(stoppedContainer).toMatchObject({ deploymentId: fixture.deploymentId, stopped: true })
+    expect(stoppedContainer.publicTcp ?? []).toEqual([])
+
+    // Resume before the ACK reuses the same attempt publication.
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'quiescing',
+    })
+    expect(
+      await publicationByCausePrefix(source, `CONTAINER_MIGRATION_QUIESCE:${fixture.migrationId}:`)
+    ).toHaveLength(1)
+
+    await ackPublication(source, stoppedPublications[0])
+    const waitingForRuntime = await drive(fixture.migrationId)
+    expect(waitingForRuntime).toMatchObject({ kind: 'pending', stepKey: 'quiescing' })
+    const runtimeStep = await pool.query(
+      `select output from plane_container_migration_steps
+        where migration_id=$1 and step_key='quiescing' order by attempt desc limit 1`,
+      [fixture.migrationId]
+    )
+    expect(runtimeStep.rows[0].output).toMatchObject({ waiting: 'source-runtime' })
+
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId, { stopped: true })
+    const minted = await drive(fixture.migrationId)
+    expect(minted).toMatchObject({ kind: 'pending', stepKey: 'quiescing' })
+    const backups = await migrationBackups(fixture.migrationId)
+    expect(backups).toHaveLength(2)
+    expect(backups.every((backup) => backup.status === 'PENDING')).toBe(true)
+    const firstBackupIds = backups.map((backup) => backup.id).sort()
+
+    // Resume while uploads are in flight reattaches to the same rows.
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'quiescing',
+    })
+    expect((await migrationBackups(fixture.migrationId)).map((backup) => backup.id).sort()).toEqual(
+      firstBackupIds
+    )
+
+    await completeBackups(fixture.migrationId)
+    const done = await drive(fixture.migrationId)
+    expect(done).toMatchObject({
+      kind: 'advanced',
+      from: 'quiescing',
+      to: 'moving-data',
+    })
+    const step = await pool.query(
+      `select output, publication_cell_id, publication_revision
+         from plane_container_migration_steps
+        where migration_id=$1 and step_key='quiescing' order by attempt desc limit 1`,
+      [fixture.migrationId]
+    )
+    const output = step.rows[0].output
+    expect(step.rows[0].publication_cell_id).toBe(source)
+    expect(step.rows[0].publication_revision).toBe(stoppedPublications[0].revision)
+    expect(output).toMatchObject({
+      stopped: true,
+      quiesceMode: 'stop',
+      consistency: 'stopped-writer',
+    })
+    expect(output.backups).toHaveLength(2)
+    expect(output.backups.map((backup: any) => backup.backupId).sort()).toEqual(firstBackupIds)
+    expect(output.backups.every((backup: any) => backup.status === 'DONE')).toBe(true)
+    expect(output.backups.every((backup: any) => backup.protectionSetByMigration)).toBe(true)
+
+    const completed = await migrationBackups(fixture.migrationId)
+    expect(completed.every((backup) => backup.protected === true)).toBe(true)
+    expect(
+      completed.every(
+        (backup) =>
+          backup.protected_by === `system:container-migration-driver:${fixture.migrationId}`
+      )
+    ).toBe(true)
+    const volumeRows = await pool.query(
+      `select volume_id, backup_id, backup_status, backup_object_key, backup_bytes, backup_sha256,
+              backup_protected_by_migration
+         from plane_container_migration_volumes where migration_id=$1 order by volume_id`,
+      [fixture.migrationId]
+    )
+    expect(volumeRows.rows).toHaveLength(2)
+    expect(
+      volumeRows.rows.every(
+        (row) =>
+          row.backup_status === 'DONE' &&
+          row.backup_object_key !== null &&
+          row.backup_bytes > 0 &&
+          /^[0-9a-f]{64}$/.test(row.backup_sha256) &&
+          row.backup_protected_by_migration === true
+      )
+    ).toBe(true)
+    const protectedAudit = await pool.query(
+      `select 1 from plane_audit_events
+        where action='backup.volume.protect' and details->>'migrationId'=$1`,
+      [fixture.migrationId]
+    )
+    expect(protectedAudit.rows).toHaveLength(2)
+
+    // The target shadow must still render while the canonical row is stopped:
+    // quiesce runs before target deploy, not after cutover.
+    await pool.query(
+      `update plane_container_migrations set state='deploying' where migration_id=$1`,
+      [fixture.migrationId]
+    )
+    const deploying = await drive(fixture.migrationId)
+    expect(deploying).toMatchObject({ kind: 'pending', stepKey: 'deploying' })
+    const targetPublication = await latestPublication(target)
+    const shadow = targetPublication.envelope.payload.tenants
+      .find((tenant: any) => tenant.tenantId === team)
+      .standaloneContainers.find((container: any) => container.containerId === fixture.containerId)
+    expect(shadow).toMatchObject({ deploymentId: fixture.deploymentId })
+    expect(shadow.stopped).toBeUndefined()
+  })
+
+  it('keeps the stopped source restartable when the final backup fails', async () => {
+    const fixture = await createFixture(`qfail${suffix}`)
+    await quiesceUntilBackupsAreMinted(fixture)
+    const backups = await migrationBackups(fixture.migrationId)
+    expect(backups).toHaveLength(2)
+    for (const backup of backups) {
+      await pool.query(
+        `update plane_volume_backups
+            set status='FAILED', error='E_VOLUME_BACKUP_ARCHIVE: archive failed', finished_at=now()
+          where id=$1`,
+        [backup.id]
+      )
+    }
+
+    const failed = await drive(fixture.migrationId)
+    expect(failed).toMatchObject({
+      kind: 'failed',
+      state: 'quiescing',
+      stepKey: 'quiescing',
+      retryable: true,
+    })
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      {}
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(rollback.body.data.migration.rollbackOriginState).toBe('quiescing')
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    // Compensation flips the canonical status before publishing the source,
+    // so the same frozen deployment is allowed to run again.
+    expect(
+      (
+        await pool.query('select status from plane_containers where container_id=$1', [
+          fixture.containerId,
+        ])
+      ).rows[0].status
+    ).toBe('ACTIVE')
+    const [startPublication] = await publicationByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    const startedContainer = startPublication.envelope.payload.tenants
+      .find((tenant: any) => tenant.tenantId === team)
+      .standaloneContainers.find((container: any) => container.containerId === fixture.containerId)
+    expect(startedContainer.stopped).toBeUndefined()
+    await ackPublication(source, startPublication)
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+  })
+})
