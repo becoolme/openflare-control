@@ -375,6 +375,11 @@ export interface OfStandaloneContainerView {
     readonly readOnly: boolean
   }[]
   readonly restartPolicy: 'always' | 'onFailure'
+  /** Grace in seconds between the stop signal (the image stop signal) and
+   * SIGKILL when an instance is retired. Absent means the cell runner
+   * default applies. Requires the cell `containerStopTimeout` capability;
+   * the plane omits the field for cells that do not report it. */
+  readonly stopTimeoutSecs?: number
   readonly readonlyRootfs?: boolean
   /** Stopped desired state: the runner holds every replica stopped and
    * starts no replacements, while the container (and its volumes) stays

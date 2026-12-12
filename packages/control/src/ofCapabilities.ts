@@ -132,6 +132,13 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * from desired state. Reported with `standaloneContainers`; an older
    * cell rejects the unknown field and refuses the whole snapshot. */
   'containerStoppedState',
+  /** `StandaloneContainerDesired.stopTimeoutSecs` is understood: the runner
+   * stops a retiring instance with the image stop signal and waits out this
+   * grace before SIGKILL. Reported with `standaloneContainers`; an older
+   * cell rejects the unknown field and refuses the whole snapshot, so the
+   * plane omits the field for cells that do not report it and the cell
+   * default grace applies instead. */
+  'containerStopTimeout',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the
