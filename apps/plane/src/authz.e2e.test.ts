@@ -383,6 +383,124 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('API keys: PG tenants use the pg scope', () => {
+    const base = `/api/v1/cells/${CELL}/pg`
+    const suffix = Date.now().toString(36)
+    let pgId = ''
+    let originalEndpoint = ''
+
+    beforeAll(async () => {
+      // A dummy catalog row, local to this test: the endpoint is never dialed.
+      const created = await ok('POST', base, {
+        teamId: 'authz-b',
+        name: `audit-pg-${suffix}`,
+        endpoint: 'https://pg-origin.example.com/query',
+        tenantSlug: 'audit-tenant',
+        token: 'initial-tenant-token',
+      })
+      pgId = created.data.pgTenant.pg_id
+      originalEndpoint = created.data.pgTenant.endpoint
+    })
+
+    afterAll(async () => {
+      if (pgId) await call('DELETE', `${base}/${pgId}`, admin)
+    })
+
+    it('a cells-scoped key cannot list another team PG tenant', async () => {
+      const cellsRead = await key(['cells:read'])
+      for (const path of [base, `${base}/${pgId}`, `${base}/${pgId}/binding`]) {
+        const res = await call('GET', path, cellsRead)
+        expect(res.status, path).toBe(403)
+        expect(JSON.stringify(res.body)).not.toContain(originalEndpoint)
+      }
+    })
+
+    it('a cells-scoped key cannot retarget, rotate or delete another team PG tenant', async () => {
+      const cellsWrite = await key(['cells:write'])
+      const attackers = [
+        { endpoint: 'https://attacker.example.com/query', tenantSlug: 'stolen-tenant' },
+        { readOnly: true },
+      ]
+      for (const body of attackers) {
+        expect((await call('PATCH', `${base}/${pgId}`, cellsWrite, body)).status).toBe(403)
+      }
+      expect(
+        (await call('PUT', `${base}/${pgId}/credential`, cellsWrite, { token: 'attacker-token' }))
+          .status
+      ).toBe(403)
+      expect((await call('DELETE', `${base}/${pgId}`, cellsWrite)).status).toBe(403)
+
+      // The refused calls never reached the allocation, rotation or delete:
+      // the row still holds its original endpoint, slug, read flag and
+      // credential generation.
+      const stored = await pool.query(
+        `select endpoint, tenant_slug, read_only, credential_version
+           from plane_pg_tenants where pg_id=$1`,
+        [pgId]
+      )
+      expect(stored.rowCount).toBe(1)
+      expect(stored.rows[0]).toMatchObject({
+        endpoint: originalEndpoint,
+        tenant_slug: 'audit-tenant',
+        read_only: false,
+      })
+      expect(Number(stored.rows[0].credential_version)).toBe(1)
+    })
+
+    it('the pg scope admits reads and writes', async () => {
+      const pgRead = await key(['pg:read'])
+      const pgWrite = await key(['pg:write'])
+      const listed = await call('GET', base, pgRead)
+      expect(listed.status).toBe(200)
+      expect(listed.body.data.pgTenants.map((tenant: any) => tenant.pg_id)).toContain(pgId)
+      expect((await call('GET', `${base}/${pgId}`, pgRead)).status).toBe(200)
+      expect((await call('GET', `${base}/${pgId}/binding`, pgRead)).status).toBe(200)
+
+      expect((await call('PATCH', `${base}/${pgId}`, pgRead, { readOnly: true })).status).toBe(403)
+      expect((await call('DELETE', `${base}/${pgId}`, pgRead)).status).toBe(403)
+
+      const patched = await call('PATCH', `${base}/${pgId}`, pgWrite, {
+        endpoint: 'https://pg-origin-2.example.com/query',
+      })
+      expect(patched.status).toBe(200)
+      expect(patched.body.data.pgTenant.endpoint).toBe('https://pg-origin-2.example.com/query')
+      expect(
+        (
+          await call('PUT', `${base}/${pgId}/credential`, pgWrite, {
+            token: 'rotated-tenant-token',
+          })
+        ).status
+      ).toBe(200)
+      expect((await call('DELETE', `${base}/${pgId}`, pgWrite)).status).toBe(200)
+      pgId = ''
+    })
+
+    it('creating a tenant requires pg:write, not cells:write', async () => {
+      const body = {
+        teamId: 'authz-a',
+        name: `audit-pg-create-${suffix}`,
+        endpoint: 'https://pg-origin-3.example.com/query',
+        tenantSlug: 'audit-tenant-create',
+      }
+      const cellsWrite = await key(['cells:write'])
+      expect((await call('POST', base, cellsWrite, body)).status).toBe(403)
+      const { rows: before } = await pool.query(
+        'select count(*)::int as count from plane_pg_tenants where team_id=$1 and cluster_id=$2',
+        ['authz-a', CELL]
+      )
+      const pgWrite = await key(['pg:write'])
+      const created = await call('POST', base, pgWrite, body)
+      expect(created.status).toBe(201)
+      const createdId = created.body.data.pgTenant.pg_id as string
+      expect((await call('DELETE', `${base}/${createdId}`, pgWrite)).status).toBe(200)
+      const { rows: after } = await pool.query(
+        'select count(*)::int as count from plane_pg_tenants where team_id=$1 and cluster_id=$2',
+        ['authz-a', CELL]
+      )
+      expect(after[0].count).toBe(before[0].count)
+    })
+  })
+
   describe('members: no cross-team reach', () => {
     it('a deployer of team B cannot read or mutate team A workers', async () => {
       const a = worker('authz-a', 'app')
