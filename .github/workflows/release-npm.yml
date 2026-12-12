@@ -1,7 +1,13 @@
 name: Release openflare-control
 
-# Manual: publishing needs an NPM_TOKEN with publish rights for the
-# `openflare-control` package. Tag pushes do not publish.
+# Manual, main-only release publication. Dispatching from any other ref
+# cannot publish: the jobs below carry a main-only ref guard, the publish
+# job additionally deploys to the protected `release-publish` environment
+# (required reviewers; deployment refs restricted to `main` and `v*` tags
+# — see docs/security/release-authorization.md), and NPM_TOKEN must be an
+# environment secret on that environment so it is unavailable to any run
+# that does not pass the environment's protection rules. Tag pushes do
+# not publish to npm.
 on:
   workflow_dispatch:
 
@@ -11,17 +17,76 @@ permissions:
 
 jobs:
   # npm publication is a release artifact too: apply the same blocking
-  # security gate before package tests or provenance publication.
+  # security gate before package tests or provenance publication. The
+  # main-only guard keeps a dispatch from another branch — whose copy of
+  # this workflow and of the reusable gate an actor with write access
+  # could edit — from reaching the publish job at all, and the publish
+  # job re-checks the ref and actor before it checks anything out.
   security:
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
     uses: ./.github/workflows/release-security.yml
 
   publish:
     needs: security
+    if: github.ref == 'refs/heads/main'
+    environment: release-publish
     runs-on: ubuntu-24.04
     steps:
+      # Verify before checkout: this step executes no code from the
+      # dispatch ref, and it fails closed unless the dispatcher is an
+      # admin/maintain collaborator on an exact main dispatch.
+      - name: Verify the release actor and ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != 'workflow_dispatch' ] || [ "$REF" != 'refs/heads/main' ]; then
+            echo "::error::npm publication is authorized only from a manual dispatch on main, got event '$EVENT_NAME' ref '$REF'"
+            exit 1
+          fi
+          if ! printf '%s' "$ACTOR" | grep -Eq '^[A-Za-z0-9-]+$'; then
+            echo "::error::refusing to authorize npm publication for actor '$ACTOR'"
+            exit 1
+          fi
+          if ! role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq '.role_name // .permission'); then
+            echo "::error::cannot read repository permission for actor '$ACTOR'; refusing to authorize"
+            exit 1
+          fi
+          case "$role" in
+            admin|maintain) ;;
+            *)
+              echo "::error::actor '$ACTOR' has repository role '$role'; release authorization requires admin or maintain"
+              exit 1
+              ;;
+          esac
+          echo "npm publication authorized for actor $ACTOR from $REF"
+      # Publish only the immutable commit the security gate validated:
+      # the run's exact SHA, never whatever the branch points at by the
+      # time this job starts, and only from a clean tree (pnpm's own git
+      # checks at publish time enforce the same again).
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify the immutable release commit
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::checked out $actual, expected the validated commit $EXPECTED_SHA"
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::refusing to publish from a dirty working tree"
+            git status --short
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
@@ -32,6 +97,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
       - run: pnpm --filter openflare-control test
-      - run: pnpm --filter openflare-control publish --access public --provenance --no-git-checks
+      - run: pnpm --filter openflare-control publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -8,6 +8,7 @@ import {
   parseCidr,
   publicTcpCapabilityOf,
   standaloneStateNeedsStoppedState,
+  standaloneStateNeedsStopTimeout,
   standaloneStateNeedsTcpPorts,
   type OfCellWorkerView,
   type OfStandaloneContainerView,
@@ -383,6 +384,51 @@ describe('stopped desired state', () => {
         cron: true,
         assets: true,
         containerStoppedState: true,
+      }).success
+    ).toBe(true)
+  })
+})
+
+describe('per-container stop timeout', () => {
+  const one = (c: OfStandaloneContainerView) => {
+    const built = build([], state({ workerNetworks: {}, containers: [c] }))
+    if (built.excluded.length) throw new Error(JSON.stringify(built.excluded))
+    return built.payload.tenants[0]!.standaloneContainers![0] as Record<string, unknown>
+  }
+
+  it('emits stopTimeoutSecs only when set', () => {
+    expect(one(container())).not.toHaveProperty('stopTimeoutSecs')
+    const out = one(container({ stopTimeoutSecs: 120 }))
+    expect(out.stopTimeoutSecs).toBe(120)
+    expect(out.deploymentId).toBe('dep_1')
+  })
+
+  it('rejects out-of-range and non-integer stop timeouts', () => {
+    for (const bad of [0, -1, 3601, 1.5, Number.NaN, '60'])
+      expect(() => one(container({ stopTimeoutSecs: bad as never })), String(bad)).toThrow(
+        /stopTimeoutSecs/
+      )
+    expect(one(container({ stopTimeoutSecs: 1 })).stopTimeoutSecs).toBe(1)
+    expect(one(container({ stopTimeoutSecs: 3600 })).stopTimeoutSecs).toBe(3600)
+  })
+
+  it('detects when the cell needs the stop-timeout bit', () => {
+    expect(standaloneStateNeedsStopTimeout(state())).toBe(false)
+    expect(
+      standaloneStateNeedsStopTimeout(state({ containers: [container({ stopTimeoutSecs: 30 })] }))
+    ).toBe(true)
+    expect(standaloneStateNeedsStopTimeout(undefined)).toBe(false)
+  })
+
+  it('accepts the containerStopTimeout capability bit', () => {
+    expect(normalizeOfCellCapabilities({ containerStopTimeout: true })).toMatchObject({
+      containerStopTimeout: true,
+    })
+    expect(
+      ofCellCapabilitiesSchema.safeParse({
+        cron: true,
+        assets: true,
+        containerStopTimeout: true,
       }).success
     ).toBe(true)
   })

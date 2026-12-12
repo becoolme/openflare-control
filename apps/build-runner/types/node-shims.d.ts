@@ -314,18 +314,26 @@ declare module 'node:assert/strict' {
 }
 
 declare module 'node:http' {
-  interface ServerResponse {
+  export interface IncomingMessage {
+    method?: string
+    url?: string
+    headers: { authorization?: string }
+  }
+  export interface ServerResponse {
     setHeader(name: string, value: string): void
-    writeHead(status: number): ServerResponse
+    writeHead(status: number, headers?: Record<string, string | number>): ServerResponse
     end(body?: string): void
   }
-  export function createServer(
-    handler: (
-      req: { method?: string; url?: string; headers: { authorization?: string } },
-      res: ServerResponse
-    ) => Promise<void>
-  ): {
+  export interface Server {
     listen(port: number, host: string): void
-    close(): void
+    close(callback?: (error?: Error) => void): void
+    once(event: 'error', listener: (error: Error) => void): void
+    once(event: 'listening', listener: () => void): void
+    off(event: 'error', listener: (error: Error) => void): void
+    off(event: 'listening', listener: () => void): void
+    address(): { port: number; address: string; family: string } | string | null
+    listening: boolean
+    closeIdleConnections(): void
   }
+  export function createServer(handler: (req: IncomingMessage, res: ServerResponse) => void): Server
 }

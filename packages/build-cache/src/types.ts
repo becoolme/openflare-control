@@ -30,6 +30,7 @@ export const BUILD_CACHE_ERROR_CODES = [
   'INVALID_STORAGE_ID',
   'INVALID_CANONICAL_VALUE',
   'INVALID_EVICTION_INPUT',
+  'INVALID_METRICS_INPUT',
 ] as const
 
 export type BuildCacheErrorCode = (typeof BUILD_CACHE_ERROR_CODES)[number]

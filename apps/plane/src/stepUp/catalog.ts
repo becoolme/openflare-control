@@ -121,6 +121,8 @@ export const STEP_UP_SENSITIVE_READS: readonly string[] = [
   'GET /api/v1/backups/:id/download',
   'GET /api/v1/backups/volumes/:volumeId/history',
   'GET /api/v1/audit-events',
+  'GET /api/v1/cells/:cellId/certificates',
+  'GET /api/v1/cells/:cellId/render-inputs',
   'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
 ]
 
@@ -480,6 +482,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ],
   ],
   sensitive_reads: [
+    [
+      'certificates.private_key.read',
+      'critical',
+      'Read imported TLS certificate private keys',
+      [`GET ${CELL}/certificates`],
+    ],
+    [
+      'cells.render_inputs.read',
+      'critical',
+      'Read decrypted cell render inputs',
+      [`GET ${CELL}/render-inputs`],
+    ],
     [
       'backups.download',
       'critical',
