@@ -96,6 +96,8 @@ test('active optional profiles are preserved', () => {
   ])
   assert.deepEqual(profilesForExistingServices(['git-runner']), ['gitdeploy'])
   assert.deepEqual(profilesForExistingServices(['of-container-agent']), ['containers'])
+  assert.deepEqual(profilesForExistingServices(['build-registry']), ['builds'])
+  assert.deepEqual(profilesForExistingServices(['build-runner']), ['builds'])
 })
 
 test('update services include base and existing optional services, never updater', () => {
@@ -111,6 +113,12 @@ test('pull services are only the OpenFlare release-train services being updated'
   assert.deepEqual(
     selectPullServices(['postgres', 'plane', 'console', 'of-host', 'redis', 'updater']),
     ['plane', 'console', 'of-host']
+  )
+  // Builds-profile services ride the train; the third-party Distribution
+  // upstream never enters the pull list.
+  assert.deepEqual(
+    selectPullServices(['build-registry', 'build-registry-upstream', 'build-runner']),
+    ['build-registry', 'build-runner']
   )
 })
 

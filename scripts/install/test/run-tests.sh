@@ -6458,6 +6458,60 @@ test_doctor_reports_standalone_public_tcp() {
   doctor_test_expect_line 'standalone-public-tcp-address <address>' || return 1
 }
 
+test_doctor_reports_builds_profile() {
+  test_begin 'doctor validates the builds profile registry settings and expects its services'
+  # Healthy builds profile: settings present, secret/TLS files non-empty.
+  doctor_test_fixture doctor-builds
+  sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,builds/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  DOCTOR_TEST_PS+=$'\nbuild-registry|oa-build-registry-1|running|Up 2 hours (healthy)'
+  DOCTOR_TEST_PS+=$'\nbuild-registry-upstream|oa-build-registry-upstream-1|running|Up 2 hours'
+  DOCTOR_TEST_PS+=$'\nbuild-runner|oa-build-runner-1|running|Up 2 hours'
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+  printf 'build-runner-token-for-doctor-test\n' >"$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+  printf 'registry-credential-secret-for-doctor-test\n' >"$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+  printf 'registry-tls-cert-for-doctor-test\n' >"$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+  printf 'registry-tls-key-for-doctor-test\n' >"$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
+  cat >>"$OPENFLARE_ENV_FILE" <<EOF_BUILDS
+PLANE_IMAGE_BUILDS=1
+PLANE_BUILD_REGISTRY_HOST=registry.example.com
+PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
+OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token
+OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret
+OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert
+OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key
+BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES=1073741824
+EOF_BUILDS
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "builds doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  builds +registry host registry\.example\.com: token, credential secret and TLS material present \(team quota 1073741824 bytes\)' || return 1
+  doctor_test_expect_line '^PASS  runner-plane +build-runner reaches' || return 1
+  if grep -Fq 'registry-credential-secret-for-doctor-test' "$DOCTOR_TEST_OUT" || grep -Fq 'registry-tls-key-for-doctor-test' "$DOCTOR_TEST_OUT"; then
+    test_fail "doctor printed a builds secret: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  # Builds profile on but the required settings missing: every gap fails.
+  doctor_test_fixture doctor-builds-missing
+  sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,builds/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  DOCTOR_TEST_PS+=$'\nbuild-registry|oa-build-registry-1|running|Up 2 hours (healthy)'
+  DOCTOR_TEST_PS+=$'\nbuild-registry-upstream|oa-build-registry-upstream-1|running|Up 2 hours'
+  DOCTOR_TEST_PS+=$'\nbuild-runner|oa-build-runner-1|running|Up 2 hours'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds-missing doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds +PLANE_BUILD_REGISTRY_HOST is empty' || return 1
+  doctor_test_expect_line '^FAIL  builds +PLANE_IMAGE_BUILDS is not 1' || return 1
+  doctor_test_expect_line 'OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE does not point at a non-empty secret file' || return 1
+  doctor_test_expect_line 'OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE does not point at a non-empty TLS file' || return 1
+
+  # Builds profile off is a clean PASS with no demands on the settings.
+  doctor_test_fixture doctor-builds-off
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "builds-off doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  builds +builds profile off' || return 1
+}
+
 test_doctor_healthy_install_passes() {
   test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
   doctor_test_fixture doctor-healthy
@@ -8399,6 +8453,7 @@ main() {
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
   test_doctor_reports_standalone_public_tcp
+  test_doctor_reports_builds_profile
   test_doctor_failures_exit_nonzero
   test_doctor_standalone_trust_reporting
   test_doctor_warnings_and_missing_env

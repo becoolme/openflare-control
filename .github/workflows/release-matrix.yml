@@ -85,6 +85,26 @@ jobs:
           OF_BUILD_CACHE_INTEGRATION: '1'
         run: pnpm --filter openflare-build-runner exec node --test test/cacheEviction.integration.test.mjs
 
+  # Real first-party registry matrix: the digest-pinned Distribution
+  # registry from the builds profile behind the production auth shim.
+  # Proves same-team push/pull, cross-team refusal and the storage quota
+  # against real registry storage. Needs a Docker daemon, so it stays out
+  # of daily CI like the build-network matrix above.
+  e2e-build-registry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: First-party build registry integration
+        env:
+          OF_BUILD_REGISTRY_INTEGRATION: '1'
+        run: pnpm --filter openflare-plane exec vitest run src/buildRegistry.integration.test.ts
+
   # All-in-one compose e2e: the whole stack (control plane + cell) really
   # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
   # and an ingress invoke through the real workerd image.
