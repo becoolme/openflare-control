@@ -358,6 +358,66 @@ describe('build registry auth shim', () => {
     expect(teamBView.status).toBe(404)
   })
 
+  it('issues tokens for the form-encoded POST flow real clients use', async () => {
+    const form = new URLSearchParams({
+      service: 'build-registry',
+      scope: 'repository:team-a/api:pull',
+    })
+    const tokenRes = await fetch(`${shimBase}/token`, {
+      method: 'POST',
+      body: form,
+      headers: { authorization: basic(pullA) },
+    })
+    expect(tokenRes.status).toBe(200)
+    const { token } = (await tokenRes.json()) as { token: string }
+    const pulled = await fetch(`${shimBase}/v2/team-a/api/manifests/latest`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    expect(pulled.status).toBe(200)
+
+    // The password-grant form (credentials in fields, no Basic header) is
+    // verified through the same credential check.
+    const grant = new URLSearchParams({
+      grant_type: 'password',
+      service: 'build-registry',
+      scope: 'repository:team-a/api:pull',
+      username: pullA.username,
+      password: pullA.password,
+    })
+    const grantRes = await fetch(`${shimBase}/token`, { method: 'POST', body: grant })
+    expect(grantRes.status).toBe(200)
+
+    const unauthenticated = await fetch(`${shimBase}/token`, {
+      method: 'POST',
+      body: new URLSearchParams({ service: 'build-registry' }),
+    })
+    expect(unauthenticated.status).toBe(401)
+
+    const refreshGrant = await fetch(`${shimBase}/token`, {
+      method: 'POST',
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'x' }),
+      headers: { authorization: basic(pullA) },
+    })
+    expect(refreshGrant.status).toBe(400)
+
+    const plainBody = await fetch(`${shimBase}/token`, {
+      method: 'POST',
+      body: 'service=build-registry',
+      headers: { authorization: basic(pullA), 'content-type': 'text/plain' },
+    })
+    expect(plainBody.status).toBe(400)
+
+    const crossTeam = await fetch(`${shimBase}/token`, {
+      method: 'POST',
+      body: new URLSearchParams({
+        service: 'build-registry',
+        scope: 'repository:team-b/api:pull',
+      }),
+      headers: { authorization: basic(pullA) },
+    })
+    expect(crossTeam.status).toBe(403)
+  })
+
   it('refuses cross-team token scopes', async () => {
     const res = await fetch(
       `${shimBase}/token?service=build-registry&scope=${encodeURIComponent('repository:team-b/api:pull,push')}`,
