@@ -940,6 +940,15 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 
 Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
 
+`PUT /r2/buckets/{name}/public-access` turns on read-only HTTP serving and
+assigns the automatic platform-managed hostname `<bucket>.<default worker
+domain>`. `POST/DELETE /r2/buckets/{name}/domains` attach or remove a custom
+hostname. Only the automatic name is `VERIFIED` without a DNS proof: an
+operator-supplied name is claimed `PENDING/CUSTOM` and the response carries a
+`verification` object with the `_openflare.<host>` TXT record. It starts serving
+only after `POST /r2/buckets/{name}/domains/{hostname}/verify` finds that
+record.
+
 New catalog KV namespaces and R2 buckets return `shared_storage: true`. Use
 the logical `namespace_id` or `bucket_name` in a Worker binding. Each new
 version pins the matching physical address used by cell operations in the
