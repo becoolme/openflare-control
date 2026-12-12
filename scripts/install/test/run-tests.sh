@@ -8158,6 +8158,115 @@ test_ofctl_upgrade_enable_updater_holds_lock() {
     'the lock was not held when the upgrade job started'
 }
 
+test_ofctl_config_root_default_without_env() {
+  test_begin 'ofctl entry points establish the shared config-root default when OPENFLARE_CONFIG_ROOT is unset'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-config-root-default)
+
+  # ofctl_init establishes the exact shared default, whichever path
+  # established it first. Establishment only assigns the variable: init
+  # creates its scratch directory, never the default config root.
+  local out
+  out=$(
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE
+    ofctl_init
+    printf '%s' "$OPENFLARE_CONFIG_ROOT"
+  ) || true
+  assert_eq '/var/lib/openflare' "$out" 'ofctl_init did not establish the shared default config root' || return 1
+
+  out=$(
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE
+    installer_init_defaults
+    printf '%s' "$OPENFLARE_CONFIG_ROOT"
+  ) || true
+  assert_eq '/var/lib/openflare' "$out" 'installer defaults do not share the config root default' || return 1
+
+  # An explicit value always wins over the establishment.
+  out=$(
+    OPENFLARE_CONFIG_ROOT="$root/config"
+    ofctl_init
+    printf '%s' "$OPENFLARE_CONFIG_ROOT"
+  ) || true
+  assert_eq "$root/config" "$out" 'ofctl_init overrode an explicit config root' || return 1
+
+  # The remaining cases point the shared default at the fixture, so the
+  # unset-variable paths resolve the fixture installation exactly as an
+  # installed host resolves /var/lib/openflare, without the test
+  # touching the host default path.
+  out=$(
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE
+    OPENFLARE_DEFAULT_CONFIG_ROOT="$root/config"
+    INSTALLER_DRY_RUN=1
+    installer_acquire_install_lock
+    printf '%s' "$OPENFLARE_CONFIG_ROOT"
+  ) || true
+  assert_eq "$root/config" "$out" 'install lock did not establish the config root default' || return 1
+  [[ ! -e $root/config/.install.lock ]] || {
+    test_fail 'dry-run lock check created a lock file'
+    return 1
+  }
+
+  out=$(
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE
+    OPENFLARE_DEFAULT_CONFIG_ROOT="$root/config"
+    installation_load_or_die
+    printf '%s' "$OPENFLARE_CONFIG_ROOT"
+  ) || true
+  assert_eq "$root/config" "$out" 'installation load did not establish the config root default' || return 1
+
+  # The reported failure: `ofctl upgrade` with no environment config
+  # root (and no --config-root) must reach the lock and beyond instead
+  # of dying on the unbound variable.
+  local upgrade_out
+  upgrade_out=$(
+    exec 2>&1
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR
+    OPENFLARE_DEFAULT_CONFIG_ROOT="$root/config"
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_cmd_upgrade --dry-run --to v1.2.4
+  ) || {
+    test_fail "upgrade with OPENFLARE_CONFIG_ROOT unset failed: $upgrade_out"
+    return 1
+  }
+  [[ $upgrade_out == *'dry-run: would start the updater job for v1.2.4'* ]] || {
+    test_fail "upgrade with OPENFLARE_CONFIG_ROOT unset did not reach the updater dry-run: $upgrade_out"
+    return 1
+  }
+  [[ $upgrade_out != *'unbound variable'* ]] || {
+    test_fail "upgrade with OPENFLARE_CONFIG_ROOT unset died on an unbound variable: $upgrade_out"
+    return 1
+  }
+
+  # uninstall takes the same lock through ofctl_begin_mutation.
+  local uninstall_out
+  uninstall_out=$(
+    exec 2>&1
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR
+    OPENFLARE_DEFAULT_CONFIG_ROOT="$root/config"
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_cmd_uninstall --dry-run
+  ) || {
+    test_fail "uninstall with OPENFLARE_CONFIG_ROOT unset failed: $uninstall_out"
+    return 1
+  }
+  [[ $uninstall_out == *'down --remove-orphans'* ]] || {
+    test_fail "uninstall with OPENFLARE_CONFIG_ROOT unset did not reach the compose down plan: $uninstall_out"
+    return 1
+  }
+  [[ $uninstall_out != *'unbound variable'* ]] || {
+    test_fail "uninstall with OPENFLARE_CONFIG_ROOT unset died on an unbound variable: $uninstall_out"
+    return 1
+  }
+  [[ -f $root/config/.env ]] || {
+    test_fail 'dry-run entry points with a defaulted config root removed the fixture env file'
+    return 1
+  }
+  [[ ! -e $root/config/.install.lock ]] || {
+    test_fail 'dry-run entry points created an install lock'
+    return 1
+  }
+}
+
 test_ofctl_bootstrap_installs_and_execs() {
   test_begin 'one-line bootstrap verifies sha256 and sigstore bundle, installs ofctl and runs install'
   local root="$TEST_TMP/ofctl-bootstrap"
@@ -8486,6 +8595,7 @@ main() {
   test_ofctl_restore_prepare_and_confirm
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
+  test_ofctl_config_root_default_without_env
   test_ofctl_upgrade_delegates_to_updater
   test_ofctl_upgrade_concurrent_job_refusal
   test_ofctl_rollback_delegates_to_updater

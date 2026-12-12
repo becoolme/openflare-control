@@ -733,6 +733,9 @@ refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
 with `{value}` stores an encrypted team-level secret; `GET` lists names and
 `DELETE` removes one (409 while any retained version references it).
+These routes are master-only: the values are consumed by the team's Workers,
+so scoped API keys, member keys and worker tokens are refused even with the
+`teams:read`/`teams:write` or `*` scope.
 `SECRETS_STORE` bindings carry `storeId`/`secretName`; `render-inputs` exposes
 the value under `secrets-store:{storeId}:{secretName}`. The cell must
 advertise the `secretsStore` capability. Secret deletion scans versions and
