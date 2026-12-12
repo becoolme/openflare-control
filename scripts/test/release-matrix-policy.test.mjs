@@ -118,6 +118,15 @@ function checkPolicy(workflows) {
     'build pipeline lane must run the pipeline e2e script'
   )
   assert.ok(
+    commands(pipeline).includes('node scripts/e2e-build-fixtures.mjs'),
+    'build pipeline lane must run the framework fixture e2e script'
+  )
+  assert.match(
+    pipeline.env.COMPOSE_PROFILES,
+    /(?:^|,)gitdeploy(?:,|$)/,
+    'framework fixture lane must start the real git-runner'
+  )
+  assert.ok(
     (pipeline.steps ?? []).some(
       (s) => s.uses?.startsWith('actions/checkout@') && s.with?.repository === 'becoolme/openflare'
     ),
