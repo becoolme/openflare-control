@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
 import { volumeBackupPayload } from './backupPayloads.js'
+import { expireStuckVolumeRestores } from './volumeRestores.js'
 import { enqueueNotification } from './notifications/outbox.js'
 import { abortMultipartUpload, deleteObject, prefixedKey, type S3Destination } from './s3Client.js'
 import type { SecretsCipher } from './secretsCipher.js'
@@ -499,6 +500,7 @@ export interface VolumeBackupTickResult {
   scheduled: number
   refused: number
   pruned: number
+  restoresExpired: number
 }
 
 const SYSTEM_ACTOR = 'volume-backup-scheduler'
@@ -676,7 +678,8 @@ export async function runVolumeBackupTick(
   const released = await releaseFailedUploads(deps)
   const { scheduled, refused } = await scheduleDueVolumeBackups(deps, now)
   const pruned = await pruneVolumeBackups(deps, now)
-  return { expired, released, scheduled, refused, pruned }
+  const restoresExpired = await expireStuckVolumeRestores(deps.pool)
+  return { expired, released, scheduled, refused, pruned, restoresExpired }
 }
 
 /** Object key for a new archive: grouped by team and volume for operators

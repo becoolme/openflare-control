@@ -1050,6 +1050,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/backups/volumes/:volumeId/run'],
     ],
     [
+      'backups.volume_restore.prepare',
+      'high',
+      'Prepare a staged volume restore',
+      ['POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore'],
+    ],
+    [
+      'backups.volume_restore.apply',
+      'critical',
+      'Apply a staged volume restore',
+      ['POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply'],
+    ],
+    [
       'backups.volume.protect',
       'medium',
       'Protect or unprotect a volume backup from retention',

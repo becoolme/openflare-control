@@ -164,8 +164,9 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'teams:write'
     case 'AE_QUERY':
       return 'cells:read'
-    // Server-minted by the volume backup run/scheduler paths only.
+    // Server-minted by the volume backup run/scheduler and staged-restore paths only.
     case 'CONTAINER_VOLUME_BACKUP':
+    case 'CONTAINER_VOLUME_RESTORE':
       return 'backups:write'
     case 'DROP': {
       const kind =

@@ -161,6 +161,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'DELETE /api/v1/backup-destinations/:id': exportUnavailable,
   'PUT /api/v1/backups/volumes/policies': exportUnavailable,
   'POST /api/v1/backups/volumes/:volumeId/run': exportUnavailable,
+  'POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore': exportUnavailable,
+  'POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply': exportUnavailable,
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/export': exportUnavailable,
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url':
     exportUnavailable,
@@ -177,6 +179,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': reviewedAllowed,
   'DELETE /api/v1/backups/volumes/policies': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/history': reviewedAllowed,
+  'GET /api/v1/backups/volumes/:volumeId/restores': reviewedAllowed,
+  'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': reviewedAllowed,
   'GET /api/v1/backup-destinations': reviewedAllowed,
 
   // Reviewed master-only operations that are ordinary reads or maintenance.

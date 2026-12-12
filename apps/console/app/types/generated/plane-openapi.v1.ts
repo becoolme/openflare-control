@@ -1584,6 +1584,51 @@ export type VolumeBackupPolicy = {
   updatedBy: string | null
 }
 
+export type VolumeRestore = {
+  id: string
+  backupId: string
+  volumeId: string
+  teamId: string
+  sourceCellId: string
+  targetCellId: string
+  containerId: string
+  volumeName: string
+  containerName: string
+  status:
+    | 'PREPARE_PENDING'
+    | 'PREPARING'
+    | 'READY'
+    | 'APPLY_PENDING'
+    | 'APPLYING'
+    | 'DONE'
+    | 'FAILED'
+    | 'EXPIRED'
+  destinationId: string | null
+  objectKey: string
+  bytes: number
+  sha256: string
+  payloadKind: string
+  payloadFacts: Record<string, unknown>
+  validation: string
+  applyMode: 'swap-existing' | 'require-empty'
+  recipientPublicKey: string
+  preRestoreGraceDays: number
+  prepareOpId: string
+  applyOpId: string | null
+  stageId: string | null
+  prepareResult: unknown | null
+  applyResult: unknown | null
+  confirmedBy: string | null
+  confirmedAt: string | null
+  error: string | null
+  errorCode: string | null
+  createdAt: string
+  startedAt: string | null
+  preparedAt: string | null
+  applyStartedAt: string | null
+  finishedAt: string | null
+}
+
 export type Worker = {
   workerId: string
   teamId: string

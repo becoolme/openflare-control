@@ -127,6 +127,8 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'containerVolumeBackup',
   /** `CONTAINER_EXEC` mediated read-only fixed-template ops execute on this cell. */
   'containerExec',
+  /** `CONTAINER_VOLUME_RESTORE` staged prepare/apply ops execute on this cell. */
+  'containerVolumeRestore',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

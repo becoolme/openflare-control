@@ -12,6 +12,7 @@
   "containerRegistryCredentials",
   "containerTcpPorts",
   "containerVolumeBackup",
+  "containerVolumeRestore",
   "containers",
   "cron",
   "d1",

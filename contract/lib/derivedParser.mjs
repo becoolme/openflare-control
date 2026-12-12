@@ -11,6 +11,7 @@ export function validString(field) {
   if (field.type === 'literal') return field.values?.[0]
   if (field.type === 'enum') return field.values?.[0]
   if (pattern === '^[0-9a-z]{26}$' || pattern === '^[a-z0-9]{26}$') return 'a'.repeat(26)
+  if (pattern === '^age1[02-9ac-hj-np-z]{58}$') return `age1${'q'.repeat(58)}`
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
   if (pattern === '^[0-9a-f]{32}$') return 'a'.repeat(32)
   if (pattern.startsWith('^ofpg:')) return 'ofpg:resource'

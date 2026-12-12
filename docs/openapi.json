@@ -4076,6 +4076,117 @@
         "x-mcp": true
       }
     },
+    "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore": {
+      "post": {
+        "operationId": "post_backups_volumes_by_volumeId_backups_by_backupId_restore",
+        "summary": "Prepare a staged container volume restore",
+        "description": "Mints a target-cell prepare operation. The payload carries object identity, sha256, byte count, payload validation metadata and the recipient public key, never a presigned URL or secret. The cell requests one short-lived download URL through its authenticated internal channel, verifies the archive, then decrypts/extracts and validates it into staging without touching the target volume. 409 `OF_VOLUME_RESTORE_BUSY` / `_UNSUPPORTED` / `_BACKUP_NOT_RESTORABLE`.",
+        "tags": [
+          "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "backupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetCellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "recipientPublicKey": {
+                    "type": "string",
+                    "pattern": "^age1[02-9ac-hj-np-z]{58}$"
+                  },
+                  "applyMode": {
+                    "type": "string",
+                    "enum": [
+                      "swap-existing",
+                      "require-empty"
+                    ]
+                  },
+                  "preRestoreGraceDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  }
+                },
+                "required": [
+                  "recipientPublicKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "restore": {
+                          "$ref": "#/components/schemas/VolumeRestore"
+                        }
+                      },
+                      "required": [
+                        "restore"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/backups/volumes/{volumeId}/history": {
       "get": {
         "operationId": "get_backups_volumes_by_volumeId_history",
@@ -4319,6 +4430,249 @@
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
+      }
+    },
+    "/api/v1/backups/volumes/{volumeId}/restores": {
+      "get": {
+        "operationId": "get_backups_volumes_by_volumeId_restores",
+        "summary": "List staged restores of a container volume",
+        "tags": [
+          "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "restores": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/VolumeRestore"
+                          }
+                        }
+                      },
+                      "required": [
+                        "restores"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}": {
+      "get": {
+        "operationId": "get_backups_volumes_by_volumeId_restores_by_restoreId",
+        "summary": "Get one staged container volume restore",
+        "tags": [
+          "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "restoreId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "restore": {
+                          "$ref": "#/components/schemas/VolumeRestore"
+                        }
+                      },
+                      "required": [
+                        "restore"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply": {
+      "post": {
+        "operationId": "post_backups_volumes_by_volumeId_restores_by_restoreId_apply",
+        "summary": "Apply a staged container volume restore",
+        "description": "Requires `confirm: true` and the exact current `stageId`, binding the confirmation to the validated stage. The plane refuses while a target container instance is reported running and the runtime re-checks target ownership, emptiness/exclusivity and write safety before swapping. 409 `OF_VOLUME_RESTORE_NOT_READY` / `_CONFIRMATION_STALE` / `_CONTAINER_RUNNING` / `_BUSY`.",
+        "tags": [
+          "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "restoreId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "stageId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                  }
+                },
+                "required": [
+                  "confirm",
+                  "stageId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "restore": {
+                          "$ref": "#/components/schemas/VolumeRestore"
+                        }
+                      },
+                      "required": [
+                        "restore"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/backups/volumes/{volumeId}/run": {
@@ -41849,6 +42203,212 @@
           "updatedBy"
         ],
         "description": "Scheduled backup policy of one container volume."
+      },
+      "VolumeRestore": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "backupId": {
+            "type": "string"
+          },
+          "volumeId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "volumeName": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PREPARE_PENDING",
+              "PREPARING",
+              "READY",
+              "APPLY_PENDING",
+              "APPLYING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "destinationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "objectKey": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "payloadKind": {
+            "type": "string"
+          },
+          "payloadFacts": {
+            "type": "object",
+            "properties": {}
+          },
+          "validation": {
+            "type": "string"
+          },
+          "applyMode": {
+            "type": "string",
+            "enum": [
+              "swap-existing",
+              "require-empty"
+            ]
+          },
+          "recipientPublicKey": {
+            "type": "string"
+          },
+          "preRestoreGraceDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "prepareOpId": {
+            "type": "string"
+          },
+          "applyOpId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prepareResult": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applyResult": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preparedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "applyStartedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "backupId",
+          "volumeId",
+          "teamId",
+          "sourceCellId",
+          "targetCellId",
+          "containerId",
+          "volumeName",
+          "containerName",
+          "status",
+          "destinationId",
+          "objectKey",
+          "bytes",
+          "sha256",
+          "payloadKind",
+          "payloadFacts",
+          "validation",
+          "applyMode",
+          "recipientPublicKey",
+          "preRestoreGraceDays",
+          "prepareOpId",
+          "applyOpId",
+          "stageId",
+          "prepareResult",
+          "applyResult",
+          "confirmedBy",
+          "confirmedAt",
+          "error",
+          "errorCode",
+          "createdAt",
+          "startedAt",
+          "preparedAt",
+          "applyStartedAt",
+          "finishedAt"
+        ],
+        "description": "One staged container volume restore. Prepare validates the verified archive into cell-owned staging; apply exists only after explicit confirmation and swaps the staged content into the target volume."
       },
       "Worker": {
         "type": "object",
