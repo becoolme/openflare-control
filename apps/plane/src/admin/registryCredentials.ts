@@ -112,7 +112,9 @@ const USED_BY = `coalesce((
 ), '[]'::jsonb)`
 
 /** Load and decrypt a team's credential, or fail with 422 — a container may
- * only name a credential its own team owns. */
+ * only name a credential its own team owns. System credentials are included:
+ * a build deployment legitimately names the hidden pull credential even though
+ * the member-facing API never lists, edits or deletes it. */
 export async function loadRegistryCredential(
   deps: AdminDeps,
   db: Db,
@@ -150,7 +152,7 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
       ? await rows(
           db,
           `select r.*, ${USED_BY} as used_by from plane_registry_credentials r
-            where r.team_id=$1 and r.credential_ref=$2`,
+            where r.team_id=$1 and r.credential_ref=$2 and r.kind='user'`,
           [team, ref]
         )
       : []
@@ -169,7 +171,9 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
       deps,
       `select r.credential_ref, r.name, r.registry, r.username, r.repository_prefix, r.revision,
               r.created_at, r.updated_at, ${USED_BY} as used_by
-         from plane_registry_credentials r where r.team_id=$1 order by r.name`,
+         from plane_registry_credentials r
+        where r.team_id=$1 and r.kind='user'
+        order by r.name`,
       [team]
     )
     return c.json({ data: { credentials: list.map(view) } })

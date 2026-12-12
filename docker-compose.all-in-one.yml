@@ -150,6 +150,9 @@ services:
       PLANE_BUILD_RUNNER_TOKEN_FILE: ${PLANE_BUILD_RUNNER_TOKEN_FILE:-}
       PLANE_IMAGE_BUILDS: ${PLANE_IMAGE_BUILDS:-0}
       PLANE_BUILD_REGISTRY_HOST: ${PLANE_BUILD_REGISTRY_HOST:-}
+      # Shared with the build-registry shim: the plane derives the hidden team
+      # read/push credentials from it. Unread while builds are disabled.
+      PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE: ${PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE:-}
       PLANE_GIT_CATALOG_URL: http://git-runner:8791/catalog
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'
@@ -164,6 +167,7 @@ services:
       - github_app_private_key
       - git_runner_token
       - build_runner_token
+      - build_registry_credential_secret
       - plane_backup_token
       - console_auth_password
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']

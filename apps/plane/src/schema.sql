@@ -3280,10 +3280,27 @@ create table if not exists plane_registry_credentials (
   password text not null,
   repository_prefix text not null,
   revision bigint not null default 1,
+  -- `user` credentials are managed through the public API. `build_registry_pull`
+  -- is the hidden per-team read credential the plane mints for built images: a
+  -- container may name it, but it cannot be listed, edited or deleted through
+  -- the member-facing routes (image build pipeline §7.3).
+  kind text not null default 'user',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (team_id, name)
 );
+alter table plane_registry_credentials add column if not exists kind text not null default 'user';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname='plane_registry_credentials_kind_check') then
+    alter table plane_registry_credentials add constraint plane_registry_credentials_kind_check
+      check (kind in ('user','build_registry_pull'));
+  end if;
+end $$;
+-- At most one hidden credential of each system kind per team. The reserved
+-- name already keeps user credentials apart, but the index makes the minter's
+-- uniqueness contract explicit.
+create unique index if not exists plane_registry_credentials_system_team
+  on plane_registry_credentials(team_id, kind) where kind <> 'user';
 
 -- Standalone container runtime state as the cell's of-container-runner
 -- reports it (design §4.7: runner status.json -> cell-controller ->

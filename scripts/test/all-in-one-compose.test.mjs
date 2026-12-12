@@ -152,6 +152,7 @@ function writeFixture({
       'PLANE_IMAGE_BUILDS=1',
       'PLANE_BUILD_REGISTRY_HOST=registry.example.com',
       'PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token',
+      'PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret',
       `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=${join(configRoot, 'secrets', 'build_runner_token')}`,
       `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=${join(configRoot, 'secrets', 'build_registry_credential_secret')}`,
       `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=${join(configRoot, 'secrets', 'build_registry_tls_cert')}`,
@@ -745,6 +746,7 @@ test('builds profile stays absent from the default render', { skip: skipCompose 
     'build-runner token stays unmounted while builds are disabled'
   )
   assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_HOST, '')
+  assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE, '')
   assert.equal(text.includes(BUILD_RUNNER_TOKEN_SENTINEL), false)
   assert.equal(text.includes(BUILD_REGISTRY_SECRET_SENTINEL), false)
 })
@@ -878,6 +880,18 @@ test(
       '/run/secrets/build_runner_token'
     )
     assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_HOST, 'registry.example.com')
+    assert.equal(
+      plane.environment?.PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE,
+      '/run/secrets/build_registry_credential_secret'
+    )
+    assert.ok(
+      (plane.secrets ?? []).some(
+        (secret) =>
+          (typeof secret === 'string' ? secret : secret.source) ===
+          'build_registry_credential_secret'
+      ),
+      'plane mounts the shared registry credential secret'
+    )
     assert.ok((plane.networks ?? {}).builds !== undefined, 'plane joins the builds network')
 
     // No secret value may reach the rendered model.

@@ -530,11 +530,14 @@ contract, but external deployments are not part of the `builds` profile.
   Rotating a credential is a revision bump; the old pair stops verifying
   immediately. A `pull` credential may only pull; a `push` credential may
   pull, push and delete, each only under its own `<teamId>/` prefix. The
-  catalog endpoint is never granted. The plane minter must derive credentials
-  through `buildRegistryCredential` in
-  `apps/plane/src/buildRegistryCredentials.ts` so minting and verification
-  cannot drift. (Plane-side minting itself is the next sub-issue; until it
-  lands the default claim provider still fails closed and no build is leased.)
+  catalog endpoint is never granted. The plane mints through
+  `buildRegistryCredential` in `apps/plane/src/buildRegistryCredentials.ts`, so
+  minting and verification cannot drift. The hidden pull row lives in
+  `plane_registry_credentials` with kind `build_registry_pull`; it is omitted
+  from the member-facing list and the single-credential get/patch/delete
+  routes, while containers may still name its ref. The push credential is
+  derived per claim and never stored on the job row. Without the registry host
+  and shared secret the providers fail closed and no build is leased.
 
 ### 7.4 TLS and reachability
 
@@ -1239,8 +1242,8 @@ actually deploy.
 
 - Registry implementation and auth shim: **resolved** — Distribution 3.0.0
   (digest-pinned) behind the first-party auth shim (§7.1). Plane-side
-  credential minting/GC and the private-host allowlist remain the next
-  sub-issues.
+  credential minting and the narrow private-host allowlist for manifest
+  resolution are implemented; image GC remains a follow-up.
 - Private base images: out of scope until build-time registry auth inside
   BuildKit is designed.
 - Multi-architecture images: a build currently targets the builder host

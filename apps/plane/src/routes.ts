@@ -135,6 +135,10 @@ export interface AppDeps {
     leaseMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('./buildLimits.js').BuildLimits
+    /** First-party build registry settings. Present: the plane mints the
+        hidden per-team read credential and derives per-team push credentials
+        for claims. Absent: both providers stay fail-closed. */
+    buildRegistry?: import('./buildRegistryCredentialIssuer.js').BuildRegistrySettings
     /** Registry push credential issuer. Absent: claims fail closed with no job. */
     pushCredentialProvider?: import('./imageBuilds.js').ImageBuildPushCredentialProvider
     /** Team-scoped registry read credential issuer used by completion verification. */
