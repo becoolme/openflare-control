@@ -904,12 +904,17 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.ok(consoleUp, 'expected a console up stage')
   assert.deepEqual(
     controlUp.filter((a) => !a.startsWith('-')),
-    ['up', 'plane']
+    ['up', 'postgres', 'plane'],
+    'the control stage names postgres explicitly so the plane boot prerequisite is started and gated with --no-deps'
   )
   assert.ok(runtimeUp.includes('cell-controller'))
   assert.ok(!runtimeUp.includes('console'), 'console is not part of the runtime stage')
   for (const up of ups) {
     assert.ok(!up.includes('updater'), 'no stage may recreate the updater')
+    assert.ok(
+      up.includes('--no-deps'),
+      'every staged up must use --no-deps: compose dependency expansion pulled the plane health gate and console into the runtime stage in issue #805'
+    )
   }
   assert.ok(
     composeCalls.indexOf(controlUp) < composeCalls.indexOf(runtimeUp) &&
@@ -1274,8 +1279,11 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
   assert.equal(rollbackUps.length, 3, 'rollback uses the same control/runtime/console stages')
   assert.deepEqual(
     rollbackUps[0].filter((arg) => !arg.startsWith('-')),
-    ['up', 'plane']
+    ['up', 'postgres', 'plane']
   )
+  for (const up of rollbackUps) {
+    assert.ok(up.includes('--no-deps'), 'rollback stages use --no-deps exactly like upgrade stages')
+  }
   assert.ok(rollbackUps[1].includes('cell-init'))
   assert.ok(rollbackUps[1].includes('of-host'))
   assert.deepEqual(
@@ -1356,6 +1364,67 @@ test('a crash-looping edge service fails the rollout and triggers rollback — n
   assert.ok(psBeforeFailure.length >= 3, 'convergence keeps polling through the restart window')
 })
 
+test('a transiently restarting plane is waited out before the runtime stage instead of aborting it (issue #805)', async () => {
+  const deployment = await makeDeployment()
+  // The plane passes its control-stage gate, then reports `restarting`
+  // for the next ps polls — the production shape in issue #805, where the
+  // plane container restarted while the runtime chain was being recreated
+  // and compose's dependency check aborted the whole runtime `up` with
+  // "dependency failed to start: container ... is unhealthy". The staged
+  // rollout must poll through the transient (restarting is pending, never
+  // a failure verdict) and only then start the runtime services.
+  let psAfterControlUp = 0
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    psRows: (execCalls) => {
+      const ups = execCalls
+        .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
+        .map((call) => composeActionArgs(call.args))
+        .filter((args) => args[0] === 'up')
+      const controlUpDone = ups.some((args) => args.includes('plane') && !args.includes('of-host'))
+      const runtimeUpDone = ups.some((args) => args.includes('of-host'))
+      const rows = JSON.parse(healthyRows())
+      if (controlUpDone && !runtimeUpDone) {
+        psAfterControlUp += 1
+        if (psAfterControlUp === 2 || psAfterControlUp === 3) {
+          const plane = rows.find((row) => row.Service === 'plane')
+          plane.State = 'restarting'
+          plane.Health = 'unhealthy'
+        }
+      }
+      return JSON.stringify(rows)
+    },
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  // Poll 1 is the control gate; polls 2-3 observe the restarting plane and
+  // poll 4 observes it healthy again — all before the runtime `up` was
+  // issued, because the counter stops advancing once the runtime up exists.
+  assert.ok(
+    psAfterControlUp >= 4,
+    `expected the polling gate to wait out the restarting plane before the runtime stage, saw ${psAfterControlUp} post-control polls`
+  )
+  assert.equal(
+    mock.calls.some(
+      (call) =>
+        call.cmd === 'git' &&
+        call.args.includes('checkout') &&
+        call.args.at(-1) === 'refs/tags/v0.7.4'
+    ),
+    false,
+    'a transient plane restart must not trigger a rollback'
+  )
+  const ups = mock.calls
+    .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
+    .map((call) => composeActionArgs(call.args))
+    .filter((args) => args[0] === 'up')
+  for (const up of ups) {
+    assert.ok(
+      up.includes('--no-deps'),
+      'no staged up may let compose re-gate out-of-stage dependencies'
+    )
+  }
+})
+
 test('a crash-looping infrastructure service without a healthcheck fails the rollout', async () => {
   const deployment = await makeDeployment()
   // postgres/redis carry healthchecks in the real compose file, but the gate
@@ -1366,7 +1435,9 @@ test('a crash-looping infrastructure service without a healthcheck fails the rol
   })
 
   assert.equal(finished.status, 'FAILED')
-  assert.equal(finished.step, 'runtime')
+  // Postgres is named in the control stage (the plane boot prerequisite), so
+  // a dead postgres now fails there instead of at the runtime gate.
+  assert.equal(finished.step, 'control')
   assert.match(finished.error, /services failed convergence: postgres/)
   assert.match(finished.error, /ROLLBACK FAILED/, 'postgres stays down through the rollback too')
 })

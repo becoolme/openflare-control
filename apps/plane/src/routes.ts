@@ -131,6 +131,8 @@ export interface AppDeps {
     uploadMaxBytes?: number
     uploadTtlMs?: number
     uploadStorageBytes?: number
+    /** Platform default for team `imageStorageBytes`; null in the quota row uses this. */
+    imageStorageBytes?: number
     /** Runner lease in milliseconds (default 15 minutes, bounded). */
     leaseMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
@@ -146,6 +148,9 @@ export interface AppDeps {
     /** Completion manifest verifier. Tests and embedders can replace the default
         imageResolver+read-credential implementation. */
     manifestVerifier?: import('./imageBuildCompletion.js').ImageBuildManifestVerifier
+    /** Deletes a pushed manifest whose completion the storage quota refused.
+        Absent: completion derives one from the push credential provider. */
+    manifestDeleter?: import('./imageBuildCompletion.js').ImageBuildManifestDeleter
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number

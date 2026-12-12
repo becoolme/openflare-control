@@ -9,12 +9,17 @@
       "method": "PATCH",
       "path": "/api/v1/teams/{teamId}",
       "io": "body",
-      "fields": ["quotas.buildConcurrency", "quotas.buildsMonth", "quotas.buildMinutesMonth"],
+      "fields": [
+        "quotas.buildConcurrency",
+        "quotas.buildsMonth",
+        "quotas.buildMinutesMonth",
+        "quotas.imageStorageBytes"
+      ],
       "owner": "teams",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts validates non-negative nullable limits and stores them on plane_team_quotas. apps/plane/src/containerUploads.e2e.test.ts patches explicit numbers, null platform defaults and zero-disabled values through the real HTTP route."
+      "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts validates non-negative nullable limits and stores them on plane_team_quotas. apps/plane/src/containerUploads.e2e.test.ts patches explicit numbers, null platform defaults and zero-disabled values through the real HTTP route. apps/plane/src/containerUploads.e2e.test.ts also round-trips quotas.imageStorageBytes as an explicit value, null platform default and zero disabled through the real HTTP route."
     }
   ],
   "responseCoverage": [
@@ -25,13 +30,14 @@
       "fields": [
         "teams[].quotas.buildConcurrency",
         "teams[].quotas.buildsMonth",
-        "teams[].quotas.buildMinutesMonth"
+        "teams[].quotas.buildMinutesMonth",
+        "teams[].quotas.imageStorageBytes"
       ],
       "owner": "teams",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+      "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
     },
     {
       "operation": "GET /api/v1/teams/{teamId}",
@@ -40,13 +46,14 @@
       "fields": [
         "team.quotas.buildConcurrency",
         "team.quotas.buildsMonth",
-        "team.quotas.buildMinutesMonth"
+        "team.quotas.buildMinutesMonth",
+        "team.quotas.imageStorageBytes"
       ],
       "owner": "teams",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+      "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
     },
     {
       "operation": "PATCH /api/v1/teams/{teamId}",
@@ -55,13 +62,14 @@
       "fields": [
         "team.quotas.buildConcurrency",
         "team.quotas.buildsMonth",
-        "team.quotas.buildMinutesMonth"
+        "team.quotas.buildMinutesMonth",
+        "team.quotas.imageStorageBytes"
       ],
       "owner": "teams",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches every build quota field and verifies the returned quota mapping."
+      "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches every build quota field and verifies the returned quota mapping. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
     },
     {
       "operation": "POST /api/v1/teams",
@@ -70,13 +78,14 @@
       "fields": [
         "team.quotas.buildConcurrency",
         "team.quotas.buildsMonth",
-        "team.quotas.buildMinutesMonth"
+        "team.quotas.buildMinutesMonth",
+        "team.quotas.imageStorageBytes"
       ],
       "owner": "teams",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates the quota teams through the real route; a new quota row keeps all three columns null so the platform defaults apply."
+      "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates the quota teams through the real route; a new quota row keeps all three columns null so the platform defaults apply. The imageStorageBytes mapping is read back by apps/plane/src/containerUploads.e2e.test.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the completion-time quota refusal, manifest deletion and blob recording."
     }
   ]
 }

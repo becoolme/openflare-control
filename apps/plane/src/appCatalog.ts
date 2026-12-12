@@ -1,0 +1,786 @@
+/**
+ * Application catalog template integration.
+ *
+ * Recipes are compile artifacts in an operator-supplied catalog bundle
+ * (OPENFLARE_APP_CATALOG_FILE). Plane materializes them into the ordinary
+ * standalone-container create body; neither plane nor cells execute Docker
+ * Compose. Generated helper values are represented by tokens in the bundle
+ * and are created with fresh randomness for each deployment.
+ */
+import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { z } from 'zod'
+import { OfControlError } from 'openflare-control'
+import {
+  containerName,
+  envName,
+  envValue,
+  volumeName,
+  type CreateContainerInput,
+} from './containerSpec.js'
+
+const projectSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+const templateId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
+const templateValues = z
+  .record(envName, envValue)
+  .refine((value) => Object.keys(value).length <= 128, 'too many template values')
+const volumeSizes = z
+  .record(volumeName, z.number().int().min(1).max(100))
+  .refine((value) => Object.keys(value).length <= 8, 'too many volume sizes')
+
+const catalogTemplateInput = z
+  .object({
+    /**
+     * Overrides for the materialized environment entries. Keys share one
+     * namespace; whether an entry is stored as a var or secret is decided
+     * by the recipe, not by the caller.
+     */
+    values: templateValues.optional(),
+    /** Per-volume size overrides keyed by the compiled volume name. */
+    volumes: volumeSizes.optional(),
+    /** Custom routes. `portName` defaults to the corresponding catalog domain request. */
+    domains: z
+      .array(
+        z
+          .object({
+            hostname: z.string().min(1).max(253),
+            portName: z.string().min(1).max(64).optional(),
+          })
+          .strict()
+      )
+      .max(32)
+      .optional(),
+    /** Default: enabled when the template declares at least one web domain. */
+    autoDomain: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (value) => !(value.autoDomain === true && (value.domains?.length ?? 0) > 0),
+    'autoDomain cannot be combined with explicit custom template domains'
+  )
+
+export const createFromCatalogTemplateInput = z
+  .object({
+    name: containerName,
+    project: projectSlug.optional(),
+    environment: projectSlug.optional(),
+    template: z
+      .object({
+        source: z.literal('catalog'),
+        id: templateId,
+      })
+      .strict(),
+    templateInput: catalogTemplateInput.optional(),
+    instance: z
+      .union([
+        z.string().min(1).max(32),
+        z
+          .object({
+            vcpuMicros: z.number().int(),
+            memoryMib: z.number().int(),
+            diskMb: z.number().int(),
+          })
+          .strict(),
+      ])
+      .optional(),
+  })
+  .strict()
+export type CreateFromCatalogTemplateInput = z.infer<typeof createFromCatalogTemplateInput>
+
+const tokenSchema = z
+  .looseObject({
+    token: z.string().regex(/^__OPENFLARE_GENERATED_\d+__$/),
+    helper: z.enum([
+      'domain',
+      'password',
+      'base64',
+      'hash',
+      'uuid',
+      'timestampms',
+      'timestamps',
+      'randomPort',
+      'jwt',
+      'username',
+      'email',
+    ]),
+    sensitive: z.boolean(),
+    length: z.number().int().positive().optional(),
+    bytes: z.number().int().positive().optional(),
+    at: z.string().optional(),
+    secret: z.unknown().optional(),
+    payload: z.unknown().optional(),
+  })
+  .strict()
+type CatalogToken = z.infer<typeof tokenSchema>
+
+const envEntrySchema = z.looseObject({ name: z.string(), value: z.string() })
+const recipeSchema = z
+  .looseObject({
+    image: z.string(),
+    command: z.array(z.string()).optional(),
+    args: z.array(z.string()).optional(),
+    env: z.array(envEntrySchema),
+    secrets: z.array(envEntrySchema),
+    ports: z.array(
+      z.looseObject({
+        name: z.string(),
+        containerPort: z.number().int(),
+        protocol: z.enum(['http', 'tcp']),
+      })
+    ),
+    instance: z.string(),
+    replicas: z.number().int(),
+    restartPolicy: z.enum(['always', 'onFailure']),
+    readonlyRootfs: z.boolean().optional(),
+    volumes: z.array(
+      z.looseObject({
+        name: z.string(),
+        mountPath: z.string(),
+        readOnly: z.boolean(),
+        sizeGb: z.number().int(),
+      })
+    ),
+    autoDomain: z.boolean(),
+    domainRequests: z.array(
+      z.looseObject({
+        requestedHost: z.string(),
+        portName: z.string(),
+        path: z.string().optional(),
+      })
+    ),
+    tokens: z.array(tokenSchema),
+    inputPlaceholders: z
+      .array(z.looseObject({ key: z.string(), placeholder: z.string() }))
+      .optional(),
+    settings: z.array(
+      z.looseObject({
+        key: z.string(),
+        kind: z.enum(['env', 'secret']),
+        sensitive: z.boolean(),
+        required: z.boolean(),
+        inputPlaceholder: z.boolean().optional(),
+        generated: z.boolean(),
+        value: z.string(),
+      })
+    ),
+  })
+  .strict()
+
+const templateSchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  version: z.string().optional(),
+  description: z.string().optional(),
+  logo: z.string().nullable().optional(),
+  tags: z.array(z.string()).optional(),
+  status: z.enum([
+    'compatible-current',
+    'blocked-platform',
+    'unsupported-network',
+    'unsupported-by-design',
+    'invalid-upstream',
+  ]),
+  verification: z.looseObject({ status: z.string(), evidence: z.array(z.unknown()) }),
+  features: z.looseObject({
+    serviceCount: z.number().int(),
+    activeServiceCount: z.number().int(),
+    multiService: z.boolean(),
+  }),
+  diagnostics: z.array(
+    z.looseObject({
+      severity: z.string(),
+      code: z.string(),
+      message: z.string(),
+      service: z.string().optional(),
+      directive: z.string().optional(),
+      optional: z.boolean().optional(),
+    })
+  ),
+  recipe: recipeSchema.optional(),
+})
+
+const catalogSchema = z.looseObject({
+  schemaVersion: z.literal(1),
+  source: z.looseObject({
+    repository: z.string(),
+    revision: z.string().regex(/^[0-9a-f]{40}$/),
+    license: z.string(),
+    contentSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
+  templates: z.array(templateSchema),
+})
+type Catalog = z.infer<typeof catalogSchema>
+type CatalogTemplate = Catalog['templates'][number]
+
+let catalogCache: { file: string | undefined; catalog: Catalog } | null = null
+
+function emptyCatalog(): Catalog {
+  return {
+    schemaVersion: 1,
+    source: {
+      repository: '',
+      revision: '0'.repeat(40),
+      license: '',
+      contentSha256: '0'.repeat(64),
+    },
+    templates: [],
+  }
+}
+
+/**
+ * The catalog is operator-supplied data, not part of the plane build: point
+ * OPENFLARE_APP_CATALOG_FILE at a bundle JSON. Without it the catalog is
+ * simply empty and every template lookup misses.
+ */
+function loadCatalog(): Catalog {
+  const file = process.env.OPENFLARE_APP_CATALOG_FILE
+  if (catalogCache && catalogCache.file === file) return catalogCache.catalog
+  if (!file) {
+    catalogCache = { file, catalog: emptyCatalog() }
+    return catalogCache.catalog
+  }
+  const parsed = catalogSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')))
+  if (!parsed.success) throw new Error(`invalid application catalog bundle: ${parsed.error}`)
+  const ids = new Set<string>()
+  for (const template of parsed.data.templates) {
+    if (ids.has(template.id)) throw new Error(`duplicate catalog template id ${template.id}`)
+    ids.add(template.id)
+    if (template.status === 'compatible-current' && !template.recipe)
+      throw new Error(`compatible catalog template ${template.id} has no recipe`)
+    if (template.status !== 'compatible-current' && template.recipe)
+      throw new Error(`unsupported catalog template ${template.id} carries a recipe`)
+  }
+  catalogCache = { file, catalog: parsed.data }
+  return parsed.data
+}
+
+/** Test hook: drop the cached bundle so the next read picks up a new file. */
+export function resetCatalogCacheForTests() {
+  catalogCache = null
+}
+
+export function catalogSource() {
+  return { ...loadCatalog().source }
+}
+
+export function listCatalogTemplates(): readonly CatalogTemplate[] {
+  return loadCatalog().templates
+}
+
+export function catalogTemplateById(id: string): CatalogTemplate | undefined {
+  return loadCatalog().templates.find((template) => template.id === id)
+}
+
+const DIAGNOSTIC_SEVERITY_ORDER: Record<string, number> = {
+  invalid: 0,
+  hard: 1,
+  network: 2,
+  platform: 3,
+}
+const DIAGNOSTIC_CODE_ORDER: Record<string, number> = {
+  'multi-service': 0,
+  'startup-ordering': 1,
+  'service-completed-successfully': 2,
+  'exec-healthcheck': 3,
+  'template-file-mounts': 4,
+  'generated-file-mounts': 5,
+}
+
+function firstDiagnostics(template: CatalogTemplate, limit = 4) {
+  return template.diagnostics
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.optional !== true)
+    .sort(
+      (a, b) =>
+        (DIAGNOSTIC_SEVERITY_ORDER[a.entry.severity] ?? 9) -
+          (DIAGNOSTIC_SEVERITY_ORDER[b.entry.severity] ?? 9) ||
+        (DIAGNOSTIC_CODE_ORDER[a.entry.code] ?? 20) - (DIAGNOSTIC_CODE_ORDER[b.entry.code] ?? 20) ||
+        a.index - b.index
+    )
+    .slice(0, limit)
+    .map(({ entry }) => ({
+      severity: entry.severity,
+      code: entry.code,
+      message: entry.message,
+      ...(entry.service ? { service: entry.service } : {}),
+      ...(entry.directive ? { directive: entry.directive } : {}),
+    }))
+}
+
+/** Public summary for the catalog list endpoint. */
+export function catalogTemplateSummary(
+  template: CatalogTemplate,
+  capabilities: { standaloneContainers: boolean; containerTcpPorts: boolean }
+) {
+  const recipe = template.recipe
+  const needsTcp = recipe?.ports.some((port) => port.protocol === 'tcp') === true
+  const compatible = template.status === 'compatible-current' && !!recipe
+  const available =
+    compatible && capabilities.standaloneContainers && (!needsTcp || capabilities.containerTcpPorts)
+  let unavailableReason: string | undefined
+  if (!compatible) unavailableReason = template.status
+  else if (!capabilities.standaloneContainers)
+    unavailableReason = 'standalone_containers_unsupported'
+  else if (needsTcp && !capabilities.containerTcpPorts)
+    unavailableReason = 'container_tcp_ports_unsupported'
+  return {
+    id: template.id,
+    name: template.name,
+    ...(template.version === undefined ? {} : { version: template.version }),
+    description: template.description ?? '',
+    logo: template.logo ?? null,
+    tags: template.tags ?? [],
+    status: template.status,
+    verification: template.verification.status,
+    serviceCount: template.features.activeServiceCount,
+    multiService: template.features.multiService,
+    available,
+    ...(unavailableReason ? { unavailableReason } : {}),
+    reasons: firstDiagnostics(template),
+  }
+}
+
+function displayTokens(
+  value: string,
+  tokens: CatalogToken[],
+  inputPlaceholders: readonly { key: string; placeholder: string }[] = []
+): string {
+  let out = value
+  for (const token of tokens) {
+    const label =
+      token.helper === 'domain'
+        ? '<automatic hostname>'
+        : token.helper === 'password'
+          ? '<generated password>'
+          : token.helper === 'base64' || token.helper === 'hash' || token.helper === 'jwt'
+            ? '<generated secret>'
+            : `<generated ${token.helper}>`
+    out = out.replaceAll(token.token, label)
+  }
+  for (const input of inputPlaceholders) out = out.replaceAll(input.placeholder, '')
+  return out.replace(/openflare-required-[a-z0-9-]+/g, '')
+}
+
+/** Public detail for one template. Values are display defaults, never materialized user state. */
+export function catalogTemplateDetail(
+  template: CatalogTemplate,
+  capabilities: { standaloneContainers: boolean; containerTcpPorts: boolean }
+) {
+  const summary = catalogTemplateSummary(template, capabilities)
+  return {
+    ...summary,
+    verificationEvidence: template.verification.evidence,
+    features: template.features,
+    diagnostics: template.diagnostics,
+    ...(template.recipe
+      ? {
+          recipe: {
+            image: template.recipe.image,
+            ports: template.recipe.ports,
+            volumes: template.recipe.volumes,
+            autoDomain: template.recipe.autoDomain,
+            domainRequests: template.recipe.domainRequests.map((request) => ({
+              ...request,
+              requestedHost: displayTokens(
+                request.requestedHost,
+                template.recipe!.tokens,
+                template.recipe!.inputPlaceholders ?? []
+              ),
+            })),
+            settings: template.recipe.settings.map((setting) => ({
+              key: setting.key,
+              kind: setting.kind,
+              sensitive: setting.sensitive,
+              required: setting.required,
+              inputPlaceholder: setting.inputPlaceholder === true,
+              generated: setting.generated,
+              editable: !template.recipe!.tokens.some(
+                (token) => token.helper === 'domain' && setting.value.includes(token.token)
+              ),
+              defaultValue: setting.sensitive
+                ? null
+                : displayTokens(
+                    setting.value,
+                    template.recipe!.tokens,
+                    template.recipe!.inputPlaceholders ?? []
+                  ),
+            })),
+          },
+        }
+      : {}),
+  }
+}
+
+const PASSWORD_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+
+function generatePassword(length: number): string {
+  let out = ''
+  for (let index = 0; index < length; index++)
+    out += PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)]
+  return out.toLowerCase()
+}
+
+function safeBase64(value: string): string {
+  return value.replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_')
+}
+
+function objectToJwtBase64(value: unknown): string {
+  return safeBase64(Buffer.from(JSON.stringify(value), 'utf8').toString('base64'))
+}
+
+function generateJwt(token: CatalogToken): string {
+  if (token.length) return randomBytes(token.length).toString('hex')
+  const now = Math.floor(Date.now() / 1000)
+  const exp = Math.floor(new Date('2030-01-01T00:00:00Z').getTime() / 1000)
+  const encodedHeader = objectToJwtBase64({ alg: 'HS256', typ: 'JWT' })
+  const payload =
+    token.payload && typeof token.payload === 'object' && !Array.isArray(token.payload)
+      ? (token.payload as Record<string, unknown>)
+      : {}
+  const encodedPayload = objectToJwtBase64({
+    iat: now,
+    exp,
+    iss: 'openflare',
+    ...payload,
+  })
+  const secret =
+    typeof token.secret === 'string' && token.secret
+      ? token.secret
+      : randomBytes(32).toString('hex')
+  const signature = safeBase64(
+    createHmac('SHA256', secret).update(`${encodedHeader}.${encodedPayload}`).digest('base64')
+  )
+  return `${encodedHeader}.${encodedPayload}.${signature}`
+}
+
+const GENERATED_TOKEN = /__OPENFLARE_GENERATED_\d+__/g
+
+/**
+ * A JWT signed with a key that is readable in the operator catalog could be
+ * forged for every deployment of the template. A catalog-supplied signing
+ * secret is therefore accepted only when it references sensitive tokens that
+ * this expansion already generated; a forward reference would otherwise sign
+ * with the literal, public placeholder.
+ */
+function assertJwtSecretIsGenerated(
+  templateId: string,
+  token: CatalogToken,
+  generated: ReadonlyMap<string, CatalogToken>
+): void {
+  if (token.helper !== 'jwt' || token.length) return
+  if (typeof token.secret !== 'string' || token.secret === '') return
+  const referenced = token.secret.match(GENERATED_TOKEN) ?? []
+  if (referenced.length > 0 && referenced.every((name) => generated.get(name)?.sensitive === true))
+    return
+  throw new OfControlError(
+    422,
+    `Catalog template '${templateId}' signs a generated JWT with a secret that is not generated for this deployment`,
+    'OF_TEMPLATE_UNSUPPORTED'
+  )
+}
+
+function substituteTokens(value: unknown, replacements: ReadonlyMap<string, string>): unknown {
+  if (typeof value === 'string') {
+    let out = value
+    for (const [token, replacement] of replacements) out = out.replaceAll(token, replacement)
+    return out
+  }
+  if (Array.isArray(value)) return value.map((entry) => substituteTokens(entry, replacements))
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, substituteTokens(entry, replacements)])
+    )
+  }
+  return value
+}
+
+function generateTokenValue(
+  token: CatalogToken,
+  replacements: ReadonlyMap<string, string>,
+  domainValue: (token: CatalogToken) => string
+): string {
+  const resolved = substituteTokens(token, replacements) as CatalogToken
+  switch (token.helper) {
+    case 'domain':
+      return domainValue(token)
+    case 'password':
+      return generatePassword(token.length ?? 16)
+    case 'base64':
+      return randomBytes(token.bytes ?? 32).toString('base64')
+    case 'hash':
+      return randomBytes(Math.ceil((token.length ?? 8) / 2))
+        .toString('hex')
+        .slice(0, token.length ?? 8)
+    case 'uuid':
+      return randomUUID()
+    case 'timestampms':
+      return (token.at ? new Date(token.at).getTime() : Date.now()).toString()
+    case 'timestamps':
+      return Math.round((token.at ? new Date(token.at).getTime() : Date.now()) / 1000).toString()
+    case 'randomPort':
+      return randomInt(0, 65535).toString()
+    case 'jwt':
+      return generateJwt(resolved)
+    case 'username':
+      return `user${randomBytes(4).toString('hex')}`
+    case 'email':
+      return `user${randomBytes(4).toString('hex')}@example.test`
+  }
+}
+
+function scrubInputPlaceholders(
+  value: unknown,
+  inputPlaceholders: readonly { key: string; placeholder: string }[]
+): unknown {
+  if (typeof value === 'string') {
+    // A missing upstream input invalidates the whole interpolated value, not
+    // just the sentinel substring: `http://${DOMAIN}` must become blank, not
+    // the syntactically invalid but non-empty string `http://`.
+    if (inputPlaceholders.some((input) => value.includes(input.placeholder))) return ''
+    return value.includes('openflare-required-') ? '' : value
+  }
+  if (Array.isArray(value))
+    return value.map((entry) => scrubInputPlaceholders(entry, inputPlaceholders))
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        scrubInputPlaceholders(entry, inputPlaceholders),
+      ])
+    )
+  }
+  return value
+}
+
+export interface ExpandedCatalogTemplate {
+  readonly body: CreateContainerInput
+  readonly templateId: string
+  readonly major: string
+  readonly generatedSecrets: readonly { readonly name: string; readonly value: string }[]
+  /** Managed hostnames the create route must claim before publication. */
+  readonly managedDomains: readonly { readonly hostname: string; readonly portName: string }[]
+}
+
+function invalid(message: string): never {
+  throw new OfControlError(400, `Invalid request: ${message}`)
+}
+
+/**
+ * Materialize one compatible recipe into the ordinary create body.
+ * Domain tokens are bound to the exact managed or custom hostnames the create
+ * route will claim, so URL-like env values agree with the published routes.
+ * Token generation happens once per create, so repeated uses of one template
+ * variable stay consistent inside the container.
+ */
+export function expandCatalogTemplate(
+  input: CreateFromCatalogTemplateInput,
+  options: {
+    managedHostnameFor?: (portName: string, index: number, total: number) => string | null
+    canonicalHostname?: (hostname: string) => string
+  }
+): ExpandedCatalogTemplate {
+  const catalog = loadCatalog()
+  const template = catalog.templates.find((entry) => entry.id === input.template.id)
+  if (!template)
+    throw new OfControlError(
+      404,
+      `Catalog template '${input.template.id}' not found`,
+      'OF_TEMPLATE_NOT_FOUND'
+    )
+  if (template.status !== 'compatible-current' || !template.recipe) {
+    const reasons = firstDiagnostics(template, 3)
+      .map((entry) => `${entry.code}: ${entry.message}`)
+      .join('; ')
+    throw new OfControlError(
+      422,
+      `Catalog template '${template.id}' is ${template.status} and cannot be created by this runtime${reasons ? `: ${reasons}` : ''}`,
+      'OF_TEMPLATE_UNSUPPORTED'
+    )
+  }
+  const recipe = template.recipe
+  const opts = input.templateInput ?? {}
+  const requestedDomains = opts.domains ?? []
+  if (requestedDomains.length > 0 && opts.autoDomain === true)
+    invalid('autoDomain cannot be combined with explicit custom template domains')
+  const canonical = (hostname: string) =>
+    options.canonicalHostname?.(hostname) ?? hostname.trim().toLowerCase()
+  const requestIndexByPort = new Map(
+    recipe.domainRequests.map((request, index) => [request.portName, index] as const)
+  )
+  const customByRequest = new Map<number, { hostname: string; portName: string }>()
+  requestedDomains.forEach((domain, inputIndex) => {
+    const portName = domain.portName ?? recipe.domainRequests[inputIndex]?.portName
+    const requestIndex = portName === undefined ? undefined : requestIndexByPort.get(portName)
+    if (portName === undefined || requestIndex === undefined)
+      invalid(
+        `domains[${inputIndex}].portName must name one of the template's catalog domain ports`
+      )
+    if (customByRequest.has(requestIndex))
+      invalid(`domains[${inputIndex}] duplicates the custom domain for port '${portName}'`)
+    customByRequest.set(requestIndex, {
+      hostname: canonical(domain.hostname),
+      portName: portName!,
+    })
+  })
+
+  const autoDomains =
+    opts.autoDomain ?? (requestedDomains.length === 0 && recipe.domainRequests.length > 0)
+  const internalDomain = `${input.name}.internal`
+  const domainAssignments = recipe.domainRequests.map((request, index) => {
+    const custom = customByRequest.get(index)
+    const managed =
+      !custom && autoDomains
+        ? (options.managedHostnameFor?.(request.portName, index, recipe.domainRequests.length) ??
+          null)
+        : null
+    if (!custom && autoDomains && !managed)
+      throw new OfControlError(
+        400,
+        'autoDomain requires a configured default domain and a non-reserved name'
+      )
+    return {
+      request,
+      hostname: custom?.hostname ?? managed ?? internalDomain,
+      managed,
+      custom: custom ?? null,
+    }
+  })
+  const primaryDomain = domainAssignments[0]?.hostname ?? internalDomain
+  const domainTokenHosts = new Map<string, string>()
+  for (const assignment of domainAssignments) {
+    for (const token of recipe.tokens.filter((entry) => entry.helper === 'domain')) {
+      if (
+        assignment.request.requestedHost.includes(token.token) &&
+        !domainTokenHosts.has(token.token)
+      )
+        domainTokenHosts.set(token.token, assignment.hostname)
+    }
+  }
+  const domainValue = (token: CatalogToken) => domainTokenHosts.get(token.token) ?? primaryDomain
+
+  const replacements = new Map<string, string>()
+  const generatedTokens = new Map<string, CatalogToken>()
+  for (const token of recipe.tokens) {
+    assertJwtSecretIsGenerated(template.id, token, generatedTokens)
+    replacements.set(token.token, generateTokenValue(token, replacements, domainValue))
+    generatedTokens.set(token.token, token)
+  }
+  const materialized = scrubInputPlaceholders(
+    substituteTokens(
+      {
+        image: recipe.image,
+        ...(recipe.command ? { command: recipe.command } : {}),
+        ...(recipe.args ? { args: recipe.args } : {}),
+        env: recipe.env,
+        secrets: recipe.secrets,
+        volumes: recipe.volumes,
+        domainRequests: recipe.domainRequests,
+      },
+      replacements
+    ),
+    recipe.inputPlaceholders ?? []
+  ) as {
+    image: string
+    command?: string[]
+    args?: string[]
+    env: { name: string; value: string }[]
+    secrets: { name: string; value: string }[]
+    volumes: { name: string; mountPath: string; readOnly: boolean; sizeGb: number }[]
+    domainRequests: { requestedHost: string; portName: string }[]
+  }
+
+  const overrides = opts.values ?? {}
+  const configurable = new Set([
+    ...materialized.env.map((entry) => entry.name),
+    ...materialized.secrets.map((entry) => entry.name),
+  ])
+  const domainBackedSettings = new Set(
+    recipe.settings
+      .filter((setting) =>
+        recipe.tokens.some(
+          (token) => token.helper === 'domain' && setting.value.includes(token.token)
+        )
+      )
+      .map((setting) => setting.key)
+  )
+  const generatedSensitiveSettings = new Set(
+    recipe.settings
+      .filter((setting) => setting.generated && setting.sensitive)
+      .map((setting) => setting.key)
+  )
+  for (const key of Object.keys(overrides)) {
+    if (!configurable.has(key)) invalid(`template value '${key}' does not exist in ${template.id}`)
+    if (domainBackedSettings.has(key))
+      invalid(
+        `template value '${key}' follows the selected template domain and cannot be overridden directly`
+      )
+    if (generatedSensitiveSettings.has(key) && overrides[key] === '')
+      invalid(`generated secret '${key}' cannot be replaced with an empty value`)
+  }
+  const applyOverrides = (entries: { name: string; value: string }[]) =>
+    entries.map((entry) =>
+      Object.hasOwn(overrides, entry.name) ? { ...entry, value: overrides[entry.name]! } : entry
+    )
+  const env = applyOverrides(materialized.env)
+  const secrets = applyOverrides(materialized.secrets)
+
+  const volumeOverrides = opts.volumes ?? {}
+  const knownVolumes = new Set(materialized.volumes.map((volume) => volume.name))
+  for (const key of Object.keys(volumeOverrides)) {
+    if (!knownVolumes.has(key)) invalid(`template volume '${key}' does not exist in ${template.id}`)
+  }
+  const volumes = materialized.volumes.map((volume) => ({
+    ...volume,
+    sizeGb: volumeOverrides[volume.name] ?? volume.sizeGb,
+  }))
+
+  const domains = domainAssignments
+    .filter((assignment) => assignment.custom !== null)
+    .map((assignment) => ({
+      hostname: assignment.custom!.hostname,
+      portName: assignment.custom!.portName,
+    }))
+  const managedDomains = domainAssignments
+    .filter((assignment) => assignment.managed !== null)
+    .map((assignment) => ({ hostname: assignment.managed!, portName: assignment.request.portName }))
+  if (new Set(managedDomains.map((entry) => entry.hostname)).size !== managedDomains.length)
+    throw new OfControlError(409, 'Managed template hostnames collide', 'OF_HOSTNAME_CONFLICT')
+  const claimedHosts = [...domains, ...managedDomains].map((entry) => entry.hostname)
+  if (new Set(claimedHosts).size !== claimedHosts.length)
+    invalid('template domains must use distinct hostnames')
+
+  const sensitiveTokens = recipe.tokens.filter((token) => token.sensitive)
+  const generatedSecretNames = new Set(
+    recipe.secrets
+      .filter((entry) => sensitiveTokens.some((token) => entry.value.includes(token.token)))
+      .map((entry) => entry.name)
+  )
+  const overridden = new Set(Object.keys(overrides))
+  const generatedSecrets = secrets
+    .filter((entry) => generatedSecretNames.has(entry.name) && !overridden.has(entry.name))
+    .map((entry) => ({ name: entry.name, value: entry.value }))
+
+  return {
+    body: {
+      name: input.name,
+      ...(input.project ? { project: input.project } : {}),
+      ...(input.environment ? { environment: input.environment } : {}),
+      image: materialized.image,
+      ...(materialized.command ? { command: materialized.command } : {}),
+      ...(materialized.args ? { args: materialized.args } : {}),
+      ...(env.length ? { env } : {}),
+      ...(secrets.length ? { secrets } : {}),
+      ports: recipe.ports.map((port) => ({ ...port })),
+      instance: input.instance ?? recipe.instance,
+      replicas: recipe.replicas,
+      restartPolicy: recipe.restartPolicy,
+      ...(recipe.readonlyRootfs === true ? { readonlyRootfs: true } : {}),
+      ...(volumes.length ? { volumes } : {}),
+      ...(domains.length ? { domains } : {}),
+    },
+    templateId: `catalog:${template.id}`,
+    major: catalog.source.revision,
+    generatedSecrets,
+    managedDomains,
+  }
+}

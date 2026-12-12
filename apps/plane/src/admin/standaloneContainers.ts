@@ -24,7 +24,7 @@ import {
 } from '../appBuildSchemas.js'
 export { containerBuildArgs, containerDockerfilePath }
 import { recordAudit, type AuditActor } from '../audit.js'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
@@ -123,6 +123,16 @@ import {
   type ExpandedTemplate,
 } from '../containerTemplates.js'
 import {
+  catalogSource,
+  catalogTemplateById,
+  catalogTemplateDetail,
+  catalogTemplateSummary,
+  createFromCatalogTemplateInput,
+  expandCatalogTemplate,
+  listCatalogTemplates,
+  type ExpandedCatalogTemplate,
+} from '../appCatalog.js'
+import {
   CONTAINER_EXEC_DEFAULT_TIMEOUT_MS,
   CONTAINER_EXEC_MAX_ACTIVE_PER_CELL,
   CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER,
@@ -142,6 +152,7 @@ import {
   sameEnvDiff,
   type ContainerRollbackEnvDiff,
 } from '../containerRollbackPlanner.js'
+import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
 import {
   buildEnvSnapshot,
   currentEnvSnapshot,
@@ -922,6 +933,18 @@ async function rollbackPreviewOf(
     [container.container_id, deploymentId, container.cluster_id]
   )
   const imageDigest = target.image_digest == null ? null : s(target.image_digest)
+  // Build-image GC records every tag it deletes (§12.2). Consulting the
+  // ledger here keeps an already-collected digest from being planned as a
+  // registry re-pull; local restarts and rebuild-from-commit stay valid
+  // planner modes because they never touch the registry tag.
+  const specImage = (target.spec as ContainerSpec | null)?.image
+  const collectedRef = specImage
+    ? collectedBuildImageRef({ image: specImage, digest: imageDigest })
+    : null
+  const collectedRunner = 'pool' in db ? db.pool : db
+  const imageCollected = collectedRef
+    ? await isBuildImageCollected(collectedRunner, collectedRef)
+    : false
   const plan = planContainerRollback(
     {
       status: s(target.status ?? 'ACTIVE') as
@@ -938,6 +961,7 @@ async function rollbackPreviewOf(
       // runner still uses its local cache when the digest happens to be there.
       imageCached: false,
       registryDigestAvailable: imageDigest !== null,
+      imageCollected,
     }
   )
   return {
@@ -1576,6 +1600,23 @@ export async function enqueueContainerBuild(
   }
 }
 
+function catalogManagedHostname(
+  deps: AdminDeps,
+  name: string,
+  portName: string,
+  total: number
+): string | null {
+  if (total === 1) return defaultHostnameFor(deps, name)
+  const raw = `${portName}-${name}`
+  let label = raw
+  if (raw.length > 63) {
+    const hash = createHash('sha256').update(raw).digest('hex').slice(0, 8)
+    const prefix = raw.slice(0, 63 - hash.length - 1).replace(/-+$/, '')
+    label = `${prefix}-${hash}`
+  }
+  return defaultHostnameFor(deps, label)
+}
+
 export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/teams/:teamId/containers'
   const resolveDigest: ResolveImageDigest = deps.resolveImageDigest ?? createImageDigestResolver()
@@ -1765,6 +1806,42 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  app.get('/api/v1/cells/:cellId/teams/:teamId/app-catalog', async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    await requireTeam(deps, team)
+    const caps = await cellCapabilities(deps, cell)
+    const capabilities = {
+      standaloneContainers: caps?.standaloneContainers === true,
+      containerTcpPorts: caps?.containerTcpPorts === true,
+    }
+    return c.json({
+      data: {
+        source: catalogSource(),
+        templates: listCatalogTemplates().map((template) =>
+          catalogTemplateSummary(template, capabilities)
+        ),
+      },
+    })
+  })
+
+  app.get('/api/v1/cells/:cellId/teams/:teamId/app-catalog/:templateId', async (c) => {
+    const { cellId: cell, teamId: team, templateId } = c.req.param()
+    await requireTeam(deps, team)
+    const template = catalogTemplateById(templateId)
+    if (!template)
+      throw new OfControlError(404, 'Catalog template not found', 'OF_TEMPLATE_NOT_FOUND')
+    const caps = await cellCapabilities(deps, cell)
+    return c.json({
+      data: {
+        source: catalogSource(),
+        template: catalogTemplateDetail(template, {
+          standaloneContainers: caps?.standaloneContainers === true,
+          containerTcpPorts: caps?.containerTcpPorts === true,
+        }),
+      },
+    })
+  })
+
   // ---------------------------------------------------------------- create
   /**
    * Create one standalone container. Shared by the create endpoint and
@@ -1776,7 +1853,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     cell: string,
     team: string,
     body: CreateContainerInput,
-    opts: { template?: ExpandedTemplate | null } = {}
+    opts: { template?: ExpandedTemplate | ExpandedCatalogTemplate | null } = {}
   ) {
     const template = opts.template ?? null
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
@@ -1805,6 +1882,15 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(
           400,
           'autoDomain requires a configured default domain and a non-reserved name'
+        )
+    }
+    const templateManagedDomains =
+      template && 'managedDomains' in template ? template.managedDomains : []
+    for (const managedDomain of templateManagedDomains) {
+      if (!portNames.has(managedDomain.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: managed domain port '${managedDomain.portName}' must name an http port`
         )
     }
     const containerId = newContainerId()
@@ -1890,6 +1976,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               kind: 'MANAGED',
               status: 'VERIFIED',
             })
+          for (const managedDomain of templateManagedDomains)
+            await claimHostname(client, {
+              containerId,
+              containerPort: managedDomain.portName,
+              hostname: managedDomain.hostname,
+              kind: 'MANAGED',
+              status: 'VERIFIED',
+            })
           for (const d of domains) {
             const claim = await claimHostname(client, {
               containerId,
@@ -1914,7 +2008,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               image: spec.image,
               ...(template ? { template: { id: template.templateId, major: template.major } } : {}),
               secrets: secretNames,
-              domains: [...(managed ? [managed] : []), ...domains.map((d) => d.hostname)],
+              domains: [
+                ...(managed ? [managed] : []),
+                ...templateManagedDomains.map((d) => d.hostname),
+                ...domains.map((d) => d.hostname),
+              ],
             },
           })
           return deployment
@@ -1930,14 +2028,18 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       // Shown once: container secrets are write-only afterwards.
       ...(template
         ? {
-            generatedSecrets: [template.password],
-            connection: templateConnection(
-              template.templateId,
-              body.name,
-              spec,
-              null,
-              template.password.value
-            ),
+            generatedSecrets:
+              'generatedSecrets' in template ? template.generatedSecrets : [template.password],
+            connection:
+              'password' in template
+                ? templateConnection(
+                    template.templateId,
+                    body.name,
+                    spec,
+                    null,
+                    template.password.value
+                  )
+                : null,
           }
         : {}),
     }
@@ -2270,10 +2372,23 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team } = c.req.param()
     const raw = await readJson(c)
     // A template request expands server-side into a plain create body.
-    const template: ExpandedTemplate | null =
-      raw && typeof raw === 'object' && !Array.isArray(raw) && 'template' in raw
-        ? expandTemplate(parse(createFromTemplateInput, raw))
-        : null
+    let template: ExpandedTemplate | ExpandedCatalogTemplate | null = null
+    if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'template' in raw) {
+      const templateField = (raw as { template?: unknown }).template
+      if (
+        templateField &&
+        typeof templateField === 'object' &&
+        !Array.isArray(templateField) &&
+        (templateField as { source?: unknown }).source === 'catalog'
+      ) {
+        const catalogInput = parse(createFromCatalogTemplateInput, raw)
+        template = expandCatalogTemplate(catalogInput, {
+          managedHostnameFor: (portName, index, total) =>
+            catalogManagedHostname(deps, catalogInput.name, portName, total),
+          canonicalHostname: customHost,
+        })
+      } else template = expandTemplate(parse(createFromTemplateInput, raw))
+    }
     await requireTeam(deps, team)
     await assertCapability(deps, cell)
     if (template) {
@@ -2957,6 +3072,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         if (!target)
           throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
         const preview = await rollbackPreviewOf(client, deps.secrets, row, target)
+        if (preview.reason === 'image-gone')
+          throw new OfControlError(409, preview.explanation, 'OF_DEPLOYMENT_IMAGE_GONE')
         if (!preview.rollbackable || !preview.mode || !preview.frozen)
           throw new OfControlError(
             409,

@@ -98,6 +98,8 @@ export interface AdminDeps {
     uploadTtlMs?: number
     /** Platform default for team `uploadStorageBytes`; null in the quota row uses this. */
     uploadStorageBytes?: number
+    /** Platform default for team `imageStorageBytes`; null in the quota row uses this. */
+    imageStorageBytes?: number
     /** Runner lease in milliseconds (default 15 minutes, bounded). */
     leaseMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
@@ -113,6 +115,9 @@ export interface AdminDeps {
     /** Completion manifest verifier. Tests and embedders can replace the default
         imageResolver+read-credential implementation. */
     manifestVerifier?: import('../imageBuildCompletion.js').ImageBuildManifestVerifier
+    /** Deletes a pushed manifest whose completion the storage quota refused.
+        Absent: completion derives one from the push credential provider. */
+    manifestDeleter?: import('../imageBuildCompletion.js').ImageBuildManifestDeleter
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
@@ -481,7 +486,8 @@ export const mapTeam = (r: Row) => ({
   r.app_previews_max === undefined &&
   r.build_concurrency === undefined &&
   r.builds_month === undefined &&
-  r.build_minutes_month === undefined
+  r.build_minutes_month === undefined &&
+  r.image_storage_bytes === undefined
     ? {}
     : {
         quotas: {
@@ -512,6 +518,11 @@ export const mapTeam = (r: Row) => ({
             ? {}
             : {
                 buildMinutesMonth: r.build_minutes_month == null ? null : n(r.build_minutes_month),
+              }),
+          ...(r.image_storage_bytes === undefined
+            ? {}
+            : {
+                imageStorageBytes: r.image_storage_bytes == null ? null : n(r.image_storage_bytes),
               }),
         },
       }),

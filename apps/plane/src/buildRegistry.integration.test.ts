@@ -58,30 +58,36 @@ maybe('build registry against a real Distribution registry', () => {
   let storageDir = ''
   let containerName = ''
   let shimBase = ''
+  let upstreamBase = ''
   let server: ReturnType<typeof createBuildRegistryServer> | null = null
 
-  const resolveLocation = (location: string): string =>
-    location.startsWith('http') ? location : `${shimBase}${location}`
+  const resolveLocation = (location: string, base: string = shimBase): string =>
+    location.startsWith('http') ? location : `${base}${location}`
 
   /** Append the digest parameter without clobbering the upload `_state` token. */
-  const withDigest = (location: string, digest: string): string => {
-    const url = new URL(resolveLocation(location))
+  const withDigest = (location: string, digest: string, base: string = shimBase): string => {
+    const url = new URL(resolveLocation(location, base))
     url.searchParams.set('digest', digest)
     return url.toString()
   }
 
-  const pushBlob = async (repository: string, data: Buffer): Promise<string> => {
+  const pushBlob = async (
+    repository: string,
+    data: Buffer,
+    credential: { username: string; password: string } = pushA,
+    base: string = shimBase
+  ): Promise<string> => {
     const digest = digestOf(data)
-    const started = await fetch(`${shimBase}/v2/${repository}/blobs/uploads/`, {
+    const started = await fetch(`${base}/v2/${repository}/blobs/uploads/`, {
       method: 'POST',
-      headers: { authorization: basic(pushA) },
+      headers: { authorization: basic(credential) },
     })
     expect(started.status, 'blob upload start').toBe(202)
-    const location = withDigest(started.headers.get('location') ?? '', digest)
+    const location = withDigest(started.headers.get('location') ?? '', digest, base)
     const put = await fetch(location, {
       method: 'PUT',
       body: new Uint8Array(data),
-      headers: { authorization: basic(pushA) },
+      headers: { authorization: basic(credential) },
     })
     expect(put.status, 'blob upload put').toBe(201)
     return digest
@@ -114,9 +120,10 @@ maybe('build registry against a real Distribution registry', () => {
     repository: string,
     ref: string,
     body: string,
-    credential: { username: string; password: string }
+    credential: { username: string; password: string },
+    base: string = shimBase
   ): Promise<Response> =>
-    fetch(`${shimBase}/v2/${repository}/manifests/${ref}`, {
+    fetch(`${base}/v2/${repository}/manifests/${ref}`, {
       method: 'PUT',
       body,
       headers: {
@@ -151,7 +158,7 @@ maybe('build registry against a real Distribution registry', () => {
     if (!Number.isInteger(mappedPort) || mappedPort <= 0) {
       throw new Error(`could not resolve upstream registry port: ${portOut}`)
     }
-    const upstreamBase = `http://127.0.0.1:${mappedPort}`
+    upstreamBase = `http://127.0.0.1:${mappedPort}`
     const deadline = Date.now() + 30_000
     let ready = false
     while (Date.now() < deadline) {
@@ -222,6 +229,97 @@ maybe('build registry against a real Distribution registry', () => {
     expect(viaToken.status).toBe(200)
   }, 60_000)
 
+  it('deletes older build tags and keeps recent ones (image GC, §12.2)', async () => {
+    // A second shim over the same upstream and storage with the storage
+    // quota disabled: the main shim's 150-byte quota is tuned for the
+    // quota test below and would refuse the extra manifest commits this
+    // GC scenario needs. ACL, token and delete semantics are identical.
+    const gcServer = createBuildRegistryServer({
+      upstreamUrl: upstreamBase,
+      credentialSecret: SECRET,
+      serviceName: 'build-registry',
+      hostname: '',
+      storageDir,
+      teamStorageQuotaBytes: 0,
+      tokenTtlSeconds: 600,
+      tls: null,
+    })
+    await new Promise<void>((resolve) => gcServer.listen(0, '127.0.0.1', resolve))
+    const gcBase = `http://127.0.0.1:${(gcServer.address() as AddressInfo).port}`
+    try {
+      const oldTag = `build-bld_${'0'.repeat(24)}`
+      const keepTag = `build-bld_${'1'.repeat(24)}`
+      const oldConfig = Buffer.alloc(10, 7)
+      const oldLayer = Buffer.alloc(20, 8)
+      const oldBody = manifestBody(
+        await pushBlob('team-a/api', oldConfig, pushA, gcBase),
+        oldConfig.length,
+        await pushBlob('team-a/api', oldLayer, pushA, gcBase),
+        oldLayer.length
+      )
+      const keepConfig = Buffer.alloc(10, 9)
+      const keepLayer = Buffer.alloc(20, 10)
+      const keepBody = manifestBody(
+        await pushBlob('team-a/api', keepConfig, pushA, gcBase),
+        keepConfig.length,
+        await pushBlob('team-a/api', keepLayer, pushA, gcBase),
+        keepLayer.length
+      )
+      expect((await putManifest('team-a/api', oldTag, oldBody, pushA, gcBase)).status).toBe(201)
+      expect((await putManifest('team-a/api', keepTag, keepBody, pushA, gcBase)).status).toBe(201)
+
+      const listed = async (): Promise<string[]> => {
+        const res = await fetch(`${gcBase}/v2/team-a/api/tags/list`, {
+          headers: { authorization: basic(pullA) },
+        })
+        expect(res.status).toBe(200)
+        return ((await res.json()) as { tags: string[] }).tags
+      }
+      expect(await listed()).toEqual(expect.arrayContaining([oldTag, keepTag]))
+
+      // A pull credential may not delete, and a push credential may not
+      // delete outside its own team prefix.
+      const pullDelete = await fetch(`${gcBase}/v2/team-a/api/manifests/${keepTag}`, {
+        method: 'DELETE',
+        headers: { authorization: basic(pullA) },
+      })
+      expect(pullDelete.status).toBe(403)
+      const crossDelete = await fetch(`${gcBase}/v2/team-b/api/manifests/${keepTag}`, {
+        method: 'DELETE',
+        headers: { authorization: basic(pushA) },
+      })
+      expect(crossDelete.status).toBe(403)
+
+      // GC deletes the older tag by tag; the recent tag keeps serving.
+      const deleted = await fetch(`${gcBase}/v2/team-a/api/manifests/${oldTag}`, {
+        method: 'DELETE',
+        headers: { authorization: basic(pushA) },
+      })
+      expect(deleted.status).toBe(202)
+      const gone = await fetch(`${gcBase}/v2/team-a/api/manifests/${oldTag}`, {
+        method: 'DELETE',
+        headers: { authorization: basic(pushA) },
+      })
+      expect(gone.status).toBe(404)
+
+      const tags = await listed()
+      expect(tags).toContain(keepTag)
+      expect(tags).not.toContain(oldTag)
+
+      const oldHead = await fetch(`${gcBase}/v2/team-a/api/manifests/${oldTag}`, {
+        headers: { authorization: basic(pullA), accept: MANIFEST_ACCEPT },
+      })
+      expect(oldHead.status).toBe(404)
+      const keepHead = await fetch(`${gcBase}/v2/team-a/api/manifests/${keepTag}`, {
+        headers: { authorization: basic(pullA), accept: MANIFEST_ACCEPT },
+      })
+      expect(keepHead.status).toBe(200)
+      expect(await keepHead.text()).toBe(keepBody)
+    } finally {
+      await new Promise<void>((resolve) => gcServer.close(() => resolve()))
+    }
+  }, 60_000)
+
   it('refuses cross-team push and pull against the real registry', async () => {
     const foreignBody = manifestBody(`sha256:${'e'.repeat(64)}`, 1, `sha256:${'f'.repeat(64)}`, 1)
     const crossPush = await putManifest('team-b/api', 'latest', foreignBody, pushA)
@@ -265,6 +363,40 @@ maybe('build registry against a real Distribution registry', () => {
       headers: { authorization: basic(pullA), accept: MANIFEST_ACCEPT },
     })
     expect(stored.status).toBe(404)
+  }, 60_000)
+
+  it('deletes a manifest by digest with the push credential only', async () => {
+    // The plane deletes a quota-refused push by digest (image-build pipeline
+    // §13.3): the pull credential may not delete, the push credential does,
+    // and afterwards neither the digest nor the tag resolves. This runs
+    // before the other team-b push below so team-b still has quota headroom.
+    const configData = Buffer.alloc(4, 7)
+    const layerData = Buffer.alloc(4, 8)
+    const configDigest = await pushBlob('team-b/api', configData, pushB)
+    const layerDigest = await pushBlob('team-b/api', layerData, pushB)
+    const body = manifestBody(configDigest, configData.length, layerDigest, layerData.length)
+    const manifestDigest = digestOf(Buffer.from(body))
+    const pushed = await putManifest('team-b/api', 'build-delete-check', body, pushB)
+    expect(pushed.status).toBe(201)
+
+    const pullDelete = await fetch(`${shimBase}/v2/team-b/api/manifests/${manifestDigest}`, {
+      method: 'DELETE',
+      headers: { authorization: basic(pullB) },
+    })
+    expect(pullDelete.status).toBe(403)
+
+    const deleted = await fetch(`${shimBase}/v2/team-b/api/manifests/${manifestDigest}`, {
+      method: 'DELETE',
+      headers: { authorization: basic(pushB) },
+    })
+    expect(deleted.status).toBe(202)
+
+    for (const ref of [manifestDigest, 'build-delete-check']) {
+      const res = await fetch(`${shimBase}/v2/team-b/api/manifests/${ref}`, {
+        headers: { authorization: basic(pullB), accept: MANIFEST_ACCEPT },
+      })
+      expect(res.status, ref).toBe(404)
+    }
   }, 60_000)
 
   it('keeps a same-team push working for a second team when it fits', async () => {

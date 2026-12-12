@@ -476,6 +476,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs"
     },
     {
@@ -8060,6 +8068,694 @@
           "path": "buckets[].team_id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/app-catalog",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "source.contentSha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "source.license",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "source.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "source.revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].available",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].description",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].logo",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].multiService",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].reasons[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].reasons[].directive",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].reasons[].message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].reasons[].optional",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].reasons[].service",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].reasons[].severity",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "platform",
+              "hard",
+              "network",
+              "invalid"
+            ]
+          },
+          "values": [
+            "platform",
+            "hard",
+            "network",
+            "invalid"
+          ]
+        },
+        {
+          "path": "templates[].serviceCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "templates[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "compatible-current",
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream"
+            ]
+          },
+          "values": [
+            "compatible-current",
+            "blocked-platform",
+            "unsupported-network",
+            "unsupported-by-design",
+            "invalid-upstream"
+          ]
+        },
+        {
+          "path": "templates[].tags[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].unavailableReason",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream",
+              "standalone_containers_unsupported",
+              "container_tcp_ports_unsupported"
+            ]
+          },
+          "values": [
+            "blocked-platform",
+            "unsupported-network",
+            "unsupported-by-design",
+            "invalid-upstream",
+            "standalone_containers_unsupported",
+            "container_tcp_ports_unsupported"
+          ]
+        },
+        {
+          "path": "templates[].verification",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].version",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "source.contentSha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "source.license",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "source.repository",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "source.revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.available",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.description",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.diagnostics[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.diagnostics[].directive",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.diagnostics[].message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.diagnostics[].optional",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.diagnostics[].service",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.diagnostics[].severity",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "platform",
+              "hard",
+              "network",
+              "invalid"
+            ]
+          },
+          "values": [
+            "platform",
+            "hard",
+            "network",
+            "invalid"
+          ]
+        },
+        {
+          "path": "template.features.activeServiceCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "template.features.multiService",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.features.serviceCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.logo",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "template.multiService",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.reasons[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.reasons[].directive",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.reasons[].message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.reasons[].optional",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.reasons[].service",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.reasons[].severity",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "platform",
+              "hard",
+              "network",
+              "invalid"
+            ]
+          },
+          "values": [
+            "platform",
+            "hard",
+            "network",
+            "invalid"
+          ]
+        },
+        {
+          "path": "template.recipe.autoDomain",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.domainRequests[].path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.domainRequests[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.domainRequests[].requestedHost",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.ports[].containerPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "template.recipe.ports[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.ports[].protocol",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "http",
+              "tcp"
+            ]
+          },
+          "values": [
+            "http",
+            "tcp"
+          ]
+        },
+        {
+          "path": "template.recipe.settings[].defaultValue",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.settings[].editable",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.settings[].generated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.settings[].inputPlaceholder",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.settings[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.settings[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "env",
+              "secret"
+            ]
+          },
+          "values": [
+            "env",
+            "secret"
+          ]
+        },
+        {
+          "path": "template.recipe.settings[].required",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.settings[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.volumes[].mountPath",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.volumes[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.volumes[].readOnly",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.recipe.volumes[].sizeGb",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "template.serviceCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "template.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "compatible-current",
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream"
+            ]
+          },
+          "values": [
+            "compatible-current",
+            "blocked-platform",
+            "unsupported-network",
+            "unsupported-by-design",
+            "invalid-upstream"
+          ]
+        },
+        {
+          "path": "template.tags[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.unavailableReason",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream",
+              "standalone_containers_unsupported",
+              "container_tcp_ports_unsupported"
+            ]
+          },
+          "values": [
+            "blocked-platform",
+            "unsupported-network",
+            "unsupported-by-design",
+            "invalid-upstream",
+            "standalone_containers_unsupported",
+            "container_tcp_ports_unsupported"
+          ]
+        },
+        {
+          "path": "template.verification",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.verificationEvidence[]",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "template.version",
+          "type": "string",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         }
@@ -16211,6 +16907,13 @@
           "defaulted": false
         },
         {
+          "path": "teams[].quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "teams[].quotas.previewsMax",
           "type": "number",
           "optional": true,
@@ -16324,6 +17027,13 @@
           "path": "team.quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -20145,6 +20855,21 @@
           }
         },
         {
+          "path": "quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "quotas.previewsMax",
           "type": "number",
           "optional": true,
@@ -20267,6 +20992,13 @@
           "path": "team.quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -25848,6 +26580,128 @@
                   "minLength": 1,
                   "maxLength": 32
                 }
+              }
+            ],
+            [
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "project",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "environment",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "template.source",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "catalog"
+                  ]
+                },
+                "values": [
+                  "catalog"
+                ]
+              },
+              {
+                "path": "template.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                }
+              },
+              {
+                "path": "templateInput.values.*",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "templateInput.volumes.*",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 100,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "templateInput.domains[].hostname",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 253
+                }
+              },
+              {
+                "path": "templateInput.domains[].portName",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "templateInput.autoDomain",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "instance",
+                "type": "union",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
               }
             ],
             [
@@ -39329,6 +40183,13 @@
           "path": "team.quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.imageStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },

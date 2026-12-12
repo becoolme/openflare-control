@@ -1,0 +1,305 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "repository": "test-fixtures/app-catalog",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "license": "test-fixture",
+    "contentSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "templates": [
+    {
+      "id": "acme-notes",
+      "name": "Acme Notes",
+      "version": "1.0",
+      "description": "Single-service note taking app fixture.",
+      "logo": null,
+      "tags": ["productivity"],
+      "status": "compatible-current",
+      "verification": { "status": "not-run", "evidence": [] },
+      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [{ "portName": "p8080", "requestedHost": "__OPENFLARE_GENERATED_1__" }],
+        "env": [
+          { "name": "NOTES_HOST", "value": "__OPENFLARE_GENERATED_1__" },
+          { "name": "PUBLIC_URL", "value": "https://__OPENFLARE_GENERATED_1__/" },
+          { "name": "NOTES_PORT", "value": "8080" },
+          { "name": "TIMEZONE", "value": "UTC" }
+        ],
+        "secrets": [{ "name": "NOTES_SECRET_KEY", "value": "__OPENFLARE_GENERATED_2__" }],
+        "image": "docker.io/acme/notes:1.0",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [{ "containerPort": 8080, "name": "p8080", "protocol": "http" }],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "NOTES_HOST",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "PUBLIC_URL",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "NOTES_SECRET_KEY",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "TIMEZONE",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "UTC"
+          }
+        ],
+        "tokens": [
+          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_1__" },
+          {
+            "helper": "password",
+            "length": 16,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [{ "mountPath": "/data", "name": "notes-data", "readOnly": false, "sizeGb": 1 }]
+      }
+    },
+    {
+      "id": "acme-storage",
+      "name": "Acme Storage",
+      "version": "2.1",
+      "description": "Object storage fixture with two domains and a TCP port.",
+      "logo": null,
+      "tags": ["storage"],
+      "status": "compatible-current",
+      "verification": { "status": "not-run", "evidence": [] },
+      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          { "portName": "p9001", "requestedHost": "__OPENFLARE_GENERATED_1__" },
+          { "portName": "p9000", "requestedHost": "__OPENFLARE_GENERATED_2__" }
+        ],
+        "env": [
+          { "name": "STORAGE_CONSOLE_URL", "value": "http://__OPENFLARE_GENERATED_1__" },
+          { "name": "STORAGE_SERVER_URL", "value": "http://__OPENFLARE_GENERATED_2__" }
+        ],
+        "secrets": [
+          { "name": "STORAGE_ROOT_USER", "value": "__OPENFLARE_GENERATED_3__" },
+          { "name": "STORAGE_ROOT_PASSWORD", "value": "__OPENFLARE_GENERATED_4__" }
+        ],
+        "image": "docker.io/acme/storage:2.1",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          { "containerPort": 9000, "name": "p9000", "protocol": "http" },
+          { "containerPort": 9001, "name": "p9001", "protocol": "http" },
+          { "containerPort": 9002, "name": "p9002", "protocol": "tcp" }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "args": ["server", "/data", "--console-address", ":9001"],
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "STORAGE_ROOT_PASSWORD",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_4__"
+          }
+        ],
+        "tokens": [
+          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_1__" },
+          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_2__" },
+          { "helper": "username", "sensitive": true, "token": "__OPENFLARE_GENERATED_3__" },
+          {
+            "helper": "password",
+            "length": 24,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_4__"
+          }
+        ],
+        "volumes": [
+          { "mountPath": "/data", "name": "storage-data", "readOnly": false, "sizeGb": 4 }
+        ]
+      }
+    },
+    {
+      "id": "acme-payments",
+      "name": "Acme Payments",
+      "version": "0.9",
+      "description": "Payment integration fixture with operator-supplied inputs.",
+      "logo": null,
+      "tags": ["payments"],
+      "status": "compatible-current",
+      "verification": { "status": "not-run", "evidence": [] },
+      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [{ "portName": "p3000", "requestedHost": "__OPENFLARE_GENERATED_1__" }],
+        "env": [
+          { "name": "BASE_URL", "value": "https://__OPENFLARE_GENERATED_1__" },
+          { "name": "SMTP_HOST", "value": "openflare-required-smtp-host" },
+          { "name": "SMTP_PORT", "value": "587" },
+          { "name": "BILLING_MODE", "value": "openflare-required-billing-mode" }
+        ],
+        "secrets": [
+          { "name": "STRIPE_API_KEY", "value": "openflare-required-stripe-api-key" },
+          { "name": "APP_SECRET", "value": "__OPENFLARE_GENERATED_2__" }
+        ],
+        "image": "docker.io/acme/payments:0.9",
+        "inputPlaceholders": [
+          { "key": "SMTP_HOST", "placeholder": "openflare-required-smtp-host" },
+          { "key": "BILLING_MODE", "placeholder": "openflare-required-billing-mode" },
+          { "key": "STRIPE_API_KEY", "placeholder": "openflare-required-stripe-api-key" }
+        ],
+        "instance": "basic",
+        "ports": [{ "containerPort": 3000, "name": "p3000", "protocol": "http" }],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": false,
+            "inputPlaceholder": true,
+            "key": "SMTP_HOST",
+            "kind": "env",
+            "required": true,
+            "sensitive": false,
+            "value": "openflare-required-smtp-host"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": true,
+            "key": "STRIPE_API_KEY",
+            "kind": "secret",
+            "required": true,
+            "sensitive": true,
+            "value": "openflare-required-stripe-api-key"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "APP_SECRET",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_1__" },
+          {
+            "helper": "base64",
+            "bytes": 32,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": []
+      }
+    },
+    {
+      "id": "acme-stack",
+      "name": "Acme Stack",
+      "version": "3.0",
+      "description": "Multi-service fixture that needs lifecycle orchestration.",
+      "logo": null,
+      "tags": ["database"],
+      "status": "blocked-platform",
+      "verification": { "status": "not-run", "evidence": [] },
+      "features": { "serviceCount": 3, "activeServiceCount": 3, "multiService": true },
+      "diagnostics": [
+        {
+          "severity": "platform",
+          "code": "exec-healthcheck",
+          "message": "service 'db' uses an exec healthcheck",
+          "service": "db",
+          "directive": "healthcheck"
+        },
+        {
+          "severity": "platform",
+          "code": "startup-ordering",
+          "message": "service 'web' depends on startup ordering",
+          "service": "web",
+          "directive": "depends_on"
+        },
+        {
+          "severity": "platform",
+          "code": "multi-service",
+          "message": "template runs 3 services as one lifecycle"
+        },
+        {
+          "severity": "platform",
+          "code": "template-file-mounts",
+          "message": "service 'web' mounts a template config file",
+          "service": "web",
+          "directive": "volumes"
+        }
+      ]
+    },
+    {
+      "id": "acme-media",
+      "name": "Acme Media",
+      "version": "1.4",
+      "description": "UDP streaming fixture outside the network model.",
+      "logo": null,
+      "tags": ["media"],
+      "status": "unsupported-network",
+      "verification": { "status": "not-run", "evidence": [] },
+      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "diagnostics": [
+        {
+          "severity": "network",
+          "code": "udp",
+          "message": "service 'stream' publishes a UDP port",
+          "service": "stream",
+          "directive": "ports"
+        }
+      ]
+    },
+    {
+      "id": "acme-agent",
+      "name": "Acme Agent",
+      "version": "5.2",
+      "description": "Host-control fixture outside the security model.",
+      "logo": null,
+      "tags": ["infrastructure"],
+      "status": "unsupported-by-design",
+      "verification": { "status": "not-run", "evidence": [] },
+      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "diagnostics": [
+        {
+          "severity": "hard",
+          "code": "docker-socket",
+          "message": "service 'agent' mounts the host container socket",
+          "service": "agent",
+          "directive": "volumes"
+        }
+      ]
+    }
+  ]
+}

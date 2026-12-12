@@ -1000,6 +1000,241 @@ export function templatePayload(d: TemplateDraft) {
   }
 }
 
+/* ---------- application template catalog ---------- */
+
+export type CatalogTemplateStatus =
+  | 'compatible-current'
+  | 'blocked-platform'
+  | 'unsupported-network'
+  | 'unsupported-by-design'
+  | 'invalid-upstream'
+
+export interface CatalogTemplateReason {
+  severity: string
+  code: string
+  message: string
+  service?: string
+  directive?: string
+  optional?: boolean
+}
+
+export interface CatalogTemplateSummary {
+  id: string
+  name: string
+  version?: string
+  description: string
+  logo?: string | null
+  tags: string[]
+  status: CatalogTemplateStatus
+  /** `not-run` in the served bundle: static compatibility is not runtime evidence. */
+  verification: string
+  serviceCount: number
+  multiService: boolean
+  available: boolean
+  unavailableReason?: string
+  reasons: CatalogTemplateReason[]
+}
+
+export interface CatalogTemplateSetting {
+  key: string
+  kind: 'env' | 'secret'
+  sensitive: boolean
+  required: boolean
+  inputPlaceholder: boolean
+  generated: boolean
+  editable: boolean
+  /** Display default. Sensitive defaults are null and generated values are symbolic. */
+  defaultValue: string | null
+}
+
+export interface CatalogTemplateRecipeInfo {
+  image: string
+  ports: ContainerPort[]
+  volumes: { name: string; mountPath: string; readOnly: boolean; sizeGb: number }[]
+  autoDomain: boolean
+  domainRequests: { requestedHost: string; portName: string; path?: string }[]
+  settings: CatalogTemplateSetting[]
+}
+
+export interface CatalogTemplateDetail extends CatalogTemplateSummary {
+  features?: Record<string, unknown>
+  diagnostics?: CatalogTemplateReason[]
+  recipe?: CatalogTemplateRecipeInfo
+}
+
+export interface AppCatalogResponse {
+  source: { repository: string; revision: string; license: string; contentSha256: string }
+  templates: CatalogTemplateSummary[]
+}
+
+export function appCatalogApiPath(cell: string, teamId: string, templateId?: string): string {
+  const base = `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/app-catalog`
+  return templateId === undefined ? base : `${base}/${encodeURIComponent(templateId)}`
+}
+
+export type CatalogDomainMode = 'auto' | 'custom' | 'internal'
+export type CatalogInstancePreset = 'template' | (typeof INSTANCE_PRESETS)[number]['id']
+
+export interface CatalogDraft {
+  name: string
+  project: string
+  environment: string
+  templateId: string
+  settings: Record<string, string>
+  volumes: Record<string, number>
+  domainMode: CatalogDomainMode
+  /** Keyed by the catalog port name. */
+  domains: Record<string, string>
+  instancePreset: CatalogInstancePreset
+}
+
+export function emptyCatalogDraft(): CatalogDraft {
+  return {
+    name: '',
+    project: '',
+    environment: '',
+    templateId: '',
+    settings: {},
+    volumes: {},
+    domainMode: 'auto',
+    domains: {},
+    instancePreset: 'template',
+  }
+}
+
+/** Initial form state for one catalog detail. Static non-sensitive defaults
+ * are editable text; generated values stay blank so the plane generates them. */
+export function catalogDraftFor(
+  detail: CatalogTemplateDetail,
+  prev?: Partial<CatalogDraft>
+): CatalogDraft {
+  const settings: Record<string, string> = {}
+  for (const setting of detail.recipe?.settings ?? []) {
+    settings[setting.key] =
+      !setting.generated && !setting.sensitive && !setting.inputPlaceholder
+        ? (setting.defaultValue ?? '')
+        : ''
+  }
+  const volumes: Record<string, number> = {}
+  for (const volume of detail.recipe?.volumes ?? []) volumes[volume.name] = volume.sizeGb
+  const domains: Record<string, string> = {}
+  for (const request of detail.recipe?.domainRequests ?? []) domains[request.portName] = ''
+  return {
+    name: prev?.name || detail.id,
+    project: prev?.project ?? '',
+    environment: prev?.environment ?? '',
+    templateId: detail.id,
+    settings,
+    volumes,
+    domainMode: detail.recipe?.domainRequests.length ? 'auto' : 'internal',
+    domains,
+    instancePreset: 'template',
+  }
+}
+
+function validHostnameText(host: string): boolean {
+  return /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
+}
+
+export function splitCatalogSettings(settings: CatalogTemplateSetting[]): {
+  primary: CatalogTemplateSetting[]
+  advanced: CatalogTemplateSetting[]
+} {
+  const primary = settings.filter((setting) => setting.required || setting.inputPlaceholder)
+  const important = new Set(primary.map((setting) => setting.key))
+  const advanced: CatalogTemplateSetting[] = []
+  for (const setting of settings) {
+    if (important.has(setting.key)) continue
+    if (primary.length < 8) primary.push(setting)
+    else advanced.push(setting)
+  }
+  return { primary, advanced }
+}
+
+export function catalogDraftErrors(
+  d: CatalogDraft,
+  detail: CatalogTemplateDetail | null
+): string[] {
+  const errors: string[] = []
+  if (!detail) {
+    errors.push('Choose a catalog template.')
+    return errors
+  }
+  if (!detail.available || !detail.recipe)
+    errors.push('This template cannot be deployed on this cell.')
+  if (!DNS_LABEL.test(d.name))
+    errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
+  else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
+  if (d.project && !DNS_LABEL.test(d.project))
+    errors.push('Project name must be a lowercase DNS label.')
+  if (d.environment && !DNS_LABEL.test(d.environment))
+    errors.push('Environment name must be a lowercase DNS label.')
+  for (const setting of detail.recipe?.settings ?? []) {
+    if (
+      setting.required &&
+      setting.editable &&
+      !setting.generated &&
+      (d.settings[setting.key] ?? '') === ''
+    )
+      errors.push(`Setting ${setting.key} is required.`)
+  }
+  for (const volume of detail.recipe?.volumes ?? []) {
+    const size = d.volumes[volume.name]
+    if (typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100)
+      errors.push(`Volume ${volume.name} size must be between 1 and 100 GB.`)
+  }
+  if (d.domainMode === 'custom') {
+    const seen = new Set<string>()
+    for (const request of detail.recipe?.domainRequests ?? []) {
+      const raw = d.domains[request.portName] ?? ''
+      const host = raw.trim().toLowerCase()
+      if (!validHostnameText(host))
+        errors.push(`Domain for port ${request.portName} must be a valid hostname.`)
+      if (seen.has(host)) errors.push(`Domain ${host} is listed twice.`)
+      seen.add(host)
+    }
+  }
+  return errors
+}
+
+/** Body for an application catalog `POST …/containers`. Blank generated and
+ * sensitive fields are omitted so the plane uses the recipe default or creates
+ * the helper value; changing a static default to blank is still sent as an
+ * explicit blank override. */
+export function catalogPayload(d: CatalogDraft, detail: CatalogTemplateDetail) {
+  const values: Record<string, string> = {}
+  for (const setting of detail.recipe?.settings ?? []) {
+    if (!setting.editable) continue
+    const value = d.settings[setting.key] ?? ''
+    if (setting.generated || setting.sensitive || setting.inputPlaceholder) {
+      if (value !== '') values[setting.key] = value
+    } else if (value !== (setting.defaultValue ?? '')) values[setting.key] = value
+  }
+  const volumes: Record<string, number> = {}
+  for (const volume of detail.recipe?.volumes ?? []) volumes[volume.name] = d.volumes[volume.name]!
+  const preset = INSTANCE_PRESETS.find((entry) => entry.id === d.instancePreset)
+  return {
+    name: d.name,
+    ...(d.project ? { project: d.project } : {}),
+    ...(d.environment ? { environment: d.environment } : {}),
+    template: { source: 'catalog', id: d.templateId },
+    templateInput: {
+      ...(Object.keys(values).length ? { values } : {}),
+      ...(Object.keys(volumes).length ? { volumes } : {}),
+      autoDomain: d.domainMode === 'auto',
+      ...(d.domainMode === 'custom'
+        ? {
+            domains: (detail.recipe?.domainRequests ?? []).map((request) => ({
+              hostname: (d.domains[request.portName] ?? '').trim().toLowerCase(),
+              portName: request.portName,
+            })),
+          }
+        : {}),
+    },
+    ...(preset ? { instance: { ...preset.instance } } : {}),
+  }
+}
+
 /* ---------- public TCP (containers-public-tcp-design) ---------- */
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/

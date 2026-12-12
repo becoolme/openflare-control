@@ -40,6 +40,7 @@ import {
 import { composeDeployInput, composeImportInput } from '../admin/standaloneContainers.js'
 import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
+import { createFromCatalogTemplateInput } from '../appCatalog.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
   appPreviewSettingsInput,
@@ -556,6 +557,13 @@ export const Team = named(
           .optional()
           .describe(
             'Build minutes per UTC month including the enqueue estimate; null uses the platform default, zero disables builds.'
+          ),
+        imageStorageBytes: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Unique referenced image blob bytes retained for the team, checked at build completion before activation; null uses the platform default, zero disables the completion check.'
           ),
       })
       .optional(),
@@ -1084,6 +1092,131 @@ export const AppGitDeployment = named(
   }),
   'Immutable GitHub source provenance for one git-built standalone app deployment.'
 )
+
+const CatalogTemplateStatus = z.enum([
+  'compatible-current',
+  'blocked-platform',
+  'unsupported-network',
+  'unsupported-by-design',
+  'invalid-upstream',
+])
+
+const CatalogDiagnosticSeverity = z.enum(['platform', 'hard', 'network', 'invalid'])
+
+const CatalogUnavailableReason = z.enum([
+  'blocked-platform',
+  'unsupported-network',
+  'unsupported-by-design',
+  'invalid-upstream',
+  'standalone_containers_unsupported',
+  'container_tcp_ports_unsupported',
+])
+
+export const CatalogTemplateReason = named(
+  'CatalogTemplateReason',
+  z.looseObject({
+    severity: CatalogDiagnosticSeverity,
+    code: z.string(),
+    message: z.string(),
+    service: z.string().optional(),
+    directive: z.string().optional(),
+    optional: z.boolean().optional(),
+  }),
+  'Machine-readable compatibility diagnostic. `optional` marks a capability the bundle flags as non-essential.'
+)
+
+export const CatalogTemplateSummary = named(
+  'CatalogTemplateSummary',
+  z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    version: z.string().optional(),
+    description: z.string(),
+    logo: z.string().nullable(),
+    tags: z.array(z.string()),
+    status: CatalogTemplateStatus,
+    verification: z
+      .string()
+      .describe('Bundles serve `not-run`; static compatibility is not runtime evidence.'),
+    serviceCount: z.number().int(),
+    multiService: z.boolean(),
+    available: z.boolean(),
+    unavailableReason: CatalogUnavailableReason.optional(),
+    reasons: z.array(CatalogTemplateReason),
+  }),
+  'One entry of the application template catalog as offered by this cell.'
+)
+
+const CatalogTemplateFeatures = z.looseObject({
+  serviceCount: z.number().int(),
+  activeServiceCount: z.number().int(),
+  multiService: z.boolean(),
+})
+
+export const CatalogTemplateDetail = named(
+  'CatalogTemplateDetail',
+  CatalogTemplateSummary.extend({
+    verificationEvidence: z.array(z.unknown()),
+    features: CatalogTemplateFeatures,
+    diagnostics: z.array(CatalogTemplateReason),
+    recipe: z
+      .looseObject({
+        image: z.string(),
+        ports: z.array(
+          z.looseObject({
+            name: z.string(),
+            containerPort: z.number().int(),
+            protocol: z.enum(['http', 'tcp']).optional(),
+          })
+        ),
+        volumes: z.array(
+          z.looseObject({
+            name: z.string(),
+            mountPath: z.string(),
+            readOnly: z.boolean(),
+            sizeGb: z.number().int(),
+          })
+        ),
+        autoDomain: z.boolean(),
+        domainRequests: z.array(
+          z.looseObject({
+            requestedHost: z.string(),
+            portName: z.string(),
+            path: z.string().optional(),
+          })
+        ),
+        settings: z.array(
+          z.looseObject({
+            key: z.string(),
+            kind: z.enum(['env', 'secret']),
+            sensitive: z.boolean(),
+            required: z.boolean(),
+            inputPlaceholder: z.boolean(),
+            generated: z.boolean(),
+            editable: z
+              .boolean()
+              .describe(
+                'False for values derived from the selected template domain; change the domain instead.'
+              ),
+            defaultValue: z
+              .string()
+              .nullable()
+              .describe('Display default. Sensitive defaults are null; helper output is symbolic.'),
+          })
+        ),
+      })
+      .optional()
+      .describe('Present only for `compatible-current` templates.'),
+  }),
+  'Catalog detail with the public settings schema. Secret values and concrete generated helper output are never served.'
+)
+
+const CatalogSource = z.looseObject({
+  repository: z.string(),
+  revision: z.string(),
+  license: z.string(),
+  contentSha256: z.string(),
+})
 
 export const ContainerDeployment = named(
   'ContainerDeployment',
@@ -1904,7 +2037,8 @@ export const contracts: Record<string, OperationContract> = {
       '`previewsMax` is a hard limit on concurrent live previews (Worker and app). ' +
       '`appPreviewsMax` is the lower app-only cap (zero disables app previews). ' +
       '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads). ' +
-      '`buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension.',
+      '`buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension. ' +
+      '`imageStorageBytes` is checked at build completion before activation (`null` uses the platform default; zero disables the check); an over-quota completion fails the build with 429 `OF_BUILD_QUOTA_EXCEEDED` naming `imageStorageBytes`, deletes the pushed manifest, and leaves the previous deployment active.',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -2989,6 +3123,20 @@ export const contracts: Record<string, OperationContract> = {
       publicTcp: z.boolean(),
     }),
   },
+  [`GET /api/v1/cells/:cellId/teams/:teamId/app-catalog`]: {
+    summary: 'List the application template catalog with compatibility status',
+    response: z.looseObject({
+      source: CatalogSource,
+      templates: z.array(CatalogTemplateSummary),
+    }),
+  },
+  [`GET /api/v1/cells/:cellId/teams/:teamId/app-catalog/:templateId`]: {
+    summary: 'Get one catalog template with its settings schema and compatibility diagnostics',
+    response: z.looseObject({
+      source: CatalogSource,
+      template: CatalogTemplateDetail,
+    }),
+  },
   [`POST /api/v1/cells/:cellId/teams/:teamId/compose/import`]: {
     summary: 'Fold a compose file and preview per-service changes',
     description:
@@ -3066,6 +3214,7 @@ export const contracts: Record<string, OperationContract> = {
     body: z.union([
       createContainerInput,
       createFromTemplateInput,
+      createFromCatalogTemplateInput,
       createContainerFromUploadInput,
       createContainerFromGitHubInput,
     ]),
@@ -3251,6 +3400,10 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${C}/:name/rollback/:deploymentId/plan`]: {
     summary: 'Plan a container rollback and show the key-only environment diff',
+    description:
+      'A target whose image digest was collected by build-image garbage collection (§12.2) plans as ' +
+      '`rollbackable: false` with reason `image-gone` unless the container is still present locally or the ' +
+      'deployment froze a source commit to rebuild from.',
     response: z.looseObject({
       plan: ContainerRollbackPlan,
       envDiff: ContainerRollbackEnvDiff,
@@ -3258,6 +3411,10 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${C}/:name/rollback`]: {
     summary: 'Roll back a container after confirming the exact plan and key-only diff',
+    description:
+      '409 `OF_DEPLOYMENT_IMAGE_GONE` when the target deployment’s image digest was already collected by ' +
+      'build-image garbage collection and no local container or source commit can restore it; ' +
+      '409 `OF_ROLLBACK_UNAVAILABLE` for every other non-rollbackable target.',
     body: rollbackContainerInput,
     response: z.looseObject({
       container: Container,

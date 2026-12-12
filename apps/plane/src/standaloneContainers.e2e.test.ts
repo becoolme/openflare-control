@@ -5,6 +5,10 @@
  * deployments/rollback, domains, RBAC, cross-environment SERVICE refusal and
  * deletion tombstones.
  */
+process.env.OPENFLARE_APP_CATALOG_FILE =
+  process.env.OPENFLARE_APP_CATALOG_FILE ??
+  new URL('../test-fixtures/app-catalog.v1.json', import.meta.url).pathname
+
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -567,6 +571,59 @@ maybe('standalone containers e2e', () => {
       await pool.query('delete from plane_containers where container_id = any($1::text[])', [
         [pendingContainerId, failedContainerId],
       ])
+    }
+  })
+
+  it('refuses rollback to a GC-collected image with OF_DEPLOYMENT_IMAGE_GONE', async () => {
+    const created = await call('POST', base, createBody('gcrollback'))
+    expect(created.status).toBe(201)
+    const containerId = created.body.data.container.containerId as string
+    const firstDeploymentId = created.body.data.deployment.deploymentId as string
+    const patched = await call('PATCH', `${base}/gcrollback`, {
+      image: `ghcr.io/acme/api@${DIGEST2}`,
+    })
+    expect(patched.status).toBe(200)
+    const secondDeploymentId = patched.body.data.deployment.deploymentId as string
+    // Simulate the build-image GC ledger row for the first deployment's
+    // digest (§12.2): the tag was deleted, so a registry re-pull cannot work.
+    await pool.query(
+      `insert into plane_collected_build_images
+         (registry, repository, digest, tag, team_id, container_id, build_id)
+       values ('ghcr.io','acme/api',$1,'build-bld_gcrollback00000000',$2,$3,null)
+       on conflict (registry, repository, digest) do update
+         set container_id = excluded.container_id, collected_at = now()`,
+      [DIGEST, team, containerId]
+    )
+    try {
+      const planned = await call('GET', `${base}/gcrollback/rollback/${firstDeploymentId}/plan`)
+      expect(planned.status).toBe(200)
+      expect(planned.body.data.plan).toMatchObject({
+        rollbackable: false,
+        mode: null,
+        reason: 'image-gone',
+      })
+
+      const refused = await call('POST', `${base}/gcrollback/rollback`, {
+        deploymentId: firstDeploymentId,
+        confirmation: {
+          activeDeploymentId: planned.body.data.plan.activeDeploymentId,
+          mode: 're-pull-digest',
+          envDiff: planned.body.data.envDiff,
+        },
+      })
+      expect(refused.status).toBe(409)
+      expect(refused.body.error?.code ?? refused.body.code).toBe('OF_DEPLOYMENT_IMAGE_GONE')
+
+      // The newer, uncollected deployment remains rollback-able.
+      const kept = await call('GET', `${base}/gcrollback/rollback/${secondDeploymentId}/plan`)
+      expect(kept.status).toBe(200)
+      expect(kept.body.data.plan).toMatchObject({ rollbackable: true, mode: 're-pull-digest' })
+    } finally {
+      await pool.query(
+        'delete from plane_collected_build_images where registry=$1 and repository=$2 and digest=$3',
+        ['ghcr.io', 'acme/api', DIGEST]
+      )
+      await call('DELETE', `${base}/gcrollback`)
     }
   })
 
@@ -1717,6 +1774,224 @@ maybe('standalone containers e2e', () => {
     expect(refused.status).toBeGreaterThanOrEqual(400)
 
     for (const n of ['tpl-db', 'tpl-cache', 'tpl-mysql', 'tpl-mariadb', 'tpl-mongo'])
+      expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
+  })
+
+  it('lists and creates compatible catalog templates without exposing unsupported ones', async () => {
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    const catalogPath = `/api/v1/cells/${cell}/teams/${team}/app-catalog`
+    const scopedKey = async (label: string, scopes: string[]) => {
+      const res = await call('POST', '/api/v1/api-keys', { label, scopes })
+      expect(res.status).toBe(201)
+      return `Bearer ${res.body.data.key.token}`
+    }
+    const catalogReader = await scopedKey(`ct-read-${suffix}`, ['containers:read'])
+    const catalogWriter = await scopedKey(`ct-write-${suffix}`, ['containers:write'])
+    const unrelatedKey = await scopedKey(`ct-unrelated-${suffix}`, ['kv:read'])
+    expect((await call('GET', catalogPath, undefined, catalogReader)).status).toBe(200)
+    expect((await call('GET', `${catalogPath}/acme-notes`, undefined, catalogReader)).status).toBe(
+      200
+    )
+    expect((await call('GET', `${catalogPath}/acme-notes`, undefined, unrelatedKey)).status).toBe(
+      403
+    )
+    const readOnlyCreate = await call(
+      'POST',
+      base,
+      { name: 'ct-scope-denied', template: { source: 'catalog', id: 'acme-notes' } },
+      catalogReader
+    )
+    expect(readOnlyCreate.status).toBe(403)
+    const writerCreate = await call(
+      'POST',
+      base,
+      { name: 'ct-scope-allowed', template: { source: 'catalog', id: 'acme-notes' } },
+      catalogWriter
+    )
+    expect(writerCreate.status, JSON.stringify(writerCreate.body)).toBe(201)
+    expect((await call('DELETE', `${base}/ct-scope-allowed?purgeVolumes=1`)).status).toBe(200)
+
+    const catalog = await call('GET', catalogPath)
+    expect(catalog.status).toBe(200)
+    expect(catalog.body.data.source.revision).toBe('0123456789abcdef0123456789abcdef01234567')
+    expect(catalog.body.data.templates).toHaveLength(6)
+    const notesSummary = catalog.body.data.templates.find((t: any) => t.id === 'acme-notes')
+    expect(notesSummary).toMatchObject({
+      status: 'compatible-current',
+      verification: 'not-run',
+      available: true,
+    })
+    const stackSummary = catalog.body.data.templates.find((t: any) => t.id === 'acme-stack')
+    expect(stackSummary).toMatchObject({
+      status: 'blocked-platform',
+      available: false,
+      unavailableReason: 'blocked-platform',
+    })
+    expect(stackSummary.reasons.map((r: any) => r.code)).toContain('multi-service')
+
+    const detail = await call('GET', `${catalogPath}/acme-notes`)
+    expect(detail.status).toBe(200)
+    expect(detail.body.data.template.status).toBe('compatible-current')
+    const settings = detail.body.data.template.recipe.settings
+    expect(settings.find((x: any) => x.key === 'TIMEZONE')).toMatchObject({
+      kind: 'env',
+      sensitive: false,
+      editable: true,
+      defaultValue: 'UTC',
+    })
+    expect(settings.find((x: any) => x.key === 'NOTES_HOST')).toMatchObject({
+      editable: false,
+      defaultValue: '<automatic hostname>',
+    })
+    expect(JSON.stringify(settings)).not.toContain('__OPENFLARE_GENERATED_')
+
+    const notes = await call('POST', base, {
+      name: 'ct-notes',
+      template: { source: 'catalog', id: 'acme-notes' },
+      templateInput: { volumes: { 'notes-data': 2 }, values: { TIMEZONE: 'Europe/Berlin' } },
+    })
+    expect(notes.status, JSON.stringify(notes.body)).toBe(201)
+    expect(notes.body.data.container.template).toMatchObject({
+      id: 'catalog:acme-notes',
+      major: '0123456789abcdef0123456789abcdef01234567',
+    })
+    expect(notes.body.data.container.spec).toMatchObject({
+      image: 'docker.io/acme/notes:1.0',
+      ports: [{ name: 'p8080', containerPort: 8080, protocol: 'http' }],
+      volumes: [{ name: 'notes-data', mountPath: '/data', sizeGb: 2 }],
+    })
+    expect(notes.body.data.container.hostnames.map((h: any) => h.hostname)).toContain(
+      'ct-notes.apps.example.test'
+    )
+    const notesEnv = notes.body.data.container.spec.env
+    expect(notesEnv).toEqual(
+      expect.arrayContaining([
+        { name: 'TIMEZONE', value: 'Europe/Berlin' },
+        { name: 'NOTES_HOST', value: 'ct-notes.apps.example.test' },
+        { name: 'PUBLIC_URL', value: 'https://ct-notes.apps.example.test/' },
+      ])
+    )
+    expect(JSON.stringify(notes.body.data.container.spec)).not.toContain('__OPENFLARE_GENERATED_')
+
+    const storage = await call('POST', base, {
+      name: 'ct-storage',
+      template: { source: 'catalog', id: 'acme-storage' },
+    })
+    expect(storage.status, JSON.stringify(storage.body)).toBe(201)
+    expect(storage.body.data.container.hostnames.map((h: any) => [h.hostname, h.kind])).toEqual(
+      expect.arrayContaining([
+        ['p9001-ct-storage.apps.example.test', 'MANAGED'],
+        ['p9000-ct-storage.apps.example.test', 'MANAGED'],
+      ])
+    )
+    expect(storage.body.data.container.spec.env).toEqual(
+      expect.arrayContaining([
+        {
+          name: 'STORAGE_CONSOLE_URL',
+          value: 'http://p9001-ct-storage.apps.example.test',
+        },
+      ])
+    )
+
+    const first = await call('POST', base, {
+      name: 'ct-sec-a',
+      template: { source: 'catalog', id: 'acme-notes' },
+    })
+    const second = await call('POST', base, {
+      name: 'ct-sec-b',
+      template: { source: 'catalog', id: 'acme-notes' },
+    })
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(201)
+    const firstSecret = first.body.data.generatedSecrets[0]
+    const secondSecret = second.body.data.generatedSecrets[0]
+    expect(firstSecret.name).toBe('NOTES_SECRET_KEY')
+    expect(firstSecret.value).toMatch(/^[a-z0-9]{16}$/)
+    expect(secondSecret.value).toMatch(/^[a-z0-9]{16}$/)
+    expect(secondSecret.value).not.toBe(firstSecret.value)
+    expect(first.body.data.container.secrets).toEqual(['NOTES_SECRET_KEY'])
+    expect(JSON.stringify(first.body.data.container)).not.toContain(firstSecret.value)
+    const [storedSecret] = (
+      await pool.query(
+        `select value from plane_container_secrets where container_id=$1 and key='NOTES_SECRET_KEY'`,
+        [first.body.data.container.containerId]
+      )
+    ).rows
+    expect(storedSecret.value).not.toBe(firstSecret.value)
+    expect(cipher.decrypt(storedSecret.value)).toBe(firstSecret.value)
+    const [audit] = (
+      await pool.query(
+        `select details from plane_audit_events where action='container.create' and resource_id=$1`,
+        [first.body.data.container.containerId]
+      )
+    ).rows
+    expect(JSON.stringify(audit.details)).not.toContain(firstSecret.value)
+
+    const overridden = await call('POST', base, {
+      name: 'ct-sec-c',
+      template: { source: 'catalog', id: 'acme-notes' },
+      templateInput: { values: { NOTES_SECRET_KEY: 'user-chosen-secret' } },
+    })
+    expect(overridden.status).toBe(201)
+    expect(overridden.body.data.generatedSecrets).toEqual([])
+    expect(JSON.stringify(overridden.body.data.container)).not.toContain('user-chosen-secret')
+
+    const payments = await call('POST', base, {
+      name: 'ct-payments',
+      template: { source: 'catalog', id: 'acme-payments' },
+    })
+    expect(payments.status, JSON.stringify(payments.body)).toBe(201)
+    expect(payments.body.data.container.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'SMTP_HOST', value: '' },
+        { name: 'BILLING_MODE', value: '' },
+      ])
+    )
+    expect(JSON.stringify(payments.body.data.container.spec)).not.toContain('openflare-required-')
+
+    const badValue = await call('POST', base, {
+      name: 'ct-bad-value',
+      template: { source: 'catalog', id: 'acme-notes' },
+      templateInput: { values: { DOES_NOT_EXIST: 'x' } },
+    })
+    expect(badValue.status).toBe(400)
+    const automaticHostOverride = await call('POST', base, {
+      name: 'ct-bad-host-override',
+      template: { source: 'catalog', id: 'acme-notes' },
+      templateInput: { values: { NOTES_HOST: 'manual.example.test' } },
+    })
+    expect(automaticHostOverride.status).toBe(400)
+    const emptyGeneratedSecret = await call('POST', base, {
+      name: 'ct-empty-secret',
+      template: { source: 'catalog', id: 'acme-payments' },
+      templateInput: { values: { APP_SECRET: '' } },
+    })
+    expect(emptyGeneratedSecret.status).toBe(400)
+    const contradictoryDomains = await call('POST', base, {
+      name: 'ct-contradictory-domains',
+      template: { source: 'catalog', id: 'acme-storage' },
+      templateInput: {
+        autoDomain: true,
+        domains: [{ hostname: 'console.example.test', portName: 'p9001' }],
+      },
+    })
+    expect(contradictoryDomains.status).toBe(400)
+    const unsupported = await call('POST', base, {
+      name: 'ct-stack',
+      template: { source: 'catalog', id: 'acme-stack' },
+    })
+    expect(unsupported.status).toBe(422)
+    expect(unsupported.body.error?.code ?? unsupported.body.code).toBe('OF_TEMPLATE_UNSUPPORTED')
+    const missing = await call('POST', base, {
+      name: 'ct-missing',
+      template: { source: 'catalog', id: 'does-not-exist' },
+    })
+    expect(missing.status).toBe(404)
+
+    for (const n of ['ct-notes', 'ct-storage', 'ct-sec-a', 'ct-sec-b', 'ct-sec-c', 'ct-payments'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
   })
 

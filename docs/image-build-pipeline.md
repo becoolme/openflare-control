@@ -527,8 +527,12 @@ contract, but external deployments are not part of the `builds` profile.
   `of1.<purpose>.<teamId>.<revision>` with purpose `pull` or `push` — and the
   password is
   `base64url(HMAC-SHA256(secret, "openflare-build-registry/v1\0<purpose>\0<teamId>\0<revision>"))`.
-  Rotating a credential is a revision bump; the old pair stops verifying
-  immediately. A `pull` credential may only pull; a `push` credential may
+  Rotating a credential is a revision bump. The old pair stops verifying when
+  the shared secret changes; under the same secret the shim still accepts
+  older revisions, so existing deployments keep pulling until they are
+  republished with the new revision. Build completion owns the rotation and
+  republishes every cell whose active container spec names the credential.
+  A `pull` credential may only pull; a `push` credential may
   pull, push and delete, each only under its own `<teamId>/` prefix. The
   catalog endpoint is never granted. The plane mints through
   `buildRegistryCredential` in `apps/plane/src/buildRegistryCredentials.ts`, so
@@ -955,7 +959,12 @@ per-app cache only as an explicit experiment, never as the default.
     deployments (default 10, bounded);
   - every digest referenced by a queued, building or pushing job.
 - Older tags are deleted from the registry by tag, in bounded batches. The
-  registry's own blob GC then removes unreferenced layers.
+  registry's own blob GC then removes unreferenced layers. The plane records
+  each deleted digest in `plane_collected_build_images`
+  (`apps/plane/src/imageBuildGc.ts`); the rollback planner reads that ledger
+  so a collected digest plans as `image-gone` and the rollback route answers
+  `OF_DEPLOYMENT_IMAGE_GONE`. A later successful build of the same digest
+  clears the ledger row at activation.
 - The plane never deletes a repository or tag outside its configured namespace,
   and never deletes the active deployment's digest even if it is older than the
   keep window.
@@ -1015,6 +1024,16 @@ The checks are:
   minimum of one minute, and adds that estimate to the terminal-row minutes.
 - Concurrent enqueue is serialized on a per-team transaction advisory lock, so
   two requests cannot both observe the last free concurrency slot.
+- Image storage usage is the sum of unique blob sizes the plane recorded for
+  the team's retained activated images (`plane_team_image_blobs`, digests and
+  sizes keyed by the image that references them). Images the build image GC
+  collected and images of deleted containers do not count, and the GC drops a
+  collected image's rows. Completion fetches the pushed manifest, charges
+  only declared digests the team does not already reference, and records the
+  image's blobs in the activation transaction under the same team lock, so
+  the decision and the accounting commit together. A completion that adds no
+  new bytes is never refused. A quota of `0` disables the plane-side check,
+  mirroring the registry-side opt-out in §7.5.
 
 ### 13.2 Per-build limits
 
@@ -1028,7 +1047,11 @@ deployment cannot widen the platform sandbox.
 
 The registry enforces a storage quota per team repository. The plane also
 checks the quota before activation so the user sees a typed failure instead of
-a registry-side `507`.
+a registry-side `507`: an over-quota completion fails the build with
+`BUILD_STORAGE_QUOTA_EXCEEDED` (HTTP `429 OF_BUILD_QUOTA_EXCEEDED` naming
+`imageStorageBytes`), deletes the pushed manifest by digest unless another
+deployment or succeeded build of the container names that digest, and leaves
+the previous deployment active.
 
 ## 14. Security model
 
@@ -1243,7 +1266,9 @@ actually deploy.
 - Registry implementation and auth shim: **resolved** — Distribution 3.0.0
   (digest-pinned) behind the first-party auth shim (§7.1). Plane-side
   credential minting and the narrow private-host allowlist for manifest
-  resolution are implemented; image GC remains a follow-up.
+  resolution are implemented; image GC (§12.2) and build-row retention
+  (§12.3) are implemented in `imageBuildGc.ts` and run in the retention
+  sweep when the registry settings are present.
 - Private base images: out of scope until build-time registry auth inside
   BuildKit is designed.
 - Multi-architecture images: a build currently targets the builder host

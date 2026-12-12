@@ -476,6 +476,10 @@ packing a context.
 - `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
   platform-default upload-storage quota. A team's `uploadStorageBytes` quota
   overrides it; `null` means this default and `0` disables uploads for the team.
+- `PLANE_IMAGE_STORAGE_BYTES` (default `10737418240`, 10 GiB): platform-default
+  image-storage quota. A team's `imageStorageBytes` quota overrides it; `null`
+  means this default and `0` disables the plane-side completion check for the
+  team (the registry shim's own quota still applies).
 
 The upload bytes are operational data, not static assets. They are not part of
 the asset store and are not exposed through the management API. The only download
@@ -520,9 +524,12 @@ bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 reference and its `sha256:<64 hex>` digest. The plane accepts only the
 `<teamId>/<containerName>` repository and the exact `build-<buildId>` tag, then
 resolves that tag with the team's hidden read credential through the injected
-manifest verifier. The same secret rotates that credential by bumping its
-`revision`; activation republishes the cell revision so the new fingerprint is
-rendered. A missing manifest, an authentication
+manifest verifier. Changing the shared secret rotates that credential by
+bumping its `revision` before verification, and completion republishes every
+cell whose active container spec names the credential; activation then
+republishes the build's own cell so the new fingerprint is rendered. Claims and
+stage-log redaction only read the stored revision and never rotate it. A
+missing manifest, an authentication
 failure or a digest mismatch terminally fails the build without changing the
 active deployment or publishing a revision. Successful completion writes the
 digest-pinned spec, frozen environment metadata, deployment/container
@@ -541,10 +548,32 @@ default and `0` disables builds for that team:
   (`claimed_at` to `finished_at`) of terminal build rows, plus one estimated
   minute per 10 MiB of compressed context at enqueue. A build superseded or
   canceled before a runner claimed it uses no minutes.
+- `imageStorageBytes` (default 10 GiB): unique image blob bytes retained for
+  the team, checked at build completion before activation. `null` uses the
+  platform default (`PLANE_IMAGE_STORAGE_BYTES`); `0` disables the plane-side
+  completion check.
 
 Monthly usage is derived from terminal build rows on every request, so it
 survives a plane restart and a lost replica. An over-quota enqueue returns
 `429 OF_BUILD_QUOTA_EXCEEDED` and names the limiting dimension.
+
+At completion the plane fetches the pushed manifest and charges only the
+declared digests (config, layers, child manifests) the team's retained images
+do not already reference in `plane_team_image_blobs` (images the build image
+GC collected and images of deleted containers do not count; the GC drops a
+collected image's rows); the comparison, the blob insert and
+the activation commit in one transaction under the per-team build quota
+lock, so a layer shared by two of the team's images is charged once and
+concurrent completions cannot spend the same remaining bytes twice. An
+over-quota completion fails the build terminally with
+`BUILD_STORAGE_QUOTA_EXCEEDED`, answers `429 OF_BUILD_QUOTA_EXCEEDED` naming
+`imageStorageBytes`, deletes the pushed manifest by digest (best effort and
+skipped when another deployment or succeeded build of the container names the
+digest; the registry GC reclaims any leftover), and leaves the previous
+deployment active. A completion that adds no new bytes is never refused, so
+a lowered quota cannot block a rebuild of an already-stored image. A verifier without declared blob sizes (an injected digest-only
+resolver) skips the plane-side check; the registry shim's quota still
+applies at push time.
 
 Cancellation and supersede are plane-side fences as well as runner signals.
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`
@@ -688,6 +717,8 @@ validates them):
 | `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE`                                    | file with the shared registry credential secret (at least 32 characters), mode `0600`; team registry passwords are HMACs derived from it (see the pipeline §7.3 contract)                                                                                              |
 | `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE` / `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE` | PEM certificate (covering `PLANE_BUILD_REGISTRY_HOST`, trusted by cells) and key files, mode `0600`. Without both files the shim refuses to start unless `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` (local development only; doctor warns)                                 |
 | `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                                  |
+| `PLANE_BUILD_IMAGE_KEEP`                                                               | build-image GC keep window per container (§12.2), default `10`, at most `1000`; `0` keeps only the active and non-terminal digests. Older tags are deleted on the retention sweep and rollback to a collected digest answers `OF_DEPLOYMENT_IMAGE_GONE`                |
+| `PLANE_BUILD_RETENTION_DAYS`                                                           | terminal build-row retention (§12.3), default `30`; `0` keeps build rows forever. Stage logs are deleted with their build row                                                                                                                                          |
 | `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                              |
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                   |
 | `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                |

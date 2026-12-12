@@ -287,6 +287,64 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
     3000
   )
 
+  // ---- phase 2b: prove every worker A series shape is baselined. A series
+  // first seen by a scrape contributes 0 for that window, and the boundary
+  // above is cell-level: it cannot show that each per-worker series (5xx,
+  // exception, request bytes, ...) was already exposed when the boundary
+  // scrape ran. Re-drive every shape once more (still uncounted, it cancels
+  // in the difference); a series that was baselined now yields a positive
+  // delta in the report totals. Wait until every shape shows up there and
+  // the totals hold still, so nothing can be first-seen inside the counted
+  // window. Positivity is judged against a pre-prime read, so seed traffic
+  // already in the 24h totals cannot satisfy it.
+  // A shape whose series is first seen inside a prime round still yields 0,
+  // so the prime is driven in rounds: a round that does not show every shape
+  // within PRIME_ROUND_MS is re-driven against a fresh pre-round read.
+  const PRIME_KEYS = ['requests', 'errors', 'exceptions', 'requestBytes', 'responseBytes']
+  const PRIME_ROUND_MS = 60000
+  const drivePrime = async (round) => {
+    await hitSeed(hostA, { path: '/ok-small', status: 200 })
+    await hitSeed(hostA, { path: '/ok-large', status: 200 })
+    await hitSeed(hostA, {
+      path: '/echo',
+      method: 'POST',
+      upload: `seed-prime-${round}`,
+      status: 200,
+    })
+    await hitSeed(hostA, { path: '/throw', status: 500 })
+    await hitSeed(hostA, { path: '/missing', status: 404 })
+    await hitSeed(hostA, { path: '/kv', status: 200 })
+  }
+  let primeRound = 0
+  let primeBase = await reportMetrics(team, workerA)
+  await drivePrime(primeRound)
+  let primeRoundStarted = Date.now()
+  let lastPrimeSnapshot = ''
+  await waitFor(
+    async () => {
+      const d = await reportMetrics(team, workerA)
+      const lagging = PRIME_KEYS.filter((k) => !(num(d[k]) > num(primeBase[k])))
+      if (lagging.length > 0) {
+        const detail = lagging.map((k) => `${k}=${num(d[k])}/${num(primeBase[k])}`).join(',')
+        if (Date.now() - primeRoundStarted > PRIME_ROUND_MS) {
+          primeRound += 1
+          primeBase = d
+          await drivePrime(primeRound)
+          primeRoundStarted = Date.now()
+          lastPrimeSnapshot = ''
+        }
+        throw new Error(`prime round ${primeRound} lagging: ${detail}`)
+      }
+      const snapshot = JSON.stringify(PRIME_KEYS.map((k) => d[k]))
+      const stable = snapshot === lastPrimeSnapshot
+      lastPrimeSnapshot = snapshot
+      return stable
+    },
+    'worker A report series baselined for every counted shape',
+    420000,
+    5000
+  )
+
   // ---- phase 3: baseline reads. Everything before these reads — readiness
   // probes, seed traffic, baseline swallows — cancels out of the two-read
   // difference, in BOTH pipelines.

@@ -14,6 +14,8 @@
  *   PLANE_GIT_DEPLOYMENT_RETENTION_DAYS=30  # older terminal jobs beyond keep
  *   PLANE_GIT_WEBHOOK_RETENTION_DAYS=30     # delivery receipts
  *   PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS=7 # ignored/deduplicated receipts
+ *   PLANE_BUILD_IMAGE_KEEP=10        # build-image digests kept per container by image GC (§12.2)
+ *   PLANE_BUILD_RETENTION_DAYS=30    # terminal build rows kept; 0 = keep forever (§12.3)
  *   PLANE_AUDIT_RETENTION_DAYS=365   # audit log (plane_audit_events); 0 = keep forever
  *   PLANE_RETENTION_SWEEP_MS=3600000 # 1h; first pass runs shortly after boot; 0 disables
  *   PLANE_RETENTION_BUDGET_MS=30000  # per-table delete budget per pass; 0 = unbounded
@@ -29,6 +31,14 @@ import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
 import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
 import { pruneVersionHistory } from './bundleRetention.js'
 import { pruneGitHistory } from './gitRetention.js'
+import {
+  pruneBuildImages,
+  DEFAULT_BUILD_IMAGE_KEEP,
+  DEFAULT_BUILD_RETENTION_DAYS,
+  MAX_BUILD_IMAGE_KEEP,
+  MAX_BUILD_RETENTION_DAYS,
+  type BuildImageGcDeps,
+} from './imageBuildGc.js'
 import {
   emitImageBuildMetrics,
   imageBuildUploadsExpiredByCellPoints,
@@ -70,6 +80,10 @@ export interface RetentionConfig {
   gitWebhookRetentionDays: number
   /** Shorter webhook window for ignored/deduplicated deliveries; 0 disables. */
   gitWebhookIgnoredRetentionDays: number
+  /** Successful deployments per container whose build-image digests GC keeps; 0 keeps only active/non-terminal. */
+  buildImageKeep: number
+  /** Terminal build-row window in days; 0 keeps rows forever. */
+  buildRetentionDays: number
   sweepMs: number
   /**
    * Per-table wall-clock budget for one retention pass. Batched deletes keep
@@ -135,6 +149,8 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
     env.PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS,
     DEFAULT_GIT_WEBHOOK_IGNORED_RETENTION_DAYS
   )
+  const buildImageKeep = int(env.PLANE_BUILD_IMAGE_KEEP, DEFAULT_BUILD_IMAGE_KEEP)
+  const buildRetentionDays = int(env.PLANE_BUILD_RETENTION_DAYS, DEFAULT_BUILD_RETENTION_DAYS)
   const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, DEFAULT_RETENTION_SWEEP_MS)
   const budgetMs = int(env.PLANE_RETENTION_BUDGET_MS, DEFAULT_RETENTION_BUDGET_MS)
   const auditRetentionDays = int(env.PLANE_AUDIT_RETENTION_DAYS, DEFAULT_AUDIT_RETENTION_DAYS)
@@ -156,6 +172,12 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   }
   if (gitWebhookIgnoredRetentionDays > 3650) {
     throw new Error('PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS must be <= 3650')
+  }
+  if (buildImageKeep > MAX_BUILD_IMAGE_KEEP) {
+    throw new Error(`PLANE_BUILD_IMAGE_KEEP must be <= ${MAX_BUILD_IMAGE_KEEP}`)
+  }
+  if (buildRetentionDays > MAX_BUILD_RETENTION_DAYS) {
+    throw new Error(`PLANE_BUILD_RETENTION_DAYS must be <= ${MAX_BUILD_RETENTION_DAYS}`)
   }
   if (auditRetentionDays > 3650) throw new Error('PLANE_AUDIT_RETENTION_DAYS must be <= 3650')
   if (trafficMinuteHours > 24 * 30) {
@@ -183,6 +205,8 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
     gitDeploymentRetentionDays,
     gitWebhookRetentionDays,
     gitWebhookIgnoredRetentionDays,
+    buildImageKeep,
+    buildRetentionDays,
     sweepMs,
     budgetMs,
     auditRetentionDays,
@@ -228,6 +252,16 @@ export interface RetentionReport {
   auditEventsDeleted: number
   trafficMinuteDeleted: number
   trafficDayDeleted: number
+  /** Build-registry tags deleted by image GC (§12.2). */
+  buildImagesDeleted: number
+  /** Tags GC found already deleted and recorded as collected. */
+  buildImagesAlreadyGone: number
+  /** Tag deletions that failed this pass; the next pass retries them. */
+  buildImageDeleteFailures: number
+  /** Terminal image-build rows deleted past build retention (§12.3). */
+  imageBuildsDeleted: number
+  /** Stage-log rows deleted with those build rows. */
+  buildStageLogsDeleted: number
 }
 
 /** An all-zero report. Callers that run a pass under the plane job runner
@@ -264,6 +298,11 @@ export function emptyRetentionReport(): RetentionReport {
     auditEventsDeleted: 0,
     trafficMinuteDeleted: 0,
     trafficDayDeleted: 0,
+    buildImagesDeleted: 0,
+    buildImagesAlreadyGone: 0,
+    buildImageDeleteFailures: 0,
+    imageBuildsDeleted: 0,
+    buildStageLogsDeleted: 0,
   }
 }
 
@@ -402,7 +441,12 @@ export async function pruneRetention(
   browserArtifacts?: BrowserRunArtifactStore,
   d1TransferArtifacts?: D1TransferArtifactStore,
   containerUploads?: ContainerUploadStore,
-  options: { metrics?: ImageBuildMetricsSink; bundleStore?: BundleStore } = {}
+  options: {
+    metrics?: ImageBuildMetricsSink
+    bundleStore?: BundleStore
+    /** First-party build-registry tag GC deps; absent: only build-row retention runs. */
+    buildImages?: BuildImageGcDeps
+  } = {}
 ): Promise<RetentionReport> {
   // Per-table time budget: one hot table hitting its budget reports truncated
   // and the pass moves on, so logs cannot starve the ops/audit/traffic steps
@@ -648,6 +692,20 @@ export async function pruneRetention(
   const containerUploadsResult = containerUploads
     ? await pruneContainerUploads(pool, containerUploads)
     : { expiredUploads: 0, objectsDeleted: 0, expiredByCell: {} }
+  // Build-image tag GC (§12.2) runs before terminal build-row retention
+  // (§12.3) inside pruneBuildImages: the tag pass reads succeeded build
+  // rows that the row pass may then delete. Without registry settings the
+  // tag pass is skipped and only rows are pruned.
+  const buildImages = await pruneBuildImages(
+    pool,
+    {
+      keep: cfg.buildImageKeep ?? DEFAULT_BUILD_IMAGE_KEEP,
+      retentionDays: cfg.buildRetentionDays ?? DEFAULT_BUILD_RETENTION_DAYS,
+    },
+    options.buildImages,
+    batched
+  )
+  if (buildImages.truncated) truncatedTables.push('plane_image_builds')
   emitImageBuildMetrics(
     options.metrics,
     imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
@@ -683,6 +741,11 @@ export async function pruneRetention(
     auditEventsDeleted,
     trafficMinuteDeleted: traffic.minuteDeleted,
     trafficDayDeleted: traffic.dayDeleted,
+    buildImagesDeleted: buildImages.buildImagesDeleted,
+    buildImagesAlreadyGone: buildImages.buildImagesAlreadyGone,
+    buildImageDeleteFailures: buildImages.buildImageDeleteFailures,
+    imageBuildsDeleted: buildImages.imageBuildsDeleted,
+    buildStageLogsDeleted: buildImages.buildStageLogsDeleted,
   }
 }
 

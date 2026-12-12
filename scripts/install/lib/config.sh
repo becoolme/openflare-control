@@ -1596,6 +1596,10 @@ write_github_secret_files() {
       "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
       "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
       0600
+    # The plane (uid 1000) imports this key into its sealed App store at boot;
+    # a root-owned copy is unreadable there. The git runner runs as root and
+    # can read it either way.
+    chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
   fi
   if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
     atomic_copy_file \
@@ -1603,8 +1607,7 @@ write_github_secret_files() {
       "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
       0600
     # The plane validates webhook signatures against this copy and runs as
-    # uid 1000. The App private key is deliberately left root-owned: only the
-    # plane's one-time import and the runner may read it.
+    # uid 1000.
     chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
   fi
 }

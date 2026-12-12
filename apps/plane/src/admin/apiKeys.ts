@@ -502,6 +502,17 @@ export function staticScopeRequirement(
     if (method === 'GET' || method === 'HEAD') return anyOf(['containers:read', 'containers:write'])
     return anyOf(['containers:write'])
   }
+  // The application catalog is read-only container metadata; deployment
+  // itself still goes through POST /containers and its containers:write scope.
+  if (
+    cellPath &&
+    segments.length >= 7 &&
+    segments[4] === 'teams' &&
+    segments[6] === 'app-catalog'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['containers:read', 'containers:write'])
+    return anyOf(['containers:write'])
+  }
   // Team registry credentials belong to the container resource.
   if (
     segments.length >= 5 &&
