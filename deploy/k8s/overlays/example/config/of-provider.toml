@@ -30,7 +30,7 @@ path = "/run/of/pod-delivery/envelope.json"
 reloadMs = 1000
 graceVersions = 1
 trustedKeys = [
-  { keyId = "prod-2026-10", publicKey = "MCowBQYDK2VwAyEAO4cbNjsO7FQzisOvZshKKMa67lIim3ikig7RdntOAZM=" },
+  { keyId = "REPLACE_ME_KEY_ID", publicKey = "REPLACE_ME_PUBLIC_KEY" },
 ]
 
 [kvrocks]

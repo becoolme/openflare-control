@@ -336,6 +336,22 @@ the only client.**
 - On hosts with `runsc`, the BuildKit container uses `runsc`; otherwise it uses
   the host runtime with rootless user namespaces. A build that cannot run
   rootless fails closed instead of falling back to a root daemon.
+- A `runsc` runtime used for builds must be registered with `--allow-suid`.
+  gVisor ignores setuid bits by default, so without it rootlesskit cannot run
+  `newuidmap`/`newgidmap` and the BuildKit daemon exits at startup. The flag
+  only honors setuid bits inside the sandbox; it grants nothing on the host.
+- rootlesskit creates a user namespace, which the container engine's default
+  seccomp profile refuses without `CAP_SYS_ADMIN`. The daemon therefore runs
+  with `seccomp=unconfined` on both runtimes. Under `runsc` that profile would
+  only filter syscalls inside the gVisor sandbox; the host kernel keeps
+  gVisor's own filter, and AppArmor and the masked `/proc` paths are not
+  relaxed. Under the host runtime the AppArmor and `/proc` relaxations are also
+  required.
+- The cache-off BuildKit state tmpfs is mounted `exec`; every other daemon
+  tmpfs is `noexec`. The container engine mounts tmpfs `noexec` by default,
+  and without overlayfs (rootless under `runsc`) the native snapshotter runs
+  each build step from the state directory, so a `noexec` state mount fails
+  every `RUN` with `exec /bin/sh: permission denied`.
 - All capabilities are dropped except `SETUID`/`SETGID`. Those two are part of
   the container engine's default capability set and are required by the
   sandbox mechanism itself: without them the setuid `newuidmap`/`newgidmap`
@@ -410,6 +426,36 @@ operator's public resolvers and Docker's embedded resolver, which forwards
 exclusively to those upstreams; no cell or plane resolver is configured.
 Setup failures are terminal `BUILD_NETWORK_POLICY_FAILED` failures; there is no
 unfiltered fallback.
+
+One narrow exception exists because the daemon itself (not a build step)
+must push the result: before the daemon starts, the runner resolves the
+claim's push registry host from its own network and allows exactly those
+addresses on the registry port, pinning the answers into the daemon with
+`--add-host`. Metadata and loopback answers are refused, resolution
+failure fails the build closed, and no other private destination opens.
+Build steps share the daemon's namespace and can therefore reach the same
+registry host:port, but they hold no push credentials, so the registry
+answers them with authentication errors only; every other platform and
+metadata destination stays dropped. When the registry certificate is
+signed by a private CA, `BUILD_RUNNER_REGISTRY_CA_FILE` pins that bundle
+into the daemon as a single read-only mount for the same reason.
+
+When the registry runs as a container on the runner's own Docker host (the
+all-in-one `build-registry` service), its resolved address sits on another
+user-defined bridge, and Linux Docker drops traffic routed directly between
+bridges. A registry container carrying the label
+`openflare.build-registry=true` whose address matches the resolved one is
+therefore attached to the build bridge for the build's lifetime instead:
+the runner creates that bridge with inter-container communication enabled,
+runs `docker network connect`, and pins the registry's address on the build
+bridge (not its compose-network address) into `--add-host` and the egress
+allow rule. The bridge then holds only the daemon and the registry, the
+egress chain still limits the daemon to the registry port, and every build
+has its own bridge. The runner detaches the registry before it removes the
+bridge, including bridges a crashed runner left behind. A publicly routable
+registry address skips the lookup, more than one matching container or an
+unreadable Docker answer fails the build closed, and a recreated registry
+container restarts a per-owner cache worker so its bridge is attached again.
 
 Operators can tune the policy with `BUILD_RUNNER_DNS_SERVERS` (comma-separated
 public resolvers), `BUILD_RUNNER_DENY_CIDRS` (extra plane/cell/registry ranges)

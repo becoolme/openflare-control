@@ -148,14 +148,20 @@ sudo ofctl install --non-interactive --config answers.env
 | `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                               |
 | `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                   |
 | `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.               |
-| `ofctl restore --prepare ARCHIVE`                  | Verifies the archive sha256, decrypts into a private staging directory, validates `manifest.json`, `plane.pgdump`, `state/.env` and the release pin, and writes a `0600` restore plan. Changes nothing on the host.                                                    |
+| `ofctl restore --prepare ARCHIVE`                  | Verifies sha256 against `--sha256` (plane-recorded digest; an adjacent sidecar is refused by default, `--trust-adjacent-sidecar` means corruption-only), decrypts to staging, validates the payload, writes a `0600` plan with the checksum source. Changes nothing.   |
 | `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                  |
 | `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused. |
 
 `ofctl backup` is a terminal front end for the same manual backup job the
 console enqueues. `ofctl restore` prepares first, then applies; the prepared
-plan records the exact archive digest and the archive is re-verified before
-anything is written, so swapping the file after validation is refused. Apply
+plan records the exact archive digest and its checksum source, and the
+archive is re-verified before anything is written, so swapping the file
+after validation is refused. A digest taken from the adjacent `.sha256`
+sidecar is never presented as independent verification: the sidecar is
+stored and uploaded next to the archive (offsite copies share the same S3
+credentials and prefix), so prepare refuses it unless
+`--trust-adjacent-sidecar` is given, and then labels the result
+corruption-only in its output and in the plan. Apply
 needs the release checkout's `scripts/restore.sh` (found under
 `OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
 override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
@@ -644,6 +650,17 @@ plus the lease-release request completes before SIGKILL.
   Loopback, private, CGNAT, ULA and metadata addresses are refused at startup.
 - `BUILD_RUNNER_DENY_CIDRS`: extra comma-separated CIDRs for plane, cell,
   registry or host networks that the build network must also deny.
+- `BUILD_RUNNER_REGISTRY_CA_FILE`: absolute path of a PEM CA bundle for a
+  first-party registry served with a private-CA certificate. The file must
+  exist at the same absolute path inside and outside the runner (the host
+  daemon resolves the daemon's bind mount); the runner mounts it read-only
+  into the BuildKit daemon and points `SSL_CERT_FILE` at it so pushes
+  verify. Unset keeps the daemon on the system CA bundle. Independently of
+  this setting, the runner resolves the claim's push registry host from its
+  own network, pins the answers into the daemon (`--add-host`) and allows
+  exactly those addresses on the registry port in the build-network
+  egress policy (pipeline §5.3), so an in-network registry is reachable by
+  the daemon's push without opening any other private destination.
 - `BUILD_RUNNER_NETWORK_IMAGE`: explicit image for the idle network-policy
   holder. It defaults to the running runner image, which carries the pinned
   nftables userspace.
@@ -707,21 +724,23 @@ unchanged and starts none of these services. Three services start together:
 Required settings (all in the env file; `ofctl doctor`'s `builds` check
 validates them):
 
-| Setting                                                                                | Requirement                                                                                                                                                                                                                                                            |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `COMPOSE_PROFILES`                                                                     | includes `builds` (for example `tls,builds`)                                                                                                                                                                                                                           |
-| `PLANE_IMAGE_BUILDS=1`                                                                 | enables upload/deploy/claim on the plane; without it the profile's runner can never claim                                                                                                                                                                              |
-| `PLANE_BUILD_REGISTRY_HOST`                                                            | registry hostname, for example `registry.example.com` (bare host, no scheme/port); the shim validates the `Host` header against it, compose aliases it to the shim on the `builds` network, and the plane allows private resolution only for this manifest host (§7.4) |
-| `PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE`                                          | path to the same shared credential secret the shim reads, normally `/run/secrets/build_registry_credential_secret`; the plane derives the hidden team read credentials and claim push credentials from it. Required with `PLANE_IMAGE_BUILDS=1`                        |
-| `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE`                                                  | file with the scoped runner token (at least 32 characters, distinct from the admin/git-runner tokens), mode `0600`; compose mounts it as `build_runner_token` and the plane reads it via `PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token`               |
-| `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE`                                    | file with the shared registry credential secret (at least 32 characters), mode `0600`; team registry passwords are HMACs derived from it (see the pipeline §7.3 contract)                                                                                              |
-| `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE` / `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE` | PEM certificate (covering `PLANE_BUILD_REGISTRY_HOST`, trusted by cells) and key files, mode `0600`. Without both files the shim refuses to start unless `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` (local development only; doctor warns)                                 |
-| `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                                  |
-| `PLANE_BUILD_IMAGE_KEEP`                                                               | build-image GC keep window per container (§12.2), default `10`, at most `1000`; `0` keeps only the active and non-terminal digests. Older tags are deleted on the retention sweep and rollback to a collected digest answers `OF_DEPLOYMENT_IMAGE_GONE`                |
-| `PLANE_BUILD_RETENTION_DAYS`                                                           | terminal build-row retention (§12.3), default `30`; `0` keeps build rows forever. Stage logs are deleted with their build row                                                                                                                                          |
-| `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                              |
-| `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                   |
-| `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                |
+| Setting                                                                                | Requirement                                                                                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_PROFILES`                                                                     | includes `builds` (for example `tls,builds`)                                                                                                                                                                                                                                                                                           |
+| `PLANE_IMAGE_BUILDS=1`                                                                 | enables upload/deploy/claim on the plane; without it the profile's runner can never claim                                                                                                                                                                                                                                              |
+| `PLANE_BUILD_REGISTRY_HOST`                                                            | registry hostname, for example `registry.example.com` (bare host, no scheme; an explicit `:port` is allowed and used by cells and the push claim); the shim validates the `Host` header against it, compose aliases it to the shim on the `builds` network, and the plane allows private resolution only for this manifest host (§7.4) |
+| `PLANE_BUILD_REGISTRY_HOSTNAME`                                                        | bare registry hostname (no port) for the shim's second `builds`-network alias; required when `PLANE_BUILD_REGISTRY_HOST` carries a port, because DNS names never contain the port and the plane/runner resolve the bare name in-network                                                                                                |
+| `PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE`                                          | path to the same shared credential secret the shim reads, normally `/run/secrets/build_registry_credential_secret`; the plane derives the hidden team read credentials and claim push credentials from it. Required with `PLANE_IMAGE_BUILDS=1`                                                                                        |
+| `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE`                                                  | file with the scoped runner token (at least 32 characters, distinct from the admin/git-runner tokens), mode `0600`; compose mounts it as `build_runner_token` and the plane reads it via `PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token`                                                                               |
+| `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE`                                    | file with the shared registry credential secret (at least 32 characters), mode `0600`; team registry passwords are HMACs derived from it (see the pipeline §7.3 contract)                                                                                                                                                              |
+| `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE` / `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE` | PEM certificate (covering `PLANE_BUILD_REGISTRY_HOST`, trusted by cells) and key files, mode `0600`. Without both files the shim refuses to start unless `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` (local development only; doctor warns)                                                                                                 |
+| `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                                                                                                  |
+| `PLANE_BUILD_IMAGE_KEEP`                                                               | build-image GC keep window per container (§12.2), default `10`, at most `1000`; `0` keeps only the active and non-terminal digests. Older tags are deleted on the retention sweep and rollback to a collected digest answers `OF_DEPLOYMENT_IMAGE_GONE`                                                                                |
+| `PLANE_BUILD_RETENTION_DAYS`                                                           | terminal build-row retention (§12.3), default `30`; `0` keeps build rows forever. Stage logs are deleted with their build row                                                                                                                                                                                                          |
+| `BUILD_RUNNER_REGISTRY_CA_FILE`                                                        | absolute host+container path of a PEM CA bundle when the registry certificate is signed by a private CA; compose bind-mounts it read-only into the runner and the runner pins it into the BuildKit daemon. Empty keeps the system CA bundle                                                                                            |
+| `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                                                                                              |
+| `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |
+| `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                                                                                |
 
 Until building is enabled, every secret source defaults to the checked-in
 zero-byte placeholder and each consumer fails closed on it, so a stock
@@ -952,9 +971,14 @@ does not rotate the database password or remove the volume automatically.
 Choose one of these operator-visible recovery paths:
 
 1. **Preferred: restore a backup.** Use `scripts/restore.sh` with a backup
-   archive on a fresh host. The archive contains the original installer state
-   and database contents, so the restored password and data match. Do not run
-   a normal reinstall first if you intend to restore a backup.
+   archive on a fresh host, passing `--sha256` with the `artifactSha256` the
+   console/API recorded for that backup. The adjacent `.sha256` sidecar is
+   not accepted as a trust gate by default (it can be replaced together with
+   the archive in the same storage); `--trust-adjacent-sidecar` accepts it
+   as a corruption-only check with a loud warning. The archive contains the
+   original installer state and database contents, so the restored password
+   and data match. Do not run a normal reinstall first if you intend to
+   restore a backup.
 2. **Recover the original state.** If `.env` or the `secrets/` directory was
    preserved outside the lost config root, restore it at the original absolute
    path (mode `0700` for directories and `0600` for secret files) before

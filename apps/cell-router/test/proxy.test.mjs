@@ -41,6 +41,25 @@ function rawGet(port, path, host, headers = {}) {
   })
 }
 
+/** Send a raw HTTP/1.1 request. `http.request` refuses request targets such
+ *  as `//[`, so a socket is the only way to exercise them. */
+function rawHttp(port, requestText) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: '127.0.0.1', port }, () => socket.write(requestText))
+    let buffer = ''
+    socket.setEncoding('latin1')
+    socket.on('data', (chunk) => {
+      buffer += chunk
+    })
+    socket.on('close', () => resolve(buffer))
+    socket.on('error', reject)
+    setTimeout(() => {
+      socket.destroy()
+      reject(new Error('raw request timeout'))
+    }, 5000).unref()
+  })
+}
+
 /** Spin up the router with a static table; returns {url, close}. */
 async function startRouter(table, fallbackCell = 'local') {
   const resolve = (host) => resolveUpstream(table, host, fallbackCell)
@@ -523,11 +542,11 @@ test('an idempotent request retries once when its pooled socket was closed upstr
   await router.close()
 })
 
-function rawUpgrade(port, host) {
+function rawUpgrade(port, host, path = '/ws') {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host: '127.0.0.1', port }, () => {
       socket.write(
-        `GET /ws HTTP/1.1\r\nhost: ${host}\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n`
+        `GET ${path} HTTP/1.1\r\nhost: ${host}\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n`
       )
     })
     let buffer = Buffer.alloc(0)
@@ -653,6 +672,64 @@ test('token-protected previews: 401 without token, redirect+cookie with it, toke
   } finally {
     await router.close()
     await upstream.close()
+  }
+})
+
+test('a malformed request target is refused before routing and never crashes the router', async () => {
+  const hits = []
+  const upstream = await startUpstream((req, res) => {
+    hits.push(req.url)
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('ok')
+  })
+  const table = tableWith({
+    cells: { local: [`127.0.0.1:${upstream.port}`] },
+    routes: { 'pr-1--app.preview.test': 'local', 'app.preview.test': 'local' },
+  })
+  table.access = new Map([['pr-1--app.preview.test', PREVIEW_SHA]])
+  const router = await startRouter(table)
+  try {
+    const protectedHost = await rawHttp(
+      router.port,
+      'GET //[ HTTP/1.1\r\nhost: pr-1--app.preview.test\r\nconnection: close\r\n\r\n'
+    )
+    assert.match(protectedHost, /^HTTP\/1\.1 400 /)
+    assert.match(protectedHost, /malformed request target/)
+
+    // An unprotected host gets the same bounded refusal instead of being
+    // forwarded upstream with a target the upstream cannot parse either.
+    const openHost = await rawHttp(
+      router.port,
+      'GET //[ HTTP/1.1\r\nhost: app.preview.test\r\nconnection: close\r\n\r\n'
+    )
+    assert.match(openHost, /^HTTP\/1\.1 400 /)
+
+    const upgrade = await rawUpgrade(router.port, 'pr-1--app.preview.test', '//[')
+    assert.match(upgrade, /^HTTP\/1\.1 400 /)
+    assert.match(upgrade, /malformed request target/)
+
+    // Nothing reached the cell.
+    assert.deepEqual(hits, [])
+
+    // The router is still alive and serving after every malformed request.
+    const ok = await rawGet(router.port, '/', 'pr-1--app.preview.test', {
+      'x-openflare-preview-token': PREVIEW_TOKEN,
+    })
+    assert.equal(ok.status, 200)
+  } finally {
+    await router.close()
+    await upstream.close()
+  }
+})
+
+test('previewAccess refuses a malformed request target with 400 instead of throwing', () => {
+  for (const req of [
+    { url: '//[', headers: {} },
+    { url: '//[', headers: { 'x-openflare-preview-token': PREVIEW_TOKEN } },
+  ]) {
+    const denied = previewAccess(req, PREVIEW_SHA)
+    assert.equal(denied?.status, 400)
+    assert.match(denied.body, /malformed request target/)
   }
 })
 

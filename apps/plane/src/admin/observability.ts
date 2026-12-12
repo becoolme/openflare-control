@@ -1,7 +1,10 @@
+import { timingSafeEqual } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, rows } from './context.js'
+import { adminCredentialFingerprint, legacyBasicPermitted } from './authSessions.js'
+import { memberCredentialUsable } from '../mfa/store.js'
 import {
   LogWhereError,
   LOG_CURSOR_PATTERN,
@@ -162,36 +165,34 @@ async function scopeFor(c: Context, deps: AdminDeps, input: { team?: unknown; wo
   if (member) {
     const teams = await memberTeams(deps, member.login)
     if (!teams.length) throw new OfControlError(403, 'Membership does not grant this operation')
+    // A member API key narrows the member's teams to its recorded subset; the
+    // intersection is the same one per-request authorization applies. The
+    // authorizer's path-based team check cannot see the `team`/`workers`
+    // query filters on these routes, so a team outside the key, or an empty
+    // intersection, must deny here rather than fall through to an unbounded
+    // logstore filter.
+    if (keyTeams && requestedTeams.some((team) => !keyTeams.includes(team))) {
+      throw new OfControlError(
+        403,
+        'Member API key does not include this team',
+        'OF_MEMBER_API_KEY_SCOPE'
+      )
+    }
     if (requestedTeams.some((team) => !teams.includes(team))) {
       throw new OfControlError(403, 'Membership does not grant this team')
     }
-    // A member API key may narrow the member's teams to a subset. Intersect
-    // it here (as the metrics handlers do): the authorizer's path-based team
-    // check cannot see the `team`/`workers` query filters on these routes,
-    // and an empty intersection must deny rather than fall through to an
-    // unbounded logstore filter.
-    if (keyTeams) {
-      if (requestedTeams.some((team) => !keyTeams.includes(team))) {
-        throw new OfControlError(
-          403,
-          'Member API key does not include this team',
-          'OF_MEMBER_API_KEY_SCOPE'
-        )
-      }
-      const allowedTeams = teams.filter((team) => keyTeams.includes(team))
-      if (!allowedTeams.length) {
-        throw new OfControlError(
-          403,
-          'Member API key does not include this team',
-          'OF_MEMBER_API_KEY_SCOPE'
-        )
-      }
-      return {
-        teamIds: requestedTeams.length ? requestedTeams : allowedTeams,
-        workerIds: requestedWorkers,
-      }
+    const allowedTeams = keyTeams ? teams.filter((team) => keyTeams.includes(team)) : teams
+    if (!allowedTeams.length) {
+      throw new OfControlError(
+        403,
+        'Member API key does not include this team',
+        'OF_MEMBER_API_KEY_SCOPE'
+      )
     }
-    return { teamIds: requestedTeams.length ? requestedTeams : teams, workerIds: requestedWorkers }
+    return {
+      teamIds: requestedTeams.length ? requestedTeams : allowedTeams,
+      workerIds: requestedWorkers,
+    }
   }
   if (keyTeams) {
     if (requestedTeams.some((team) => !keyTeams.includes(team)) || !keyTeams.length) {
@@ -252,6 +253,183 @@ async function resolveApps(deps: AdminDeps, values: unknown): Promise<string[]> 
 function sseFrame(event: string, data: unknown, id?: string): Uint8Array {
   const head = `${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
   return new TextEncoder().encode(head)
+}
+
+/** Heartbeat cadence of the live tail; also its re-authorization cadence. */
+export const TAIL_HEARTBEAT_MS = 15_000
+
+const stringArray = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
+
+const epochMs = (value: unknown): number | null => {
+  if (value == null) return null
+  const ms = value instanceof Date ? value.getTime() : new Date(value as string).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+const hasObservabilityRead = (scopes: readonly string[]): boolean =>
+  scopes.includes('*') || scopes.includes('observability:read')
+
+/**
+ * The presenting credential of one tail connection, captured when the stream
+ * opens. A tail is long-lived, so the handler re-proves this snapshot against
+ * current database state on every heartbeat and ends the stream when the
+ * proof fails (revoked/expired credential, disabled key policy, revoked
+ * member, rotated credential, or a team grant the snapshot relies on).
+ */
+export interface TailPrincipalSnapshot {
+  /** Effective teams the stream was opened for (member principals only). */
+  scopeTeamIds?: string[]
+  memberLogin?: string
+  memberCredentialHash?: string
+  /** Direct `ofm_` credential presented as HTTP Basic (never a session/key). */
+  directMemberBasic?: boolean
+  memberKeyId?: string
+  memberKeyExpiresAtMs?: number | null
+  consoleSession?: { idHash: string; kind: 'admin' | 'member'; login: string }
+  apiKeyId?: string
+  apiKeyExpiresAtMs?: number | null
+  workerToken?: { id: string; workerId: string }
+}
+
+export function captureTailPrincipal(c: Context, scopeTeamIds?: string[]): TailPrincipalSnapshot {
+  const session = c.get('consoleSession')
+  const member = c.get('member')
+  const memberKey = c.get('memberApiKey')
+  const apiKey = c.get('apiKey')
+  const workerToken = c.get('workerToken')
+  return {
+    scopeTeamIds: scopeTeamIds ? [...scopeTeamIds] : undefined,
+    memberLogin: session?.login ?? member?.login ?? memberKey?.login,
+    memberCredentialHash: member?.credentialHash,
+    directMemberBasic:
+      !session && !memberKey && !!member
+        ? (c.req.header('authorization')?.startsWith('Basic ') ?? false)
+        : undefined,
+    memberKeyId: memberKey?.id,
+    memberKeyExpiresAtMs: memberKey ? epochMs(memberKey.expiresAt) : null,
+    consoleSession: session
+      ? { idHash: session.idHash, kind: session.kind, login: session.login }
+      : undefined,
+    apiKeyId: apiKey?.id,
+    apiKeyExpiresAtMs: apiKey ? epochMs(apiKey.expiresAt) : null,
+    workerToken: workerToken ? { id: workerToken.id, workerId: workerToken.workerId } : undefined,
+  }
+}
+
+/**
+ * Whether the credential that opened a tail still authorizes the team scope
+ * it captured. Mirrors the per-request authorizers: a console session must be
+ * unrevoked, unexpired (absolute and idle) and still match the credential
+ * fingerprint it was opened under; a member key must be unrevoked, unexpired,
+ * policy-enabled, scope-admitted and owned by an unrevoked member; a direct
+ * member credential must be the member's current credential and still usable
+ * in the form it was presented. The master token carries no database state
+ * to re-prove. Team grants are then re-read and intersected with a member
+ * key's team subset, exactly as {@link scopeFor} computes them.
+ */
+export async function tailAuthorizationStillValid(
+  deps: AdminDeps,
+  snapshot: TailPrincipalSnapshot
+): Promise<boolean> {
+  let keyTeams: string[] | null = null
+  let memberLogin = snapshot.memberLogin
+  const session = snapshot.consoleSession
+  if (session) {
+    if (session.kind === 'member') {
+      const [row] = await rows(
+        deps,
+        `select s.credential_fingerprint
+           from plane_console_sessions s
+           join plane_members m
+             on m.login = s.login and m.revoked_at is null
+            and m.credential_hash = s.credential_fingerprint
+          where s.id_hash=$1 and s.principal_kind='member' and s.login=$2
+            and s.revoked_at is null and s.expires_at > now() and s.idle_expires_at > now()`,
+        [session.idHash, session.login]
+      )
+      if (!row) return false
+      if (
+        snapshot.memberCredentialHash &&
+        String(row.credential_fingerprint) !== snapshot.memberCredentialHash
+      )
+        return false
+      memberLogin = session.login
+    } else {
+      const [row] = await rows(
+        deps,
+        `select s.credential_fingerprint from plane_console_sessions s
+          where s.id_hash=$1 and s.principal_kind='admin' and s.login=$2
+            and s.revoked_at is null and s.expires_at > now() and s.idle_expires_at > now()`,
+        [session.idHash, session.login]
+      )
+      if (!row) return false
+      const expected = adminCredentialFingerprint(deps)
+      const actual = row.credential_fingerprint
+      if (
+        !expected ||
+        typeof actual !== 'string' ||
+        actual.length !== expected.length ||
+        !timingSafeEqual(Buffer.from(actual), Buffer.from(expected))
+      )
+        return false
+      memberLogin = undefined
+    }
+  } else if (snapshot.memberKeyId) {
+    if (!snapshot.memberLogin) return false
+    const [row] = await rows(
+      deps,
+      `select k.scopes, k.team_ids
+         from plane_member_api_keys k
+         join plane_members m on m.login = k.login and m.revoked_at is null
+        where k.id=$1 and k.login=$2 and k.revoked_at is null and k.expires_at > now()`,
+      [snapshot.memberKeyId, snapshot.memberLogin]
+    )
+    if (!row) return false
+    if (!hasObservabilityRead(stringArray(row.scopes))) return false
+    const [policy] = await rows(deps, 'select enabled from plane_member_api_key_policy where id=1')
+    if (policy && policy.enabled === false) return false
+    keyTeams = row.team_ids == null ? null : stringArray(row.team_ids)
+  } else if (snapshot.apiKeyId) {
+    const [row] = await rows(
+      deps,
+      `select scopes from plane_api_keys
+        where id=$1 and revoked_at is null and (expires_at is null or expires_at > now())`,
+      [snapshot.apiKeyId]
+    )
+    if (!row || !hasObservabilityRead(stringArray(row.scopes))) return false
+  } else if (snapshot.workerToken) {
+    const [row] = await rows(
+      deps,
+      `select t.scopes from plane_worker_tokens t
+         join plane_workers w on w.id = t.worker_id and w.cluster_id = t.cell_id
+        where t.id=$1 and t.worker_id=$2 and t.revoked_at is null and t.expires_at > now()`,
+      [snapshot.workerToken.id, snapshot.workerToken.workerId]
+    )
+    if (!row || !stringArray(row.scopes).includes('logs:read')) return false
+  } else if (snapshot.memberLogin) {
+    const [row] = await rows(
+      deps,
+      'select credential_hash from plane_members where login=$1 and revoked_at is null',
+      [snapshot.memberLogin]
+    )
+    if (
+      !row ||
+      !snapshot.memberCredentialHash ||
+      String(row.credential_hash) !== snapshot.memberCredentialHash
+    )
+      return false
+    if (snapshot.directMemberBasic) {
+      if (!(await legacyBasicPermitted(deps, { kind: 'member', login: snapshot.memberLogin })))
+        return false
+    } else if (!(await memberCredentialUsable(deps.pool, snapshot.memberLogin))) return false
+  }
+  if (memberLogin && snapshot.scopeTeamIds?.length) {
+    const current = await memberTeams(deps, memberLogin)
+    const allowed = keyTeams ? current.filter((team) => keyTeams!.includes(team)) : current
+    if (snapshot.scopeTeamIds.some((team) => !allowed.includes(team))) return false
+  }
+  return true
 }
 
 export function registerObservability(app: Hono, deps: AdminDeps): void {
@@ -364,6 +542,10 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     if (!deps.logstore || !deps.tailHub) throw new OfControlError(503, 'Log tail unavailable')
     const q = parse(tailQuery, c.req.query())
     const scope = await scopeFor(c, deps, q)
+    // The stream outlives this request's authorization checks, so capture the
+    // presenting credential now and re-prove it on every heartbeat below.
+    const snapshot = captureTailPrincipal(c, scope.teamIds)
+    const deadlineMs = snapshot.memberKeyExpiresAtMs ?? snapshot.apiKeyExpiresAtMs ?? null
     const teamKey = scope.teamIds?.join(',') || (c.get('workerToken')?.workerId ?? '*')
     const counts = tailConnectionCounts
     if ((counts.get(teamKey) ?? 0) >= 5)
@@ -378,8 +560,12 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     }
     const encoder = new TextEncoder()
     let closed = false
+    let cleanedUp = false
     let heartbeat: ReturnType<typeof setInterval> | undefined
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined
+    let revalidating = false
     let unsubscribe = () => {}
+    let cleanupStream = () => {}
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const send = (chunk: Uint8Array) => {
@@ -391,11 +577,49 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
             closed = true
           }
         }
+        const cleanup = () => {
+          if (cleanedUp) return
+          cleanedUp = true
+          closed = true
+          if (heartbeat) clearInterval(heartbeat)
+          if (expiryTimer) clearTimeout(expiryTimer)
+          unsubscribe()
+          counts.set(teamKey, Math.max(0, (counts.get(teamKey) ?? 1) - 1))
+        }
+        cleanupStream = cleanup
+        const closeStream = () => {
+          cleanup()
+          try {
+            controller.close()
+          } catch {
+            // ignore: the stream was already closed or cancelled
+            closed = true
+          }
+        }
+        // Cap the stream at the presenting key's expiry: arm a timer once the
+        // deadline falls inside the next heartbeat window (the heartbeat
+        // re-check covers every later expiry, and far deadlines never need a
+        // timer longer than the heartbeat interval).
+        const armExpiryTimer = () => {
+          if (expiryTimer) clearTimeout(expiryTimer)
+          expiryTimer = undefined
+          if (deadlineMs == null || closed) return
+          const remaining = deadlineMs - Date.now()
+          if (remaining <= 0) {
+            closeStream()
+            return
+          }
+          if (remaining <= TAIL_HEARTBEAT_MS) {
+            expiryTimer = setTimeout(() => closeStream(), remaining)
+            expiryTimer.unref?.()
+          }
+        }
         send(encoder.encode(': connected\n\n'))
         let sent = 0
         let dropped = 0
         let windowStart = Date.now()
         const rateLimited = (record: WrittenLogRecord) => {
+          if (closed) return
           const now = Date.now()
           if (now - windowStart >= 1000) {
             windowStart = now
@@ -426,32 +650,36 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
           }).logs
           for (const row of backlog) rateLimited(row)
         }
-        heartbeat = setInterval(() => send(encoder.encode(': heartbeat\n\n')), 15_000)
-        heartbeat.unref?.()
-        c.req.raw.signal.addEventListener(
-          'abort',
-          () => {
-            if (heartbeat) clearInterval(heartbeat)
-            unsubscribe()
-            closed = true
-            counts.set(teamKey, Math.max(0, (counts.get(teamKey) ?? 1) - 1))
+        heartbeat = setInterval(() => {
+          if (closed || revalidating) return
+          revalidating = true
+          void (async () => {
+            let stillValid = false
             try {
-              controller.close()
+              stillValid = await tailAuthorizationStillValid(deps, snapshot)
             } catch {
-              // ignore: the stream was already closed or cancelled
-              closed = true
+              // ignore: fail closed when authorization cannot be re-proven
+              stillValid = false
+            } finally {
+              revalidating = false
             }
-          },
-          { once: true }
-        )
+            if (closed) return
+            if (!stillValid) {
+              closeStream()
+              return
+            }
+            armExpiryTimer()
+            if (closed) return
+            send(encoder.encode(': heartbeat\n\n'))
+          })()
+        }, TAIL_HEARTBEAT_MS)
+        heartbeat.unref?.()
+        armExpiryTimer()
+        c.req.raw.signal.addEventListener('abort', () => closeStream(), { once: true })
+        if (c.req.raw.signal.aborted) closeStream()
       },
       cancel() {
-        if (!closed) {
-          closed = true
-          if (heartbeat) clearInterval(heartbeat)
-          unsubscribe()
-          counts.set(teamKey, Math.max(0, (counts.get(teamKey) ?? 1) - 1))
-        }
+        cleanupStream()
       },
     })
     return new Response(stream, {

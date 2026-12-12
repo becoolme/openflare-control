@@ -4,11 +4,14 @@
  * dynamic member/team/scope intersection, master-only and credential-minting
  * boundaries, revocation/expiry/policy semantics and audit hygiene.
  */
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
+import { tailAuthorizationStillValid } from './admin/observability.js'
+import type { AdminDeps } from './admin/context.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -590,5 +593,81 @@ maybe('member api keys e2e', () => {
         maxKeysPerMember: 10,
       })
     }
+  })
+
+  it('bounds the live tail by the member key subset and revalidates key, session and team grants', async () => {
+    const member = await createMember('tail')
+    const signed = await signIn(member.login, member.credential)
+    const created = await createKey(signed.token, {
+      label: 'tail automation',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['observability:read'],
+    })
+    const token = created.body.data.key.token as string
+    const keyId = created.body.data.key.id as string
+    const deps = { pool } as unknown as AdminDeps
+    const keySnapshot = {
+      scopeTeamIds: [teamA],
+      memberLogin: member.login,
+      memberCredentialHash: createHash('sha256').update(member.credential).digest('hex'),
+      memberKeyId: keyId,
+    }
+    const sessionSnapshot = {
+      scopeTeamIds: [teamA, teamB],
+      memberLogin: member.login,
+      memberCredentialHash: createHash('sha256').update(member.credential).digest('hex'),
+      consoleSession: {
+        idHash: createHash('sha256').update(signed.token).digest('hex'),
+        kind: 'member' as const,
+        login: member.login,
+      },
+    }
+
+    // The key subset is intersected when the tail scope is computed: team B
+    // is refused even though the member belongs to it.
+    expect(
+      (await app.request(`/api/v1/observability/tail?team=${teamB}`, { headers: bearer(token) }))
+        .status
+    ).toBe(403)
+    const opened = await app.request(`/api/v1/observability/tail?team=${teamA}`, {
+      headers: bearer(token),
+    })
+    expect(opened.status).toBe(200)
+    const reader = opened.body!.getReader()
+    const first = await reader.read()
+    expect(new TextDecoder().decode(first.value)).toContain(': connected')
+    await reader.cancel()
+
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(true)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(true)
+
+    // Disabling member keys in policy ends the key tail's authorization.
+    try {
+      await master('PUT', '/api/v1/member-api-keys/policy', { enabled: false })
+      expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(false)
+      expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(true)
+    } finally {
+      await master('PUT', '/api/v1/member-api-keys/policy', {
+        enabled: true,
+        maxExpiryDays: 90,
+        maxKeysPerMember: 10,
+      })
+    }
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(true)
+
+    // Removing the team grant ends both snapshots for the captured scope.
+    await master('DELETE', `/api/v1/teams/${teamA}/members/${member.login}`)
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(false)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(false)
+    await master('PUT', `/api/v1/teams/${teamA}/members/${member.login}`, { role: 'deployer' })
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(true)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(true)
+
+    // Revoking the member ends every tail authorization it issued.
+    await master('DELETE', `/api/v1/members/${member.login}`)
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(false)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(false)
   })
 })

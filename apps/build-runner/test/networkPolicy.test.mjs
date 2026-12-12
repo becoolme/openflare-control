@@ -20,8 +20,10 @@ import {
   parseDenyCidrs,
   parseDnsServers,
   parseNetworkGatewayAddresses,
+  parseRegistryEndpoint,
   validateNetworkImage,
   verifyEgressRuleset,
+  parseLocalRegistryInspect,
 } from '../lib/networkPolicy.mjs'
 import { BUILD_ID } from './helpers.mjs'
 
@@ -103,6 +105,67 @@ test('resolver configuration is public-only and fail-closed', () => {
   assert.equal(isGloballyRoutableAddress('64:ff9b::a9fe:a9fe'), false)
   assert.equal(isCloudMetadataAddress('fd00:ec2::254'), true)
   assert.equal(isCloudMetadataAddress('169.254.170.2'), true)
+})
+
+test('the registry endpoint parses host and optional port with a 443 default', () => {
+  assert.deepEqual(parseRegistryEndpoint('registry.example.com'), {
+    hostname: 'registry.example.com',
+    port: 443,
+  })
+  assert.deepEqual(parseRegistryEndpoint('registry.example.test:5000'), {
+    hostname: 'registry.example.test',
+    port: 5000,
+  })
+  assert.deepEqual(parseRegistryEndpoint('203.0.113.10:5000'), {
+    hostname: '203.0.113.10',
+    port: 5000,
+  })
+  for (const value of ['', 'registry.example.com:0', 'registry.example.com:99999', 'bad host']) {
+    assert.throws(
+      () => parseRegistryEndpoint(value),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED'),
+      value
+    )
+  }
+})
+
+test('the registry exception allows exactly the resolved host port before the deny sets', () => {
+  const ruleset = buildEgressRuleset({
+    allowTcp: [
+      { address: '172.31.42.9', port: 5000 },
+      { address: '2001:db8::9', port: 443 },
+    ],
+  })
+  const v4Allow = '    tcp dport 5000 ip daddr 172.31.42.9 accept'
+  const v6Allow = '    tcp dport 443 ip6 daddr 2001:db8::9 accept'
+  assert.ok(ruleset.includes(v4Allow), ruleset)
+  assert.ok(ruleset.includes(v6Allow), ruleset)
+  // The exception must win over the private-range drop that follows it.
+  assert.ok(ruleset.indexOf(v4Allow) < ruleset.indexOf('    ip daddr @deny_v4 drop'))
+  assert.ok(ruleset.indexOf(v6Allow) < ruleset.indexOf('    ip6 daddr @deny_v6 drop'))
+  // Nothing else opens: metadata and plane-range destinations stay dropped.
+  assert.ok(
+    ruleset.includes('    ip daddr { 169.254.169.254, 169.254.170.2, 100.100.100.200 } drop')
+  )
+})
+
+test('the registry exception refuses metadata, loopback and invalid endpoints', () => {
+  for (const entry of [
+    { address: '169.254.169.254', port: 443 },
+    { address: '100.100.100.200', port: 80 },
+    { address: 'fd00:ec2::254', port: 443 },
+    { address: '127.0.0.1', port: 5000 },
+    { address: '::1', port: 443 },
+    { address: 'not-an-ip', port: 443 },
+    { address: '203.0.113.10', port: 0 },
+    { address: '203.0.113.10', port: 70_000 },
+  ]) {
+    assert.throws(
+      () => buildEgressRuleset({ allowTcp: [entry] }),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED'),
+      JSON.stringify(entry)
+    )
+  }
 })
 
 test('operator deny ranges must be valid CIDRs', () => {
@@ -264,4 +327,36 @@ test('CIDR parsing handles IPv4, IPv6 and embedded IPv4', () => {
     () => parseCidr('10.0.0.0/33'),
     (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
   )
+})
+
+test('the build bridge allows peers only when the local registry is attached', () => {
+  const base = { networkName: 'ofbn-x', buildId: BUILD_ID, runnerId: 'runner-a' }
+  assert.ok(
+    buildNetworkCreateArguments(base).includes('com.docker.network.bridge.enable_icc=false')
+  )
+  assert.ok(
+    buildNetworkCreateArguments({ ...base, allowRegistryPeer: true }).includes(
+      'com.docker.network.bridge.enable_icc=true'
+    )
+  )
+})
+
+test('local registry inspect output parses per-network addresses and rejects malformed lines', () => {
+  const id = 'd'.repeat(64)
+  const [container] = parseLocalRegistryInspect(
+    `${id} ${JSON.stringify({
+      builds: { IPAddress: '172.22.0.2', GlobalIPv6Address: '' },
+      'ofbn-x': { IPAddress: '10.89.0.3', GlobalIPv6Address: 'fd00::3' },
+    })}\n`
+  )
+  assert.equal(container.id, id)
+  assert.deepEqual(container.networks.get('builds'), ['172.22.0.2'])
+  assert.deepEqual(container.networks.get('ofbn-x'), ['10.89.0.3', 'fd00::3'])
+  assert.deepEqual(parseLocalRegistryInspect('\n'), [])
+  for (const bad of ['short {}', `${id} {not json`]) {
+    assert.throws(
+      () => parseLocalRegistryInspect(bad),
+      (error) => error instanceof RunnerError && error.code === 'BUILD_NETWORK_POLICY_FAILED'
+    )
+  }
 })

@@ -8,6 +8,7 @@ import {
   assertBuildKitDaemonSpecIsolated,
   BuildKitExecutor,
   buildctlBuildArguments,
+  buildctlFailureReason,
   buildKitContainerName,
   buildKitDaemonRunArguments,
   createBuildKitDaemonSpec,
@@ -18,7 +19,9 @@ import {
   parseBuildMetadataDigest,
   parseRootlessImageConfig,
   readEffectiveDockerfile,
+  REGISTRY_CA_TARGET,
   validateBuildKitImage,
+  validateRegistryCaFile,
   writeBuildSecretFiles,
 } from '../lib/buildkit.mjs'
 import { deriveCacheIdentityForClaim } from '../lib/cacheIdentity.mjs'
@@ -243,6 +246,9 @@ function executor(processes, options = {}) {
     runtime: null,
     hostEnv: { PATH: '/usr/bin:/bin', HOME: '/home/tester' },
     networkImage: 'openflare-build-runner:test',
+    // The fake registry name never resolves for real; every execution test
+    // pins it to one public address instead.
+    resolveHost: async () => ['203.0.113.10'],
     redactor,
     registryClient: fakeRegistryClient().client,
     ...options,
@@ -324,10 +330,10 @@ test('the daemon argv is the exact hardened rootless boundary', () => {
     '--log-opt=max-size=2m',
     '--log-opt=max-file=1',
     '--stop-timeout=5',
-    '--tmpfs=/tmp:rw,nosuid,nodev,size=64m,mode=1777',
-    '--tmpfs=/run/user/1000:rw,nosuid,nodev,size=16m,mode=0700,uid=1000,gid=1000',
-    '--tmpfs=/home/user/.local/tmp:rw,nosuid,nodev,size=256m,mode=0700,uid=1000,gid=1000',
-    '--tmpfs=/home/user/.local/share/buildkit:rw,nosuid,nodev,size=10240m,mode=0700,uid=1000,gid=1000',
+    '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777',
+    '--tmpfs=/run/user/1000:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=1000,gid=1000',
+    '--tmpfs=/home/user/.local/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=1000,gid=1000',
+    '--tmpfs=/home/user/.local/share/buildkit:rw,exec,nosuid,nodev,size=10240m,mode=0700,uid=1000,gid=1000',
     DEFAULT_BUILDKIT_IMAGE,
   ])
   const serialized = args.join('\n')
@@ -342,7 +348,73 @@ test('the daemon argv is the exact hardened rootless boundary', () => {
   }
 })
 
-test('runsc replaces the runc security relaxations but keeps the rest of the boundary', () => {
+test('the daemon pins the registry host and mounts only the registry CA file read-only', () => {
+  const spec = createBuildKitDaemonSpec({
+    claim: buildClaim(),
+    image: DEFAULT_BUILDKIT_IMAGE,
+    runtime: null,
+    networkName: NETWORK,
+    dnsServers: ['1.1.1.1'],
+    registryEndpoint: { hostname: 'registry.example.test', port: 5000, addresses: ['172.31.42.9'] },
+    registryCaFile: '/run/secrets/build-registry-ca.pem',
+  })
+  const args = buildKitDaemonRunArguments(spec)
+  assert.ok(args.includes('--add-host=registry.example.test:172.31.42.9'))
+  assert.ok(args.includes(`--env=SSL_CERT_FILE=${REGISTRY_CA_TARGET}`))
+  assert.ok(
+    args.includes(
+      `--mount=type=bind,src=/run/secrets/build-registry-ca.pem,dst=${REGISTRY_CA_TARGET},readonly`
+    )
+  )
+  // The CA mount stays the only extra mount, and the invariant accepts it.
+  assert.equal(spec.mounts.length, 1)
+  assertBuildKitDaemonSpecIsolated(spec)
+
+  // A writable CA mount, a missing env pin, or any other mount target fails closed.
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...spec,
+        mounts: [
+          {
+            type: 'bind',
+            source: '/run/secrets/build-registry-ca.pem',
+            target: REGISTRY_CA_TARGET,
+          },
+        ],
+      }),
+    /host mounts/
+  )
+  assert.throws(() => assertBuildKitDaemonSpecIsolated({ ...spec, env: {} }), /host mounts/)
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...spec,
+        mounts: [
+          {
+            type: 'bind',
+            source: '/run/secrets/build-registry-ca.pem',
+            target: REGISTRY_CA_TARGET,
+            readOnly: true,
+          },
+          { type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock' },
+        ],
+      }),
+    /host mounts/
+  )
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...spec,
+        addHosts: [{ hostname: 'bad host', address: '172.31.42.9' }],
+      }),
+    /add-host/
+  )
+  assert.throws(() => validateRegistryCaFile('relative/ca.pem'), /absolute path/)
+  assert.throws(() => validateRegistryCaFile('/run/secrets/a,b.pem'), /absolute path/)
+})
+
+test('runsc keeps only the seccomp relaxation rootlesskit needs and the rest of the boundary', () => {
   const spec = createBuildKitDaemonSpec({
     claim: buildClaim(),
     image: DEFAULT_BUILDKIT_IMAGE,
@@ -352,11 +424,10 @@ test('runsc replaces the runc security relaxations but keeps the rest of the bou
   })
   const args = buildKitDaemonRunArguments(spec)
   assert.ok(args.includes('--runtime=runsc'))
-  for (const relaxation of [
-    'seccomp=unconfined',
-    'apparmor=unconfined',
-    'systempaths=unconfined',
-  ]) {
+  // rootlesskit cannot create its user namespace under the engine's default
+  // seccomp profile, inside gVisor too.
+  assert.ok(args.includes('--security-opt=seccomp=unconfined'))
+  for (const relaxation of ['apparmor=unconfined', 'systempaths=unconfined']) {
     assert.equal(args.join('\n').includes(relaxation), false)
   }
   assert.ok(args.includes('--user=1000:1000'))
@@ -777,6 +848,309 @@ test('the build network installs and verifies the egress ruleset before any buil
   }
 })
 
+test('the installed ruleset allows only the resolved registry endpoint and unresolvable registries fail closed', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    // The default test resolver pins registry.example.test to 203.0.113.10
+    // on the claim's default port.
+    await executor(processes).execute(executeInput({ processes, workspace }))
+    const install = processes.calls.find(
+      (call) => call.command === 'docker' && call.args[0] === 'exec' && call.args.includes('-i')
+    )
+    assert.ok(install?.options.stdin?.includes('tcp dport 443 ip daddr 203.0.113.10 accept'))
+    const daemonRun = processes.calls.find(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.some((arg) => arg.startsWith('--add-host='))
+    )
+    assert.ok(daemonRun?.args.includes('--add-host=registry.example.test:203.0.113.10'))
+  } finally {
+    await cleanup()
+  }
+
+  // Resolution failure and a loopback answer both fail closed before any
+  // daemon, network or buildctl command runs.
+  for (const resolveHost of [
+    async () => {
+      throw new Error('ENOTFOUND')
+    },
+    async () => ['127.0.0.1'],
+    async () => ['169.254.169.254'],
+    async () => [],
+  ]) {
+    const fixture2 = await fixture()
+    const failing = fakeProcesses()
+    try {
+      await assert.rejects(
+        () =>
+          executor(failing, { resolveHost }).execute(
+            executeInput({ processes: failing, workspace: fixture2.workspace })
+          ),
+        (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+      )
+      assert.equal(
+        failing.calls.some((call) => call.args[0] === 'run' || call.command === 'buildctl'),
+        false,
+        'no daemon or build may start on an unproven registry endpoint'
+      )
+    } finally {
+      await fixture2.cleanup()
+    }
+  }
+})
+
+/**
+ * Fake Docker answers for a build registry running as a labelled container on
+ * the runner's host: its address on the compose network is what the runner
+ * resolves, and `network connect` gives it a second address on the bridge.
+ *
+ * @param {{ ids?: string[], composeAddress?: string, bridgeAddress?: string, removeFailsOnce?: boolean }} [options]
+ */
+function localRegistryDocker(options = {}) {
+  const ids = options.ids ?? ['b'.repeat(64)]
+  const composeAddress = options.composeAddress ?? '172.22.0.2'
+  const bridgeAddress = options.bridgeAddress ?? '10.89.0.3'
+  let attached = false
+  let removeFailures = options.removeFailsOnce === false ? 0 : 1
+  /** @param {string} command @param {readonly string[]} args */
+  return async (command, args) => {
+    if (command !== 'docker') return undefined
+    if (args[0] === 'ps' && args.includes('label=openflare.build-registry=true')) {
+      return processResult({ stdout: ids.map((id) => `${id}\n`).join('') })
+    }
+    if (args[0] === 'inspect' && args[2] === '{{.Id}} {{json .NetworkSettings.Networks}}') {
+      return processResult({
+        stdout: args
+          .slice(3)
+          .map((id) => {
+            /** @type {Record<string, { IPAddress: string, GlobalIPv6Address: string }>} */
+            const networks = {
+              openflare_builds: { IPAddress: composeAddress, GlobalIPv6Address: '' },
+            }
+            if (attached) networks[NETWORK] = { IPAddress: bridgeAddress, GlobalIPv6Address: '' }
+            return `${id} ${JSON.stringify(networks)}\n`
+          })
+          .join(''),
+      })
+    }
+    if (args[0] === 'network' && args[1] === 'connect') {
+      attached = true
+      return processResult()
+    }
+    if (args[0] === 'network' && args[1] === 'rm' && attached && removeFailures > 0) {
+      removeFailures -= 1
+      return processResult({
+        code: 1,
+        stderr: `Error response from daemon: error while removing network: network ${NETWORK} has active endpoints`,
+      })
+    }
+    if (args[0] === 'network' && args[1] === 'inspect' && args[3]?.includes('.Containers')) {
+      return processResult({ stdout: attached ? `${ids[0]}\n` : '' })
+    }
+    if (args[0] === 'network' && args[1] === 'disconnect') {
+      attached = false
+      return processResult()
+    }
+    return undefined
+  }
+}
+
+test('a registry container on the runner host is attached to the build bridge instead of dialled across bridges', async () => {
+  const { workspace, cleanup } = await fixture()
+  const registryId = 'b'.repeat(64)
+  const processes = fakeProcesses(localRegistryDocker())
+  try {
+    await executor(processes, { resolveHost: async () => ['172.22.0.2'] }).execute(
+      executeInput({ processes, workspace })
+    )
+    const kinds = processes.calls.map((call) => call.args.slice(0, 2).join(' '))
+    const create = processes.calls.find((call) => call.args[1] === 'create')
+    // The bridge lets its two peers talk; the daemon's egress chain still
+    // limits them to the registry port.
+    assert.ok(create?.args.includes('com.docker.network.bridge.enable_icc=true'))
+    const connectIndex = processes.calls.findIndex(
+      (call) => call.args[0] === 'network' && call.args[1] === 'connect'
+    )
+    assert.deepEqual(processes.calls[connectIndex].args, [
+      'network',
+      'connect',
+      NETWORK,
+      registryId,
+    ])
+    assert.ok(connectIndex > kinds.indexOf('network create'))
+    const daemonRun = processes.calls.find(
+      (call) => call.args[0] === 'run' && call.args.some((arg) => arg.startsWith('--add-host='))
+    )
+    assert.ok(processes.calls.indexOf(/** @type {any} */ (daemonRun)) > connectIndex)
+    // The daemon dials the registry's address on its own bridge, never the
+    // compose-network address that Linux Docker would drop.
+    assert.ok(daemonRun?.args.includes('--add-host=registry.example.test:10.89.0.3'))
+    assert.equal(daemonRun?.args.includes('--add-host=registry.example.test:172.22.0.2'), false)
+    const install = processes.calls.find(
+      (call) => call.args[0] === 'exec' && call.args.includes('-i')
+    )
+    assert.ok(install?.options.stdin?.includes('tcp dport 443 ip daddr 10.89.0.3 accept'))
+    assert.equal(install?.options.stdin?.includes('172.22.0.2'), false)
+    // Cleanup detaches the registry, then removes the bridge.
+    const tail = processes.calls.slice(-4).map((call) => `${call.args[0]} ${call.args[1]}`)
+    assert.deepEqual(tail, ['network rm', 'network inspect', 'network disconnect', 'network rm'])
+    assert.deepEqual(processes.calls.at(-2)?.args, [
+      'network',
+      'disconnect',
+      '--force',
+      NETWORK,
+      registryId,
+    ])
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a labelled container at another address leaves a registry dialled as before', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(localRegistryDocker({ composeAddress: '172.22.0.9' }))
+  try {
+    await executor(processes, { resolveHost: async () => ['172.22.0.2'] }).execute(
+      executeInput({ processes, workspace })
+    )
+    assert.equal(
+      processes.calls.some((call) => call.args[0] === 'network' && call.args[1] === 'connect'),
+      false
+    )
+    const create = processes.calls.find((call) => call.args[1] === 'create')
+    assert.ok(create?.args.includes('com.docker.network.bridge.enable_icc=false'))
+    const daemonRun = processes.calls.find(
+      (call) => call.args[0] === 'run' && call.args.some((arg) => arg.startsWith('--add-host='))
+    )
+    assert.ok(daemonRun?.args.includes('--add-host=registry.example.test:172.22.0.2'))
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a public registry address never queries Docker for a local registry', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(localRegistryDocker())
+  try {
+    await executor(processes).execute(executeInput({ processes, workspace }))
+    assert.equal(
+      processes.calls.some((call) => call.args.includes('label=openflare.build-registry=true')),
+      false
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('an ambiguous or unreadable local registry fails closed before any daemon starts', async () => {
+  for (const override of [
+    localRegistryDocker({ ids: ['b'.repeat(64), 'c'.repeat(64)] }),
+    /** @param {string} command @param {readonly string[]} args */
+    async (command, args) =>
+      command === 'docker' &&
+      args[0] === 'ps' &&
+      args.includes('label=openflare.build-registry=true')
+        ? processResult({ code: 1, stderr: 'permission denied' })
+        : undefined,
+    /** @param {string} command @param {readonly string[]} args */
+    async (command, args) => {
+      if (command !== 'docker') return undefined
+      if (args[0] === 'ps' && args.includes('label=openflare.build-registry=true')) {
+        return processResult({ stdout: `${'b'.repeat(64)}\n` })
+      }
+      if (args[2] === '{{.Id}} {{json .NetworkSettings.Networks}}') {
+        return processResult({ stdout: 'not-an-id {}\n' })
+      }
+      return undefined
+    },
+  ]) {
+    const { workspace, cleanup } = await fixture()
+    const processes = fakeProcesses(override)
+    try {
+      await assert.rejects(
+        () =>
+          executor(processes, { resolveHost: async () => ['172.22.0.2'] }).execute(
+            executeInput({ processes, workspace })
+          ),
+        (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+      )
+      assert.equal(
+        processes.calls.some((call) => call.args[0] === 'run' || call.command === 'buildctl'),
+        false
+      )
+    } finally {
+      await cleanup()
+    }
+  }
+})
+
+test('buildctl receives the registry CA pin because it fetches the push token', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    await executor(processes, { registryCaFile: '/run/secrets/build-registry-ca.pem' }).execute(
+      executeInput({ processes, workspace })
+    )
+    const buildctlCalls = processes.calls.filter((call) => call.command === 'buildctl')
+    assert.ok(buildctlCalls.length > 0)
+    for (const call of buildctlCalls) {
+      assert.equal(call.options.env?.SSL_CERT_FILE, '/run/secrets/build-registry-ca.pem')
+    }
+    // Docker CLI calls (daemon pull against public registries) stay on the
+    // system bundle.
+    for (const call of processes.calls.filter((call) => call.command === 'docker')) {
+      assert.equal(call.options.env?.SSL_CERT_FILE, undefined)
+    }
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a daemon that exits before the holder joins logs its redacted tail for operators only', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(async (command, args) => {
+    if (command !== 'docker') return undefined
+    if (args[0] === 'run' && args.includes('openflare.component=image-build-network-holder')) {
+      return processResult({
+        code: 125,
+        stderr: 'cannot join network namespace of a non running container',
+      })
+    }
+    if (args[0] === 'inspect' && String(args[2]).includes('.State.Status')) {
+      return processResult({ stdout: 'exited exit=1 \n' })
+    }
+    if (args[0] === 'logs') {
+      return processResult({ stderr: '[rootlesskit] newuidmap failed token=sekret-value' })
+    }
+    return undefined
+  })
+  /** @type {string[]} */
+  const warnings = []
+  const originalWarn = console.warn
+  console.warn = (/** @type {unknown} */ message) => warnings.push(String(message))
+  const redactor = {
+    redact: (/** @type {unknown} */ input) =>
+      String(input).replaceAll('sekret-value', '[redacted]'),
+  }
+  try {
+    await assert.rejects(
+      () => executor(processes, { redactor }).execute(executeInput({ processes, workspace })),
+      (error) =>
+        isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED') && !/rootlesskit/.test(error.message)
+    )
+    const line = warnings.find((message) => message.includes('stopped during startup'))
+    assert.ok(line, JSON.stringify(warnings))
+    assert.match(line, /exited exit=1/)
+    assert.match(line, /newuidmap failed token=\[redacted\]/)
+    assert.doesNotMatch(line, /sekret-value/)
+  } finally {
+    console.warn = originalWarn
+    await cleanup()
+  }
+})
+
 test('a failed rule installation fails the build closed before buildctl', async () => {
   const { workspace, cleanup } = await fixture()
   const processes = fakeProcesses(async (command, args) => {
@@ -935,7 +1309,8 @@ test('runsc is detected and applied when the host offers it', async () => {
     )
     assert.ok(run)
     assert.ok(run.args.includes('--runtime=runsc'))
-    assert.equal(run.args.join('\n').includes('seccomp=unconfined'), false)
+    assert.ok(run.args.includes('--security-opt=seccomp=unconfined'))
+    assert.equal(run.args.join('\n').includes('apparmor=unconfined'), false)
   } finally {
     await cleanup()
   }
@@ -1098,6 +1473,46 @@ test('a build failure is BUILD_FAILED and a push failure is BUILD_PUSH_FAILED', 
     )
   } finally {
     await second.cleanup()
+  }
+})
+
+test('a buildctl failure is summarised by its trailing error, not its first progress steps', async () => {
+  const progress = Array.from(
+    { length: 30 },
+    (_, index) => `#${index + 1} [internal] load metadata for docker.io/library/node:22-alpine`
+  ).join('\n')
+  const reason =
+    'error: failed to push registry.test:5443/team/app:v1: unexpected status 401 Unauthorized'
+  assert.equal(buildctlFailureReason(`${progress}\n${reason}\n`), `${reason}\n`)
+  assert.equal(
+    buildctlFailureReason(`${progress}\n#31 ERROR: failed to copy: EOF\n------\n > exporting:\n`),
+    '#31 ERROR: failed to copy: EOF\n------\n > exporting:\n'
+  )
+  const noErrorLine = buildctlFailureReason(`${progress}\nconnection reset by peer`)
+  assert.ok(noErrorLine.endsWith('connection reset by peer'))
+  assert.ok(noErrorLine.length <= 400)
+
+  const { workspace, cleanup } = await fixture()
+  let buildctlCalls = 0
+  const processes = fakeProcesses(async (command) => {
+    if (command === 'buildctl') {
+      buildctlCalls += 1
+      if (buildctlCalls === 2) {
+        return processResult({ code: 1, stderr: `${progress}\n${reason}\n` })
+      }
+    }
+    return undefined
+  })
+  try {
+    await assert.rejects(
+      () => executor(processes).execute(executeInput({ processes, workspace })),
+      (error) =>
+        isRunnerError(error, 'BUILD_PUSH_FAILED') &&
+        error.message.includes('unexpected status 401 Unauthorized') &&
+        !error.message.includes('[internal] load metadata')
+    )
+  } finally {
+    await cleanup()
   }
 })
 

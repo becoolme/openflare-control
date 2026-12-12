@@ -30,6 +30,7 @@ import {
   isAdminToken,
 } from './context.js'
 import { registerAssets } from './assets.js'
+import { registerBindingSizes } from './bindingSizeRoutes.js'
 import { registerBundles } from './bundles.js'
 import { registerDoClasses } from './doClasses.js'
 import { registerFlagship } from './flagship.js'
@@ -196,6 +197,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
+  registerBindingSizes(app, normalizedDeps)
   registerBrowserRun(app, normalizedDeps)
   registerCronRun(app, normalizedDeps)
   registerWorkerTokens(app, normalizedDeps)

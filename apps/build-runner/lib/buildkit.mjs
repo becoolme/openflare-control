@@ -1,8 +1,15 @@
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { mkdir, mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises'
+import { isIP } from 'node:net'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { BuildKitRawJsonProgressParser, formatBuildCacheSummaryLine } from 'openflare-build-cache'
-import { conciseText, RunnerError, SpawnProcessRunner } from 'openflare-runner-core'
+import {
+  conciseText,
+  hasControlCharacters,
+  RunnerError,
+  SpawnProcessRunner,
+} from 'openflare-runner-core'
 import { claimCacheEnabled, deriveCacheIdentityForClaim } from './cacheIdentity.mjs'
 import { buildCacheSlotContainerName, measureBuildCacheStateSize } from './cacheSlots.mjs'
 import { RegistryClient } from './registryClient.mjs'
@@ -20,11 +27,22 @@ import {
   buildNetworkHolderRunArguments,
   buildNetworkInspectArguments,
   buildNetworkName,
+  buildNetworkDisconnectArguments,
+  buildNetworkEndpointsArguments,
   buildNetworkRemoveArguments,
   buildNetworkRulesExecArguments,
   buildNetworkVerifyExecArguments,
+  isCloudMetadataAddress,
+  isGloballyRoutableAddress,
+  isLoopbackAddress,
+  localRegistryAttachArguments,
+  localRegistryInspectArguments,
+  localRegistryListArguments,
   parseDnsServers,
+  parseIpAddress,
+  parseLocalRegistryInspect,
   parseNetworkGatewayAddresses,
+  parseRegistryEndpoint,
   validateNetworkImage,
   verifyEgressRuleset,
 } from './networkPolicy.mjs'
@@ -60,6 +78,42 @@ export const BUILDKIT_GID = 1000
  * tmpfs scratch state used for cache-off builds.
  */
 export const BUILDKIT_STATE_TARGET = '/home/user/.local/share/buildkit'
+/**
+ * In-daemon path of the optional first-party registry CA bundle. When the
+ * operator configures `BUILD_RUNNER_REGISTRY_CA_FILE`, exactly this one
+ * read-only file mount is added to the daemon (on top of the cache-state
+ * mount in cache mode) and `SSL_CERT_FILE` points the daemon's TLS stack
+ * at it, so a registry served with a private-CA certificate verifies.
+ */
+export const REGISTRY_CA_TARGET = '/etc/ssl/openflare/build-registry-ca.pem'
+const REGISTRY_CA_FILE_MAX = 1024
+
+/**
+ * Validate an operator-supplied registry CA host path. The path becomes one
+ * CSV-free bind-mount source in `docker run` argv, so commas and control
+ * characters are refused; the file must be absolute because the host
+ * daemon, not the runner container, resolves mount sources.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export function validateRegistryCaFile(value) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > REGISTRY_CA_FILE_MAX ||
+    !isAbsolute(value) ||
+    value.includes(',') ||
+    hasControlCharacters(value)
+  ) {
+    throw new RunnerError(
+      'BUILD_SANDBOX_INVALID',
+      'registry CA file must be an absolute path without commas or control characters',
+      { step: 'build' }
+    )
+  }
+  return value
+}
 
 const CACHE_STORAGE_ID = /^[0-9a-f]{64}$/
 
@@ -88,9 +142,12 @@ const LIMIT_OUTPUT =
  * @property {string} runnerId
  * @property {{ cpus: string, memory: string, pidsLimit: number, diskMb: number }} resources
  * @property {{ target: string, sizeMb: number, mode: string, uid?: number, gid?: number }[]} tmpfs
- * @property {{ type: 'bind', source: string, target: string }[]} mounts
+ * @property {{ type: 'bind', source: string, target: string, readOnly?: boolean }[]} mounts
  * @property {string | null} cacheRoot cache root when a state mount is bound
  * @property {string | null} cacheStateDir owner state directory when bound
+ * @property {{ hostname: string, address: string }[]} addHosts registry name→address pins for the daemon
+ * @property {{ source: string, target: string } | null} registryCa registry CA mount when configured
+ * @property {Record<string, string>} env daemon environment (only SSL_CERT_FILE for the registry CA)
  */
 
 /** @param {string} buildId */
@@ -185,12 +242,17 @@ export function validateBuildKitImage(image) {
  * forbidden, and `assertBuildKitDaemonSpecIsolated` rejects any other
  * shape.
  *
- * @param {{ claim: BuildClaim, image: string, runtime: 'runsc' | null, networkName: string, dnsServers: string[], cacheStateDir?: string | null, cacheRoot?: string | null, containerName?: string }} input
+ * @param {{ claim: BuildClaim, image: string, runtime: 'runsc' | null, networkName: string, dnsServers: string[], cacheStateDir?: string | null, cacheRoot?: string | null, containerName?: string, registryEndpoint?: { hostname: string, port: number, addresses: string[] } | null, registryCaFile?: string | null }} input
  * @returns {BuildKitDaemonSpec}
  */
 export function createBuildKitDaemonSpec(input) {
   const limits = input.claim.limits
   const cacheStateDir = input.cacheStateDir ?? null
+  const registryEndpoint = input.registryEndpoint ?? null
+  const registryCaFile =
+    input.registryCaFile === undefined || input.registryCaFile === null
+      ? null
+      : validateRegistryCaFile(input.registryCaFile)
   /** @type {BuildKitDaemonSpec['tmpfs']} */
   const tmpfs = [
     { target: '/tmp', sizeMb: 64, mode: '1777' },
@@ -234,21 +296,50 @@ export function createBuildKitDaemonSpec(input) {
       diskMb: limits.diskMb,
     },
     tmpfs,
-    mounts:
-      cacheStateDir === null
+    mounts: [
+      ...(cacheStateDir === null
         ? []
-        : [{ type: 'bind', source: cacheStateDir, target: BUILDKIT_STATE_TARGET }],
+        : [
+            {
+              type: /** @type {'bind'} */ ('bind'),
+              source: cacheStateDir,
+              target: BUILDKIT_STATE_TARGET,
+            },
+          ]),
+      ...(registryCaFile === null
+        ? []
+        : [
+            {
+              type: /** @type {'bind'} */ ('bind'),
+              source: registryCaFile,
+              target: REGISTRY_CA_TARGET,
+              readOnly: true,
+            },
+          ]),
+    ],
     cacheRoot: input.cacheRoot ?? null,
     cacheStateDir,
+    addHosts:
+      registryEndpoint === null
+        ? []
+        : registryEndpoint.addresses.map((address) => ({
+            hostname: registryEndpoint.hostname,
+            address,
+          })),
+    registryCa:
+      registryCaFile === null ? null : { source: registryCaFile, target: REGISTRY_CA_TARGET },
+    env: registryCaFile === null ? {} : { SSL_CERT_FILE: REGISTRY_CA_TARGET },
   }
 }
 
 /**
  * Fail closed if the sandbox shape regresses. Cache-off daemons receive no
  * mounts at all: the executor streams inputs through the BuildKit session
- * instead. A cache-mode daemon may bind exactly one mount — its owner's
- * state directory directly under `<cacheRoot>/state/<storage-id>` — and
- * nothing else, so a host path can never enter through a mount option.
+ * instead. A cache-mode daemon may bind its owner's state directory
+ * directly under `<cacheRoot>/state/<storage-id>`. The only other mount
+ * ever allowed is the read-only registry CA bundle at its fixed target,
+ * and only when the spec declares it, so a host path can never enter
+ * through a mount option.
  *
  * @param {BuildKitDaemonSpec & { mounts?: unknown[], env?: Record<string, string> }} spec
  */
@@ -264,35 +355,79 @@ export function assertBuildKitDaemonSpecIsolated(spec) {
   if (!Array.isArray(spec.dnsServers) || spec.dnsServers.length === 0) {
     fail('BuildKit daemon must receive public resolvers')
   }
-  if (Array.isArray(spec.mounts) && spec.mounts.length > 0) {
-    const rejectMounts = () =>
-      fail('BuildKit daemon must not receive host mounts other than its cache state directory')
-    if (spec.mounts.length !== 1) rejectMounts()
-    const mount = /** @type {Record<string, unknown>} */ (spec.mounts[0])
+  const mounts = Array.isArray(spec.mounts) ? spec.mounts : []
+  const rejectMounts = () =>
+    fail(
+      'BuildKit daemon must not receive host mounts other than its cache state directory and registry CA file'
+    )
+  if (mounts.length > 2) rejectMounts()
+  /** @type {Set<unknown>} */
+  const mountTargets = new Set()
+  let cacheMountSeen = false
+  let registryCaMountSeen = false
+  for (const rawMount of mounts) {
+    const mount = /** @type {Record<string, unknown>} */ (rawMount)
     if (
+      mount === null ||
+      typeof mount !== 'object' ||
       mount.type !== 'bind' ||
-      mount.target !== BUILDKIT_STATE_TARGET ||
       typeof mount.source !== 'string' ||
+      !isAbsolute(mount.source) ||
       mount.source.includes(',') ||
-      mount.readOnly === true
+      mountTargets.has(mount.target)
     ) {
       rejectMounts()
     }
+    mountTargets.add(mount.target)
     const source = /** @type {string} */ (mount.source)
-    if (
-      typeof spec.cacheRoot !== 'string' ||
-      spec.cacheRoot.length === 0 ||
-      spec.cacheStateDir !== source ||
-      dirname(resolve(source)) !== resolve(spec.cacheRoot, 'state') ||
-      !CACHE_STORAGE_ID.test(source.split('/').pop() ?? '')
-    ) {
+    if (mount.target === BUILDKIT_STATE_TARGET) {
+      if (mount.readOnly === true) rejectMounts()
+      if (
+        typeof spec.cacheRoot !== 'string' ||
+        spec.cacheRoot.length === 0 ||
+        spec.cacheStateDir !== source ||
+        dirname(resolve(source)) !== resolve(spec.cacheRoot, 'state') ||
+        !CACHE_STORAGE_ID.test(source.split('/').pop() ?? '')
+      ) {
+        rejectMounts()
+      }
+      if (spec.tmpfs.some((entry) => entry.target === BUILDKIT_STATE_TARGET)) {
+        fail('BuildKit daemon cache state mount conflicts with its tmpfs state directory')
+      }
+      cacheMountSeen = true
+    } else if (mount.target === REGISTRY_CA_TARGET) {
+      if (
+        mount.readOnly !== true ||
+        spec.registryCa?.source !== source ||
+        spec.registryCa?.target !== REGISTRY_CA_TARGET ||
+        spec.env?.SSL_CERT_FILE !== REGISTRY_CA_TARGET
+      ) {
+        rejectMounts()
+      }
+      registryCaMountSeen = true
+    } else {
       rejectMounts()
     }
-    if (spec.tmpfs.some((entry) => entry.target === BUILDKIT_STATE_TARGET)) {
-      fail('BuildKit daemon cache state mount conflicts with its tmpfs state directory')
-    }
-  } else if (spec.cacheStateDir) {
+  }
+  if (spec.cacheStateDir && !cacheMountSeen) {
     fail('BuildKit daemon cache state directory is not bound as a mount')
+  }
+  if (spec.registryCa && !registryCaMountSeen) {
+    fail('BuildKit daemon registry CA file is not bound as a read-only mount')
+  }
+  if (!spec.registryCa && spec.env?.SSL_CERT_FILE !== undefined) {
+    fail('BuildKit daemon SSL_CERT_FILE requires the registry CA mount')
+  }
+  if (spec.addHosts !== undefined) {
+    if (!Array.isArray(spec.addHosts)) fail('BuildKit daemon registry add-host entries are invalid')
+    for (const entry of spec.addHosts) {
+      if (
+        !/^[a-z0-9][a-z0-9.-]{0,251}$/i.test(entry.hostname ?? '') ||
+        parseIpAddress(entry.address ?? '') === null
+      ) {
+        fail('BuildKit daemon registry add-host entries are invalid')
+      }
+    }
   }
   if (spec.env) {
     for (const [key, value] of Object.entries(spec.env)) {
@@ -344,16 +479,24 @@ export function buildKitDaemonRunArguments(spec) {
     ...(spec.runtime === 'runsc' ? ['--runtime=runsc'] : []),
     `--network=${spec.networkName}`,
     ...spec.dnsServers.map((server) => `--dns=${server}`),
+    ...(spec.addHosts ?? []).map((entry) => `--add-host=${entry.hostname}:${entry.address}`),
+    ...Object.entries(spec.env ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, value]) => `--env=${key}=${value}`),
     `--user=${spec.user}`,
     '--read-only',
     '--cap-drop=ALL',
     '--cap-add=SETUID',
     '--cap-add=SETGID',
-    // runc needs these relaxations for rootlesskit's user namespaces and the
-    // per-step /proc mounts. gVisor already interposes on those syscalls, so
-    // the stronger runsc path does not weaken the host filters.
+    // rootlesskit creates a user namespace, which the engine's default
+    // seccomp profile refuses without CAP_SYS_ADMIN, so both runtimes run the
+    // daemon without that profile. Under runsc the profile would only filter
+    // syscalls inside the gVisor sandbox: the host kernel keeps gVisor's own
+    // filter, and AppArmor and the masked /proc paths stay in place. runc
+    // additionally needs the AppArmor and /proc relaxations for rootlesskit and
+    // the per-step /proc mounts.
     ...(spec.runtime === 'runsc'
-      ? []
+      ? ['--security-opt=seccomp=unconfined']
       : [
           '--security-opt=seccomp=unconfined',
           '--security-opt=apparmor=unconfined',
@@ -368,18 +511,53 @@ export function buildKitDaemonRunArguments(spec) {
     '--stop-timeout=5',
   ]
   for (const mount of spec.tmpfs) {
+    // Docker mounts --tmpfs noexec unless told otherwise, so the flag is
+    // always explicit. Only the cache-off state directory is executable:
+    // BuildKit unpacks image layers there, and when the daemon cannot mount
+    // overlayfs (rootless under runsc) the native snapshotter runs each RUN
+    // step straight from that directory, which a noexec mount refuses with
+    // `exec /bin/sh: permission denied`. Scratch tmpfs stays noexec.
+    const exec = mount.target === BUILDKIT_STATE_TARGET ? 'exec' : 'noexec'
     args.push(
-      `--tmpfs=${mount.target}:rw,nosuid,nodev,size=${mount.sizeMb}m,mode=${mount.mode}` +
+      `--tmpfs=${mount.target}:rw,${exec},nosuid,nodev,size=${mount.sizeMb}m,mode=${mount.mode}` +
         (mount.uid === undefined ? '' : `,uid=${mount.uid},gid=${mount.gid}`)
     )
   }
   for (const mount of spec.mounts) {
     // `assertBuildKitDaemonSpecIsolated` has already proven the source is a
-    // hex storage directory under the cache root with no CSV characters.
-    args.push(`--mount=type=bind,src=${mount.source},dst=${mount.target}`)
+    // hex storage directory under the cache root (or the fixed registry CA
+    // file) with no CSV characters.
+    args.push(
+      `--mount=type=bind,src=${mount.source},dst=${mount.target}` +
+        (mount.readOnly === true ? ',readonly' : '')
+    )
   }
   args.push(spec.image)
   return args
+}
+
+const BUILDCTL_ERROR_LINE = /^(?:#\d+\s+)?error\b/i
+const BUILDCTL_TAIL_CHARS = 400
+
+/**
+ * buildctl prints its step progress first and the reason for a failure last,
+ * on a trailing `error:` line (or a step's `#N ERROR:` line). A summary cut
+ * from the start of the output would only ever show the first progress
+ * steps, so keep everything from the last error line on, or the output's
+ * tail when there is none.
+ *
+ * @param {string} output redacted buildctl output
+ * @returns {string}
+ */
+export function buildctlFailureReason(output) {
+  const lines = output.split(/\r?\n/)
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (BUILDCTL_ERROR_LINE.test(lines[index].trim())) {
+      return lines.slice(index).join('\n')
+    }
+  }
+  const text = output.trim()
+  return text.length <= BUILDCTL_TAIL_CHARS ? text : text.slice(-BUILDCTL_TAIL_CHARS)
 }
 
 /**
@@ -632,13 +810,17 @@ export function parseBuildMetadataDigest(metadataText, expectedImageName) {
  * Allowlisted host environment for docker/buildctl. DOCKER_CONFIG is a fresh
  * per-build directory containing only this build's registry credential; the
  * plane token, runner environment and unrelated Docker credentials are never
- * inherited.
+ * inherited. `extraEnv` is the one deliberate addition: buildctl is also the
+ * OAuth token client for the push, so when the operator configured a
+ * registry CA file the caller pins `SSL_CERT_FILE` to the runner-side path
+ * (the daemon receives the same bundle through its read-only mount).
  *
  * @param {Record<string, string | undefined>} env
  * @param {string | null} dockerConfigDir
+ * @param {Record<string, string>} [extraEnv]
  * @returns {Record<string, string>}
  */
-export function buildkitClientEnvironment(env, dockerConfigDir) {
+export function buildkitClientEnvironment(env, dockerConfigDir, extraEnv = {}) {
   /** @type {Record<string, string>} */
   const clean = {
     PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
@@ -655,7 +837,7 @@ export function buildkitClientEnvironment(env, dockerConfigDir) {
     const value = env[key]
     if (value !== undefined) clean[key] = value
   }
-  return clean
+  return { ...clean, ...extraEnv }
 }
 
 /**
@@ -678,6 +860,8 @@ export class BuildKitExecutor {
    *   networkImage?: string | null,
    *   dnsServers?: string[],
    *   denyCidrs?: string[],
+   *   registryCaFile?: string | null,
+   *   resolveHost?: (hostname: string) => Promise<string[]>,
    *   redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean },
    *   registryClient?: import('./registryClient.mjs').RegistryClientPort,
    *   clock?: () => number,
@@ -710,6 +894,67 @@ export class BuildKitExecutor {
         : validateNetworkImage(options.networkImage)
     this.dnsServers = parseDnsServers(options.dnsServers)
     this.denyCidrs = options.denyCidrs ?? []
+    this.registryCaFile =
+      options.registryCaFile === undefined || options.registryCaFile === null
+        ? null
+        : validateRegistryCaFile(options.registryCaFile)
+    this.resolveHost =
+      options.resolveHost ??
+      (async (hostname) =>
+        (await dnsLookup(hostname, { all: true, verbatim: true })).map((entry) => entry.address))
+  }
+
+  /**
+   * Resolve the claim's push registry from the runner's own network
+   * perspective (the runner sits on the plane<->registry network, so an
+   * in-network registry alias resolves there) and pin the answers for the
+   * daemon: one `--add-host` entry per address plus one narrow egress
+   * allow rule per address on the registry port. Resolution runs here,
+   * before any daemon starts, and every failure is a closed
+   * `BUILD_NETWORK_POLICY_FAILED` — a build that cannot prove where its
+   * registry is must not run unfiltered instead.
+   *
+   * @param {BuildClaim} claim
+   * @returns {Promise<{ hostname: string, port: number, addresses: string[] }>}
+   */
+  async registryAccessForClaim(claim) {
+    const endpoint = parseRegistryEndpoint(claim.push.registry)
+    /** @type {string[]} */
+    let addresses
+    if (isIP(endpoint.hostname)) {
+      addresses = [endpoint.hostname]
+    } else {
+      try {
+        addresses = await this.resolveHost(endpoint.hostname)
+      } catch (cause) {
+        throw new RunnerError(
+          'BUILD_NETWORK_POLICY_FAILED',
+          `push registry host ${endpoint.hostname} could not be resolved`,
+          { step: 'build', cause }
+        )
+      }
+    }
+    /** @param {string} message */
+    const failure = (message) =>
+      new RunnerError('BUILD_NETWORK_POLICY_FAILED', message, { step: 'build' })
+    if (!Array.isArray(addresses) || addresses.length === 0 || addresses.length > 16) {
+      throw failure(`push registry host ${endpoint.hostname} did not resolve to an address`)
+    }
+    /** @type {string[]} */
+    const unique = []
+    for (const address of addresses) {
+      if (parseIpAddress(address ?? '') === null) {
+        throw failure(`push registry host ${endpoint.hostname} resolved to an invalid address`)
+      }
+      if (isCloudMetadataAddress(address)) {
+        throw failure(`push registry host ${endpoint.hostname} resolved to a metadata address`)
+      }
+      if (isLoopbackAddress(address)) {
+        throw failure(`push registry host ${endpoint.hostname} resolved to a loopback address`)
+      }
+      if (!unique.includes(address)) unique.push(address)
+    }
+    return { hostname: endpoint.hostname, port: endpoint.port, addresses: unique }
   }
 
   /**
@@ -944,7 +1189,7 @@ export class BuildKitExecutor {
    * @returns {Promise<boolean>}
    */
   async cleanupNetwork(networkName, envDir) {
-    try {
+    const remove = async () => {
       const result = await this.runDocker(
         buildNetworkRemoveArguments(networkName),
         15_000,
@@ -952,9 +1197,169 @@ export class BuildKitExecutor {
         new AbortController().signal
       )
       const missing = /no such network|network .* not found/i.test(result.stderr)
-      return (result.code === 0 && !result.timedOut) || missing
+      return {
+        removed: (result.code === 0 && !result.timedOut) || missing,
+        attached: /active endpoints/i.test(result.stderr),
+      }
+    }
+    try {
+      const first = await remove()
+      if (first.removed || !first.attached) return first.removed
+      // The daemon and holder are gone by now, so a remaining endpoint is
+      // the local registry this runner attached (possibly by a crashed
+      // runner process). Detach it, then remove the bridge.
+      const endpoints = await this.runDocker(
+        buildNetworkEndpointsArguments(networkName),
+        15_000,
+        envDir,
+        new AbortController().signal
+      )
+      if (endpoints.code !== 0 || endpoints.timedOut) return false
+      for (const id of endpoints.stdout.split(/\s+/).filter(Boolean)) {
+        const detached = await this.runDocker(
+          buildNetworkDisconnectArguments(networkName, id),
+          15_000,
+          envDir,
+          new AbortController().signal
+        )
+        if (
+          (detached.code !== 0 || detached.timedOut) &&
+          !/is not connected/i.test(detached.stderr)
+        )
+          return false
+      }
+      return (await remove()).removed
     } catch {
       return false
+    }
+  }
+
+  /**
+   * Run one Docker call of the local-registry path; every failure is a
+   * closed `BUILD_NETWORK_POLICY_FAILED`.
+   *
+   * @param {string[]} args
+   * @param {string} operation
+   * @param {{ envDir: string, signal: AbortSignal, deadline: number }} context
+   * @returns {Promise<string>} stdout
+   */
+  async registryDocker(args, operation, context) {
+    let result
+    try {
+      result = await this.runDocker(
+        args,
+        Math.min(15_000, this.remainingMs(context.deadline)),
+        context.envDir,
+        context.signal
+      )
+    } catch (cause) {
+      throw new RunnerError('BUILD_NETWORK_POLICY_FAILED', `${operation} failed`, {
+        cause,
+        step: 'build',
+      })
+    }
+    this.assertNetworkOutcome(result, operation)
+    return result.stdout
+  }
+
+  /**
+   * The labelled build registry container on this Docker host whose address
+   * the claim's registry host resolved to, or null when the registry is not
+   * such a local container (a remote registry is reached through the bridge
+   * NAT like any public destination).
+   *
+   * @param {{ hostname: string, port: number, addresses: string[] }} registryAccess
+   * @param {{ envDir: string, signal: AbortSignal, deadline: number }} context
+   * @returns {Promise<string | null>}
+   */
+  async findLocalRegistryContainer(registryAccess, context) {
+    // A container on a local bridge only ever has a private address; a
+    // publicly routable registry is remote and needs no Docker lookup.
+    if (registryAccess.addresses.every((address) => isGloballyRoutableAddress(address))) {
+      return null
+    }
+    const ids = (
+      await this.registryDocker(localRegistryListArguments(), 'local registry lookup', context)
+    )
+      .split(/\s+/)
+      .filter(Boolean)
+    if (ids.length === 0) return null
+    const containers = parseLocalRegistryInspect(
+      await this.registryDocker(
+        localRegistryInspectArguments(ids),
+        'local registry inspect',
+        context
+      )
+    )
+    const matches = containers.filter((container) =>
+      [...container.networks.values()].some((addresses) =>
+        addresses.some((address) => registryAccess.addresses.includes(address))
+      )
+    )
+    if (matches.length > 1) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        `push registry host ${registryAccess.hostname} matches more than one local registry container`,
+        { step: 'build' }
+      )
+    }
+    return matches[0]?.id ?? null
+  }
+
+  /**
+   * Attach the local registry container to a build bridge and return the
+   * registry endpoint as the daemon on that bridge must reach it: the same
+   * hostname and port, pinned to the registry's address on this bridge.
+   *
+   * @param {{
+   *   containerId: string,
+   *   networkName: string,
+   *   registryAccess: { hostname: string, port: number, addresses: string[] },
+   *   envDir: string,
+   *   signal: AbortSignal,
+   *   deadline: number,
+   * }} input
+   * @returns {Promise<{ hostname: string, port: number, addresses: string[] }>}
+   */
+  async attachLocalRegistry(input) {
+    await this.registryDocker(
+      localRegistryAttachArguments(input.networkName, input.containerId),
+      'local registry attach',
+      input
+    )
+    const [container] = parseLocalRegistryInspect(
+      await this.registryDocker(
+        localRegistryInspectArguments([input.containerId]),
+        'local registry readback',
+        input
+      )
+    )
+    const addresses =
+      container?.id === input.containerId ? container.networks.get(input.networkName) : undefined
+    if (addresses === undefined || addresses.length === 0) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'local registry has no address on the build network after attach',
+        { step: 'build' }
+      )
+    }
+    for (const address of addresses) {
+      if (
+        parseIpAddress(address) === null ||
+        isCloudMetadataAddress(address) ||
+        isLoopbackAddress(address)
+      ) {
+        throw new RunnerError(
+          'BUILD_NETWORK_POLICY_FAILED',
+          'local registry build-network address is not a usable registry address',
+          { step: 'build' }
+        )
+      }
+    }
+    return {
+      hostname: input.registryAccess.hostname,
+      port: input.registryAccess.port,
+      addresses,
     }
   }
 
@@ -969,6 +1374,7 @@ export class BuildKitExecutor {
    * @param {{
    *   claim: BuildClaim,
    *   scopeId?: string,
+   *   allowRegistryPeer?: boolean,
    *   envDir: string,
    *   signal: AbortSignal,
    *   deadline: number,
@@ -998,6 +1404,7 @@ export class BuildKitExecutor {
           networkName,
           buildId: input.claim.buildId,
           runnerId: input.claim.runnerId,
+          allowRegistryPeer: input.allowRegistryPeer === true,
         }),
         Math.min(15_000, this.remainingMs(input.deadline)),
         input.envDir,
@@ -1036,6 +1443,7 @@ export class BuildKitExecutor {
    *   deadline: number,
    *   daemonName: string,
    *   gatewayAddresses: string[],
+   *   allowTcp?: { address: string, port: number }[],
    * }} input
    * @returns {Promise<string>} holder container name
    */
@@ -1069,6 +1477,7 @@ export class BuildKitExecutor {
         denyCidrs: this.denyCidrs,
         resolvers: this.dnsServers,
         gatewayAddresses: input.gatewayAddresses,
+        allowTcp: input.allowTcp ?? [],
       })
       const apply = await this.runDockerWithInput(
         buildNetworkRulesExecArguments(holderName),
@@ -1096,7 +1505,50 @@ export class BuildKitExecutor {
       return holderName
     } catch (error) {
       await this.cleanupContainer(holderName, input.envDir)
+      if (!input.signal.aborted) await this.logExitedDaemon(input.daemonName, input.envDir)
       throw error
+    }
+  }
+
+  /**
+   * Operator diagnostics for a BuildKit daemon that stopped before the build
+   * network was installed. The redacted log tail goes to the runner log only,
+   * never into the tenant-visible build error. A running daemon logs nothing.
+   *
+   * @param {string} daemonName
+   * @param {string} envDir
+   */
+  async logExitedDaemon(daemonName, envDir) {
+    const signal = AbortSignal.timeout(12_000)
+    try {
+      const state = await this.runDocker(
+        [
+          'inspect',
+          '--format',
+          '{{.State.Status}} exit={{.State.ExitCode}} {{.State.Error}}',
+          daemonName,
+        ],
+        5_000,
+        envDir,
+        signal
+      )
+      const status = state.code === 0 ? state.stdout.trim() : ''
+      if (!status.startsWith('exited') && !status.startsWith('dead')) return
+      let tail = ''
+      if (this.redactor) {
+        const logs = await this.runDocker(
+          ['logs', '--tail', '40', daemonName],
+          5_000,
+          envDir,
+          signal
+        )
+        tail = conciseText(this.redactor.redact(`${logs.stdout}\n${logs.stderr}`), 4000)
+      }
+      console.warn(
+        `[openflare-build-runner] BuildKit daemon ${daemonName} stopped during startup (${conciseText(status, 200)})${tail ? `: ${tail}` : ''}`
+      )
+    } catch {
+      // Diagnostics only: the caller already reports the build failure.
     }
   }
 
@@ -1110,7 +1562,11 @@ export class BuildKitExecutor {
    */
   async runBuildctl(args, timeoutMs, envDir, outputLimitBytes, signal) {
     return this.processRunner.run(this.buildctlBinary, args, {
-      env: buildkitClientEnvironment(this.hostEnv ?? process.env, envDir),
+      env: buildkitClientEnvironment(
+        this.hostEnv ?? process.env,
+        envDir,
+        this.registryCaFile === null ? {} : { SSL_CERT_FILE: this.registryCaFile }
+      ),
       timeoutMs,
       maxOutputBytes: outputLimitBytes,
       signal,
@@ -1119,7 +1575,10 @@ export class BuildKitExecutor {
 
   /** @param {ProcessResult} result @param {string} operation */
   failureDetail(result, operation) {
-    const detail = conciseText(this.redactor?.redact(result.stderr || result.stdout) ?? '', 400)
+    const detail = conciseText(
+      buildctlFailureReason(this.redactor?.redact(result.stderr || result.stdout) ?? ''),
+      400
+    )
     return `${operation} exited with code ${result.code ?? 'unknown'}${detail ? `: ${detail}` : ''}`
   }
 
@@ -1465,6 +1924,11 @@ export class BuildKitExecutor {
     try {
       input.assertActive('build')
       this.remainingMs(deadline)
+      // Prove the push registry endpoint before any daemon starts: the
+      // daemon gets the resolved addresses pinned as `--add-host` entries
+      // and the build network allows exactly those addresses on the
+      // registry port (see registryAccessForClaim).
+      const registryAccess = await this.registryAccessForClaim(claim)
       const effectiveDockerfile = await readEffectiveDockerfile(dockerfileDir, dockerfilePath)
       const secretFiles = await writeBuildSecretFiles(secretDir, claim.buildEnvironment)
       await mkdir(authDir, { recursive: true, mode: 0o700 })
@@ -1487,7 +1951,19 @@ export class BuildKitExecutor {
       await chmod(join(authDir, 'config.json'), 0o600)
 
       const runtime = await this.detectRuntime(deadline, authDir, signal)
-      const clientEnv = buildkitClientEnvironment(this.hostEnv ?? process.env, authDir)
+      // A registry running as a labelled container on this Docker host is
+      // attached to each build bridge instead of dialled across bridges,
+      // which Linux Docker drops (see findLocalRegistryContainer).
+      const localRegistry = await this.findLocalRegistryContainer(registryAccess, {
+        envDir: authDir,
+        signal,
+        deadline,
+      })
+      const clientEnv = buildkitClientEnvironment(
+        this.hostEnv ?? process.env,
+        authDir,
+        this.registryCaFile === null ? {} : { SSL_CERT_FILE: this.registryCaFile }
+      )
       let daemonContainerName = containerName
 
       /**
@@ -1499,7 +1975,7 @@ export class BuildKitExecutor {
        * exists so the caller can remove it. Shared by the per-build and
        * per-owner worker paths.
        *
-       * @param {{ containerName: string, scopeId: string, cacheStateDir?: string | null, cacheRoot?: string | null }} target
+       * @param {{ containerName: string, scopeId: string, cacheStateDir?: string | null, cacheRoot?: string | null, registryAccess: { hostname: string, port: number, addresses: string[] } }} target
        * @param {{ networkName: string | null, holderName: string | null }} created
        * @returns {Promise<void>}
        */
@@ -1519,11 +1995,23 @@ export class BuildKitExecutor {
         const prepared = await this.prepareBuildNetwork({
           claim,
           scopeId: target.scopeId,
+          allowRegistryPeer: localRegistry !== null,
           envDir: authDir,
           signal,
           deadline,
         })
         created.networkName = prepared.networkName
+        const registryEndpoint =
+          localRegistry === null
+            ? target.registryAccess
+            : await this.attachLocalRegistry({
+                containerId: localRegistry,
+                networkName: prepared.networkName,
+                registryAccess: target.registryAccess,
+                envDir: authDir,
+                signal,
+                deadline,
+              })
 
         const spec = createBuildKitDaemonSpec({
           claim,
@@ -1534,6 +2022,8 @@ export class BuildKitExecutor {
           cacheStateDir: target.cacheStateDir ?? null,
           cacheRoot: target.cacheRoot ?? null,
           containerName: target.containerName,
+          registryEndpoint,
+          registryCaFile: this.registryCaFile,
         })
         const runArgs = buildKitDaemonRunArguments(spec)
         this.assertNoRegisteredSecretInProcessInterface(runArgs, clientEnv)
@@ -1563,6 +2053,10 @@ export class BuildKitExecutor {
           deadline,
           daemonName: spec.containerName,
           gatewayAddresses: prepared.gatewayAddresses,
+          allowTcp: registryEndpoint.addresses.map((address) => ({
+            address,
+            port: registryEndpoint.port,
+          })),
         })
       }
 
@@ -1573,6 +2067,11 @@ export class BuildKitExecutor {
           image: this.image,
           runtime,
           user: BUILDKIT_USER,
+          registryAccess,
+          // A recreated registry container is not attached to a running
+          // worker's bridge, so a new registry id restarts the worker.
+          localRegistry,
+          registryCaFile: this.registryCaFile,
           resources: {
             cpus: claim.limits.cpus,
             memory: claim.limits.memory,
@@ -1599,6 +2098,7 @@ export class BuildKitExecutor {
                   scopeId: cacheSlotNetworkScope(workerName),
                   cacheStateDir: context.stateDir,
                   cacheRoot: context.cacheRoot,
+                  registryAccess,
                 },
                 created
               )
@@ -1644,7 +2144,13 @@ export class BuildKitExecutor {
       } else {
         buildNetwork = { networkName: null, holderName: null }
         await startDaemon(
-          { containerName, scopeId: claim.buildId, cacheStateDir: null, cacheRoot: null },
+          {
+            containerName,
+            scopeId: claim.buildId,
+            cacheStateDir: null,
+            cacheRoot: null,
+            registryAccess,
+          },
           buildNetwork
         )
         daemonContainerName = containerName
