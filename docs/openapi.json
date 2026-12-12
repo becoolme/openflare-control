@@ -10488,6 +10488,217 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_app_catalog",
+        "summary": "List the application template catalog with compatibility status",
+        "tags": [
+          "cells",
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "repository": {
+                              "type": "string"
+                            },
+                            "revision": {
+                              "type": "string"
+                            },
+                            "license": {
+                              "type": "string"
+                            },
+                            "contentSha256": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "repository",
+                            "revision",
+                            "license",
+                            "contentSha256"
+                          ]
+                        },
+                        "templates": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/CatalogTemplateSummary"
+                          }
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "templates"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_app_catalog_by_templateId",
+        "summary": "Get one catalog template with its settings schema and compatibility diagnostics",
+        "tags": [
+          "cells",
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "templateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "repository": {
+                              "type": "string"
+                            },
+                            "revision": {
+                              "type": "string"
+                            },
+                            "license": {
+                              "type": "string"
+                            },
+                            "contentSha256": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "repository",
+                            "revision",
+                            "license",
+                            "contentSha256"
+                          ]
+                        },
+                        "template": {
+                          "$ref": "#/components/schemas/CatalogTemplateDetail"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "template"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}": {
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_assets_manifests_by_digest",
@@ -11670,6 +11881,135 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "template"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                      },
+                      "project": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      "environment": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      "template": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "const": "catalog"
+                          },
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "templateInput": {
+                        "type": "object",
+                        "properties": {
+                          "values": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                            },
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          "volumes": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                            },
+                            "additionalProperties": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100
+                            }
+                          },
+                          "domains": {
+                            "maxItems": 32,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "hostname": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 253
+                                },
+                                "portName": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              },
+                              "required": [
+                                "hostname"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "autoDomain": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "instance": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "vcpuMicros": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "memoryMib": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "diskMb": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "vcpuMicros",
+                              "memoryMib",
+                              "diskMb"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -35394,6 +35734,389 @@
           "updatedAt"
         ],
         "description": "System (control-plane) backup settings. `null` falls back to the backup-runner env defaults; `scheduleHours: 0` and `retentionDays: 0` turn the schedule / age rule off."
+      },
+      "CatalogTemplateDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "compatible-current",
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream"
+            ]
+          },
+          "verification": {
+            "type": "string"
+          },
+          "serviceCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "multiService": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "unavailableReason": {
+            "type": "string",
+            "enum": [
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream",
+              "standalone_containers_unsupported",
+              "container_tcp_ports_unsupported"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogTemplateReason"
+            }
+          },
+          "verificationEvidence": {
+            "type": "array",
+            "items": {}
+          },
+          "features": {
+            "type": "object",
+            "properties": {
+              "serviceCount": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "activeServiceCount": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "multiService": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "serviceCount",
+              "activeServiceCount",
+              "multiService"
+            ]
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogTemplateReason"
+            }
+          },
+          "recipe": {
+            "type": "object",
+            "properties": {
+              "image": {
+                "type": "string"
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "containerPort": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "enum": [
+                        "http",
+                        "tcp"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "containerPort"
+                  ]
+                }
+              },
+              "volumes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "mountPath": {
+                      "type": "string"
+                    },
+                    "readOnly": {
+                      "type": "boolean"
+                    },
+                    "sizeGb": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "mountPath",
+                    "readOnly",
+                    "sizeGb"
+                  ]
+                }
+              },
+              "autoDomain": {
+                "type": "boolean"
+              },
+              "domainRequests": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "requestedHost": {
+                      "type": "string"
+                    },
+                    "portName": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "requestedHost",
+                    "portName"
+                  ]
+                }
+              },
+              "settings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "env",
+                        "secret"
+                      ]
+                    },
+                    "sensitive": {
+                      "type": "boolean"
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "inputPlaceholder": {
+                      "type": "boolean"
+                    },
+                    "generated": {
+                      "type": "boolean"
+                    },
+                    "editable": {
+                      "type": "boolean"
+                    },
+                    "defaultValue": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "kind",
+                    "sensitive",
+                    "required",
+                    "inputPlaceholder",
+                    "generated",
+                    "editable",
+                    "defaultValue"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "image",
+              "ports",
+              "volumes",
+              "autoDomain",
+              "domainRequests",
+              "settings"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "logo",
+          "tags",
+          "status",
+          "verification",
+          "serviceCount",
+          "multiService",
+          "available",
+          "reasons",
+          "verificationEvidence",
+          "features",
+          "diagnostics"
+        ],
+        "description": "Catalog detail with the public settings schema. Secret values and concrete generated helper output are never served."
+      },
+      "CatalogTemplateReason": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "hard",
+              "network",
+              "invalid"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "directive": {
+            "type": "string"
+          },
+          "optional": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "severity",
+          "code",
+          "message"
+        ],
+        "description": "Machine-readable compatibility diagnostic. `optional` marks a capability the bundle flags as non-essential."
+      },
+      "CatalogTemplateSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "compatible-current",
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream"
+            ]
+          },
+          "verification": {
+            "type": "string"
+          },
+          "serviceCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "multiService": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "unavailableReason": {
+            "type": "string",
+            "enum": [
+              "blocked-platform",
+              "unsupported-network",
+              "unsupported-by-design",
+              "invalid-upstream",
+              "standalone_containers_unsupported",
+              "container_tcp_ports_unsupported"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogTemplateReason"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "logo",
+          "tags",
+          "status",
+          "verification",
+          "serviceCount",
+          "multiService",
+          "available",
+          "reasons"
+        ],
+        "description": "One entry of the application template catalog as offered by this cell."
       },
       "ConsoleSession": {
         "type": "object",

@@ -6,6 +6,10 @@
  * worker's Containers tab. Standalone apps live under /apps, and the old
  * /containers URLs redirect to both.
  */
+process.env.OPENFLARE_APP_CATALOG_FILE =
+  process.env.OPENFLARE_APP_CATALOG_FILE ??
+  new URL('../../plane/test-fixtures/app-catalog.v1.json', import.meta.url).pathname
+
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -51,7 +55,10 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   }
 
   beforeAll(async () => {
-    h = await bootHarness()
+    h = await bootHarness(undefined, {
+      resolveImageDigest: async (image) =>
+        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@sha256:${'ee'.repeat(32)}`,
+    })
     browser = await chromium.launch()
     for (const c of [cellId, emptyCell, tplCell, noCapCell])
       await ok('POST', '/api/v1/cells', { cellId: c })
@@ -102,7 +109,11 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await h?.close()
   })
 
-  async function openPage(path: string, c = cellId): Promise<Page> {
+  async function openPage(
+    path: string,
+    c = cellId,
+    beforeOpen?: (page: Page) => Promise<void>
+  ): Promise<Page> {
     const origin = `http://127.0.0.1:${h.consolePort}`
     const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: origin,
@@ -112,6 +123,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       { name: 'openflare-team', value: team, url: origin },
     ])
     const page = await ctx.newPage()
+    if (beforeOpen) await beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: pages that poll never reach network silence. The SPA
     // is client-rendered, so wait for `<main>` (present only once Vue has
@@ -183,6 +195,14 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.route(base, async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
       const body = route.request().postDataJSON() as { name: string; template?: unknown }
+      const catalogTemplate =
+        typeof body.template === 'object' &&
+        body.template !== null &&
+        (body.template as { source?: string }).source === 'catalog'
+      // Catalog templates exercise the real plane create path. The older
+      // official-template assertions below still use a synthetic response so
+      // their one-time password markup does not depend on image resolution.
+      if (catalogTemplate) return route.fallback()
       posted.push(body)
       await route.fulfill(
         json(
@@ -424,6 +444,94 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.waitForURL((u) => u.pathname === '/apps/db', T)
     await page.context().close()
   })
+
+  it('the app catalog explains unavailable templates and creates a compatible one through the real plane', async () => {
+    const page = await openPage('/apps/new?source=image')
+    const posted = await mockStandalone(page)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: 'App catalog' }).click()
+    await expect
+      .poll(async () => page.locator('[data-catalog-template]').count(), T)
+      .toBeGreaterThan(0)
+
+    // The unfiltered grid keeps the cards above the detail form, so a
+    // selection must reveal the detail's nearest edge instead of rendering it
+    // silently off-screen.
+    await page.locator('[data-catalog-template]').first().click()
+    await expect
+      .poll(async () => {
+        const box = await page.locator('[data-catalog-detail]').boundingBox()
+        const viewport = page.viewportSize()
+        return !!box && !!viewport && box.y < viewport.height && box.y + box.height > 0
+      }, T)
+      .toBe(true)
+
+    await page.getByLabel('Search app catalog').fill('stack')
+    await expect.poll(() => page.locator('[data-catalog-template="acme-stack"]').count(), T).toBe(1)
+    await page.locator('[data-catalog-template="acme-stack"]').click()
+    await expect.poll(() => page.locator('[data-catalog-reasons]').count(), T).toBe(1)
+    expect(await page.locator('[data-catalog-reasons]').innerText()).toContain('multi-service')
+
+    const appName = `ct-browser-${suffix}`
+    await page.getByLabel('Search app catalog').fill('notes')
+    await expect.poll(() => page.locator('[data-catalog-template="acme-notes"]').count(), T).toBe(1)
+    await page.locator('[data-catalog-template="acme-notes"]').click()
+    await page.getByLabel('Catalog app name').fill(appName)
+    await page.getByRole('button', { name: 'Create app' }).click()
+    const created = page.locator('[data-template-created]')
+    await expect.poll(() => created.count(), T).toBe(1)
+    const secretText = await created.locator('[data-generated-secret]').innerText()
+    expect(secretText).toContain('NOTES_SECRET_KEY')
+    expect(secretText).not.toContain('__OPENFLARE_GENERATED_')
+    const secretValue = secretText.match(/NOTES_SECRET_KEY\s+([a-z0-9]{16})/)?.[1]
+    expect(secretValue).toBeTruthy()
+    expect(await created.locator('[data-created-hostnames]').innerText()).toContain(
+      `${appName}.workers.example.com`
+    )
+    // This path intentionally was not intercepted: the browser created a real
+    // row through the real plane, and the plane's readback never exposes the secret.
+    expect(posted).toHaveLength(0)
+    const detail = await ok('GET', `/api/v1/cells/${cellId}/teams/${team}/containers/${appName}`)
+    expect((detail.container as { template?: unknown }).template).toMatchObject({
+      id: 'catalog:acme-notes',
+    })
+    expect(JSON.stringify(detail)).toContain('NOTES_SECRET_KEY')
+    expect(JSON.stringify(detail)).not.toContain(secretValue)
+    await page.context().close()
+  })
+
+  it('the app catalog shows a load error and can retry it', async () => {
+    // ofetch retries a failed GET once automatically, so the failing phase
+    // must cover more than a single request: keep failing until the error
+    // branch is visible, then allow the retry-through-click to pass.
+    let failing = true
+    const page = await openPage('/apps/new?source=image', cellId, async (newPage) => {
+      await newPage.route(
+        (url) => url.pathname === `/api/v1/cells/${cellId}/teams/${team}/app-catalog`,
+        async (route) => {
+          if (failing) {
+            return route.fulfill({
+              status: 500,
+              contentType: 'application/json',
+              body: JSON.stringify({ error: { message: 'catalog temporarily unavailable' } }),
+            })
+          }
+          return route.fulfill({ response: await route.fetch() })
+        }
+      )
+      await mockStandalone(newPage)
+    })
+    await page.getByRole('button', { name: 'App catalog' }).click()
+    await expect
+      .poll(() => page.locator('[data-app-catalog]').innerText(), T)
+      .toContain('catalog temporarily unavailable')
+    failing = false
+    await page.getByRole('button', { name: 'Retry' }).click()
+    await expect
+      .poll(async () => page.locator('[data-catalog-template]').count(), T)
+      .toBeGreaterThan(0)
+    await page.context().close()
+  }, 20_000)
 
   it('API never leaks the registry credential ref', async () => {
     const r = await api(h.consolePort, 'GET', `/api/v1/cells/${cellId}/containers`)
