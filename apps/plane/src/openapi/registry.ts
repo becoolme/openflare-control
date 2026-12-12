@@ -1646,6 +1646,15 @@ export const contracts: Record<string, OperationContract> = {
     query: observabilityTailQuery,
     response: z.looseObject({}),
   },
+  'GET /api/v1/observability/settings': {
+    summary: 'Get read-only instance observability settings',
+    description:
+      'Instance-wide settings that shape log capture: `requestBody` is the `PLANE_LOGS_REQUEST_BODY` kill switch (`allow` honours the per-worker setting, `off` strips captured request bodies at ingest) and `logRetentionDays` is the `PLANE_LOG_RETENTION_DAYS` store retention (0 means keep forever).',
+    response: z.looseObject({
+      requestBody: z.enum(['allow', 'off']),
+      logRetentionDays: z.number().int(),
+    }),
+  },
   // ------------------------------------------------------------- backups
   'GET /api/v1/backups/settings': {
     summary: 'Get system backup settings',

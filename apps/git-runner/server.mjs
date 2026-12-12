@@ -94,8 +94,7 @@ try {
         githubClient
           ? {}
           : {
-              tokenProvider: (job) =>
-                planeClient.createInstallationToken(job.installationId, job.repositoryName),
+              tokenProvider: (job) => planeClient.createInstallationToken(job),
             }
       ),
       new GitLabProvider(),

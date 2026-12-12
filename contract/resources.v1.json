@@ -606,6 +606,7 @@
         "GET /api/v1/observability/invocations/{id}",
         "GET /api/v1/observability/logs",
         "GET /api/v1/observability/logs/stats",
+        "GET /api/v1/observability/settings",
         "GET /api/v1/observability/tail"
       ],
       "bindings": [],

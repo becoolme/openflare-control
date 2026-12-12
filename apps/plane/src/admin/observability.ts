@@ -218,6 +218,15 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
   const tailConnectionCounts = new Map<string, number>()
   const base = '/api/v1/observability'
 
+  app.get(`${base}/settings`, async (c) => {
+    if (!deps.logstore) throw new OfControlError(503, 'Log store unavailable')
+    // Instance-wide read-only settings (the `PLANE_LOGS_REQUEST_BODY` kill
+    // switch and log retention); the caller scope only gates access, the
+    // values themselves are not tenant data.
+    await scopeFor(c, deps, {})
+    return c.json({ data: deps.logstore.observabilitySettings() })
+  })
+
   app.get(`${base}/logs`, async (c) => {
     if (!deps.logstore) throw new OfControlError(503, 'Log store unavailable')
     const q = parse(baseQuery, c.req.query())

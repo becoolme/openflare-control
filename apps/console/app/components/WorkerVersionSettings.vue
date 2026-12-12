@@ -105,6 +105,9 @@ function removeFlag(index: number) {
   edits.value = { ...edits.value, compatibilityFlags: flags.value.filter((_, i) => i !== index) }
 }
 const configuredLimits = computed(() => currentValue('quotas') as Record<string, number> | null)
+const configuredObservability = computed(
+  () => currentValue('observability') as Record<string, unknown> | null
+)
 function readField() {
   const value =
     currentValue(field.value) ?? (Object.hasOwn(defaults, field.value) ? defaults[field.value] : [])
@@ -542,6 +545,12 @@ function addBinding() {
             :worker="worker"
             :configured="configuredLimits"
             @change="edits = { ...edits, quotas: $event }"
+            @validity="fieldInvalid = !$event"
+          />
+          <WorkerObservabilitySettings
+            v-else-if="field === 'observability'"
+            :configured="configuredObservability"
+            @change="edits = { ...edits, observability: $event }"
             @validity="fieldInvalid = !$event"
           />
           <textarea

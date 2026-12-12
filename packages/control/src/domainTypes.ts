@@ -141,12 +141,18 @@ export interface OfQuotasRecord {
 }
 
 /** CF `[observability]` — effective Worker Logs gates + head sampling
- * stored on the serving version (`null` = collection defaults). */
+ * stored on the serving version (`null` = collection defaults). The
+ * `requestBody*` fields are the opt-in masked request body capture
+ * settings (off by default); absent means the runtime defaults
+ * (capture off, 8 KiB bound, contact masking on). */
 export interface OfObservability {
   readonly enabled: boolean
   readonly logsEnabled: boolean
   readonly invocationLogs: boolean
   readonly headSamplingRatePpm: number
+  readonly requestBodyCapture?: boolean
+  readonly requestBodyMaxBytes?: number | null
+  readonly requestBodyMaskContact?: boolean
 }
 
 /** Workers Cache (`[cache]`) — version-scoped entrypoint response cache.

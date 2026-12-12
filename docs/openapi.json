@@ -20110,6 +20110,24 @@
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 1000000
+                          },
+                          "requestBodyCapture": {
+                            "type": "boolean"
+                          },
+                          "requestBodyMaxBytes": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 16384
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "requestBodyMaskContact": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -24570,6 +24588,24 @@
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 1000000
+                          },
+                          "requestBodyCapture": {
+                            "type": "boolean"
+                          },
+                          "requestBodyMaxBytes": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 16384
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "requestBodyMaskContact": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -30533,6 +30569,73 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      }
+    },
+    "/api/v1/observability/settings": {
+      "get": {
+        "operationId": "get_observability_settings",
+        "summary": "Get read-only instance observability settings",
+        "description": "Instance-wide settings that shape log capture: `requestBody` is the `PLANE_LOGS_REQUEST_BODY` kill switch (`allow` honours the per-worker setting, `off` strips captured request bodies at ingest) and `logRetentionDays` is the `PLANE_LOG_RETENTION_DAYS` store retention (0 means keep forever).",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "requestBody": {
+                          "type": "string",
+                          "enum": [
+                            "allow",
+                            "off"
+                          ]
+                        },
+                        "logRetentionDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "requestBody",
+                        "logRetentionDays"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/observability/tail": {

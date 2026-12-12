@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { applyClientIpMode } from './logstore/clientIp.js'
+import { logStoreConfigFromEnv } from './logstore/config.js'
 import { LogStore, dayForTs } from './logstore/store.js'
 import { parsePushRecords } from './logstore/push.js'
+import { remaskRequestBody, sanitizeRequestBody } from './logstore/requestBody.js'
 import { TailHub, tailMatches } from './logstore/tail.js'
 import type { LogWriteRecord } from './logstore/types.js'
 
@@ -259,6 +261,197 @@ describe('push parsing and tail hub', () => {
     unsubscribe()
     current += 1001
     expect(hub.fastDrain()).toEqual([])
+  })
+
+  it('parses the request body kill switch from the environment', () => {
+    expect(logStoreConfigFromEnv({}).requestBodyMode).toBe('allow')
+    expect(logStoreConfigFromEnv({ PLANE_LOGS_REQUEST_BODY: 'off' }).requestBodyMode).toBe('off')
+    expect(logStoreConfigFromEnv({ PLANE_LOGS_REQUEST_BODY: 'allow' }).requestBodyMode).toBe(
+      'allow'
+    )
+    expect(() => logStoreConfigFromEnv({ PLANE_LOGS_REQUEST_BODY: 'sometimes' })).toThrow(
+      /PLANE_LOGS_REQUEST_BODY/
+    )
+  })
+
+  it('re-masks a planted secret the runtime did not mask', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart'
+    const parsed = parsePushRecords(
+      [
+        {
+          workerId: 'team-a:api',
+          seq: 1,
+          tsMs: now,
+          message: 'outcome',
+          meta: {
+            requestBody: {
+              contentType: 'application/json',
+              size: 120,
+              truncated: false,
+              captured: true,
+              masked: { key: 1 },
+              body: JSON.stringify({
+                user: 'amy',
+                password: 'hunter2',
+                nested: { token: 'abc123' },
+                note: `Bearer ${jwt}`,
+              }),
+            },
+          },
+        },
+      ],
+      () => 'team-a'
+    )
+    expect(parsed.malformed).toEqual([])
+    const stored = parsed.records[0]!.meta!.requestBody as {
+      captured: boolean
+      body: string
+      masked: Record<string, number>
+    }
+    expect(stored.captured).toBe(true)
+    expect(stored.body).not.toContain('hunter2')
+    expect(stored.body).not.toContain('abc123')
+    expect(stored.body).not.toContain(jwt)
+    expect(stored.body).toContain('"user":"amy"')
+    // password + token keys changed on this pass, on top of the reported 1.
+    expect(stored.masked.key).toBe(3)
+    // The JWT pattern runs before the Bearer pattern, so the token inside
+    // the Bearer value is counted as a JWT.
+    expect(stored.masked.jwt).toBe(1)
+  })
+
+  it('re-masks form bodies and card numbers, sparing Luhn-invalid digits', () => {
+    const form = sanitizeRequestBody(
+      {
+        contentType: 'application/x-www-form-urlencoded',
+        size: 26,
+        truncated: false,
+        captured: true,
+        masked: {},
+        body: 'user=amy&password=hunter2',
+      },
+      'allow'
+    )
+    expect(form?.captured).toBe(true)
+    expect(form?.body).toContain('password=[REDACTED]')
+    expect(form?.body).not.toContain('hunter2')
+    expect(form?.masked?.key).toBe(1)
+
+    const valid = remaskRequestBody('card 4111 1111 1111 1111 end', 'text/plain')
+    expect(valid.body).toBe('card [REDACTED:card] end')
+    expect(valid.masked.card).toBe(1)
+    const invalid = remaskRequestBody('card 4111 1111 1111 1112 end', 'text/plain')
+    expect(invalid.body).toBe('card 4111 1111 1111 1112 end')
+    expect(invalid.masked.card).toBeUndefined()
+  })
+
+  it('does not double count values the runtime already redacted', () => {
+    const stored = sanitizeRequestBody(
+      {
+        contentType: 'application/json',
+        size: 26,
+        truncated: false,
+        captured: true,
+        masked: { key: 1, jwt: 1 },
+        body: JSON.stringify({ password: '[REDACTED]', auth: '[REDACTED:jwt]' }),
+      },
+      'allow'
+    )
+    expect(stored?.masked).toEqual({ key: 1, jwt: 1 })
+  })
+
+  it('rejects unknown request body shapes and uncaptured bodies', () => {
+    const base = {
+      contentType: 'application/json',
+      size: 10,
+      truncated: false,
+      captured: true,
+      masked: {},
+      body: '{}',
+    }
+    expect(sanitizeRequestBody({ ...base, evil: 'x' }, 'allow')).toBeUndefined()
+    expect(sanitizeRequestBody({ ...base, masked: { nope: 1 } }, 'allow')).toBeUndefined()
+    expect(sanitizeRequestBody({ ...base, body: 'x'.repeat(16_385) }, 'allow')).toBeUndefined()
+    expect(
+      sanitizeRequestBody(
+        {
+          contentType: 'application/json',
+          size: 1,
+          captured: false,
+          reason: 'too_large',
+          body: 'x',
+        },
+        'allow'
+      )
+    ).toBeUndefined()
+    expect(
+      sanitizeRequestBody(
+        { contentType: 'application/json', size: 1, captured: false, reason: 'mystery' },
+        'allow'
+      )
+    ).toBeUndefined()
+    expect(
+      sanitizeRequestBody(
+        {
+          contentType: 'application/json',
+          size: 99_999,
+          truncated: false,
+          captured: false,
+          reason: 'too_large',
+        },
+        'allow'
+      )
+    ).toEqual({
+      contentType: 'application/json',
+      size: 99_999,
+      truncated: false,
+      captured: false,
+      reason: 'too_large',
+    })
+  })
+
+  it('strips captured bodies when the instance kill switch is off', () => {
+    const stored = sanitizeRequestBody(
+      {
+        contentType: 'application/json',
+        size: 26,
+        truncated: false,
+        captured: true,
+        masked: { key: 1 },
+        body: JSON.stringify({ password: '[REDACTED]' }),
+      },
+      'off'
+    )
+    expect(stored).toEqual({
+      contentType: 'application/json',
+      size: 26,
+      truncated: false,
+      captured: false,
+      reason: 'disabled',
+    })
+    const parsed = parsePushRecords(
+      [
+        {
+          workerId: 'team-a:api',
+          seq: 1,
+          tsMs: now,
+          message: 'x',
+          meta: {
+            requestBody: {
+              contentType: 'text/plain',
+              size: 5,
+              truncated: false,
+              captured: true,
+              masked: {},
+              body: 'hello',
+            },
+          },
+        },
+      ],
+      () => 'team-a',
+      { requestBodyMode: 'off' }
+    )
+    expect((parsed.records[0]!.meta!.requestBody as { reason?: string }).reason).toBe('disabled')
   })
 
   it('filters live tail by exact status or status class', () => {

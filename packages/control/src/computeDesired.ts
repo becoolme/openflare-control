@@ -1574,11 +1574,29 @@ export function buildComputeDesiredPayload(input: {
                   ) {
                     throw invalid('observability.headSamplingRatePpm')
                   }
+                  if (
+                    o.requestBodyMaxBytes != null &&
+                    (!Number.isSafeInteger(o.requestBodyMaxBytes) ||
+                      o.requestBodyMaxBytes < 1 ||
+                      o.requestBodyMaxBytes > 16_384)
+                  ) {
+                    throw invalid('observability.requestBodyMaxBytes')
+                  }
                   return {
                     enabled: o.enabled,
                     logsEnabled: o.logsEnabled,
                     invocationLogs: o.invocationLogs,
                     headSamplingRatePpm: o.headSamplingRatePpm,
+                    // Opt-in masked request body capture: only non-default
+                    // values are emitted so capture-off snapshots stay
+                    // byte-identical for cells that deny unknown fields.
+                    ...(o.requestBodyCapture === true ? { requestBodyCapture: true } : {}),
+                    ...(o.requestBodyMaxBytes != null
+                      ? { requestBodyMaxBytes: o.requestBodyMaxBytes }
+                      : {}),
+                    ...(o.requestBodyMaskContact === false
+                      ? { requestBodyMaskContact: false }
+                      : {}),
                   }
                 })(),
               }

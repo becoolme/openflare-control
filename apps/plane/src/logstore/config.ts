@@ -1,4 +1,4 @@
-import type { ClientIpMode } from './types.js'
+import type { ClientIpMode, RequestBodyMode } from './types.js'
 
 export const DEFAULT_LOGS_DIR = '/var/lib/openflare/plane-logs'
 export const DEFAULT_LOGS_MAX_BYTES = 1024 * 1024 * 1024
@@ -8,6 +8,7 @@ export interface LogStoreConfig {
   retentionDays: number
   maxBytes: number
   clientIpMode: ClientIpMode
+  requestBodyMode: RequestBodyMode
 }
 
 const int = (env: NodeJS.ProcessEnv, name: string, fallback: number): number => {
@@ -31,10 +32,15 @@ export function logStoreConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Log
   if (maxBytes !== 0 && maxBytes < 1024 * 1024) {
     throw new Error('PLANE_LOGS_MAX_BYTES must be 0 or at least 1048576')
   }
+  const requestBodyMode = env.PLANE_LOGS_REQUEST_BODY?.trim() || 'allow'
+  if (requestBodyMode !== 'allow' && requestBodyMode !== 'off') {
+    throw new Error('PLANE_LOGS_REQUEST_BODY must be allow or off')
+  }
   return {
     dir: env.PLANE_LOGS_DIR?.trim() || DEFAULT_LOGS_DIR,
     retentionDays,
     maxBytes,
     clientIpMode: mode,
+    requestBodyMode,
   }
 }

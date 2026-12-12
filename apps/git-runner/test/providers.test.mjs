@@ -10,7 +10,7 @@ import {
 } from '../lib/gitClone.mjs'
 import { GitHubProvider } from '../lib/providers/github.mjs'
 import { DEFAULT_GIT_PROVIDER, GitProviderRegistry } from '../lib/providers/index.mjs'
-import { testCommitSha, testInstallationToken, testJob } from './helpers.mjs'
+import { testCommitSha, testDeploymentId, testInstallationToken, testJob } from './helpers.mjs'
 
 function githubClientMock() {
   /** @type {Record<string, unknown>[]} */
@@ -79,7 +79,7 @@ test('GitHub provider mints the same installation token and clone source as befo
 })
 
 test('GitHub provider asks the plane for a job-scoped token when no key is mounted', async () => {
-  /** @type {Array<{ installationId: string, repositoryName: string }>} */
+  /** @type {Array<{ jobId?: string, statusId?: string, runnerId: string, installationId: string, repositoryName: string }>} */
   const requests = []
   const provider = new GitHubProvider(null, {
     tokenProvider: async (job) => {
@@ -88,11 +88,33 @@ test('GitHub provider asks the plane for a job-scoped token when no key is mount
     },
   })
   const credential = await provider.createCloneCredential(/** @type {never} */ (testJob()))
-  assert.deepEqual(requests, [{ installationId: '123456', repositoryName: 'worker-repo' }])
+  assert.deepEqual(requests, [
+    {
+      jobId: testDeploymentId,
+      runnerId: 'runner-test',
+      installationId: '123456',
+      repositoryName: 'worker-repo',
+    },
+  ])
   assert.deepEqual(credential, {
     token: testInstallationToken,
     secrets: [testInstallationToken, gitHubBasicCredential(testInstallationToken)],
   })
+})
+
+test('GitHub provider refuses a plane-token job without a runner identity', async () => {
+  let requested = false
+  const provider = new GitHubProvider(null, {
+    tokenProvider: async () => {
+      requested = true
+      return { token: testInstallationToken }
+    },
+  })
+  await assert.rejects(
+    provider.createCloneCredential(/** @type {never} */ (testJob({ runnerId: null }))),
+    (error) => error instanceof RunnerError && error.code === 'PLANE_JOB_INVALID'
+  )
+  assert.equal(requested, false)
 })
 
 test('GitHub provider reports commit status with the existing API shape', async () => {

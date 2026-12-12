@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { UnimplementedArtifactPipeline } from '../lib/artifactPipeline.mjs'
 import { RunnerError, Redactor } from 'openflare-runner-core'
+import { GitHubProvider } from '../lib/providers/github.mjs'
 import { GitProviderRegistry } from '../lib/providers/index.mjs'
 import { GitRunnerService, previewOfJob } from '../lib/runner.mjs'
 import {
@@ -483,6 +484,55 @@ test('commit status delivery claims one outbox row and writes the exact payload'
   assert.equal(finish?.result?.delivered, true)
   // The delivery's credential is dropped again when the delivery ends.
   assert.deepEqual([...fixture.redactor.secrets], [testToken])
+})
+
+test('keyless commit status delivery scopes the plane token to the delivery, not the job', async () => {
+  // Final statuses are usually sent after the deployment job is terminal, and
+  // possibly by another runner, so the token must be bound to the claimed
+  // delivery instead of the deployment job.
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    deploymentId: 'gd0123456789abcdef01234567',
+    provider: 'github',
+    installationId: '123456',
+    repoOwner: 'octo-org',
+    repoName: 'worker-repo',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'success',
+    description: 'deployment succeeded',
+    targetUrl: null,
+  }
+  /** @type {Record<string, unknown>[]} */
+  const tokenRequests = []
+  const github = githubMock()
+  const provider = new GitHubProvider(
+    {
+      createInstallationToken: github.createInstallationToken.bind(github),
+      createCommitStatus: github.createCommitStatus.bind(github),
+    },
+    {
+      tokenProvider: async (input) => {
+        tokenRequests.push(input)
+        return { token: 'ghs_delivery_scoped_token' }
+      },
+    }
+  )
+  const fixture = serviceFixture({
+    plane: planeMock({ commitStatus: delivery }),
+    github,
+    providers: new GitProviderRegistry([provider]),
+  })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: true, statusId: delivery.statusId })
+  assert.deepEqual(tokenRequests, [
+    {
+      statusId: delivery.statusId,
+      runnerId: 'runner-test',
+      installationId: '123456',
+      repositoryName: 'worker-repo',
+    },
+  ])
 })
 
 test('commit status delivery failures are reported for retry, redacted, and never throw', async () => {

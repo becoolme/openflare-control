@@ -438,11 +438,50 @@ test('plane client exchanges a job repository for a short-lived installation tok
       })
     },
   })
-  assert.deepEqual(await client.createInstallationToken('123456', 'site'), {
-    token: 'ghs_job_scoped_token',
-    expiresAt: '2030-01-01T00:00:00Z',
-  })
+  assert.deepEqual(
+    await client.createInstallationToken({
+      jobId: 'gd0123456789abcdef01234567',
+      runnerId: 'runner-test',
+      installationId: '123456',
+      repositoryName: 'site',
+    }),
+    {
+      token: 'ghs_job_scoped_token',
+      expiresAt: '2030-01-01T00:00:00Z',
+    }
+  )
   assert.equal(calls[0].url, 'http://plane.test/api/internal/git-deploy/installations/123456/token')
   assert.equal(calls[0].init.method, 'POST')
-  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { repositoryName: 'site' })
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    jobId: 'gd0123456789abcdef01234567',
+    runnerId: 'runner-test',
+    repositoryName: 'site',
+  })
+})
+
+test('plane client scopes a commit-status installation token to the delivery', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    timeoutMs: 1000,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, {
+        data: { token: 'ghs_delivery_scoped_token', expiresAt: '2030-01-01T00:00:00Z' },
+      })
+    },
+  })
+  await client.createInstallationToken({
+    statusId: 'cs0123456789abcdef01234567',
+    runnerId: 'runner-test',
+    installationId: '123456',
+    repositoryName: 'site',
+  })
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    statusId: 'cs0123456789abcdef01234567',
+    runnerId: 'runner-test',
+    repositoryName: 'site',
+  })
 })

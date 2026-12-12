@@ -23,6 +23,7 @@ import {
 import type { VersionBody } from './workerVersionSchemas.js'
 import { type AdminDeps, sha256 } from './context.js'
 import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVersionLocks.js'
+import { insertAuditEvent, type AuditActorKind } from '../audit.js'
 
 export type CreateVersionResult = Awaited<
   ReturnType<AdminDeps['store']['createVersionWithBindings']>
@@ -44,6 +45,23 @@ type TransactionalVersionStore = {
     clusterId: string,
     client?: PoolClient
   ): ReturnType<AdminDeps['store']['cellCapabilities']>
+}
+
+const requestBodyCaptureOf = (observability: unknown): boolean =>
+  !!observability &&
+  typeof observability === 'object' &&
+  (observability as { requestBodyCapture?: unknown }).requestBodyCapture === true
+
+/** Map the version `createdById` spellings used by the deploy routes
+ * (`plane-api`, `member:<login>`, `token:<id>`, `git-job:<id>`) onto audit
+ * actor kinds, so the request-body toggle audit names the real actor. */
+function auditActorOf(createdById: string): { kind: AuditActorKind; id: string } {
+  if (createdById.startsWith('member:'))
+    return { kind: 'member', id: createdById.slice('member:'.length) }
+  if (createdById.startsWith('token:')) return { kind: 'worker_token', id: createdById.slice(6) }
+  if (createdById.startsWith('git-job:'))
+    return { kind: 'git_runner', id: createdById.slice('git-job:'.length) }
+  return { kind: 'system', id: createdById }
 }
 
 /**
@@ -646,7 +664,37 @@ export async function createVersionInTransaction(
     ...(containers.length ? { containers } : {}),
     createdById,
   }
-  return store.createVersionWithBindings(input, client)
+  // The request body capture toggle is security-relevant: remember the
+  // serving version's value before creating this one so a change can be
+  // audited atomically with the version row below.
+  const nextRequestBodyCapture = requestBodyCaptureOf(body.observability)
+  const [activeVersion] = await qrows(
+    `select v.row as version_row from plane_workers w
+       join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+      where w.id=$1`,
+    [workerId]
+  )
+  const previousRequestBodyCapture = requestBodyCaptureOf(
+    (activeVersion?.version_row as { observability?: unknown } | undefined)?.observability
+  )
+  const result = await store.createVersionWithBindings(input, client)
+  if (result.created && previousRequestBodyCapture !== nextRequestBodyCapture) {
+    const actor = auditActorOf(createdById)
+    await insertAuditEvent(client, {
+      actorKind: actor.kind,
+      actorId: actor.id,
+      teamId: workerId.split(':')[0] ?? null,
+      action: 'worker.request_body_capture.set',
+      resourceKind: 'worker',
+      resourceId: workerId,
+      details: {
+        enabled: nextRequestBodyCapture,
+        previous: previousRequestBodyCapture,
+        versionId: body.versionId,
+      },
+    })
+  }
+  return result
 }
 
 /**
