@@ -901,6 +901,191 @@ test('the installed ruleset allows only the resolved registry endpoint and unres
   }
 })
 
+/**
+ * Fake Docker answers for a build registry running as a labelled container on
+ * the runner's host: its address on the compose network is what the runner
+ * resolves, and `network connect` gives it a second address on the bridge.
+ *
+ * @param {{ ids?: string[], composeAddress?: string, bridgeAddress?: string, removeFailsOnce?: boolean }} [options]
+ */
+function localRegistryDocker(options = {}) {
+  const ids = options.ids ?? ['b'.repeat(64)]
+  const composeAddress = options.composeAddress ?? '172.22.0.2'
+  const bridgeAddress = options.bridgeAddress ?? '10.89.0.3'
+  let attached = false
+  let removeFailures = options.removeFailsOnce === false ? 0 : 1
+  /** @param {string} command @param {readonly string[]} args */
+  return async (command, args) => {
+    if (command !== 'docker') return undefined
+    if (args[0] === 'ps' && args.includes('label=openflare.build-registry=true')) {
+      return processResult({ stdout: ids.map((id) => `${id}\n`).join('') })
+    }
+    if (args[0] === 'inspect' && args[2] === '{{.Id}} {{json .NetworkSettings.Networks}}') {
+      return processResult({
+        stdout: args
+          .slice(3)
+          .map((id) => {
+            /** @type {Record<string, { IPAddress: string, GlobalIPv6Address: string }>} */
+            const networks = {
+              openflare_builds: { IPAddress: composeAddress, GlobalIPv6Address: '' },
+            }
+            if (attached) networks[NETWORK] = { IPAddress: bridgeAddress, GlobalIPv6Address: '' }
+            return `${id} ${JSON.stringify(networks)}\n`
+          })
+          .join(''),
+      })
+    }
+    if (args[0] === 'network' && args[1] === 'connect') {
+      attached = true
+      return processResult()
+    }
+    if (args[0] === 'network' && args[1] === 'rm' && attached && removeFailures > 0) {
+      removeFailures -= 1
+      return processResult({
+        code: 1,
+        stderr: `Error response from daemon: error while removing network: network ${NETWORK} has active endpoints`,
+      })
+    }
+    if (args[0] === 'network' && args[1] === 'inspect' && args[3]?.includes('.Containers')) {
+      return processResult({ stdout: attached ? `${ids[0]}\n` : '' })
+    }
+    if (args[0] === 'network' && args[1] === 'disconnect') {
+      attached = false
+      return processResult()
+    }
+    return undefined
+  }
+}
+
+test('a registry container on the runner host is attached to the build bridge instead of dialled across bridges', async () => {
+  const { workspace, cleanup } = await fixture()
+  const registryId = 'b'.repeat(64)
+  const processes = fakeProcesses(localRegistryDocker())
+  try {
+    await executor(processes, { resolveHost: async () => ['172.22.0.2'] }).execute(
+      executeInput({ processes, workspace })
+    )
+    const kinds = processes.calls.map((call) => call.args.slice(0, 2).join(' '))
+    const create = processes.calls.find((call) => call.args[1] === 'create')
+    // The bridge lets its two peers talk; the daemon's egress chain still
+    // limits them to the registry port.
+    assert.ok(create?.args.includes('com.docker.network.bridge.enable_icc=true'))
+    const connectIndex = processes.calls.findIndex(
+      (call) => call.args[0] === 'network' && call.args[1] === 'connect'
+    )
+    assert.deepEqual(processes.calls[connectIndex].args, [
+      'network',
+      'connect',
+      NETWORK,
+      registryId,
+    ])
+    assert.ok(connectIndex > kinds.indexOf('network create'))
+    const daemonRun = processes.calls.find(
+      (call) => call.args[0] === 'run' && call.args.some((arg) => arg.startsWith('--add-host='))
+    )
+    assert.ok(processes.calls.indexOf(/** @type {any} */ (daemonRun)) > connectIndex)
+    // The daemon dials the registry's address on its own bridge, never the
+    // compose-network address that Linux Docker would drop.
+    assert.ok(daemonRun?.args.includes('--add-host=registry.example.test:10.89.0.3'))
+    assert.equal(daemonRun?.args.includes('--add-host=registry.example.test:172.22.0.2'), false)
+    const install = processes.calls.find(
+      (call) => call.args[0] === 'exec' && call.args.includes('-i')
+    )
+    assert.ok(install?.options.stdin?.includes('tcp dport 443 ip daddr 10.89.0.3 accept'))
+    assert.equal(install?.options.stdin?.includes('172.22.0.2'), false)
+    // Cleanup detaches the registry, then removes the bridge.
+    const tail = processes.calls.slice(-4).map((call) => `${call.args[0]} ${call.args[1]}`)
+    assert.deepEqual(tail, ['network rm', 'network inspect', 'network disconnect', 'network rm'])
+    assert.deepEqual(processes.calls.at(-2)?.args, [
+      'network',
+      'disconnect',
+      '--force',
+      NETWORK,
+      registryId,
+    ])
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a labelled container at another address leaves a registry dialled as before', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(localRegistryDocker({ composeAddress: '172.22.0.9' }))
+  try {
+    await executor(processes, { resolveHost: async () => ['172.22.0.2'] }).execute(
+      executeInput({ processes, workspace })
+    )
+    assert.equal(
+      processes.calls.some((call) => call.args[0] === 'network' && call.args[1] === 'connect'),
+      false
+    )
+    const create = processes.calls.find((call) => call.args[1] === 'create')
+    assert.ok(create?.args.includes('com.docker.network.bridge.enable_icc=false'))
+    const daemonRun = processes.calls.find(
+      (call) => call.args[0] === 'run' && call.args.some((arg) => arg.startsWith('--add-host='))
+    )
+    assert.ok(daemonRun?.args.includes('--add-host=registry.example.test:172.22.0.2'))
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a public registry address never queries Docker for a local registry', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(localRegistryDocker())
+  try {
+    await executor(processes).execute(executeInput({ processes, workspace }))
+    assert.equal(
+      processes.calls.some((call) => call.args.includes('label=openflare.build-registry=true')),
+      false
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('an ambiguous or unreadable local registry fails closed before any daemon starts', async () => {
+  for (const override of [
+    localRegistryDocker({ ids: ['b'.repeat(64), 'c'.repeat(64)] }),
+    /** @param {string} command @param {readonly string[]} args */
+    async (command, args) =>
+      command === 'docker' &&
+      args[0] === 'ps' &&
+      args.includes('label=openflare.build-registry=true')
+        ? processResult({ code: 1, stderr: 'permission denied' })
+        : undefined,
+    /** @param {string} command @param {readonly string[]} args */
+    async (command, args) => {
+      if (command !== 'docker') return undefined
+      if (args[0] === 'ps' && args.includes('label=openflare.build-registry=true')) {
+        return processResult({ stdout: `${'b'.repeat(64)}\n` })
+      }
+      if (args[2] === '{{.Id}} {{json .NetworkSettings.Networks}}') {
+        return processResult({ stdout: 'not-an-id {}\n' })
+      }
+      return undefined
+    },
+  ]) {
+    const { workspace, cleanup } = await fixture()
+    const processes = fakeProcesses(override)
+    try {
+      await assert.rejects(
+        () =>
+          executor(processes, { resolveHost: async () => ['172.22.0.2'] }).execute(
+            executeInput({ processes, workspace })
+          ),
+        (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+      )
+      assert.equal(
+        processes.calls.some((call) => call.args[0] === 'run' || call.command === 'buildctl'),
+        false
+      )
+    } finally {
+      await cleanup()
+    }
+  }
+})
+
 test('buildctl receives the registry CA pin because it fetches the push token', async () => {
   const { workspace, cleanup } = await fixture()
   const processes = fakeProcesses()

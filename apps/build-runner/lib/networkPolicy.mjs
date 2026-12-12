@@ -442,7 +442,13 @@ export function buildNetworkHolderName(buildId) {
  * two containers on the build bridge cannot talk to each other; the build
  * still reaches public addresses through the bridge NAT.
  *
- * @param {{ networkName: string, buildId: string, runnerId: string }} input
+ * `allowRegistryPeer` enables it for a bridge the runner attaches the local
+ * build registry to (see localRegistryAttachArguments). The bridge then holds
+ * exactly the daemon and the registry; the daemon's own egress chain still
+ * limits it to the registry port, and every build has its own bridge, so
+ * builds never share a peer.
+ *
+ * @param {{ networkName: string, buildId: string, runnerId: string, allowRegistryPeer?: boolean }} input
  * @returns {string[]}
  */
 export function buildNetworkCreateArguments(input) {
@@ -458,9 +464,108 @@ export function buildNetworkCreateArguments(input) {
     '--label',
     `openflare.runner=${input.runnerId}`,
     '--opt',
-    'com.docker.network.bridge.enable_icc=false',
+    `com.docker.network.bridge.enable_icc=${input.allowRegistryPeer === true ? 'true' : 'false'}`,
     input.networkName,
   ]
+}
+
+/**
+ * Label an operator puts on a build registry container running on the same
+ * Docker host as the runner. Linux Docker drops traffic routed between two
+ * user-defined bridges, so a daemon on its per-build bridge cannot reach the
+ * registry at its address on another bridge; the runner instead attaches the
+ * labelled registry to the build bridge for the build's lifetime.
+ */
+export const LOCAL_REGISTRY_LABEL = 'openflare.build-registry=true'
+
+/** `docker ps` argv listing running containers that carry LOCAL_REGISTRY_LABEL. */
+export function localRegistryListArguments() {
+  return ['ps', '--quiet', '--no-trunc', '--filter', `label=${LOCAL_REGISTRY_LABEL}`]
+}
+
+/**
+ * `docker inspect` argv printing one `<id> <networks json>` line per container.
+ *
+ * @param {string[]} containerIds
+ * @returns {string[]}
+ */
+export function localRegistryInspectArguments(containerIds) {
+  return ['inspect', '--format', '{{.Id}} {{json .NetworkSettings.Networks}}', ...containerIds]
+}
+
+/**
+ * @param {string} networkName
+ * @param {string} containerId
+ * @returns {string[]}
+ */
+export function localRegistryAttachArguments(networkName, containerId) {
+  return ['network', 'connect', networkName, containerId]
+}
+
+/**
+ * Parse `localRegistryInspectArguments` output into each container's
+ * addresses per network. Malformed output fails closed.
+ *
+ * @param {string} stdout
+ * @returns {{ id: string, networks: Map<string, string[]> }[]}
+ */
+export function parseLocalRegistryInspect(stdout) {
+  /** @type {{ id: string, networks: Map<string, string[]> }[]} */
+  const containers = []
+  for (const line of stdout.split('\n')) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    const space = trimmed.indexOf(' ')
+    const id = space === -1 ? trimmed : trimmed.slice(0, space)
+    if (!/^[0-9a-f]{64}$/.test(id)) policyFailure('local registry inspect returned an invalid id')
+    let parsed
+    try {
+      parsed = JSON.parse(trimmed.slice(space + 1))
+    } catch {
+      policyFailure('local registry inspect returned malformed networks')
+    }
+    /** @type {Map<string, string[]>} */
+    const networks = new Map()
+    if (parsed !== null && typeof parsed === 'object') {
+      for (const [name, settings] of Object.entries(parsed)) {
+        /** @type {string[]} */
+        const addresses = []
+        for (const key of ['IPAddress', 'GlobalIPv6Address']) {
+          const value = settings?.[key]
+          if (typeof value === 'string' && value !== '') addresses.push(value)
+        }
+        networks.set(name, addresses)
+      }
+    }
+    containers.push({ id, networks })
+  }
+  return containers
+}
+
+/**
+ * `docker network inspect` argv printing the ids of the containers still
+ * attached to a network, one per line.
+ *
+ * @param {string} networkName
+ * @returns {string[]}
+ */
+export function buildNetworkEndpointsArguments(networkName) {
+  return [
+    'network',
+    'inspect',
+    '--format',
+    '{{range $id, $endpoint := .Containers}}{{println $id}}{{end}}',
+    networkName,
+  ]
+}
+
+/**
+ * @param {string} networkName
+ * @param {string} containerId
+ * @returns {string[]}
+ */
+export function buildNetworkDisconnectArguments(networkName, containerId) {
+  return ['network', 'disconnect', '--force', networkName, containerId]
 }
 
 /**

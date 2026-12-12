@@ -23,6 +23,7 @@ import {
   parseRegistryEndpoint,
   validateNetworkImage,
   verifyEgressRuleset,
+  parseLocalRegistryInspect,
 } from '../lib/networkPolicy.mjs'
 import { BUILD_ID } from './helpers.mjs'
 
@@ -326,4 +327,36 @@ test('CIDR parsing handles IPv4, IPv6 and embedded IPv4', () => {
     () => parseCidr('10.0.0.0/33'),
     (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
   )
+})
+
+test('the build bridge allows peers only when the local registry is attached', () => {
+  const base = { networkName: 'ofbn-x', buildId: BUILD_ID, runnerId: 'runner-a' }
+  assert.ok(
+    buildNetworkCreateArguments(base).includes('com.docker.network.bridge.enable_icc=false')
+  )
+  assert.ok(
+    buildNetworkCreateArguments({ ...base, allowRegistryPeer: true }).includes(
+      'com.docker.network.bridge.enable_icc=true'
+    )
+  )
+})
+
+test('local registry inspect output parses per-network addresses and rejects malformed lines', () => {
+  const id = 'd'.repeat(64)
+  const [container] = parseLocalRegistryInspect(
+    `${id} ${JSON.stringify({
+      builds: { IPAddress: '172.22.0.2', GlobalIPv6Address: '' },
+      'ofbn-x': { IPAddress: '10.89.0.3', GlobalIPv6Address: 'fd00::3' },
+    })}\n`
+  )
+  assert.equal(container.id, id)
+  assert.deepEqual(container.networks.get('builds'), ['172.22.0.2'])
+  assert.deepEqual(container.networks.get('ofbn-x'), ['10.89.0.3', 'fd00::3'])
+  assert.deepEqual(parseLocalRegistryInspect('\n'), [])
+  for (const bad of ['short {}', `${id} {not json`]) {
+    assert.throws(
+      () => parseLocalRegistryInspect(bad),
+      (error) => error instanceof RunnerError && error.code === 'BUILD_NETWORK_POLICY_FAILED'
+    )
+  }
 })

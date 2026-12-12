@@ -27,13 +27,20 @@ import {
   buildNetworkHolderRunArguments,
   buildNetworkInspectArguments,
   buildNetworkName,
+  buildNetworkDisconnectArguments,
+  buildNetworkEndpointsArguments,
   buildNetworkRemoveArguments,
   buildNetworkRulesExecArguments,
   buildNetworkVerifyExecArguments,
   isCloudMetadataAddress,
+  isGloballyRoutableAddress,
   isLoopbackAddress,
+  localRegistryAttachArguments,
+  localRegistryInspectArguments,
+  localRegistryListArguments,
   parseDnsServers,
   parseIpAddress,
+  parseLocalRegistryInspect,
   parseNetworkGatewayAddresses,
   parseRegistryEndpoint,
   validateNetworkImage,
@@ -1182,7 +1189,7 @@ export class BuildKitExecutor {
    * @returns {Promise<boolean>}
    */
   async cleanupNetwork(networkName, envDir) {
-    try {
+    const remove = async () => {
       const result = await this.runDocker(
         buildNetworkRemoveArguments(networkName),
         15_000,
@@ -1190,9 +1197,169 @@ export class BuildKitExecutor {
         new AbortController().signal
       )
       const missing = /no such network|network .* not found/i.test(result.stderr)
-      return (result.code === 0 && !result.timedOut) || missing
+      return {
+        removed: (result.code === 0 && !result.timedOut) || missing,
+        attached: /active endpoints/i.test(result.stderr),
+      }
+    }
+    try {
+      const first = await remove()
+      if (first.removed || !first.attached) return first.removed
+      // The daemon and holder are gone by now, so a remaining endpoint is
+      // the local registry this runner attached (possibly by a crashed
+      // runner process). Detach it, then remove the bridge.
+      const endpoints = await this.runDocker(
+        buildNetworkEndpointsArguments(networkName),
+        15_000,
+        envDir,
+        new AbortController().signal
+      )
+      if (endpoints.code !== 0 || endpoints.timedOut) return false
+      for (const id of endpoints.stdout.split(/\s+/).filter(Boolean)) {
+        const detached = await this.runDocker(
+          buildNetworkDisconnectArguments(networkName, id),
+          15_000,
+          envDir,
+          new AbortController().signal
+        )
+        if (
+          (detached.code !== 0 || detached.timedOut) &&
+          !/is not connected/i.test(detached.stderr)
+        )
+          return false
+      }
+      return (await remove()).removed
     } catch {
       return false
+    }
+  }
+
+  /**
+   * Run one Docker call of the local-registry path; every failure is a
+   * closed `BUILD_NETWORK_POLICY_FAILED`.
+   *
+   * @param {string[]} args
+   * @param {string} operation
+   * @param {{ envDir: string, signal: AbortSignal, deadline: number }} context
+   * @returns {Promise<string>} stdout
+   */
+  async registryDocker(args, operation, context) {
+    let result
+    try {
+      result = await this.runDocker(
+        args,
+        Math.min(15_000, this.remainingMs(context.deadline)),
+        context.envDir,
+        context.signal
+      )
+    } catch (cause) {
+      throw new RunnerError('BUILD_NETWORK_POLICY_FAILED', `${operation} failed`, {
+        cause,
+        step: 'build',
+      })
+    }
+    this.assertNetworkOutcome(result, operation)
+    return result.stdout
+  }
+
+  /**
+   * The labelled build registry container on this Docker host whose address
+   * the claim's registry host resolved to, or null when the registry is not
+   * such a local container (a remote registry is reached through the bridge
+   * NAT like any public destination).
+   *
+   * @param {{ hostname: string, port: number, addresses: string[] }} registryAccess
+   * @param {{ envDir: string, signal: AbortSignal, deadline: number }} context
+   * @returns {Promise<string | null>}
+   */
+  async findLocalRegistryContainer(registryAccess, context) {
+    // A container on a local bridge only ever has a private address; a
+    // publicly routable registry is remote and needs no Docker lookup.
+    if (registryAccess.addresses.every((address) => isGloballyRoutableAddress(address))) {
+      return null
+    }
+    const ids = (
+      await this.registryDocker(localRegistryListArguments(), 'local registry lookup', context)
+    )
+      .split(/\s+/)
+      .filter(Boolean)
+    if (ids.length === 0) return null
+    const containers = parseLocalRegistryInspect(
+      await this.registryDocker(
+        localRegistryInspectArguments(ids),
+        'local registry inspect',
+        context
+      )
+    )
+    const matches = containers.filter((container) =>
+      [...container.networks.values()].some((addresses) =>
+        addresses.some((address) => registryAccess.addresses.includes(address))
+      )
+    )
+    if (matches.length > 1) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        `push registry host ${registryAccess.hostname} matches more than one local registry container`,
+        { step: 'build' }
+      )
+    }
+    return matches[0]?.id ?? null
+  }
+
+  /**
+   * Attach the local registry container to a build bridge and return the
+   * registry endpoint as the daemon on that bridge must reach it: the same
+   * hostname and port, pinned to the registry's address on this bridge.
+   *
+   * @param {{
+   *   containerId: string,
+   *   networkName: string,
+   *   registryAccess: { hostname: string, port: number, addresses: string[] },
+   *   envDir: string,
+   *   signal: AbortSignal,
+   *   deadline: number,
+   * }} input
+   * @returns {Promise<{ hostname: string, port: number, addresses: string[] }>}
+   */
+  async attachLocalRegistry(input) {
+    await this.registryDocker(
+      localRegistryAttachArguments(input.networkName, input.containerId),
+      'local registry attach',
+      input
+    )
+    const [container] = parseLocalRegistryInspect(
+      await this.registryDocker(
+        localRegistryInspectArguments([input.containerId]),
+        'local registry readback',
+        input
+      )
+    )
+    const addresses =
+      container?.id === input.containerId ? container.networks.get(input.networkName) : undefined
+    if (addresses === undefined || addresses.length === 0) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'local registry has no address on the build network after attach',
+        { step: 'build' }
+      )
+    }
+    for (const address of addresses) {
+      if (
+        parseIpAddress(address) === null ||
+        isCloudMetadataAddress(address) ||
+        isLoopbackAddress(address)
+      ) {
+        throw new RunnerError(
+          'BUILD_NETWORK_POLICY_FAILED',
+          'local registry build-network address is not a usable registry address',
+          { step: 'build' }
+        )
+      }
+    }
+    return {
+      hostname: input.registryAccess.hostname,
+      port: input.registryAccess.port,
+      addresses,
     }
   }
 
@@ -1207,6 +1374,7 @@ export class BuildKitExecutor {
    * @param {{
    *   claim: BuildClaim,
    *   scopeId?: string,
+   *   allowRegistryPeer?: boolean,
    *   envDir: string,
    *   signal: AbortSignal,
    *   deadline: number,
@@ -1236,6 +1404,7 @@ export class BuildKitExecutor {
           networkName,
           buildId: input.claim.buildId,
           runnerId: input.claim.runnerId,
+          allowRegistryPeer: input.allowRegistryPeer === true,
         }),
         Math.min(15_000, this.remainingMs(input.deadline)),
         input.envDir,
@@ -1782,6 +1951,14 @@ export class BuildKitExecutor {
       await chmod(join(authDir, 'config.json'), 0o600)
 
       const runtime = await this.detectRuntime(deadline, authDir, signal)
+      // A registry running as a labelled container on this Docker host is
+      // attached to each build bridge instead of dialled across bridges,
+      // which Linux Docker drops (see findLocalRegistryContainer).
+      const localRegistry = await this.findLocalRegistryContainer(registryAccess, {
+        envDir: authDir,
+        signal,
+        deadline,
+      })
       const clientEnv = buildkitClientEnvironment(
         this.hostEnv ?? process.env,
         authDir,
@@ -1818,11 +1995,23 @@ export class BuildKitExecutor {
         const prepared = await this.prepareBuildNetwork({
           claim,
           scopeId: target.scopeId,
+          allowRegistryPeer: localRegistry !== null,
           envDir: authDir,
           signal,
           deadline,
         })
         created.networkName = prepared.networkName
+        const registryEndpoint =
+          localRegistry === null
+            ? target.registryAccess
+            : await this.attachLocalRegistry({
+                containerId: localRegistry,
+                networkName: prepared.networkName,
+                registryAccess: target.registryAccess,
+                envDir: authDir,
+                signal,
+                deadline,
+              })
 
         const spec = createBuildKitDaemonSpec({
           claim,
@@ -1833,7 +2022,7 @@ export class BuildKitExecutor {
           cacheStateDir: target.cacheStateDir ?? null,
           cacheRoot: target.cacheRoot ?? null,
           containerName: target.containerName,
-          registryEndpoint: target.registryAccess,
+          registryEndpoint,
           registryCaFile: this.registryCaFile,
         })
         const runArgs = buildKitDaemonRunArguments(spec)
@@ -1864,9 +2053,9 @@ export class BuildKitExecutor {
           deadline,
           daemonName: spec.containerName,
           gatewayAddresses: prepared.gatewayAddresses,
-          allowTcp: target.registryAccess.addresses.map((address) => ({
+          allowTcp: registryEndpoint.addresses.map((address) => ({
             address,
-            port: target.registryAccess.port,
+            port: registryEndpoint.port,
           })),
         })
       }
@@ -1879,6 +2068,9 @@ export class BuildKitExecutor {
           runtime,
           user: BUILDKIT_USER,
           registryAccess,
+          // A recreated registry container is not attached to a running
+          // worker's bridge, so a new registry id restarts the worker.
+          localRegistry,
           registryCaFile: this.registryCaFile,
           resources: {
             cpus: claim.limits.cpus,

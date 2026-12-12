@@ -404,6 +404,11 @@ services:
     # (firewall it; TLS material above is still required).
     ports: ['${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}:5000']
     volumes: ['build-registry-data:/var/lib/registry:ro']
+    # The build runner attaches the registry carrying this label to each
+    # build's own bridge for the push: Linux Docker drops traffic routed
+    # between two bridges, so the BuildKit daemon cannot dial the registry's
+    # address on `builds` (docs/image-build-pipeline.md §5.3).
+    labels: ['openflare.build-registry=true']
     networks:
       builds:
         # In-network resolution for the public registry hostname, so the

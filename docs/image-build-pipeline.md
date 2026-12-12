@@ -440,6 +440,23 @@ metadata destination stays dropped. When the registry certificate is
 signed by a private CA, `BUILD_RUNNER_REGISTRY_CA_FILE` pins that bundle
 into the daemon as a single read-only mount for the same reason.
 
+When the registry runs as a container on the runner's own Docker host (the
+all-in-one `build-registry` service), its resolved address sits on another
+user-defined bridge, and Linux Docker drops traffic routed directly between
+bridges. A registry container carrying the label
+`openflare.build-registry=true` whose address matches the resolved one is
+therefore attached to the build bridge for the build's lifetime instead:
+the runner creates that bridge with inter-container communication enabled,
+runs `docker network connect`, and pins the registry's address on the build
+bridge (not its compose-network address) into `--add-host` and the egress
+allow rule. The bridge then holds only the daemon and the registry, the
+egress chain still limits the daemon to the registry port, and every build
+has its own bridge. The runner detaches the registry before it removes the
+bridge, including bridges a crashed runner left behind. A publicly routable
+registry address skips the lookup, more than one matching container or an
+unreadable Docker answer fails the build closed, and a recreated registry
+container restarts a per-owner cache worker so its bridge is attached again.
+
 Operators can tune the policy with `BUILD_RUNNER_DNS_SERVERS` (comma-separated
 public resolvers), `BUILD_RUNNER_DENY_CIDRS` (extra plane/cell/registry ranges)
 and `BUILD_RUNNER_NETWORK_IMAGE` (an explicit holder image; the runner defaults
