@@ -105,3 +105,26 @@ test('shipped of-sql configs enable time-travel retention under [persistence]', 
     assert.ok(ms <= 366 * 24 * 60 * 60 * 1000, `${file}: persistence.timeTravelRetentionMs <= 366d`)
   }
 })
+
+const signingConfigs = [
+  'deploy/k8s/base/config/cell-controller.toml',
+  'deploy/k8s/overlays/example/config/cell-controller.toml',
+  'deploy/k8s/overlays/example/config/of-host.toml',
+  'deploy/k8s/overlays/example/config/of-provider.toml',
+]
+
+// The example overlay once shipped a concrete trust anchor
+// (prod-2026-10) whose private key is effectively published. Shipped
+// configs must carry the REPLACE_ME sentinel instead, so the operator
+// is forced to generate a fresh keypair before deploying.
+test('shipped configs carry signing-key placeholders, not the withdrawn example key', () => {
+  for (const file of signingConfigs) {
+    const cfg = parse(readFileSync(file, 'utf8'))
+    const keys = cfg.trusted_keys ?? cfg.desired?.trustedKeys ?? []
+    assert.ok(Array.isArray(keys) && keys.length > 0, `${file}: trusted_keys present`)
+    for (const k of keys) {
+      assert.equal(k.keyId, 'REPLACE_ME_KEY_ID', `${file}: keyId placeholder`)
+      assert.equal(k.publicKey, 'REPLACE_ME_PUBLIC_KEY', `${file}: publicKey placeholder`)
+    }
+  }
+})
