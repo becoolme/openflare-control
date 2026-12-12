@@ -9,10 +9,14 @@ import {
   deploymentImage,
   normalizeStandaloneContainer,
   normalizeStandaloneRow,
+  catalogDraftErrors,
+  catalogDraftFor,
+  catalogPayload,
   createErrors,
   createPayload,
   opensToInternet,
   publicEndpoint,
+  splitCatalogSettings,
   splitCidrs,
   templateErrors,
   templatePayload,
@@ -25,6 +29,7 @@ import {
   specPayload,
   standaloneApiPath,
   standalonePath,
+  type CatalogTemplateDetail,
   type StandaloneContainer,
 } from '~/utils/standaloneContainers'
 import { readSecretList } from '~/composables/useStandaloneContainer'
@@ -324,6 +329,214 @@ describe('tcp ports, templates and public TCP helpers', () => {
     expect(templatePayload(mysql).templateInput).toEqual({ database: 'app', volumeGb: 10 })
     expect(templateErrors({ ...mysql, database: 'Bad-Name' })[0]).toMatch(/Database name/)
     expect(templateErrors({ ...pg, templateId: 'mongodb', major: '8' })).toEqual([])
+  })
+
+  it('builds catalog drafts and preserves blank/default/generation semantics', () => {
+    const detail = {
+      id: 'acme-notes',
+      name: 'Acme Notes',
+      description: 'note taking',
+      tags: ['productivity'],
+      status: 'compatible-current',
+      verification: 'not-run',
+      serviceCount: 1,
+      multiService: false,
+      available: true,
+      reasons: [],
+      recipe: {
+        image: 'docker.io/acme/notes:1.0',
+        ports: [{ name: 'p8080', containerPort: 8080, protocol: 'http' }],
+        volumes: [{ name: 'notes-data', mountPath: '/data', readOnly: false, sizeGb: 1 }],
+        autoDomain: true,
+        domainRequests: [{ requestedHost: '<automatic hostname>', portName: 'p8080' }],
+        settings: [
+          {
+            key: 'TIMEZONE',
+            kind: 'env',
+            sensitive: false,
+            required: false,
+            inputPlaceholder: false,
+            generated: false,
+            editable: true,
+            defaultValue: 'UTC',
+          },
+          {
+            key: 'NOTES_HOST',
+            kind: 'env',
+            sensitive: false,
+            required: false,
+            inputPlaceholder: false,
+            generated: true,
+            editable: false,
+            defaultValue: '<automatic hostname>',
+          },
+          {
+            key: 'NOTES_SECRET_KEY',
+            kind: 'secret',
+            sensitive: true,
+            required: false,
+            inputPlaceholder: false,
+            generated: true,
+            editable: true,
+            defaultValue: null,
+          },
+          {
+            key: 'OPTIONAL_KEY',
+            kind: 'secret',
+            sensitive: true,
+            required: false,
+            inputPlaceholder: true,
+            generated: false,
+            editable: true,
+            defaultValue: null,
+          },
+        ],
+      },
+    } as CatalogTemplateDetail
+    const draft = catalogDraftFor(detail)
+    expect(draft.settings).toEqual({
+      TIMEZONE: 'UTC',
+      NOTES_HOST: '',
+      NOTES_SECRET_KEY: '',
+      OPTIONAL_KEY: '',
+    })
+    expect(catalogDraftErrors(draft, detail)).toEqual([])
+    expect(catalogPayload(draft, detail)).toEqual({
+      name: 'acme-notes',
+      template: { source: 'catalog', id: 'acme-notes' },
+      templateInput: {
+        volumes: { 'notes-data': 1 },
+        autoDomain: true,
+      },
+    })
+
+    draft.name = 'notes'
+    draft.settings.TIMEZONE = ''
+    draft.settings.NOTES_HOST = 'notes.example.com'
+    draft.settings.NOTES_SECRET_KEY = 'chosen-secret'
+    draft.volumes['notes-data'] = 4
+    draft.domainMode = 'custom'
+    draft.domains.p8080 = 'notes.example.com'
+    draft.instancePreset = 'm'
+    const body = catalogPayload(draft, detail)
+    expect(body.templateInput.values).toEqual({
+      TIMEZONE: '',
+      NOTES_SECRET_KEY: 'chosen-secret',
+    })
+    expect(body.templateInput.volumes).toEqual({ 'notes-data': 4 })
+    expect(body.templateInput.autoDomain).toBe(false)
+    expect(body.templateInput.domains).toEqual([
+      { hostname: 'notes.example.com', portName: 'p8080' },
+    ])
+    expect(body.instance).toEqual({ vcpuMicros: 1_000_000, memoryMib: 1024, diskMb: 4000 })
+  })
+
+  it('prioritizes required and placeholder catalog settings before advanced settings', () => {
+    const setting = (key: string, extra: Record<string, unknown> = {}) => ({
+      key,
+      kind: 'env' as const,
+      sensitive: false,
+      required: false,
+      inputPlaceholder: false,
+      generated: false,
+      editable: true,
+      defaultValue: key,
+      ...extra,
+    })
+    const settings = [
+      ...Array.from({ length: 10 }, (_, index) => setting(`SETTING_${index}`)),
+      setting('EXTERNAL_URL', { inputPlaceholder: true, defaultValue: null }),
+    ]
+    const split = splitCatalogSettings(settings)
+    expect(split.primary.map((entry) => entry.key)).toEqual([
+      'EXTERNAL_URL',
+      'SETTING_0',
+      'SETTING_1',
+      'SETTING_2',
+      'SETTING_3',
+      'SETTING_4',
+      'SETTING_5',
+      'SETTING_6',
+    ])
+    expect(split.advanced.map((entry) => entry.key)).toEqual([
+      'SETTING_7',
+      'SETTING_8',
+      'SETTING_9',
+    ])
+  })
+
+  it('requires non-generated catalog settings marked required by the public schema', () => {
+    const detail = {
+      id: 'app',
+      name: 'app',
+      description: '',
+      tags: [],
+      status: 'compatible-current',
+      verification: 'not-run',
+      serviceCount: 1,
+      multiService: false,
+      available: true,
+      reasons: [],
+      recipe: {
+        image: 'example/app:1',
+        ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+        volumes: [],
+        autoDomain: false,
+        domainRequests: [],
+        settings: [
+          {
+            key: 'EXTERNAL_URL',
+            kind: 'env',
+            sensitive: false,
+            required: true,
+            inputPlaceholder: true,
+            generated: false,
+            editable: true,
+            defaultValue: null,
+          },
+        ],
+      },
+    } as CatalogTemplateDetail
+    const draft = catalogDraftFor(detail)
+    expect(catalogDraftErrors(draft, detail)).toContain('Setting EXTERNAL_URL is required.')
+    draft.settings.EXTERNAL_URL = 'https://service.example.com'
+    expect(catalogDraftErrors(draft, detail)).toEqual([])
+    expect(catalogPayload(draft, detail).templateInput.values).toEqual({
+      EXTERNAL_URL: 'https://service.example.com',
+    })
+  })
+
+  it('validates catalog custom domains and volume sizes', () => {
+    const detail = {
+      id: 'acme-notes',
+      name: 'Acme Notes',
+      description: '',
+      tags: [],
+      status: 'compatible-current',
+      verification: 'not-run',
+      serviceCount: 1,
+      multiService: false,
+      available: true,
+      reasons: [],
+      recipe: {
+        image: 'docker.io/acme/notes:1.0',
+        ports: [{ name: 'p8080', containerPort: 8080, protocol: 'http' }],
+        volumes: [{ name: 'notes-data', mountPath: '/data', readOnly: false, sizeGb: 1 }],
+        autoDomain: true,
+        domainRequests: [{ requestedHost: '<automatic hostname>', portName: 'p8080' }],
+        settings: [],
+      },
+    } as CatalogTemplateDetail
+    const draft = catalogDraftFor(detail)
+    draft.domainMode = 'custom'
+    expect(catalogDraftErrors(draft, detail)).toContain(
+      'Domain for port p8080 must be a valid hostname.'
+    )
+    draft.domains.p8080 = 'notes.example.com'
+    draft.volumes['notes-data'] = 0
+    expect(catalogDraftErrors(draft, detail)).toContain(
+      'Volume notes-data size must be between 1 and 100 GB.'
+    )
   })
 
   it('parses allow-lists', () => {

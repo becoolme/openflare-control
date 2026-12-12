@@ -249,6 +249,106 @@ export type BackupableVolume = {
   active: boolean
 }
 
+export type CatalogTemplateDetail = {
+  id: string
+  name: string
+  version?: string
+  description: string
+  logo: string | null
+  tags: Array<string>
+  status:
+    | 'compatible-current'
+    | 'blocked-platform'
+    | 'unsupported-network'
+    | 'unsupported-by-design'
+    | 'invalid-upstream'
+  verification: string
+  serviceCount: number
+  multiService: boolean
+  available: boolean
+  unavailableReason?:
+    | 'blocked-platform'
+    | 'unsupported-network'
+    | 'unsupported-by-design'
+    | 'invalid-upstream'
+    | 'standalone_containers_unsupported'
+    | 'container_tcp_ports_unsupported'
+  reasons: Array<CatalogTemplateReason>
+  verificationEvidence: Array<unknown>
+  features: {
+    serviceCount: number
+    activeServiceCount: number
+    multiService: boolean
+  }
+  diagnostics: Array<CatalogTemplateReason>
+  recipe?: {
+    image: string
+    ports: Array<{
+      name: string
+      containerPort: number
+      protocol?: 'http' | 'tcp'
+    }>
+    volumes: Array<{
+      name: string
+      mountPath: string
+      readOnly: boolean
+      sizeGb: number
+    }>
+    autoDomain: boolean
+    domainRequests: Array<{
+      requestedHost: string
+      portName: string
+      path?: string
+    }>
+    settings: Array<{
+      key: string
+      kind: 'env' | 'secret'
+      sensitive: boolean
+      required: boolean
+      inputPlaceholder: boolean
+      generated: boolean
+      editable: boolean
+      defaultValue: string | null
+    }>
+  }
+}
+
+export type CatalogTemplateReason = {
+  severity: 'platform' | 'hard' | 'network' | 'invalid'
+  code: string
+  message: string
+  service?: string
+  directive?: string
+  optional?: boolean
+}
+
+export type CatalogTemplateSummary = {
+  id: string
+  name: string
+  version?: string
+  description: string
+  logo: string | null
+  tags: Array<string>
+  status:
+    | 'compatible-current'
+    | 'blocked-platform'
+    | 'unsupported-network'
+    | 'unsupported-by-design'
+    | 'invalid-upstream'
+  verification: string
+  serviceCount: number
+  multiService: boolean
+  available: boolean
+  unavailableReason?:
+    | 'blocked-platform'
+    | 'unsupported-network'
+    | 'unsupported-by-design'
+    | 'invalid-upstream'
+    | 'standalone_containers_unsupported'
+    | 'container_tcp_ports_unsupported'
+  reasons: Array<CatalogTemplateReason>
+}
+
 export type ConsoleSession = {
   id: string
   current: boolean
