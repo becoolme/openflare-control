@@ -3323,7 +3323,7 @@ create trigger plane_hostnames_release after delete on plane_hostnames
 -- ciphertext. `revision` bumps on every rotation.
 create table if not exists plane_registry_credentials (
   credential_ref text primary key,
-  team_id text not null,
+  team_id text not null references plane_teams(team_id) on delete cascade,
   name text not null,
   registry text not null,
   username text not null,
@@ -3340,6 +3340,32 @@ create table if not exists plane_registry_credentials (
   unique (team_id, name)
 );
 alter table plane_registry_credentials add column if not exists kind text not null default 'user';
+-- Registry credentials must not outlive their team. Older schemas stored only a
+-- plain `team_id`, so deleting a team left the ciphertext rows behind and a
+-- recycled `team_id` inherited the previous owner's private-registry password
+-- through the list, lookup and render-input paths. Purge whatever those schemas
+-- orphaned, then enforce the cascade the other team-scoped tables already have.
+delete from plane_registry_credentials c
+ where not exists (select 1 from plane_teams t where t.team_id = c.team_id);
+-- A team id may already have been reused before the upgrade. The replacement
+-- team row was inserted after every credential the previous incarnation owned,
+-- and a credential can never legitimately predate the team it belongs to, so
+-- drop those rows as well instead of leaving them readable by the new owner.
+delete from plane_registry_credentials c
+ using plane_teams t
+ where t.team_id = c.team_id
+   and c.created_at < t.created_at;
+do $$ begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_registry_credentials_team_id_fkey'
+       and conrelid = 'plane_registry_credentials'::regclass
+  ) then
+    alter table plane_registry_credentials
+      add constraint plane_registry_credentials_team_id_fkey
+      foreign key (team_id) references plane_teams(team_id) on delete cascade;
+  end if;
+end $$;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname='plane_registry_credentials_kind_check') then
     alter table plane_registry_credentials add constraint plane_registry_credentials_kind_check

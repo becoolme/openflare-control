@@ -10,8 +10,18 @@ import {
   chownTree,
 } from 'openflare-runner-core'
 import { isAbsolute } from 'node:path'
+import {
+  DEFAULT_WORKSPACE_LIMIT_BYTES,
+  measureWorkspaceUsage,
+  workspaceBudgetFailure,
+  WorkspaceBudgetWatcher,
+  WORKSPACE_MONITOR_INTERVAL_MS,
+} from './workspaceBudget.mjs'
 /** `uid:gid`, both numeric — never a name the image could resolve to root. */
 const BUILD_USER = /^([0-9]{1,10}):([0-9]{1,10})$/
+
+/** `ulimit -f` units in non-POSIX bash are 1024-byte blocks; dash uses 512. */
+const ULIMIT_BLOCK_BYTES = 1024
 
 /**
  * @typedef {object} DockerBuildResources
@@ -20,6 +30,8 @@ const BUILD_USER = /^([0-9]{1,10}):([0-9]{1,10})$/
  * @property {number} pidsLimit
  * @property {number} timeoutMs
  * @property {number} outputLimitBytes
+ * @property {number} workspaceLimitBytes writable repo/artifact byte budget
+ * @property {number} workspaceLimitEntries writable repo/artifact entry budget
  * @property {'internal' | 'bridge'} networkEgress
  * @property {string} user numeric `uid:gid`; untrusted builds never run as the image default
  */
@@ -81,12 +93,29 @@ export function containerWorkdir(job) {
  * are intentionally shell fragments controlled by repository binding
  * configuration; they never execute through a host shell.
  *
+ * The leading `RLIMIT_FSIZE` hard limit is a kernel-side backstop for the
+ * single-file flood that bypasses sampling-based workspace budgets: a process
+ * cannot raise its hard limit again, so no install/build child can write one
+ * file larger than the job workspace budget. `ulimit -f` counts 1024-byte
+ * blocks in non-POSIX shells and 512-byte blocks in POSIX shells, so using
+ * 1024-byte blocks keeps the effective cap between half and all of the budget.
+ *
  * @param {import('openflare-runner-core').GitDeploymentJob} job
+ * @param {{ fileSizeLimitBytes?: number }} [options]
  * @returns {string}
  */
-export function buildScriptForJob(job) {
+export function buildScriptForJob(job, options = {}) {
   const workdir = containerWorkdir(job)
-  const lines = ['set -eu', `cd ${shellQuote(workdir)}`]
+  const fileSizeLimitBlocks = Math.max(
+    1,
+    Math.floor((options.fileSizeLimitBytes ?? DEFAULT_WORKSPACE_LIMIT_BYTES) / ULIMIT_BLOCK_BYTES)
+  )
+  const lines = [
+    'set -eu',
+    `ulimit -H -f ${fileSizeLimitBlocks} || { echo 'build workspace file-size limit could not be applied' >&2; exit 125; }`,
+    `ulimit -S -f ${fileSizeLimitBlocks} || { echo 'build workspace file-size limit could not be applied' >&2; exit 125; }`,
+    `cd ${shellQuote(workdir)}`,
+  ]
   if (job.installCommand !== null) lines.push(job.installCommand, `cd ${shellQuote(workdir)}`)
   if (job.buildCommand !== null) lines.push(job.buildCommand, `cd ${shellQuote(workdir)}`)
   lines.push('mkdir -p /out/artifact')
@@ -137,6 +166,10 @@ export function createDockerBuildSpec(options, request) {
     resources.timeoutMs < 1 ||
     !Number.isSafeInteger(resources.outputLimitBytes) ||
     resources.outputLimitBytes < 1 ||
+    !Number.isSafeInteger(resources.workspaceLimitBytes) ||
+    resources.workspaceLimitBytes < 1 ||
+    !Number.isSafeInteger(resources.workspaceLimitEntries) ||
+    resources.workspaceLimitEntries < 1 ||
     typeof resources.user !== 'string' ||
     !BUILD_USER.test(resources.user)
   ) {
@@ -148,7 +181,9 @@ export function createDockerBuildSpec(options, request) {
   if (!/^[a-z0-9]{26}$/.test(deploymentId)) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'deployment id is invalid', { step: 'build' })
   }
-  const script = buildScriptForJob(request.job)
+  const script = buildScriptForJob(request.job, {
+    fileSizeLimitBytes: resources.workspaceLimitBytes,
+  })
   return {
     containerName: `ofgb-${deploymentId}`,
     networkName: `ofgb-net-${deploymentId}`,
@@ -329,10 +364,26 @@ export async function prepareBuildMounts(spec, chown = chownTree) {
   }
 }
 
+/**
+ * The writable bind-mount sources and their shared per-job budget.
+ *
+ * @param {DockerBuildSpec} spec
+ * @returns {{ roots: readonly string[], limits: import('./workspaceBudget.mjs').WorkspaceBudgetLimits }}
+ */
+export function buildWorkspaceBudget(spec) {
+  return {
+    roots: spec.mounts.map((mount) => mount.source),
+    limits: {
+      maxBytes: spec.resources.workspaceLimitBytes,
+      maxEntries: spec.resources.workspaceLimitEntries,
+    },
+  }
+}
+
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void> }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, workspaceMonitorIntervalMs?: number }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -342,6 +393,9 @@ export class DockerBuildExecutor {
     this.redactor = options.redactor
     this.hostEnv = options.hostEnv
     this.chown = options.chown ?? chownTree
+    this.measureWorkspace = options.measureWorkspace ?? measureWorkspaceUsage
+    this.workspaceMonitorIntervalMs =
+      options.workspaceMonitorIntervalMs ?? WORKSPACE_MONITOR_INTERVAL_MS
   }
 
   /**
@@ -387,6 +441,60 @@ export class DockerBuildExecutor {
   }
 
   /**
+   * Measure the writable workspace mounts. An unreadable workspace is a
+   * boundary failure, not a warning: the budget cannot be proven while a
+   * hostile build may be writing.
+   *
+   * @param {readonly string[]} roots
+   * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
+   * @returns {Promise<import('./workspaceBudget.mjs').WorkspaceUsage>}
+   */
+  async measureBudget(roots, limits) {
+    try {
+      return await this.measureWorkspace(roots, limits)
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build workspace usage could not be measured',
+        { cause, step: 'build' }
+      )
+    }
+  }
+
+  /**
+   * Stop the untrusted container once its workspace crosses the budget. The
+   * `docker run` client then exits; the typed limit failure is raised by
+   * `execute` after the watcher state and final measurement are known.
+   *
+   * @param {string} containerName
+   */
+  async killBuildContainer(containerName) {
+    try {
+      await this.runDocker(['kill', containerName], 15_000)
+    } catch {
+      // A container that already exited is the expected benign case. The
+      // unconditional cleanup below still reconciles container and network.
+    }
+  }
+
+  /**
+   * @param {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown }} watch
+   * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
+   * @returns {RunnerError | null}
+   */
+  budgetFailureFrom(watch, limits) {
+    if (watch.breach) return workspaceBudgetFailure(watch.breach, limits)
+    if (watch.measurementError) {
+      return new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build workspace usage could not be measured',
+        { cause: watch.measurementError, step: 'build' }
+      )
+    }
+    return null
+  }
+
+  /**
    * Execute one untrusted build inside a one-shot container on a per-job
    * network. Cleanup of both container and network is unconditional.
    *
@@ -414,6 +522,12 @@ export class DockerBuildExecutor {
       )
     }
     await prepareBuildMounts(spec, this.chown)
+    // Baseline before the container starts: a clone already past the budget
+    // (for example a pathological repository) must not proceed to a build that
+    // can write even more.
+    const budget = buildWorkspaceBudget(spec)
+    const baseline = await this.measureBudget(budget.roots, budget.limits)
+    if (baseline.exceeded) throw workspaceBudgetFailure(baseline, budget.limits)
     /** @type {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean } | null} */
     let outcome = null
     /** @type {unknown} */
@@ -477,18 +591,38 @@ export class DockerBuildExecutor {
       }
 
       let result
+      const watcher = new WorkspaceBudgetWatcher({
+        roots: budget.roots,
+        limits: budget.limits,
+        intervalMs: this.workspaceMonitorIntervalMs,
+        measure: this.measureWorkspace,
+        onExceeded: () => this.killBuildContainer(spec.containerName),
+      }).start()
+      /** @type {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown } | null} */
+      let watch = null
       try {
         result = await this.runDocker(runArgs, this.resources.timeoutMs, request.signal, {
           stdin,
         })
-        await request.recordOutput?.('build', result)
-        if (privateOutput) result = maskBuildOutput(result, env)
       } catch (cause) {
+        watch = await watcher.stop()
+        const limited = this.budgetFailureFrom(watch, budget.limits)
+        if (limited) throw limited
         throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', 'docker build could not be executed', {
           cause,
           step: 'build',
         })
       }
+      watch = await watcher.stop()
+      await request.recordOutput?.('build', result)
+      if (privateOutput) result = maskBuildOutput(result, env)
+      // A breach the sampler saw kills the container, but a build can also
+      // finish (or be killed) before the next sample. The final measurement
+      // rejects every allocation the polling loop did not observe.
+      const watchedFailure = this.budgetFailureFrom(watch, budget.limits)
+      if (watchedFailure) throw watchedFailure
+      const finalUsage = await this.measureBudget(budget.roots, budget.limits)
+      if (finalUsage.exceeded) throw workspaceBudgetFailure(finalUsage, budget.limits)
       if (result.aborted) {
         throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
           step: 'build',
