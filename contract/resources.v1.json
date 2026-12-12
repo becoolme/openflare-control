@@ -695,6 +695,7 @@
         "POST /api/v1/cells/{cellId}/r2/backend-tests",
         "POST /api/v1/cells/{cellId}/r2/buckets",
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+        "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
         "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access"
@@ -1002,6 +1003,7 @@
         "workflows"
       ],
       "integrated-metrics": ["r2", "usage"],
+      "r2-public-domains": ["r2"],
       "queue-delay": ["queues"],
       "queue-message": ["queues"],
       "queue-response": ["queues"],

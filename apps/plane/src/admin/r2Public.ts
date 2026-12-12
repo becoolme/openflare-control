@@ -1,5 +1,7 @@
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
+import { Resolver } from 'node:dns/promises'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import {
   buildRuntimeBundle,
@@ -10,10 +12,12 @@ import {
 import {
   type AdminDeps,
   claimHostname,
+  normalizeHostname,
   parse,
   readJson,
   rows,
   serviceName,
+  validateCustomHostname,
   validateManagedHostname,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
@@ -102,6 +106,45 @@ async function domainRows(deps: AdminDeps, bucketName: string): Promise<string[]
   return list.map((r) => r.hostname as string)
 }
 
+export function r2PublicWorkerId(bucket: Pick<BucketRow, 'bucket_id' | 'team_id'>): string {
+  return bucket.team_id + ':' + r2PublicWorkerName(bucket.bucket_id)
+}
+
+/**
+ * The only R2 public hostname the platform may mark VERIFIED without a DNS
+ * proof is the automatic `<bucket>.<worker base domain>` name it assigns
+ * itself. Every operator-supplied name must pass a TXT challenge, including
+ * names that happen to sit directly beneath the worker base domain: the
+ * wildcard certificate and edge route index make those immediately routable,
+ * so accepting them on trust would let one tenant claim another tenant's
+ * dangling or not-yet-created name.
+ */
+function automaticPublicHostname(deps: AdminDeps, bucketName: string): string | null {
+  if (!deps.defaultWorkerDomain) return null
+  try {
+    return validateManagedHostname(
+      `${bucketName}.${deps.defaultWorkerDomain}`,
+      deps.defaultWorkerDomain,
+      deps.reservedWorkerLabels
+    ).hostname
+  } catch {
+    // ignore: a reserved bucket name cannot take the automatic hostname; an
+    // operator-supplied custom name can still be attached and verified.
+    return null
+  }
+}
+
+/** Issue (or keep) the `_openflare.<host>` TXT token for a pending claim. */
+async function issueDomainChallenge(client: PoolClient, hostnameId: string): Promise<void> {
+  await client.query(
+    `update plane_hostnames set
+       verification_token=case when verification_expires_at > now() then verification_token else $2 end,
+       verification_expires_at=case when verification_expires_at > now() then verification_expires_at else now()+interval '24 hours' end
+     where id=$1 and verified_at is null and kind='CUSTOM'`,
+    [hostnameId, randomBytes(24).toString('base64url')]
+  )
+}
+
 /**
  * Reconcile the system Worker with the bucket's desired public state. Runs
  * inside a fresh cell mutation so every step — worker row, version, hostname
@@ -130,22 +173,25 @@ export async function syncR2PublicAccess(
       target: { workerId, requestTeamId: bucket.team_id },
     },
     async (client, tx) => {
-      if (bucket.public_access) {
-        const {
-          rows: [worker],
-        } = await client.query(
-          'select id,active_version_id from plane_workers where id=$1 for update',
-          [workerId]
+      const {
+        rows: [worker],
+      } = await client.query(
+        'select id,active_version_id from plane_workers where id=$1 for update',
+        [workerId]
+      )
+      // A domain row is ownership state even while public access is off: the
+      // worker must exist to own the claim and hold the TXT challenge, so a
+      // third party cannot take the name while the toggle is disabled.
+      if (!worker) {
+        await lockTeamWorkerQuota(client, bucket.team_id)
+        await assertTeamWorkerQuota(client, bucket.team_id)
+        await client.query(
+          `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
+           values ($1,$2,$3,$4,'main.js',$5)`,
+          [workerId, bucket.team_id, cell, name, COMPATIBILITY_DATE]
         )
-        if (!worker) {
-          await lockTeamWorkerQuota(client, bucket.team_id)
-          await assertTeamWorkerQuota(client, bucket.team_id)
-          await client.query(
-            `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
-             values ($1,$2,$3,$4,'main.js',$5)`,
-            [workerId, bucket.team_id, cell, name, COMPATIBILITY_DATE]
-          )
-        }
+      }
+      if (bucket.public_access) {
         if (!worker?.active_version_id) {
           const bundle = buildRuntimeBundle({
             mainModule: 'main.js',
@@ -211,33 +257,45 @@ export async function syncR2PublicAccess(
           workerId,
         ])
       }
-      // Hostname reconciliation always runs while the worker exists: domain
-      // rows are the desired state, claims materialize them.
-      const {
-        rows: [workerRow],
-      } = await client.query('select 1 from plane_workers where id=$1', [workerId])
-      if (workerRow) {
-        const current = (
-          await client.query('select id, hostname from plane_hostnames where worker_id=$1', [
-            workerId,
-          ])
-        ).rows as { id: string; hostname: string }[]
-        const desired = new Set(domains)
-        for (const row of current) {
-          if (!desired.has(row.hostname)) {
-            await client.query('delete from plane_hostnames where id=$1', [row.id])
-          }
+      // Hostname reconciliation always runs: domain rows are the desired
+      // state, claims materialize them. Only the automatic bucket hostname is
+      // platform-managed; everything else stays PENDING behind a TXT challenge
+      // until the verify endpoint promotes it.
+      const autoHostname = automaticPublicHostname(deps, bucket.bucket_name)
+      const current = (
+        await client.query('select id, hostname from plane_hostnames where worker_id=$1', [
+          workerId,
+        ])
+      ).rows as { id: string; hostname: string }[]
+      const desired = new Set(domains)
+      for (const row of current) {
+        if (!desired.has(row.hostname)) {
+          await client.query('delete from plane_hostnames where id=$1', [row.id])
         }
-        for (const hostname of desired) {
-          if (!current.some((row) => row.hostname === hostname)) {
-            await claimHostname(client, {
-              workerId,
-              hostname,
-              status: 'VERIFIED',
-              kind: 'MANAGED',
-            })
-          }
+      }
+      for (const hostname of desired) {
+        const managed = autoHostname !== null && hostname === autoHostname
+        const claim = await claimHostname(client, {
+          workerId,
+          hostname,
+          status: managed ? 'VERIFIED' : 'PENDING',
+          kind: managed ? 'MANAGED' : 'CUSTOM',
+        })
+        if (managed) continue
+        // Earlier plane builds inserted operator-supplied R2 domains as
+        // MANAGED/VERIFIED. Force those rows back through the DNS challenge
+        // instead of letting a pre-existing takeover keep routing. A CUSTOM
+        // row that already passed the challenge keeps its verification: every
+        // later reconcile (toggle, another domain) would otherwise unroute it.
+        if (claim.kind !== 'CUSTOM') {
+          await client.query(
+            `update plane_hostnames set status='PENDING', kind='CUSTOM', verified_at=null,
+               verification_token=null, verification_expires_at=null, last_checked_at=null
+             where id=$1`,
+            [claim.id]
+          )
         }
+        await issueDomainChallenge(client, claim.id)
       }
     }
   )
@@ -304,40 +362,139 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
     const bucket = await loadBucket(deps, cell, name)
     if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
     if (!validOfBucketName(name)) throw new OfControlError(400, 'Invalid bucket name')
-    const hostname = (
-      body.hostname ??
-      (deps.defaultWorkerDomain
-        ? validateManagedHostname(
-            `${name}.${deps.defaultWorkerDomain}`,
-            deps.defaultWorkerDomain,
-            deps.reservedWorkerLabels
-          ).hostname
-        : null)
-    )?.toLowerCase()
-    if (!hostname) throw new OfControlError(400, 'A hostname is required')
-    if (!/^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$/.test(hostname) || hostname.includes('..'))
-      throw new OfControlError(400, 'Invalid hostname')
+    let hostname: string
+    if (body.hostname !== undefined) {
+      // Operator-supplied names always go through the custom-name rules: a
+      // loose syntax check would let a tenant claim a reserved platform label
+      // or another tenant's dangling hostname and serve content there.
+      hostname = validateCustomHostname(body.hostname, {
+        workerBaseDomain: deps.defaultWorkerDomain,
+        reservedWorkerLabels: deps.reservedWorkerLabels,
+        previewDomain: deps.previewDomain,
+      })
+    } else {
+      if (!deps.defaultWorkerDomain) throw new OfControlError(400, 'A hostname is required')
+      hostname = validateManagedHostname(
+        `${name}.${deps.defaultWorkerDomain}`,
+        deps.defaultWorkerDomain,
+        deps.reservedWorkerLabels
+      ).hostname
+    }
     const inserted = await deps.pool.query(
       'insert into plane_r2_bucket_domains(bucket_name,hostname) values($1,$2) on conflict do nothing',
       [name, hostname]
     )
-    if ((inserted.rowCount ?? 0) === 0) throw new OfControlError(409, 'Domain already attached')
+    if ((inserted.rowCount ?? 0) === 0) {
+      const [existing] = await rows(
+        deps,
+        'select bucket_name from plane_r2_bucket_domains where hostname=$1',
+        [hostname]
+      )
+      // Re-posting the same domain is an idempotent challenge refresh, but a
+      // name attached to another bucket stays a conflict.
+      if (existing?.bucket_name !== name) throw new OfControlError(409, 'Domain already attached')
+    }
     try {
       await syncR2PublicAccess(deps, cell, bucket)
     } catch (error) {
-      await deps.pool.query(
-        'delete from plane_r2_bucket_domains where bucket_name=$1 and hostname=$2',
-        [name, hostname]
-      )
+      if ((inserted.rowCount ?? 0) > 0) {
+        await deps.pool.query(
+          'delete from plane_r2_bucket_domains where bucket_name=$1 and hostname=$2',
+          [name, hostname]
+        )
+      }
       throw error
     }
-    return c.json({ data: { hostname } }, 201)
+    const [claim] = await rows(
+      deps,
+      `select status, kind, verification_token, verification_expires_at
+         from plane_hostnames where worker_id=$1 and hostname=$2`,
+      [r2PublicWorkerId(bucket), hostname]
+    )
+    const status = (claim?.status as string | undefined) ?? 'PENDING'
+    const verification =
+      status !== 'VERIFIED' && claim?.verification_token && claim.verification_expires_at
+        ? {
+            name: `_openflare.${hostname}`,
+            value: claim.verification_token as string,
+            expiresAt: new Date(String(claim.verification_expires_at)).toISOString(),
+          }
+        : undefined
+    return c.json(
+      {
+        data: {
+          hostname,
+          status,
+          kind: (claim?.kind as string | undefined) ?? 'CUSTOM',
+          ...(verification ? { verification } : {}),
+        },
+      },
+      (inserted.rowCount ?? 0) > 0 ? 201 : 200
+    )
+  })
+
+  app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname/verify', async (c) => {
+    const cell = c.req.param('cellId')
+    const name = parse(serviceName, c.req.param('bucketName'))
+    const host = normalizeHostname(c.req.param('hostname'))
+    const bucket = await loadBucket(deps, cell, name)
+    if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
+    const [domain] = await rows(
+      deps,
+      'select 1 from plane_r2_bucket_domains where bucket_name=$1 and hostname=$2',
+      [name, host]
+    )
+    if (!domain) throw new OfControlError(404, 'Domain not found')
+    const workerId = r2PublicWorkerId(bucket)
+    const [challenge] = await rows(
+      deps,
+      `select id, verification_token from plane_hostnames
+          where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
+      [workerId, host]
+    )
+    if (!challenge?.verification_token) {
+      throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+    }
+    let records: string[][]
+    try {
+      const txtName = `_openflare.${host}`
+      records = deps.resolveHostnameTxt
+        ? await deps.resolveHostnameTxt(txtName)
+        : await new Resolver({ timeout: 2000, tries: 2 }).resolveTxt(txtName)
+    } catch {
+      throw new OfControlError(409, 'TXT record unavailable. Check DNS and retry.')
+    }
+    if (!records.some((r) => r.join('') === challenge.verification_token)) {
+      throw new OfControlError(409, 'TXT record does not match')
+    }
+    const { revision } = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: cell,
+        cause: 'R2_PUBLIC_ACCESS',
+        target: { workerId, requestTeamId: bucket.team_id },
+      },
+      async (client) => {
+        const updated = await client.query(
+          `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
+               verification_error=null, verification_token=null, verification_expires_at=null,
+               tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null,
+               cert_expires_at=null, tls_action_required=false, tls_next_retry_at=null
+             where id=$1 and worker_id=$2 and verification_token=$3 and verification_expires_at > now()`,
+          [challenge.id, workerId, challenge.verification_token]
+        )
+        if (!updated.rowCount) {
+          throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+        }
+      }
+    )
+    return c.json({ data: { hostname: host, status: 'VERIFIED', revision } })
   })
 
   app.delete('/api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname', async (c) => {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
-    const hostname = c.req.param('hostname').toLowerCase()
+    const hostname = normalizeHostname(c.req.param('hostname'))
     const bucket = await loadBucket(deps, cell, name)
     if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
     const deleted = await deps.pool.query(

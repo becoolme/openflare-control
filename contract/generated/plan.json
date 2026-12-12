@@ -8095,6 +8095,48 @@
     },
     {
       "schemaVersion": 1,
+      "id": "r2-public-domains",
+      "version": 1,
+      "owner": "r2",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+          "fields": [
+            "hostname",
+            "status",
+            "kind",
+            "verification.name",
+            "verification.value",
+            "verification.expiresAt"
+          ],
+          "owner": "r2",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/r2PublicDomains.e2e.test.ts drives the authenticated route against Postgres: a reserved platform label is refused before any domain row or claim exists, an operator-supplied name is attached PENDING/CUSTOM with the `_openflare.<host>` TXT challenge, and the automatic bucket hostname stays VERIFIED/MANAGED without a challenge"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
+          "fields": [
+            "hostname",
+            "status",
+            "revision"
+          ],
+          "owner": "r2",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/r2PublicDomains.e2e.test.ts rejects a missing or wrong TXT record with 409 while the claim stays PENDING and out of the signed snapshot, then promotes the claim to VERIFIED with the matching record and publishes the route; a hostname owned by another tenant is refused with OF_HOSTNAME_TAKEN and leaves no domain row behind"
+        }
+      ],
+      "file": "r2-public-domains.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "step-up",
       "version": 1,
       "owner": "step-up",
@@ -341535,6 +341577,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "953d0795a4809e2f873132d30986535bf09ab4a6f2cddc444a0e42ae3d30997e",
-  "planDigest": "f0df807a4fee29a4f4c0481d9a3426f9cc632638ca0b964d074eef4960848981"
+  "definitionsDigest": "107f5ec763443466971d1426b9ca995638efb4062cf7b8aea2a708afb75cea98",
+  "planDigest": "1bfbb5f40c83b4a8e66036de9f2778e20f30f123de01d07fa69adeb2d059fdd1"
 }
