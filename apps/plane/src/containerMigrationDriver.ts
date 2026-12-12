@@ -390,10 +390,13 @@ async function prepareStep(
       }
     }
     const finishedAt = latest.finishedAt ?? options.now
-    const retryAt = new Date(
-      finishedAt.getTime() + retryDelayMs(latest.attempt, options.retryBackoffMs)
-    )
-    if (retryAt.getTime() > options.now.getTime()) {
+    const delayMs = retryDelayMs(latest.attempt, options.retryBackoffMs)
+    const retryAt = new Date(finishedAt.getTime() + delayMs)
+    // Zero backoff means "retry now". Postgres timestamps have microsecond
+    // precision while the caller's clock is millisecond precision, so an
+    // exact equality check would sometimes report a wait of a fraction of a
+    // millisecond that no later clock tick could observe.
+    if (delayMs > 0 && retryAt.getTime() > options.now.getTime()) {
       return { kind: 'waiting', state: migration.state, stepKey, retryAt }
     }
   }

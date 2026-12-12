@@ -269,7 +269,7 @@ export type Container = {
   projectName: string
   environmentName: string
   environmentId: string
-  status: 'ACTIVE' | 'BUILDING' | 'ERROR'
+  status: 'ACTIVE' | 'BUILDING' | 'ERROR' | 'STOPPED'
   activeDeploymentId: string | null
   rollbackRetention: number
   spec: Record<string, unknown> | null
@@ -1549,7 +1549,7 @@ export type VolumeBackup = {
   volumeName: string
   containerName: string
   opId: string | null
-  kind: 'manual' | 'scheduled' | 'pre-deploy' | 'host-change'
+  kind: 'manual' | 'scheduled' | 'pre-deploy' | 'host-change' | 'migration'
   status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
   destinationId: string | null
   objectKey: string | null

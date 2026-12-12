@@ -504,19 +504,25 @@ whose claimed (`PREPARING`/`BUILDING`/`PUSHING`) builds already fill their
 limit, so a busy team never blocks other teams at the head of the queue, and
 their queued builds wait until a running build finishes.
 
-Until the registry-credential issuer is configured, the default push-credential
-provider returns no credential and `POST /api/internal/image-builds/jobs/claim`
-therefore returns no job. This is deliberate fail-closed behavior: a runner is
-never leased a build it cannot push, and push credentials are not read from the
-admin token, host Docker configuration or the job row. Stage log captures are
+When `PLANE_BUILD_REGISTRY_HOST` and
+`PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE` are configured, the plane mints a
+hidden per-team read credential (stored in `plane_registry_credentials` and
+rendered through `containerRegistry`) and derives a per-team push credential
+from the same shared secret for each claim response. Without that configuration
+the default push-credential provider returns no credential and
+`POST /api/internal/image-builds/jobs/claim` therefore returns no job. This is
+deliberate fail-closed behavior: a runner is never leased a build it cannot
+push, and push credentials are not read from the admin token, host Docker
+configuration or the job row. Stage log captures are
 bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 
 `POST /api/internal/image-builds/jobs/:buildId/complete` reports the pushed tag
 reference and its `sha256:<64 hex>` digest. The plane accepts only the
 `<teamId>/<containerName>` repository and the exact `build-<buildId>` tag, then
-resolves that tag with a team-scoped registry read credential through the
-injected manifest verifier; until that issuer is wired the default read
-credential provider also fails closed. A missing manifest, an authentication
+resolves that tag with the team's hidden read credential through the injected
+manifest verifier. The same secret rotates that credential by bumping its
+`revision`; activation republishes the cell revision so the new fingerprint is
+rendered. A missing manifest, an authentication
 failure or a digest mismatch terminally fails the build without changing the
 active deployment or publishing a revision. Successful completion writes the
 digest-pinned spec, frozen environment metadata, deployment/container
@@ -672,18 +678,19 @@ unchanged and starts none of these services. Three services start together:
 Required settings (all in the env file; `ofctl doctor`'s `builds` check
 validates them):
 
-| Setting                                                                                | Requirement                                                                                                                                                                                                                                              |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `COMPOSE_PROFILES`                                                                     | includes `builds` (for example `tls,builds`)                                                                                                                                                                                                             |
-| `PLANE_IMAGE_BUILDS=1`                                                                 | enables upload/deploy/claim on the plane; without it the profile's runner can never claim                                                                                                                                                                |
-| `PLANE_BUILD_REGISTRY_HOST`                                                            | registry hostname, for example `registry.example.com` (bare host, no scheme/port); the shim validates the `Host` header against it and compose aliases it to the shim on the `builds` network                                                            |
-| `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE`                                                  | file with the scoped runner token (at least 32 characters, distinct from the admin/git-runner tokens), mode `0600`; compose mounts it as `build_runner_token` and the plane reads it via `PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token` |
-| `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE`                                    | file with the shared registry credential secret (at least 32 characters), mode `0600`; team registry passwords are HMACs derived from it (see the pipeline §7.3 contract)                                                                                |
-| `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE` / `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE` | PEM certificate (covering `PLANE_BUILD_REGISTRY_HOST`, trusted by cells) and key files, mode `0600`. Without both files the shim refuses to start unless `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` (local development only; doctor warns)                   |
-| `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                    |
-| `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                |
-| `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                     |
-| `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                  |
+| Setting                                                                                | Requirement                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_PROFILES`                                                                     | includes `builds` (for example `tls,builds`)                                                                                                                                                                                                                           |
+| `PLANE_IMAGE_BUILDS=1`                                                                 | enables upload/deploy/claim on the plane; without it the profile's runner can never claim                                                                                                                                                                              |
+| `PLANE_BUILD_REGISTRY_HOST`                                                            | registry hostname, for example `registry.example.com` (bare host, no scheme/port); the shim validates the `Host` header against it, compose aliases it to the shim on the `builds` network, and the plane allows private resolution only for this manifest host (§7.4) |
+| `PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE`                                          | path to the same shared credential secret the shim reads, normally `/run/secrets/build_registry_credential_secret`; the plane derives the hidden team read credentials and claim push credentials from it. Required with `PLANE_IMAGE_BUILDS=1`                        |
+| `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE`                                                  | file with the scoped runner token (at least 32 characters, distinct from the admin/git-runner tokens), mode `0600`; compose mounts it as `build_runner_token` and the plane reads it via `PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token`               |
+| `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE`                                    | file with the shared registry credential secret (at least 32 characters), mode `0600`; team registry passwords are HMACs derived from it (see the pipeline §7.3 contract)                                                                                              |
+| `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE` / `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE` | PEM certificate (covering `PLANE_BUILD_REGISTRY_HOST`, trusted by cells) and key files, mode `0600`. Without both files the shim refuses to start unless `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` (local development only; doctor warns)                                 |
+| `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                                  |
+| `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                              |
+| `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                   |
+| `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                |
 
 Until building is enabled, every secret source defaults to the checked-in
 zero-byte placeholder and each consumer fails closed on it, so a stock
@@ -700,10 +707,11 @@ Credential contract: a team credential is `of1.<pull|push>.<teamId>.<revision>`
 as the username with an HMAC-derived password (§7.3). `pull` credentials only
 pull, `push` credentials pull/push/delete, each strictly under their own
 `<teamId>/` prefix; cross-team push/pull and catalog listing are refused.
-Plane-side minting of these credentials (and image GC) is the next sub-issue:
-until it lands, the plane's default claim provider still returns no push
-credential, so the profile's services start and enforce the registry ACL but
-no build is leased yet.
+The plane mints and stores the hidden pull credential per team and derives the
+push credential for each claim from the shared secret; neither appears in the
+member-facing credential list or in an audit payload. Image GC remains a
+follow-up; builds can be leased, pushed and activated, with registry bytes
+reclaimed later.
 
 ## Cutting a release
 
@@ -997,8 +1005,9 @@ mediated exec acknowledgements. The plane scans active migrations in
 `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default `5000`, bounded to one
 minute; `0` disables the periodic scan). Earlier saga states are not
 advanced by this reconciler: `planned`, `quiescing` and `moving-data`
-wait for their executor slices (the runtime stopped desired state and
-cell-executed staged restore), and `awaiting-cutover` advances only
+wait for their executor slices (the migration quiesce step and
+cell-executed staged restore; the runtime stopped desired state those
+steps need is implemented), and `awaiting-cutover` advances only
 through the operator confirm-cutover API call. See the migration runbook
 below.
 
@@ -1056,8 +1065,10 @@ re-driving after a plane crash resumes instead of duplicating work.
 - **Verification failures** on the target roll the migration back
   automatically (the `verifying` step records the failure and moves to
   `rolling-back` in the same transaction).
-- **Not yet installed:** the quiesce and data-move executors, which need
-  the runtime stopped desired state and cell-executed staged restore.
+- **Not yet installed:** the quiesce and data-move executors. The stopped
+  desired state (`stopped: true`, capability `containerStoppedState`)
+  and the standalone-container stop/start API are implemented; the
+  data-move step still needs cell-executed staged restore.
   Until they land, a migration cannot pass `moving-data`; roll it back
   from `planned`, `quiescing` or `moving-data` (the source is simply
   republished and confirmed serving) instead of moving data by hand. The

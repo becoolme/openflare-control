@@ -137,6 +137,11 @@ maybe('build registry against a real Distribution registry', () => {
       containerName,
       '-p',
       '127.0.0.1::5000',
+      // Run as the test user so the blobs written into the bind mount stay
+      // removable by afterAll on CI runners, where root-owned files are not.
+      ...(typeof process.getuid === 'function' && typeof process.getgid === 'function'
+        ? ['--user', `${process.getuid()}:${process.getgid()}`]
+        : []),
       '-v',
       `${storageDir}:/var/lib/registry`,
       image,

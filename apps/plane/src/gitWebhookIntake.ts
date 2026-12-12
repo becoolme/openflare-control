@@ -147,6 +147,8 @@ export interface GitWebhookProcessResult {
   supersededDeploymentIds: string[]
   /** Previews moved to TEARDOWN_PENDING; the caller tears them down after commit. */
   previewTeardownIds?: string[]
+  /** Idle-stopped previews to wake after commit. */
+  previewWakeIds?: string[]
 }
 
 /**
@@ -163,6 +165,8 @@ export interface GitWebhookPreviewHandler {
     deploymentIds: string[]
     supersededDeploymentIds: string[]
     teardownIds: string[]
+    /** Idle-stopped app previews the caller starts after commit. */
+    wakeIds: string[]
   } | null>
 }
 
@@ -282,7 +286,11 @@ export async function processGitWebhook(
             handled.supersededDeploymentIds,
             handled.deploymentIds
           )
-          return { ...result, previewTeardownIds: handled.teardownIds }
+          return {
+            ...result,
+            previewTeardownIds: handled.teardownIds,
+            previewWakeIds: handled.wakeIds,
+          }
         }
       }
       return finish('IGNORED_EVENT')

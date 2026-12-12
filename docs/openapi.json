@@ -4254,7 +4254,8 @@
                                   "manual",
                                   "scheduled",
                                   "pre-deploy",
-                                  "host-change"
+                                  "host-change",
+                                  "migration"
                                 ]
                               },
                               "status": {
@@ -15685,6 +15686,110 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_previews_by_previewId_resume",
+        "summary": "Wake an idle-stopped standalone app preview",
+        "description": "Starts the retained deployment again when the preview was stopped after its idle period. A preview without an active deployment has nothing to start.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Preview"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resumed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "preview",
+                        "resumed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_redeploy",
@@ -17667,6 +17772,200 @@
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_start",
+        "summary": "Start a stopped standalone container with its retained deployment",
+        "description": "Marks a STOPPED container ACTIVE again and republishes the same deployment without `stopped`, so the cell starts the retained volumes with the deployment that was active when it was stopped (or the latest deployment activated while stopped). 409 `OF_CONTAINER_NOT_STOPPED` when the container is not stopped, and `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS` while a cross-cell migration is active.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "container",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_stop",
+        "summary": "Stop a standalone container, retaining volumes and deployment history",
+        "description": "Marks the container STOPPED and republishes the same active deployment with `stopped: true`: the cell converges every replica to stopped and starts no replacements, while volumes, secrets, hostnames, public-port allocations and deployment history are retained. Public TCP allocations stay configured but render no active listeners while stopped. Requires the cell `containerStoppedState` capability (409 `container_stopped_state_unsupported`). 409 `OF_CONTAINER_ALREADY_STOPPED` when already stopped, `OF_CONTAINER_NOT_ACTIVE` for a BUILDING/ERROR container, and `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS` while a cross-cell migration is active. No new deployment is created; start restores this exact deployment.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "container",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads": {
@@ -35529,7 +35828,8 @@
             "enum": [
               "ACTIVE",
               "BUILDING",
-              "ERROR"
+              "ERROR",
+              "STOPPED"
             ]
           },
           "activeDeploymentId": {
@@ -41977,7 +42277,8 @@
               "manual",
               "scheduled",
               "pre-deploy",
-              "host-change"
+              "host-change",
+              "migration"
             ]
           },
           "status": {

@@ -20,6 +20,10 @@ import { processGitWebhook } from './gitDeployments.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
 import { sweepStuckJobs } from './jobSweeper.js'
 import { jsonbTextByteLength } from './jsonbText.js'
+import { BUILD_REGISTRY_PULL_CREDENTIAL_KIND } from './buildRegistryCredentialIssuer.js'
+import { buildRegistryCredential, verifyBuildRegistryPassword } from './buildRegistryCredentials.js'
+import { assertCredentialScope } from './imageResolver.js'
+import { collectRenderInputs } from './renderInputs.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -112,6 +116,7 @@ maybe('internal image-build runner queue e2e', () => {
       pushProvider?: boolean
       buildRunnerToken?: string
       manifestVerifier?: import('./imageBuildCompletion.js').ImageBuildManifestVerifier
+      buildRegistry?: import('./buildRegistryCredentialIssuer.js').BuildRegistrySettings
     } = {}
   ) {
     return createApp({
@@ -132,6 +137,7 @@ maybe('internal image-build runner queue e2e', () => {
         uploadTtlMs: 10 * 60_000,
         uploadStorageBytes: 100 * 1024 * 1024,
         leaseMs: 30_000,
+        ...(options.buildRegistry ? { buildRegistry: options.buildRegistry } : {}),
         ...(options.manifestVerifier ? { manifestVerifier: options.manifestVerifier } : {}),
         ...(options.pushProvider === false
           ? {}
@@ -1021,6 +1027,196 @@ maybe('internal image-build runner queue e2e', () => {
     expect(conflicting.status).toBe(409)
     expect(conflicting.body.error.code).toBe('OF_BUILD_COMPLETION_CONFLICT')
     expect(await publicationStats()).toEqual({ count: before.count + 1, max_revision: revision })
+  })
+
+  it('mints hidden team pull credentials, derives claim push credentials and rotates by revision', async () => {
+    const name = 'registry-credentials-flow'
+    const credentialSecret = 'build-registry-secret-0123456789abcdef-0001'
+    const secrets = createSecretsCipher('image-build-secrets-key-000000000000001')
+    const registryApp = makeApp(true, {
+      pushProvider: false,
+      buildRegistry: { registry: REGISTRY, credentialSecret },
+    })
+    const fixture = await uploadAndEnqueue(name)
+
+    const token = await call(registryApp, 'GET', `/api/v1/teams/${team}/registry-credentials`)
+    expect(token.status).toBe(200)
+    expect(token.body.data.credentials).toEqual([])
+
+    const claimed = await claim(registryApp)
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    const expectedPush = buildRegistryCredential(credentialSecret, {
+      purpose: 'push',
+      teamId: team,
+      revision: 1,
+    })
+    expect(job.push).toEqual({
+      registry: REGISTRY,
+      username: expectedPush.username,
+      password: expectedPush.password,
+      repository: `${team}/${name}`,
+      tag: `build-${job.buildId}`,
+    })
+    expect(
+      verifyBuildRegistryPassword(credentialSecret, job.push.username, job.push.password)?.purpose
+    ).toBe('push')
+
+    for (const state of ['BUILDING', 'PUSHING']) {
+      const transition = await runnerCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${job.buildId}/state`,
+        { runnerId: 'runner-one', attempt: job.attempt, state },
+        registryApp
+      )
+      expect(transition.status).toBe(200)
+    }
+    const completed = await complete(job, name, {}, registryApp)
+    expect(completed.status).toBe(200)
+
+    const systemRows = await pool.query(
+      `select credential_ref, name, registry, username, password, repository_prefix, revision, kind
+         from plane_registry_credentials
+        where team_id=$1 and kind=$2`,
+      [team, BUILD_REGISTRY_PULL_CREDENTIAL_KIND]
+    )
+    expect(systemRows.rowCount).toBe(1)
+    const row = systemRows.rows[0]
+    const expectedPull = buildRegistryCredential(credentialSecret, {
+      purpose: 'pull',
+      teamId: team,
+      revision: 1,
+    })
+    expect(row).toMatchObject({
+      registry: REGISTRY,
+      username: expectedPull.username,
+      repository_prefix: `${team}/`,
+      revision: '1',
+      kind: BUILD_REGISTRY_PULL_CREDENTIAL_KIND,
+    })
+    expect(String(row.password)).not.toContain(expectedPull.password)
+    expect(secrets.decrypt(String(row.password))).toBe(expectedPull.password)
+    expect(
+      verifyBuildRegistryPassword(credentialSecret, String(row.username), expectedPull.password)
+        ?.purpose
+    ).toBe('pull')
+    // The hidden credential is scoped to this team: the same revision cannot
+    // pull another team's repository.
+    expect(() =>
+      assertCredentialScope(`${REGISTRY}/${otherTeam}/${name}@${IMAGE_DIGEST}`, {
+        registry: REGISTRY,
+        username: String(row.username),
+        password: expectedPull.password,
+        repositoryPrefix: String(row.repository_prefix),
+      })
+    ).toThrow(/scope/)
+
+    const deployment = await pool.query(
+      'select spec from plane_container_deployments where deployment_id=$1',
+      [fixture.deployment.deploymentId]
+    )
+    expect(deployment.rows[0].spec).toMatchObject({
+      image: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+      imageCredentialRef: row.credential_ref,
+    })
+    const published = await latestStandaloneContainer(name)
+    expect(published.container).toMatchObject({
+      image: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+      imageCredentialRef: row.credential_ref,
+    })
+    const render = await collectRenderInputs(pool, cell, secrets)
+    expect(render.containerRegistry?.[row.credential_ref]).toEqual({
+      schema: 'of-container-registry-credential/v1',
+      registry: REGISTRY,
+      username: expectedPull.username,
+      password: expectedPull.password,
+      repositoryPrefix: `${team}/`,
+      credentialRevision: 1,
+    })
+
+    // The hidden row is not listable or mutable through the member-facing
+    // credential routes.
+    const listed = await call(registryApp, 'GET', `/api/v1/teams/${team}/registry-credentials`)
+    expect(listed.body.data.credentials).toEqual([])
+    const path = `/api/v1/teams/${team}/registry-credentials/${row.credential_ref}`
+    expect((await call(registryApp, 'GET', path)).status).toBe(404)
+    expect((await call(registryApp, 'PATCH', path, { password: 'nope' })).status).toBe(404)
+    expect((await call(registryApp, 'DELETE', path)).status).toBe(404)
+
+    // A secret change rotates the revision. The second completion republishes
+    // the cell, so the stored hidden row and the render input move together.
+    await pool.query('update plane_registry_credentials set password=$2 where credential_ref=$1', [
+      row.credential_ref,
+      secrets.encrypt('stale-password-' + '0'.repeat(24)),
+    ])
+    const second = await enqueueBuildForContainer(name)
+    const secondClaim = await claim(registryApp)
+    expect(secondClaim.status).toBe(200)
+    const secondJob = secondClaim.body.data.job
+    expect(secondJob.buildId).toBe(second.build.buildId)
+    const expectedPush2 = buildRegistryCredential(credentialSecret, {
+      purpose: 'push',
+      teamId: team,
+      revision: 2,
+    })
+    expect(secondJob.push).toMatchObject({
+      username: expectedPush2.username,
+      password: expectedPush2.password,
+    })
+    for (const state of ['BUILDING', 'PUSHING']) {
+      const transition = await runnerCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${secondJob.buildId}/state`,
+        { runnerId: 'runner-one', attempt: secondJob.attempt, state },
+        registryApp
+      )
+      expect(transition.status).toBe(200)
+    }
+    const beforeRotation = await publicationStats()
+    const secondCompleted = await complete(secondJob, name, {}, registryApp)
+    expect(secondCompleted.status).toBe(200)
+    const afterRotation = await publicationStats()
+    expect(afterRotation.max_revision).toBeGreaterThan(beforeRotation.max_revision)
+    const rotatedRow = await pool.query(
+      'select revision, password from plane_registry_credentials where credential_ref=$1',
+      [row.credential_ref]
+    )
+    expect(rotatedRow.rows[0].revision).toBe('2')
+    expect(secrets.decrypt(String(rotatedRow.rows[0].password))).toBe(
+      buildRegistryCredential(credentialSecret, { purpose: 'pull', teamId: team, revision: 2 })
+        .password
+    )
+    const rotatedDeployment = await pool.query(
+      'select spec from plane_container_deployments where deployment_id=$1',
+      [second.deployment.deploymentId]
+    )
+    expect(rotatedDeployment.rows[0].spec.imageCredentialRef).toBe(row.credential_ref)
+    const rotated = await latestStandaloneContainer(name)
+    expect(rotated.container).toMatchObject({
+      deploymentId: second.deployment.deploymentId,
+      imageCredentialRef: row.credential_ref,
+    })
+    expect(rotated.revision).toBe(afterRotation.max_revision)
+    const rotatedRender = await collectRenderInputs(pool, cell, secrets)
+    expect(rotatedRender.containerRegistry?.[row.credential_ref]).toMatchObject({
+      credentialRevision: 2,
+      username: buildRegistryCredential(credentialSecret, {
+        purpose: 'pull',
+        teamId: team,
+        revision: 2,
+      }).username,
+    })
+
+    // The revision is bound to the shared secret: the same old username/password
+    // pair stops verifying as soon as the shim's secret changes.
+    expect(
+      verifyBuildRegistryPassword(
+        `${credentialSecret}-rotated`,
+        String(row.username),
+        expectedPull.password
+      )
+    ).toBeNull()
   })
 
   it('creates a container from an upload and activates it after the first fake-runner completion', async () => {

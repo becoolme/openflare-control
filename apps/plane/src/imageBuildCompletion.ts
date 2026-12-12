@@ -16,11 +16,16 @@ import {
   type ContainerSecretValue,
 } from './containerRollbackState.js'
 import {
+  assertCredentialScope,
   createImageDigestResolver,
   normalizeRegistryHost,
   parseImageReference,
   type ResolveImageDigest,
 } from './imageResolver.js'
+import {
+  ensureBuildRegistryPullCredential,
+  ensureBuildRegistryPullCredentialInTransaction,
+} from './buildRegistryCredentialIssuer.js'
 import {
   attemptView,
   assertImageBuildAttemptOwnership,
@@ -39,7 +44,7 @@ import {
 } from './imageBuilds.js'
 import { enqueueAppPreviewBuildCommitStatus } from './gitCommitStatuses.js'
 import { emitImageBuildTerminals } from './metrics/imageBuilds.js'
-import { publishCellInTransaction } from './publish.js'
+import { publishCell, publishCellInTransaction } from './publish.js'
 import { runPlaneCellClientTransaction } from './store.js'
 
 export interface ImageBuildCompleteInput extends ImageBuildMutationInput {
@@ -435,12 +440,34 @@ async function activateImageBuild(
         )
       }
 
+      // A built image is pulled by the cell with the team's hidden read
+      // credential. Ensure it exists (and rotate it when the configured host
+      // or shared secret changed) in this transaction; the cell publication
+      // below carries the new revision, so a rotation republishes immediately.
+      let imageCredentialRef = baseSpec.imageCredentialRef
+      if (deps.imageBuilds?.buildRegistry) {
+        const pull = await ensureBuildRegistryPullCredentialInTransaction(
+          client,
+          deps.secrets,
+          deps.imageBuilds.buildRegistry,
+          coordinates.teamId
+        )
+        assertCredentialScope(reference.digestRef, {
+          registry: pull.registry,
+          username: pull.username,
+          password: pull.password,
+          repositoryPrefix: pull.repositoryPrefix,
+        })
+        imageCredentialRef = pull.credentialRef
+      }
+
       const secrets = await secretValues(client, deps.secrets, coordinates.containerId)
       const spec: ContainerSpec = JSON.parse(
         JSON.stringify({
           ...baseSpec,
           image: reference.digestRef,
           imageRef: reference.tagRef,
+          ...(imageCredentialRef ? { imageCredentialRef } : {}),
         })
       ) as ContainerSpec
       assertContainerSpec(
@@ -486,8 +513,13 @@ async function activateImageBuild(
         )
       }
       const containerUpdate = await client.query(
+        // A build that finishes for a stopped container activates the new
+        // deployment spec but keeps the container stopped; starting it
+        // later runs the new deployment.
         `update plane_containers
-            set active_deployment_id=$2, status='ACTIVE', updated_at=now()
+            set active_deployment_id=$2,
+                status=(case when status='STOPPED' then 'STOPPED' else 'ACTIVE' end),
+                updated_at=now()
           where container_id=$1 and deleted_at is null`,
         [coordinates.containerId, coordinates.deploymentId]
       )
@@ -608,10 +640,41 @@ export async function completeImageBuild(
   const replay = await completedResult(deps.pool, input, reference)
   if (replay) return replay
 
+  // Rotate the hidden read credential before manifest verification. A secret
+  // or host change must republish even if this completion later fails: the
+  // previous credential stopped verifying the moment the shared secret
+  // changed, and already active deployments still reference it.
+  if (deps.imageBuilds?.buildRegistry) {
+    const rotation = await ensureBuildRegistryPullCredential(
+      deps.pool,
+      deps.secrets,
+      deps.imageBuilds.buildRegistry,
+      coordinates.teamId
+    )
+    if (rotation.rotated && deps.signing) {
+      await publishCell(deps.store, {
+        cellId: coordinates.cellId,
+        signing: deps.signing,
+        cause: 'CONTAINER_BUILD_REGISTRY_CREDENTIAL_ROTATED',
+        workerId: coordinates.containerId,
+        requestTeamId: coordinates.teamId,
+      })
+    }
+  }
+
   const verifier =
     deps.imageBuilds?.manifestVerifier ??
     createImageBuildManifestVerifier({
-      resolveImageDigest: deps.resolveImageDigest ?? createImageDigestResolver(),
+      resolveImageDigest:
+        deps.resolveImageDigest ??
+        createImageDigestResolver({
+          // Only the configured first-party registry host may resolve to a
+          // private address, and only in this completion/manifest-resolution
+          // path (§7.4). User image deploys keep the strict resolver.
+          allowedPrivateRegistryHosts: deps.imageBuilds?.buildRegistry
+            ? [deps.imageBuilds.buildRegistry.registry]
+            : [],
+        }),
       readCredentialProvider: deps.imageBuilds?.readCredentialProvider,
     })
   try {

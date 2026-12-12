@@ -13,7 +13,7 @@ import {
   readRouteIndexVersion,
   routeIndexEtag,
 } from './edgeRouteIndex.js'
-import { createPreviewHandler, teardownPreviews } from './gitPreviews.js'
+import { createPreviewHandler, teardownPreviews, wakeAppPreviews } from './gitPreviews.js'
 import { ifNoneMatchMatches } from './httpCache.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
@@ -135,6 +135,10 @@ export interface AppDeps {
     leaseMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('./buildLimits.js').BuildLimits
+    /** First-party build registry settings. Present: the plane mints the
+        hidden per-team read credential and derives per-team push credentials
+        for claims. Absent: both providers stay fail-closed. */
+    buildRegistry?: import('./buildRegistryCredentialIssuer.js').BuildRegistrySettings
     /** Registry push credential issuer. Absent: claims fail closed with no job. */
     pushCredentialProvider?: import('./imageBuilds.js').ImageBuildPushCredentialProvider
     /** Team-scoped registry read credential issuer used by completion verification. */
@@ -322,6 +326,8 @@ export function createApp(deps: AppDeps): Hono {
     }),
     teardown: (ids: string[]) =>
       teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+    wake: (ids: string[]) =>
+      wakeAppPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
   }
   registerGitHubWebhook(app, {
     pool: deps.pool,

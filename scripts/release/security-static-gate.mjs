@@ -363,7 +363,8 @@ const requiredTokens = [
     file: 'apps/plane/src/imageResolver.ts',
     why: 'registry resolution cannot become an SSRF or memory-amplification primitive',
     tokens: [
-      'createCimdPinnedLookup',
+      'createPinnedLookup',
+      'registryAddressGuard',
       'response too large',
       'registry must be https',
       'assertCredentialScope',

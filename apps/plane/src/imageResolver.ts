@@ -17,7 +17,13 @@
 import { request as httpsRequest } from 'node:https'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { OfControlError, validContainerImageDigestRef } from 'openflare-control'
-import { createCimdPinnedLookup, type McpDnsLookup } from './mcp/oauth.js'
+import type { McpDnsLookup } from './mcp/oauth.js'
+import {
+  createPinnedLookup,
+  globallyRoutableIp,
+  privateNetworkOrPublicIp,
+  type AddressGuard,
+} from './outboundUrl.js'
 
 /** A decrypted team registry credential (plane_registry_credentials). */
 export interface RegistryCredential {
@@ -90,6 +96,26 @@ export function normalizeRegistryHost(input: string): string | null {
   return host
 }
 
+/**
+ * Address guard for one manifest-resolution request (image build pipeline
+ * §7.4). The default is the same globally-routable-only rule every outbound
+ * image lookup uses. Only an exact, normalized match against the configured
+ * first-party registry host widens it to private-network addresses; every
+ * other host — including an arbitrary private host named by a user image —
+ * keeps the strict guard.
+ */
+export function registryAddressGuard(
+  registryHost: string,
+  allowedPrivateRegistryHosts: readonly string[] = []
+): AddressGuard {
+  const host = normalizeRegistryHost(registryHost)
+  if (!host) return globallyRoutableIp
+  for (const allowed of allowedPrivateRegistryHosts) {
+    if (normalizeRegistryHost(allowed) === host) return privateNetworkOrPublicIp
+  }
+  return globallyRoutableIp
+}
+
 /** `{registry, repository}` as the runner's `normalized_image_identity` sees
  * it (Docker Hub = `docker.io`, `library/` for official images). */
 export function imageIdentity(image: string): { registry: string; repository: string } {
@@ -138,7 +164,8 @@ function pinnedHttps(
   method: 'GET' | 'HEAD',
   headers: Record<string, string>,
   resolve: McpDnsLookup,
-  timeoutMs: number
+  timeoutMs: number,
+  addressGuard: AddressGuard
 ): Promise<HttpResult> {
   return new Promise((done, fail) => {
     if (url.protocol !== 'https:') {
@@ -147,7 +174,12 @@ function pinnedHttps(
     }
     const req = httpsRequest(
       url,
-      { method, agent: false, lookup: createCimdPinnedLookup(resolve), headers },
+      {
+        method,
+        agent: false,
+        lookup: createPinnedLookup(resolve, 'registry', addressGuard),
+        headers,
+      },
       (res) => {
         const chunks: Buffer[] = []
         let total = 0
@@ -188,10 +220,19 @@ const MANIFEST_ACCEPT = [
 ].join(', ')
 
 export function createImageDigestResolver(
-  opts: { resolve?: McpDnsLookup; timeoutMs?: number } = {}
+  opts: {
+    resolve?: McpDnsLookup
+    timeoutMs?: number
+    /** Exact registry hosts allowed to resolve to a private address for
+     * manifest resolution only (first-party build registry, §7.4). */
+    allowedPrivateRegistryHosts?: readonly string[]
+  } = {}
 ): ResolveImageDigest {
   const resolve = opts.resolve ?? (dnsLookup as unknown as McpDnsLookup)
   const timeoutMs = opts.timeoutMs ?? 10_000
+  const allowedPrivateRegistryHosts = opts.allowedPrivateRegistryHosts ?? []
+  const guardFor = (url: URL): AddressGuard =>
+    registryAddressGuard(url.host, allowedPrivateRegistryHosts)
   return async (image, resolveOpts) => {
     const credential = resolveOpts?.credential
     if (credential) assertCredentialScope(image, credential)
@@ -212,7 +253,14 @@ export function createImageDigestResolver(
     )
     const headers: Record<string, string> = { accept: MANIFEST_ACCEPT }
     try {
-      let res = await pinnedHttps(manifestUrl, 'HEAD', headers, resolve, timeoutMs)
+      let res = await pinnedHttps(
+        manifestUrl,
+        'HEAD',
+        headers,
+        resolve,
+        timeoutMs,
+        guardFor(manifestUrl)
+      )
       if (res.status === 401) {
         const header = String(res.headers['www-authenticate'] ?? '')
         const challenge = parseBearerChallenge(header || undefined)
@@ -222,7 +270,8 @@ export function createImageDigestResolver(
             'HEAD',
             { ...headers, authorization: basic },
             resolve,
-            timeoutMs
+            timeoutMs,
+            guardFor(manifestUrl)
           )
           if (res.status === 401 || res.status === 403)
             throw failure('registry rejected the credential')
@@ -244,7 +293,8 @@ export function createImageDigestResolver(
           'GET',
           basic ? { authorization: basic } : {},
           resolve,
-          timeoutMs
+          timeoutMs,
+          guardFor(tokenUrl)
         )
         if (basic && (tokenRes.status === 401 || tokenRes.status === 403))
           throw failure('registry rejected the credential')
@@ -257,7 +307,8 @@ export function createImageDigestResolver(
           'HEAD',
           { ...headers, authorization: `Bearer ${bearer}` },
           resolve,
-          timeoutMs
+          timeoutMs,
+          guardFor(manifestUrl)
         )
       }
       if (res.status === 401 || res.status === 403)

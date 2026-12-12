@@ -2,6 +2,7 @@ import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
+import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
 import { reconcileContainerMigrationsOnce } from './containerMigrationReconciler.js'
 import { parseAgeRecipients } from './volumeBackups.js'
 import { serve } from '@hono/node-server'
@@ -18,6 +19,7 @@ import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
+import { normalizeBuildRegistrySettings } from './buildRegistryCredentialIssuer.js'
 import {
   DEFAULT_RETENTION_BOOT_DELAY_MS,
   DEFAULT_RETENTION_BUDGET_MS,
@@ -419,6 +421,16 @@ const imageBuilds = {
   // Validated unconditionally: a bad limit must fail startup even while the
   // image-build flag is off, before an operator can flip it on.
   limits: parseBuildLimits(process.env),
+  buildRegistry: undefined as
+    import('./buildRegistryCredentialIssuer.js').BuildRegistrySettings | undefined,
+}
+if (imageBuilds.enabled) {
+  const registry = process.env.PLANE_BUILD_REGISTRY_HOST?.trim()
+  if (!registry) throw new Error('PLANE_BUILD_REGISTRY_HOST is required when PLANE_IMAGE_BUILDS=1')
+  imageBuilds.buildRegistry = normalizeBuildRegistrySettings({
+    registry,
+    credentialSecret: requireEnvSecret('PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET'),
+  })
 }
 const d1TransferArtifactMaxBytes = Number(
   process.env.PLANE_D1_TRANSFER_MAX_BYTES ?? 256 * 1024 * 1024
@@ -804,10 +816,11 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
       'preview-sweep',
       async () => {
         const report = await sweepPreviews({ pool, signing })
-        if (report.marked || report.tornDown || report.failed) {
+        if (report.marked || report.idleStopped || report.tornDown || report.failed) {
           logPlaneEvent('info', 'preview sweep', {
             details: {
               marked: report.marked,
+              idleStopped: report.idleStopped,
               tornDown: report.tornDown,
               failed: report.failed,
             },
@@ -909,13 +922,13 @@ if (heartbeatMs > 0) {
   beat.unref()
 }
 
-// Container migration target deployment/verification, placement cutover
-// and pre-cutover rollback. Only states with real executors are scanned;
-// earlier states must be composed by their own implementation slices
-// rather than advanced by a no-op. The job runner's single-flight and
-// leader lock keep one scan at a time here and across replicas; the
-// per-migration advisory and row locks remain the correctness fence
-// inside the scan.
+// Container migration source quiesce, target deployment/verification,
+// placement cutover and pre-cutover rollback. Only states with real
+// executors are scanned; earlier states must be composed by their own
+// implementation slices rather than advanced by a no-op. The job runner's
+// single-flight and leader lock keep one scan at a time here and across
+// replicas; the per-migration advisory and row locks remain the correctness
+// fence inside the scan.
 const containerMigrationReconcileMs = intEnv(
   'PLANE_CONTAINER_MIGRATION_RECONCILE_MS',
   5_000,
@@ -924,8 +937,15 @@ const containerMigrationReconcileMs = intEnv(
 )
 if (containerMigrationReconcileMs > 0) {
   const migrationStore = createPostgresContainerMigrationStore(pool)
-  const migrationExecutorDeps = { pool, store, secrets, signing }
+  const migrationExecutorDeps = {
+    pool,
+    store,
+    secrets,
+    signing,
+    backupAgeRecipients,
+  }
   const migrationExecutors = {
+    ...createContainerMigrationQuiesceExecutors(migrationExecutorDeps),
     ...createContainerMigrationTargetExecutors(migrationExecutorDeps),
     ...createContainerMigrationCutoverExecutors(migrationExecutorDeps),
   }

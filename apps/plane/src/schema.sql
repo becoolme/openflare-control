@@ -2499,7 +2499,7 @@ begin
     select 1 from pg_constraint where conname = 'plane_containers_status_check'
   ) then
     alter table plane_containers add constraint plane_containers_status_check
-      check (status in ('ACTIVE','BUILDING','ERROR','DELETED'));
+      check (status in ('ACTIVE','BUILDING','ERROR','DELETED','STOPPED'));
   end if;
   if not exists (
     select 1 from pg_constraint where conname = 'plane_container_deployments_status_check'
@@ -2548,6 +2548,30 @@ begin
   ) then
     alter table plane_container_deployments add constraint plane_container_deployments_spec_presence
       check (status='BUILDING' or spec is not null);
+  end if;
+end
+$$;
+-- `STOPPED` is a live, resource-owning container state (volumes and
+-- deployments retained, no replicas started). Replace the status
+-- constraint on an existing database in place.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_containers_status_check'
+       and conrelid = 'plane_containers'::regclass
+       and pg_get_constraintdef(oid) not like '%STOPPED%'
+  ) then
+    alter table plane_containers drop constraint plane_containers_status_check;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_containers_status_check'
+       and conrelid = 'plane_containers'::regclass
+  ) then
+    alter table plane_containers
+      add constraint plane_containers_status_check
+      check (status in ('ACTIVE','BUILDING','ERROR','DELETED','STOPPED'));
   end if;
 end
 $$;
@@ -2960,6 +2984,35 @@ create unique index if not exists plane_container_migration_steps_idempotency
 create index if not exists plane_container_migration_steps_migration
   on plane_container_migration_steps(migration_id, step_key, attempt desc);
 
+-- Per-migration volume state. Quiescing records the final backup identity
+-- here; later restore steps add their own evidence to the same row. Backup
+-- history itself stays in plane_volume_backups, so this row is a pointer to
+-- the current migration generation, not a replacement for that history.
+create table if not exists plane_container_migration_volumes (
+  migration_id text not null references plane_container_migrations(migration_id) on delete cascade,
+  volume_id text not null,
+  volume_name text not null check (length(volume_name) between 1 and 128),
+  mount_path text not null check (length(mount_path) between 1 and 1024),
+  backup_id text,
+  backup_op_id text,
+  backup_status text check (
+    backup_status is null
+    or backup_status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')
+  ),
+  backup_object_key text,
+  backup_bytes bigint check (backup_bytes is null or backup_bytes >= 0),
+  backup_sha256 text check (backup_sha256 is null or backup_sha256 ~ '^[0-9a-f]{64}$'),
+  -- True only when this migration protected the backup. An operator-requested
+  -- protection keeps its own provenance and is never cleared by migration
+  -- cleanup.
+  backup_protected_by_migration boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (migration_id, volume_id)
+);
+create index if not exists plane_container_migration_volumes_backup
+  on plane_container_migration_volumes(backup_id) where backup_id is not null;
+
 create table if not exists plane_container_migration_events (
   event_id bigserial primary key,
   migration_id text not null references plane_container_migrations(migration_id) on delete cascade,
@@ -3227,10 +3280,27 @@ create table if not exists plane_registry_credentials (
   password text not null,
   repository_prefix text not null,
   revision bigint not null default 1,
+  -- `user` credentials are managed through the public API. `build_registry_pull`
+  -- is the hidden per-team read credential the plane mints for built images: a
+  -- container may name it, but it cannot be listed, edited or deleted through
+  -- the member-facing routes (image build pipeline §7.3).
+  kind text not null default 'user',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (team_id, name)
 );
+alter table plane_registry_credentials add column if not exists kind text not null default 'user';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname='plane_registry_credentials_kind_check') then
+    alter table plane_registry_credentials add constraint plane_registry_credentials_kind_check
+      check (kind in ('user','build_registry_pull'));
+  end if;
+end $$;
+-- At most one hidden credential of each system kind per team. The reserved
+-- name already keeps user credentials apart, but the index makes the minter's
+-- uniqueness contract explicit.
+create unique index if not exists plane_registry_credentials_system_team
+  on plane_registry_credentials(team_id, kind) where kind <> 'user';
 
 -- Standalone container runtime state as the cell's of-container-runner
 -- reports it (design §4.7: runner status.json -> cell-controller ->
@@ -3296,6 +3366,8 @@ end $$;
 -- Runner-reported public TCP exposure states (`listening` / `bind_failed` …),
 -- replaced on every status push like the rest of the runtime row.
 alter table plane_container_runtime add column if not exists public_tcp jsonb;
+-- Runner-confirmed stopped desired state from the latest status push.
+alter table plane_container_runtime add column if not exists stopped boolean not null default false;
 -- Containers created from a template (containers-templates-design §2).
 alter table plane_containers add column if not exists template_id text;
 alter table plane_containers add column if not exists template_major text;
@@ -3874,7 +3946,7 @@ create table if not exists plane_volume_backups (
   volume_name text not null default '',
   container_name text not null default '',
   op_id text,
-  kind text not null check (kind in ('manual','scheduled','pre-deploy','host-change')),
+  kind text not null check (kind in ('manual','scheduled','pre-deploy','host-change','migration')),
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
@@ -3909,7 +3981,7 @@ begin
     select 1 from pg_constraint
      where conname = 'plane_volume_backups_kind_check'
        and connamespace = current_schema()::regnamespace
-       and pg_get_constraintdef(oid) not like '%host-change%'
+       and pg_get_constraintdef(oid) not like '%migration%'
   ) then
     alter table plane_volume_backups drop constraint plane_volume_backups_kind_check;
   end if;
@@ -3919,7 +3991,7 @@ begin
        and connamespace = current_schema()::regnamespace
   ) then
     alter table plane_volume_backups add constraint plane_volume_backups_kind_check
-      check (kind in ('manual','scheduled','pre-deploy','host-change'));
+      check (kind in ('manual','scheduled','pre-deploy','host-change','migration'));
   end if;
 end $$;
 create index if not exists plane_volume_backups_protected

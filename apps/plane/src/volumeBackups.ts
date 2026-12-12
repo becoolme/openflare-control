@@ -280,10 +280,13 @@ export function defaultStopContainer(templateId: string | null): boolean {
 }
 
 export interface MintOptions {
-  kind: 'manual' | 'scheduled' | 'pre-deploy' | 'host-change'
+  kind: 'manual' | 'scheduled' | 'pre-deploy' | 'host-change' | 'migration'
   /** Policy settings, when the volume has one. */
   stopContainer?: boolean
   destinationId?: string | null
+  /** Deterministic identity for an idempotent caller (migration attempts). */
+  backupId?: string
+  opId?: string
 }
 
 /**
@@ -324,8 +327,14 @@ export async function mintVolumeBackup(
       'OF_VOLUME_BACKUP_NOT_MOUNTED'
     )
   }
-  const id = 'vbk_' + randomBytes(10).toString('hex')
-  const opId = randomUUID()
+  if (opts.backupId !== undefined && !/^vbk_[0-9a-f]{20}$/.test(opts.backupId)) {
+    throw new Error('mintVolumeBackup: backupId must match vbk_<20 hex>')
+  }
+  if (opts.opId !== undefined && !/^[0-9a-f-]{36}$/.test(opts.opId)) {
+    throw new Error('mintVolumeBackup: opId must be a UUID-shaped identity')
+  }
+  const id = opts.backupId ?? 'vbk_' + randomBytes(10).toString('hex')
+  const opId = opts.opId ?? randomUUID()
   const stopContainer = opts.stopContainer ?? defaultStopContainer(volume.template_id)
   const payload = {
     backupId: id,
@@ -550,6 +559,13 @@ export async function scheduleDueVolumeBackups(
        join plane_container_volumes v on v.volume_id=p.volume_id
       where p.enabled and p.next_run_at <= $1
         and v.deleted_at is null and v.purged_at is null
+        -- A non-terminal migration owns the volume's write and backup
+        -- boundary; a scheduled archive must not race its final backup.
+        and not exists (
+          select 1 from plane_container_migrations m
+           where m.container_id=v.container_id
+             and m.state not in ('done','rolled-back')
+        )
       order by p.next_run_at limit 100`,
     [now]
   )

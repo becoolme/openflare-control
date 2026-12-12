@@ -65,7 +65,7 @@ export async function buildPlaneCellView(
   const containerTargets = new Map<string, string>()
   for (const row of await queryRows(
     `select container_id, team_id, environment_id, name from plane_containers
-      where cluster_id=$1 and deleted_at is null and status='ACTIVE'
+      where cluster_id=$1 and deleted_at is null and status in ('ACTIVE','STOPPED')
         and active_deployment_id is not null`,
     [clusterId]
   ))

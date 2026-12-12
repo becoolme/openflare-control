@@ -291,6 +291,12 @@
       "reason": "requires a real isolated Postgres database because cutover placement, public-port allocation/release and rollback publication evidence are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/containerMigrationQuiesce.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because stopped-source publication evidence, deterministic backup identity and the migration volume row are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/containers.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

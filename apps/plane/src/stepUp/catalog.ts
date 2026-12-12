@@ -712,6 +712,13 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ],
     ['containers.restart', 'low', 'Restart a container service', [`POST ${CONTAINER}/restart`]],
     [
+      'containers.stop',
+      'medium',
+      'Stop a container service, retaining its volumes and deployment',
+      [`POST ${CONTAINER}/stop`],
+    ],
+    ['containers.start', 'low', 'Start a stopped container service', [`POST ${CONTAINER}/start`]],
+    [
       'containers.rollback',
       'medium',
       'Roll back a container service',
@@ -758,6 +765,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Create a standalone app preview link',
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
+    ],
+    [
+      'containers.git.preview.resume',
+      'low',
+      'Wake an idle-stopped standalone app preview',
+      [`POST ${CONTAINER}/git-deploy/previews/:previewId/resume`],
     ],
     [
       'containers.git.preview.delete',

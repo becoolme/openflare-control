@@ -321,6 +321,11 @@ export function serializeStandaloneContainer(
     throw invalid('restartPolicy')
   if (c.readonlyRootfs !== undefined && typeof c.readonlyRootfs !== 'boolean')
     throw invalid('readonlyRootfs')
+  if (c.stopped !== undefined && typeof c.stopped !== 'boolean') throw invalid('stopped')
+  // A stopped container renders no active public TCP listeners; the
+  // store drops the exposures instead of relying on the cell to skip
+  // them, and a view that still carries them is malformed.
+  if (c.stopped === true && publicTcp.length > 0) throw invalid('publicTcp with stopped')
 
   return {
     containerId: c.containerId,
@@ -345,6 +350,7 @@ export function serializeStandaloneContainer(
     ...(volumes.length ? { volumes } : {}),
     restartPolicy: c.restartPolicy,
     ...(c.readonlyRootfs ? { readonlyRootfs: true } : {}),
+    ...(c.stopped ? { stopped: true } : {}),
   }
 }
 
@@ -424,6 +430,12 @@ export function prepareStandaloneState(state: OfStandaloneState | undefined): {
  * `containerTcpPorts`; an older cell rejects the unknown protocol). */
 export function standaloneStateNeedsTcpPorts(state: OfStandaloneState | undefined): boolean {
   return !!state && state.containers.some((c) => c.ports.some((p) => p.protocol === 'tcp'))
+}
+
+/** True when any desired container is stopped (`containerStoppedState`;
+ * an older cell rejects the unknown `stopped` field). */
+export function standaloneStateNeedsStoppedState(state: OfStandaloneState | undefined): boolean {
+  return !!state && state.containers.some((c) => c.stopped === true)
 }
 
 /** True when the desired content needs the cell's `standaloneContainers`

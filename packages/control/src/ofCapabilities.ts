@@ -129,6 +129,11 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'containerExec',
   /** `CONTAINER_VOLUME_RESTORE` staged prepare/apply ops execute on this cell. */
   'containerVolumeRestore',
+  /** `StandaloneContainerDesired.stopped` is understood: the runner
+   * converges stopped containers to zero instances without removing them
+   * from desired state. Reported with `standaloneContainers`; an older
+   * cell rejects the unknown field and refuses the whole snapshot. */
+  'containerStoppedState',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

@@ -152,6 +152,7 @@ function writeFixture({
       'PLANE_IMAGE_BUILDS=1',
       'PLANE_BUILD_REGISTRY_HOST=registry.example.com',
       'PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token',
+      'PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret',
       `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=${join(configRoot, 'secrets', 'build_runner_token')}`,
       `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=${join(configRoot, 'secrets', 'build_registry_credential_secret')}`,
       `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=${join(configRoot, 'secrets', 'build_registry_tls_cert')}`,
@@ -674,7 +675,7 @@ test(
 
     const runner = model.services['git-runner']
     assert.ok(runner, 'git-runner missing from gitdeploy render')
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.15.0')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.15.1')
     assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
     assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
     assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
@@ -686,7 +687,7 @@ test(
     assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(
       runner.environment?.GIT_BUILDER_IMAGE,
-      'ghcr.io/becoolme/openflare-git-builder:v0.15.0'
+      'ghcr.io/becoolme/openflare-git-builder:v0.15.1'
     )
     assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
     assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
@@ -745,6 +746,7 @@ test('builds profile stays absent from the default render', { skip: skipCompose 
     'build-runner token stays unmounted while builds are disabled'
   )
   assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_HOST, '')
+  assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE, '')
   assert.equal(text.includes(BUILD_RUNNER_TOKEN_SENTINEL), false)
   assert.equal(text.includes(BUILD_REGISTRY_SECRET_SENTINEL), false)
 })
@@ -781,7 +783,7 @@ test(
     const shim = model.services['build-registry']
     assert.ok(shim, 'build-registry missing from builds render')
     assert.deepEqual(shim.profiles, ['builds'])
-    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.15.0')
+    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.15.1')
     assert.deepEqual(shim.entrypoint, ['node', '/app/dist/buildRegistryProxy.js'])
     assert.equal(
       shim.environment?.BUILD_REGISTRY_UPSTREAM_URL,
@@ -829,7 +831,7 @@ test(
     const runner = model.services['build-runner']
     assert.ok(runner, 'build-runner missing from builds render')
     assert.deepEqual(runner.profiles, ['builds'])
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.15.0')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.15.1')
     assert.equal(runner.environment?.BUILD_RUNNER_TOKEN_FILE, '/run/secrets/build_runner_token')
     assert.equal(runner.environment?.BUILD_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(runner.environment?.BUILD_RUNNER_ID, 'fixture-builds')
@@ -878,6 +880,18 @@ test(
       '/run/secrets/build_runner_token'
     )
     assert.equal(plane.environment?.PLANE_BUILD_REGISTRY_HOST, 'registry.example.com')
+    assert.equal(
+      plane.environment?.PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE,
+      '/run/secrets/build_registry_credential_secret'
+    )
+    assert.ok(
+      (plane.secrets ?? []).some(
+        (secret) =>
+          (typeof secret === 'string' ? secret : secret.source) ===
+          'build_registry_credential_secret'
+      ),
+      'plane mounts the shared registry credential secret'
+    )
     assert.ok((plane.networks ?? {}).builds !== undefined, 'plane joins the builds network')
 
     // No secret value may reach the rendered model.

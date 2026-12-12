@@ -1247,6 +1247,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1283,6 +1288,16 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1439,6 +1454,11 @@
         },
         {
           "repo": "control",
+          "id": "container-build-registry-credentials",
+          "source": "contract/definitions/container-build-registry-credentials.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "container-build-strategy",
           "source": "contract/definitions/container-build-strategy.v1.json"
         },
@@ -1481,6 +1501,11 @@
           "repo": "control",
           "id": "container-secret-reveal",
           "source": "contract/definitions/container-secret-reveal.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-stop-start",
+          "source": "contract/definitions/container-stop-start.v1.json"
         },
         {
           "repo": "control",
@@ -6717,7 +6742,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "container-build-registry-credentials",
+          "source": "contract/definitions/container-build-registry-credentials.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": []
     },

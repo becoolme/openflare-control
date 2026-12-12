@@ -901,6 +901,11 @@ doctor_check_builds_profile() {
       'point PLANE_BUILD_RUNNER_TOKEN_FILE at the mounts the builds profile provides and recreate plane and build-runner'
     problems=$((problems + 1))
   fi
+  if [[ $(doctor_env PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE) != '/run/secrets/build_registry_credential_secret' ]]; then
+    doctor_report FAIL builds 'PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE does not point at /run/secrets/build_registry_credential_secret' \
+      'point PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE at the shared registry credential secret mount and recreate plane and build-registry'
+    problems=$((problems + 1))
+  fi
   for source in OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE; do
     path=$(doctor_env "$source")
     if [[ -z $path || ! -s $path ]]; then

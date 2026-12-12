@@ -438,8 +438,9 @@ and non-`git-deploy` keys get 403; a read key cannot write) and
 `GET` and `PUT
 /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings`
 and the sibling `previews`, `previews/:previewId`,
-`previews/:previewId/link`, `previews/:previewId/approve` and `DELETE
-previews/:previewId` routes sit under the `containers` API-key resource: reads
+`previews/:previewId/link`, `previews/:previewId/approve`,
+`previews/:previewId/resume` and `DELETE previews/:previewId` routes sit under
+the `containers` API-key resource: reads
 need `containers:read` or `containers:write`, and a mutation needs
 `containers:write`. Members follow the existing container rule: any team grant
 reads, and a `deployer` writes only when the team sets
@@ -728,6 +729,21 @@ plumbing is not audited per request, but credential failures are rate-limited
 audit events. The behavior and negative credential matrix are pinned by
 `imageBuilds.e2e.test.ts` and `imageBuilds.test.ts`.
 
+## System build-registry credentials
+
+The plane mints one hidden `build_registry_pull` row per team in
+`plane_registry_credentials`, scoped to `<teamId>/`. It is not a new route:
+`GET /api/v1/teams/:teamId/registry-credentials` filters it out, and
+`GET`/`PATCH`/`DELETE .../registry-credentials/:ref` answer the same
+`404 OF_REGISTRY_CREDENTIAL_NOT_FOUND` as a missing row. A container deployment
+may still name the hidden ref in `imageCredentialRef`; the ownership lookup is
+team-scoped, so another team's ref is `422 OF_REGISTRY_CREDENTIAL_NOT_FOUND`
+and a team credential can never pull another team's repository. The push
+credential is returned only by the trusted-runner `/api/internal/image-builds`
+claim, never by the management API, and is derived from the same revision.
+Pinned by `authz.e2e.test.ts`, `imageBuilds.e2e.test.ts` and
+`standaloneContainers.e2e.test.ts`.
+
 ## Container build cancellation
 
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`
@@ -978,6 +994,31 @@ container and cell ids and, for cutover, the confirmation digest — never
 secret material. Pinned by `containerMigrations.e2e.test.ts`,
 `containerMigrationDriver.test.ts`, `containerMigrationStore.test.ts` and
 the migration block in `authz.e2e.test.ts`.
+
+## Container stop and start
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/stop` and
+`POST .../containers/:name/start` sit under the `containers` API-key
+resource like every other container mutation: API keys need
+`containers:write` (a `containers:read` key answers 403). Members use the
+same container allow-list as deployments and restart: any grant of the URL
+team reads, only a `deployer` with `allow_member_container_deploy` enabled
+writes, and a member of another team reaches nothing. Worker tokens are not
+on the allow-list. The step-up actions are `containers.stop` (medium) and
+`containers.start` (low) in the containers category.
+
+Stop is refused before any mutation when the cell lacks the
+`containerStoppedState` capability (`409
+container_stopped_state_unsupported`), when the container is already stopped
+or not `ACTIVE`, and while a cross-cell migration is active (`409
+OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`); start is refused unless the
+container is `STOPPED` (and likewise during an active migration). Neither
+route creates a deployment: stop renders the retained deployment with
+`stopped: true`, and start restores it unchanged. Both transitions write a
+platform audit event (`container.stop` / `container.start`) carrying the
+actor, team, container id and active deployment id — no secret material.
+Pinned by `standaloneContainers.e2e.test.ts` (including the API-key scope
+and member-role cases) and `stepUp.unit.test.ts`.
 
 ## Adding a route
 

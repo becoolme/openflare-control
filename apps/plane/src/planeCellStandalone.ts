@@ -89,12 +89,12 @@ export async function planeCellStandaloneState(
   )
   const live = await queryRows(
     client,
-    `select c.container_id, c.team_id, c.environment_id, c.name, c.active_deployment_id,
+    `select c.container_id, c.team_id, c.environment_id, c.name, c.active_deployment_id, c.status,
             d.spec, e.egress_mode
        from plane_containers c
        join plane_container_deployments d on d.deployment_id = c.active_deployment_id
        join plane_project_environments e on e.environment_id = c.environment_id
-      where c.cluster_id=$1 and c.deleted_at is null and c.status='ACTIVE'
+      where c.cluster_id=$1 and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
         and d.status='ACTIVE' and d.spec is not null
       order by c.container_id`,
     [clusterId]
@@ -115,7 +115,7 @@ export async function planeCellStandaloneState(
        left join plane_container_deployments d
          on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
       where mig.target_cell_id=$1 and mig.state = any($2::text[])
-        and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
+        and c.cluster_id <> $1 and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
       order by c.container_id`,
     [clusterId, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
   )
@@ -124,6 +124,7 @@ export async function planeCellStandaloneState(
     deploymentId: string
     spec: ContainerSpec
     shadow: boolean
+    stopped: boolean
     secretMeta: ContainerMigrationEnvSecretMeta | null
   }
   const entries: Entry[] = live.map((row) => ({
@@ -131,6 +132,7 @@ export async function planeCellStandaloneState(
     deploymentId: String(row.active_deployment_id),
     spec: row.spec as ContainerSpec,
     shadow: false,
+    stopped: row.status === 'STOPPED',
     secretMeta: null,
   }))
   for (const row of shadows) {
@@ -162,6 +164,7 @@ export async function planeCellStandaloneState(
       deploymentId: String(row.deployment_id),
       spec: row.spec as ContainerSpec,
       shadow: true,
+      stopped: false,
       secretMeta,
     })
   }
@@ -171,6 +174,15 @@ export async function planeCellStandaloneState(
       409,
       'Cell lacks capability: standaloneContainers',
       'standalone_containers_unsupported'
+    )
+  // An older cell rejects the unknown `stopped` field and refuses the
+  // whole snapshot, so a stopped container never renders onto a cell
+  // that does not claim the stopped-state capability (fail closed).
+  if (entries.some((entry) => entry.stopped) && caps?.containerStoppedState !== true)
+    throw new OfControlError(
+      409,
+      'Cell lacks capability: containerStoppedState',
+      'container_stopped_state_unsupported'
     )
   if (
     caps?.containerTcpPorts !== true &&
@@ -255,15 +267,18 @@ export async function planeCellStandaloneState(
         'OF_CONTAINER_MIGRATION_SHADOW_VOLUME_MISSING'
       )
     const tcpPortNames = new Set(spec.ports.filter((p) => p.protocol === 'tcp').map((p) => p.name))
-    const publicTcp = entry.shadow
-      ? []
-      : (publicPortsBy.get(id) ?? [])
-          .filter((r) => tcpPortNames.has(String(r.port_name)))
-          .map((r) => ({
-            portName: String(r.port_name),
-            hostPort: Number(r.host_port),
-            allowCidrs: (r.allow_cidrs as string[]) ?? [],
-          }))
+    // Stopped containers keep their public-port allocations but render
+    // no active listeners while stopped.
+    const publicTcp =
+      entry.shadow || entry.stopped
+        ? []
+        : (publicPortsBy.get(id) ?? [])
+            .filter((r) => tcpPortNames.has(String(r.port_name)))
+            .map((r) => ({
+              portName: String(r.port_name),
+              hostPort: Number(r.host_port),
+              allowCidrs: (r.allow_cidrs as string[]) ?? [],
+            }))
     const secretEnv = entry.shadow
       ? (entry.secretMeta?.secrets ?? []).map((secret) => ({
           name: secret.name,
@@ -303,6 +318,7 @@ export async function planeCellStandaloneState(
       }),
       restartPolicy: spec.restartPolicy,
       ...(spec.readonlyRootfs ? { readonlyRootfs: true } : {}),
+      ...(entry.stopped ? { stopped: true } : {}),
     })
   }
   const workerNetworks: Record<string, string> = {}

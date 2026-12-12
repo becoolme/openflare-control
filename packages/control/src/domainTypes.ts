@@ -376,6 +376,11 @@ export interface OfStandaloneContainerView {
   }[]
   readonly restartPolicy: 'always' | 'onFailure'
   readonly readonlyRootfs?: boolean
+  /** Stopped desired state: the runner holds every replica stopped and
+   * starts no replacements, while the container (and its volumes) stays
+   * in desired state. Requires the cell `containerStoppedState`
+   * capability; omitted from the wire while false/absent. */
+  readonly stopped?: boolean
 }
 
 /** Standalone-container publication input, fetched once per publication. */

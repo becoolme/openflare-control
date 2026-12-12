@@ -369,7 +369,7 @@ export const VolumeBackup = named(
     volumeName: z.string(),
     containerName: z.string(),
     opId: z.string().nullable(),
-    kind: z.enum(['manual', 'scheduled', 'pre-deploy', 'host-change']),
+    kind: z.enum(['manual', 'scheduled', 'pre-deploy', 'host-change', 'migration']),
     status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
     destinationId: z.string().nullable(),
     objectKey: z.string().nullable(),
@@ -925,7 +925,7 @@ export const Container = named(
     projectName: z.string(),
     environmentName: z.string(),
     environmentId: z.string(),
-    status: z.enum(['ACTIVE', 'BUILDING', 'ERROR']),
+    status: z.enum(['ACTIVE', 'BUILDING', 'ERROR', 'STOPPED']),
     activeDeploymentId: z.string().nullable(),
     rollbackRetention: z.number().int(),
     spec: z.looseObject({}).nullable(),
@@ -2863,6 +2863,15 @@ export const contracts: Record<string, OperationContract> = {
       preview: Preview.nullable(),
     }),
   },
+  [`POST ${C}/:name/git-deploy/previews/:previewId/resume`]: {
+    summary: 'Wake an idle-stopped standalone app preview',
+    description:
+      'Starts the retained deployment again when the preview was stopped after its idle period. A preview without an active deployment has nothing to start.',
+    response: z.looseObject({
+      preview: Preview.nullable(),
+      resumed: z.boolean(),
+    }),
+  },
   [`GET ${C}/git-deploy/installations`]: {
     summary: 'List GitHub App installations usable by the team for an app source',
     description:
@@ -3253,6 +3262,35 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       container: Container,
       deployment: ContainerDeployment,
+      revision,
+    }),
+  },
+  [`POST ${C}/:name/stop`]: {
+    summary: 'Stop a standalone container, retaining volumes and deployment history',
+    description:
+      'Marks the container STOPPED and republishes the same active deployment with `stopped: true`: ' +
+      'the cell converges every replica to stopped and starts no replacements, while volumes, secrets, ' +
+      'hostnames, public-port allocations and deployment history are retained. Public TCP allocations ' +
+      'stay configured but render no active listeners while stopped. Requires the cell ' +
+      '`containerStoppedState` capability (409 `container_stopped_state_unsupported`). ' +
+      '409 `OF_CONTAINER_ALREADY_STOPPED` when already stopped, `OF_CONTAINER_NOT_ACTIVE` for a ' +
+      'BUILDING/ERROR container, and `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS` while a cross-cell ' +
+      'migration is active. No new deployment is created; start restores this exact deployment.',
+    response: z.looseObject({
+      container: Container,
+      revision,
+    }),
+  },
+  [`POST ${C}/:name/start`]: {
+    summary: 'Start a stopped standalone container with its retained deployment',
+    description:
+      'Marks a STOPPED container ACTIVE again and republishes the same deployment without `stopped`, ' +
+      'so the cell starts the retained volumes with the deployment that was active when it was stopped ' +
+      '(or the latest deployment activated while stopped). 409 `OF_CONTAINER_NOT_STOPPED` when the ' +
+      'container is not stopped, and `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS` while a cross-cell ' +
+      'migration is active.',
+    response: z.looseObject({
+      container: Container,
       revision,
     }),
   },

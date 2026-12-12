@@ -702,6 +702,47 @@
             "kind": "status-quo"
           },
           "evidence": "Registered OpenAPI response schema Preview in apps/plane/src/openapi/registry.ts mirrors mapPreview from apps/plane/src/gitPreviews.ts; Worker preview routes are covered by apps/plane/src/gitPreviews.e2e.test.ts and app preview routes by apps/plane/src/appPreviewLifecycle.e2e.test.ts."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume",
+          "fields": [
+            "preview.accessMode",
+            "preview.approvedSha",
+            "preview.baseContainerId",
+            "preview.baseContainerName",
+            "preview.baseWorkerId",
+            "preview.bindingId",
+            "preview.cellId",
+            "preview.closedAt",
+            "preview.createdAt",
+            "preview.expiresAt",
+            "preview.headBranch",
+            "preview.headSha",
+            "preview.hostname",
+            "preview.isFork",
+            "preview.lastDeploymentId",
+            "preview.portName",
+            "preview.prNumber",
+            "preview.previewContainerId",
+            "preview.previewContainerName",
+            "preview.previewId",
+            "preview.provider",
+            "preview.status",
+            "preview.statusReason",
+            "preview.targetType",
+            "preview.teamId",
+            "preview.updatedAt",
+            "preview.url",
+            "preview.workerName",
+            "resumed"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The app resume route calls resumeAppPreview in apps/plane/src/gitPreviews.ts, which flips the retained container and preview rows back to ACTIVE and publishes the stopped field removal. apps/plane/src/appPreviewLifecycle.e2e.test.ts idle-stops an active preview through the sweep, resumes it through this route, and asserts the same deployment runs again."
         }
       ],
       "file": "app-preview-lifecycle.v1.json"
@@ -1655,6 +1696,32 @@
         }
       ],
       "file": "container-build-quotas.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "container-build-registry-credentials",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/teams/{teamId}/registry-credentials",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/registry-credentials",
+          "fields": [
+            "credentials[].credentialRef",
+            "credentials[].name",
+            "credentials[].registry",
+            "credentials[].repositoryPrefix",
+            "credentials[].revision"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/imageBuilds.e2e.test.ts completes a real fake-runner build with the first-party registry configured, asserts the hidden build_registry_pull row and its team repository prefix, and checks that the member-facing list stays empty. apps/plane/src/authz.e2e.test.ts inserts a system row directly and proves list/get/patch/delete never expose or mutate it for a viewer, the master token or another team. apps/plane/src/standaloneContainers.e2e.test.ts keeps the ordinary user credential list and render-input projection covered."
+        }
+      ],
+      "file": "container-build-registry-credentials.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -3289,6 +3356,131 @@
         }
       ],
       "file": "container-secret-reveal.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "container-stop-start",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+          "fields": [
+            "container.activeDeploymentId",
+            "container.cellId",
+            "container.containerId",
+            "container.createdAt",
+            "container.environmentId",
+            "container.environmentName",
+            "container.hostnames[].certExpiresAt",
+            "container.hostnames[].hostname",
+            "container.hostnames[].kind",
+            "container.hostnames[].portName",
+            "container.hostnames[].status",
+            "container.hostnames[].tlsActionRequired",
+            "container.hostnames[].tlsCheckedAt",
+            "container.hostnames[].tlsError",
+            "container.hostnames[].tlsErrorKind",
+            "container.hostnames[].tlsNextRetryAt",
+            "container.hostnames[].tlsStale",
+            "container.hostnames[].tlsStatus",
+            "container.hostnames[].verification.expiresAt",
+            "container.hostnames[].verification.name",
+            "container.hostnames[].verification.value",
+            "container.name",
+            "container.projectName",
+            "container.publicPorts[].address",
+            "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].createdAt",
+            "container.publicPorts[].createdBy",
+            "container.publicPorts[].hostPort",
+            "container.publicPorts[].listener.error",
+            "container.publicPorts[].listener.state",
+            "container.publicPorts[].openToInternet",
+            "container.publicPorts[].portName",
+            "container.publicPorts[].status",
+            "container.publicPorts[].updatedAt",
+            "container.rollbackRetention",
+            "container.secrets[]",
+            "container.status",
+            "container.teamId",
+            "container.template.connection.cli",
+            "container.template.connection.internal",
+            "container.template.connection.public",
+            "container.template.id",
+            "container.template.major",
+            "container.template.passwordEnv",
+            "container.updatedAt",
+            "revision"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered Container response schema in apps/plane/src/openapi/registry.ts (status enum includes STOPPED). apps/plane/src/standaloneContainers.e2e.test.ts covers stop keeping volumes and deployment history, the same deployment rendering with stopped: true and no public TCP, already-stopped and not-active refusals, the containerStoppedState capability refusal, and start restoring the same deployment; packages/control/test/standaloneDesired.test.ts covers the stopped wire field."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+          "fields": [
+            "container.activeDeploymentId",
+            "container.cellId",
+            "container.containerId",
+            "container.createdAt",
+            "container.environmentId",
+            "container.environmentName",
+            "container.hostnames[].certExpiresAt",
+            "container.hostnames[].hostname",
+            "container.hostnames[].kind",
+            "container.hostnames[].portName",
+            "container.hostnames[].status",
+            "container.hostnames[].tlsActionRequired",
+            "container.hostnames[].tlsCheckedAt",
+            "container.hostnames[].tlsError",
+            "container.hostnames[].tlsErrorKind",
+            "container.hostnames[].tlsNextRetryAt",
+            "container.hostnames[].tlsStale",
+            "container.hostnames[].tlsStatus",
+            "container.hostnames[].verification.expiresAt",
+            "container.hostnames[].verification.name",
+            "container.hostnames[].verification.value",
+            "container.name",
+            "container.projectName",
+            "container.publicPorts[].address",
+            "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].createdAt",
+            "container.publicPorts[].createdBy",
+            "container.publicPorts[].hostPort",
+            "container.publicPorts[].listener.error",
+            "container.publicPorts[].listener.state",
+            "container.publicPorts[].openToInternet",
+            "container.publicPorts[].portName",
+            "container.publicPorts[].status",
+            "container.publicPorts[].updatedAt",
+            "container.rollbackRetention",
+            "container.secrets[]",
+            "container.status",
+            "container.teamId",
+            "container.template.connection.cli",
+            "container.template.connection.internal",
+            "container.template.connection.public",
+            "container.template.id",
+            "container.template.major",
+            "container.template.passwordEnv",
+            "container.updatedAt",
+            "revision"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered Container response schema in apps/plane/src/openapi/registry.ts. apps/plane/src/standaloneContainers.e2e.test.ts covers start restoring the stopped deployment unchanged (same deployment id, volumes and routes, no stopped flag) and the not-stopped refusal."
+        }
+      ],
+      "file": "container-stop-start.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -337950,6 +338142,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "139c337eb0cbedd0cd8d22632b4744f7a2ded56b0fdd831fefd400b49d4f9dbe",
-  "planDigest": "c891056216f95d63a996df29f00b46f17e9a519decd35db2351df7ddaeca43b4"
+  "definitionsDigest": "63bf4cc44a899b4743bfc5f4f54cbdbae6bc483ce6104a424819079ed557b17e",
+  "planDigest": "c57cf6d2d95410fc37000a3ddc4d35b4bfdd119510a605f993f057fd50888325"
 }
