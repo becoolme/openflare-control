@@ -35,6 +35,21 @@ test('upgrade e2e workflow is scheduled, candidate-aware and non-publishing', ()
   assert.match(commands(workflow.jobs.upgrade), /--candidate/)
 })
 
+test('upgrade e2e runs one git-deploy leg from the closest previous release (#812)', () => {
+  const workflow = load('.github/workflows/upgrade-e2e.yml')
+  const resolve = commands(workflow.jobs.resolve)
+  assert.match(resolve, /gitDeploy: true/, 'closest baseline must also run with git deploy')
+  assert.match(resolve, /baselines\[0\]/, 'git-deploy leg uses the closest previous release')
+  const upgrade = commands(workflow.jobs.upgrade)
+  assert.match(upgrade, /GIT_DEPLOY/)
+  assert.match(upgrade, /--git-deploy/)
+  const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
+  assert.match(script, /--git-deploy/)
+  assert.match(script, /assertZeroRestarts/)
+  assert.match(script, /probePlaneBootSecrets/)
+  assert.match(script, /root-owned 0600 before upgrade/)
+})
+
 test('upgrade e2e skips release-image runs that are not a stable tag push', () => {
   const workflow = load('.github/workflows/upgrade-e2e.yml')
   const gate = workflow.jobs.resolve.if

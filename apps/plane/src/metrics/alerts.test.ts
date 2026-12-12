@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  ALERT_SUBJECT_MAX_BYTES,
+  ALERT_TEAM_ID_MAX_BYTES,
   alertConfigFromEnv,
   evaluateAlerts,
   RESOLVED_RETENTION_MS,
@@ -76,6 +78,9 @@ function writeDisk(minutes: number, usedRatio: number, from = NOW - minutes * MI
 
 const evaluate = (now = NOW, cells: string[] = []) =>
   evaluateAlerts(store, state, async () => cells, now, notify)
+
+const evaluateExtra = (extra: Parameters<typeof evaluateAlerts>[6]) =>
+  evaluateAlerts(store, state, async () => [], NOW, notify, undefined, extra)
 
 describe('disk_full', () => {
   it('fires once after 11 minutes at 95% and does not re-notify', async () => {
@@ -276,6 +281,111 @@ describe('container_mem', () => {
     const events = await evaluate()
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ subject: 'container:acme:ctr1:i-1', state: 'firing' })
+  })
+})
+
+describe('persistent alert identity', () => {
+  it('strips unsafe text and byte-bounds identity before save and notify', async () => {
+    const longSubject = `container:bad\u0000${'界'.repeat(800)}`
+    const longTeam = `team\u0000-${'x'.repeat(300)}`
+    const extra = async () => ({
+      candidates: [
+        {
+          rule: 'user:ar_unsafe' as const,
+          subject: longSubject,
+          teamId: longTeam,
+          firing: true,
+          detail: { label: 'bad\u0000label', 'nested\u0000key': true },
+        },
+      ],
+    })
+
+    const events = await evaluateExtra(extra)
+    expect(events).toHaveLength(1)
+    const event = events[0]!
+    expect(event.subject).not.toContain('\u0000')
+    expect(event.subject).toMatch(/~[0-9a-f]{16}$/)
+    expect(Buffer.byteLength(event.subject, 'utf8')).toBeLessThanOrEqual(ALERT_SUBJECT_MAX_BYTES)
+    expect(event.teamId).not.toContain('\u0000')
+    expect(Buffer.byteLength(event.teamId ?? '', 'utf8')).toBeLessThanOrEqual(
+      ALERT_TEAM_ID_MAX_BYTES
+    )
+    expect(event.detail).toMatchObject({ label: 'badlabel', nestedkey: true })
+    expect(notify).toHaveBeenCalledWith(event)
+
+    notify.mockClear()
+    expect(await evaluateExtra(extra)).toEqual([])
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('keeps NUL variants distinct from the identity they sanitize to', async () => {
+    const clean = 'container:acme:ctr1:i-1'
+    const dirty = 'container:acme:ctr1:\u0000i-1'
+    const extra = async () => ({
+      candidates: [clean, dirty].map((subject) => ({
+        rule: 'user:ar_collision' as const,
+        subject,
+        teamId: 'team-a',
+        firing: true,
+        detail: {},
+      })),
+    })
+
+    const events = await evaluateExtra(extra)
+    expect(events).toHaveLength(2)
+    expect(events[0]!.subject).toBe(clean)
+    expect(events[1]!.subject).not.toBe(clean)
+    expect(events[1]!.subject).toMatch(/~[0-9a-f]{16}$/)
+    expect(new Set(events.map((event) => event.subject)).size).toBe(2)
+  })
+})
+
+describe('per-event failure isolation', () => {
+  const extraSubjects = (subjects: string[]) => async () => ({
+    candidates: subjects.map((subject) => ({
+      rule: 'user:ar_fault' as const,
+      subject,
+      teamId: 'team-a',
+      firing: true,
+      detail: {},
+    })),
+  })
+
+  it('continues the round when one alert cannot be persisted', async () => {
+    const save = state.save.bind(state)
+    const saveSpy = vi.spyOn(state, 'save').mockImplementation(async (event) => {
+      if (event.subject === 'bad') throw new Error('database rejected subject')
+      await save(event)
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const events = await evaluateExtra(extraSubjects(['bad', 'good']))
+      expect(events.map((e) => e.subject)).toEqual(['good'])
+      expect(state.rows.has('user:ar_fault\u0000bad')).toBe(false)
+      expect(state.rows.has('user:ar_fault\u0000good')).toBe(true)
+      expect(notify.mock.calls.map(([e]) => e.subject)).toEqual(['good'])
+      expect(error).toHaveBeenCalledTimes(1)
+    } finally {
+      error.mockRestore()
+      saveSpy.mockRestore()
+    }
+  })
+
+  it('continues the round when one alert notification fails', async () => {
+    notify.mockImplementation((event) => {
+      if (event.subject === 'bad') throw new Error('notification channel failed')
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const events = await evaluateExtra(extraSubjects(['bad', 'good']))
+      expect(events.map((e) => e.subject)).toEqual(['bad', 'good'])
+      expect(state.rows.has('user:ar_fault\u0000bad')).toBe(true)
+      expect(state.rows.has('user:ar_fault\u0000good')).toBe(true)
+      expect(notify).toHaveBeenCalledTimes(2)
+      expect(error).toHaveBeenCalledTimes(1)
+    } finally {
+      error.mockRestore()
+    }
   })
 })
 

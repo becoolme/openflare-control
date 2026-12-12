@@ -222,6 +222,48 @@ maybe('authorization negative matrix e2e', () => {
       expect(imported.status).toBe(403)
     })
 
+    it('the team secrets store is master-only, not teams:read/write', async () => {
+      await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+        CELL,
+        JSON.stringify({ secretsStore: true }),
+      ])
+      const base = `/api/v1/cells/${CELL}/teams/authz-a/secrets-store`
+      const existing = `${base}/default/EXISTING`
+      expect((await call('PUT', existing, admin, { value: 'master-owned' })).status).toBe(200)
+      const rows = async () =>
+        (
+          await pool.query(
+            'select store_id, secret_name, value from plane_secrets_store where team_id=$1 order by secret_name',
+            ['authz-a']
+          )
+        ).rows
+      const before = await rows()
+
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        ['GET', `${existing}/references`],
+        ['PUT', `${base}/default/INJECTED`, { value: 'attacker' }],
+        ['DELETE', existing],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['*']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          expect((await call(method, path, auth, body)).status, `${scopes} ${method} ${path}`).toBe(
+            403
+          )
+        }
+      }
+      // Refused calls never reached the handlers: no secret was written,
+      // replaced or deleted.
+      expect(await rows()).toEqual(before)
+
+      // The master token still drives the whole surface.
+      expect((await call('GET', base, admin)).status).toBe(200)
+      expect((await call('GET', `${existing}/references`, admin)).status).toBe(200)
+      expect((await call('DELETE', existing, admin)).status).toBe(200)
+      expect(await rows()).toEqual([])
+    })
+
     it('credential-issuing routes (cell, edge and worker tokens) are master-only', async () => {
       const own = worker('authz-a', 'app')
       const expiresAt = new Date(Date.now() + 3_600_000).toISOString()

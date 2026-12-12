@@ -13,12 +13,19 @@
 #   ./scripts/restore.sh /path/to/openflare-backup-....tar.gz --verify-only
 #
 # Integrity: before anything is decrypted or extracted, the archive's sha256
-# must match the expected digest. The expected digest comes from --sha256 HEX
-# (the `artifactSha256` the console/API shows for the job) or, by default,
-# from the `<archive>.sha256` sidecar backup-runner writes next to every
-# archive. A mismatch always refuses. A missing digest refuses too, unless
-# --skip-verify (or OPENFLARE_RESTORE_SKIP_VERIFY=1) is given for archives
-# produced before checksums existed — that path prints a loud warning.
+# must match the expected digest. The trusted source is --sha256 HEX (the
+# `artifactSha256` the console/API recorded for the job, obtained independently
+# of the archive's storage). The `<archive>.sha256` sidecar backup-runner
+# writes next to every archive — and uploads to every offsite S3 destination
+# under the same credentials and prefix as the archive — is NOT trusted by
+# default: anyone who can replace the archive in that storage can replace the
+# sidecar too, so a match proves only that the two files agree. Pass
+# --trust-adjacent-sidecar to accept that corruption-only check explicitly
+# (a loud warning is printed); a mismatch then still refuses. A missing
+# digest refuses too, unless --skip-verify (or
+# OPENFLARE_RESTORE_SKIP_VERIFY=1) is given for archives produced before
+# checksums existed — that path prints a loud warning and does not authorize
+# trusting an adjacent sidecar.
 # --verify-only stops after the check (no root or docker needed).
 #
 # Encrypted archives (`.tar.gz.age`, sealed by backup-runner when
@@ -36,10 +43,11 @@ set -euo pipefail
 die() { echo "restore: error: $*" >&2; exit 1; }
 info() { echo "restore: $*" >&2; }
 
-USAGE="usage: $0 <backup-archive.tar.gz[.age]> [--identity AGE_IDENTITY_FILE] [--sha256 HEX] [--skip-verify] [--verify-only]"
+USAGE="usage: $0 <backup-archive.tar.gz[.age]> [--identity AGE_IDENTITY_FILE] [--sha256 HEX] [--trust-adjacent-sidecar] [--skip-verify] [--verify-only]"
 ARCHIVE=''
 IDENTITY="${OPENFLARE_BACKUP_AGE_IDENTITY:-}"
 EXPECTED_SHA256=''
+TRUST_ADJACENT_SIDECAR=0
 SKIP_VERIFY="${OPENFLARE_RESTORE_SKIP_VERIFY:-0}"
 VERIFY_ONLY=0
 while [ $# -gt 0 ]; do
@@ -48,6 +56,7 @@ while [ $# -gt 0 ]; do
     --identity=*) IDENTITY="${1#*=}" ;;
     --sha256) shift; [ $# -gt 0 ] || die '--sha256 requires a hex digest'; EXPECTED_SHA256="$1" ;;
     --sha256=*) EXPECTED_SHA256="${1#*=}" ;;
+    --trust-adjacent-sidecar) TRUST_ADJACENT_SIDECAR=1 ;;
     --skip-verify) SKIP_VERIFY=1 ;;
     --verify-only) VERIFY_ONLY=1 ;;
     -h|--help) echo "$USAGE"; exit 0 ;;
@@ -74,13 +83,33 @@ sha256_of() {
 }
 SIDECAR="${ARCHIVE}.sha256"
 CHECKSUM_SOURCE=''
+CHECKSUM_TRUST=''
 if [ -n "$EXPECTED_SHA256" ]; then
   CHECKSUM_SOURCE='--sha256'
+  CHECKSUM_TRUST='independent'
 elif [ -f "$SIDECAR" ]; then
+  # The sidecar is stored next to the archive — for offsite copies, under the
+  # same S3 credentials and prefix — so it is not an independent trust source:
+  # a party that replaces the archive in that storage replaces the sidecar to
+  # match. Refuse to treat it as the integrity gate unless the operator
+  # explicitly opted into the corruption-only check. This runs before the
+  # root/docker checks and before anything is decrypted or extracted.
+  if [ "$TRUST_ADJACENT_SIDECAR" != 1 ]; then
+    die "refusing to trust the adjacent checksum sidecar ${SIDECAR} as the restore integrity gate.
+  A sidecar stored next to the archive (including offsite S3 copies uploaded
+  with the same credentials and prefix) can be replaced together with the
+  archive, so matching it proves only that the two files agree — not that
+  this is the backup the plane recorded.
+  Pass --sha256 HEX with the artifactSha256 the console/API recorded for
+  this backup, obtained independently of the archive's storage. Only if
+  that digest is genuinely unavailable, re-run with
+  --trust-adjacent-sidecar to accept a corruption-only check."
+  fi
   # sha256sum format: "<hex>  <file name>". Only the digest is used — the
   # name may legitimately differ after a rename or download.
   EXPECTED_SHA256="$(head -n 1 -- "$SIDECAR" | awk '{print $1}')"
   CHECKSUM_SOURCE="$SIDECAR"
+  CHECKSUM_TRUST='adjacent-sidecar'
 fi
 if [ -n "$CHECKSUM_SOURCE" ]; then
   EXPECTED_SHA256="$(printf '%s' "$EXPECTED_SHA256" | tr 'A-F' 'a-f')"
@@ -91,7 +120,17 @@ if [ -n "$CHECKSUM_SOURCE" ]; then
   expected ${EXPECTED_SHA256} (from ${CHECKSUM_SOURCE})
   actual   ${ACTUAL_SHA256}
   The archive is truncated, corrupted or not the backup you think it is."
-  info "archive sha256 verified (${ACTUAL_SHA256}, from ${CHECKSUM_SOURCE})"
+  if [ "$CHECKSUM_TRUST" = 'independent' ]; then
+    info "archive sha256 verified (${ACTUAL_SHA256}, from ${CHECKSUM_SOURCE} — independently supplied digest)"
+  else
+    info "archive sha256 matches the adjacent sidecar only (${ACTUAL_SHA256}, from ${CHECKSUM_SOURCE})"
+    info 'WARNING: CORRUPTION-ONLY CHECK — authenticity NOT established.'
+    info '         The sidecar travels with the archive (offsite copies share the same'
+    info '         S3 credentials and prefix), so anyone able to replace the archive'
+    info '         could replace the sidecar to match. This check detects truncation'
+    info '         and corruption, not substitution. Prefer --sha256 HEX with the'
+    info '         artifactSha256 the console/API recorded for this backup.'
+  fi
 elif [ "$SKIP_VERIFY" = 1 ]; then
   info '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
   info "WARNING: NO CHECKSUM VERIFICATION — ${SIDECAR} is missing and --skip-verify is set."
@@ -100,8 +139,10 @@ elif [ "$SKIP_VERIFY" = 1 ]; then
   info '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 else
   die "no checksum for ${ARCHIVE} — refusing to restore an unverified archive.
-  Keep the ${SIDECAR} sidecar next to the archive, or pass --sha256 HEX
-  (the artifactSha256 shown for this backup in the console/API).
+  Pass --sha256 HEX (the artifactSha256 the console/API recorded for this
+  backup, obtained independently of the archive's storage). A
+  ${SIDECAR} sidecar next to the archive is accepted only with the explicit
+  --trust-adjacent-sidecar flag, and then only as a corruption check.
   Archives made before checksums existed: re-run with --skip-verify
   (or OPENFLARE_RESTORE_SKIP_VERIFY=1) after checking the archive by other means."
 fi

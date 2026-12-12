@@ -108,6 +108,7 @@ const requiredTokens = [
       'matchedRoutes',
       'MASTER_ONLY_SEGMENTS',
       "'api-tokens'",
+      "'secrets-store'",
       'revoked_at is null',
       'expires_at>now()',
       'OF_API_KEY_MASTER_ONLY',
@@ -121,6 +122,11 @@ const requiredTokens = [
   {
     file: 'apps/plane/src/admin/edge.ts',
     why: 'edge-router tokens are minted, listed and revoked only with the master token',
+    tokens: ['requireMasterToken(c, deps)'],
+  },
+  {
+    file: 'apps/plane/src/admin/secretsStore.ts',
+    why: 'team secrets-store values are written and deleted only with the master token',
     tokens: ['requireMasterToken(c, deps)'],
   },
   {

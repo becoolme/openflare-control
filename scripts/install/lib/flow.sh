@@ -312,6 +312,10 @@ installer_lock_contention_or_die() {
 }
 
 installer_acquire_install_lock() {
+  # The lock lives in the config root. Establish its shared default here
+  # as well: mutation paths that never ran installer_init_defaults (the
+  # ofctl commands) reach this helper with the variable possibly unset.
+  installation_ensure_config_root_default
   local lockpath="$OPENFLARE_CONFIG_ROOT/.install.lock"
   local staging="$lockpath.$$.tmp"
   local holder_pid='' holder_state='' attempt
