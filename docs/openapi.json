@@ -20072,6 +20072,120 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_bindings_sizes",
+        "summary": "Get current storage sizes for a worker's bound resources",
+        "description": "Read-only observations for the active (or newest) version: D1/DO/workflow sizes come from the cell resource snapshot and R2 sizes from the latest completed bounded `R2_STATS` op. Bindings without a known size are omitted.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "versionId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sizes": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "bytes": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "sampledAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "bytes",
+                              "sampledAt"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "versionId",
+                        "sizes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_browser_binding",

@@ -8164,6 +8164,11 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
           "schema": null,
           "typed": false
@@ -8492,6 +8497,11 @@
           "repo": "control",
           "id": "tls-verification",
           "source": "contract/definitions/tls-verification.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "worker-binding-sizes",
+          "source": "contract/definitions/worker-binding-sizes.v1.json"
         },
         {
           "repo": "runtime",

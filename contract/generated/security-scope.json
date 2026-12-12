@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 189,
+  "scopedTeamRouteCount": 190,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -567,6 +567,15 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests/{digest}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes",
       "scopes": [
         "cellId",
         "teamId",

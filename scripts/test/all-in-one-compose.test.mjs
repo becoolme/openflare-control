@@ -675,7 +675,7 @@ test(
 
     const runner = model.services['git-runner']
     assert.ok(runner, 'git-runner missing from gitdeploy render')
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.15.1')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.15.2')
     assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
     assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
     assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
@@ -687,7 +687,7 @@ test(
     assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(
       runner.environment?.GIT_BUILDER_IMAGE,
-      'ghcr.io/becoolme/openflare-git-builder:v0.15.1'
+      'ghcr.io/becoolme/openflare-git-builder:v0.15.2'
     )
     assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
     assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
@@ -783,7 +783,7 @@ test(
     const shim = model.services['build-registry']
     assert.ok(shim, 'build-registry missing from builds render')
     assert.deepEqual(shim.profiles, ['builds'])
-    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.15.1')
+    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.15.2')
     assert.deepEqual(shim.entrypoint, ['node', '/app/dist/buildRegistryProxy.js'])
     assert.equal(
       shim.environment?.BUILD_REGISTRY_UPSTREAM_URL,
@@ -801,7 +801,10 @@ test(
     )
     assert.equal(shim.environment?.BUILD_REGISTRY_ALLOW_INSECURE_HTTP, '0')
     assert.deepEqual(Object.keys(shim.networks ?? {}).sort(), ['builds', 'builds-registry'])
-    assert.deepEqual(shim.networks?.builds?.aliases, ['registry.example.com'])
+    // The bare-hostname alias defaults to the service name; operators whose
+    // registry host carries a port set PLANE_BUILD_REGISTRY_HOSTNAME to the
+    // bare host so in-network DNS can resolve it (see the compose comment).
+    assert.deepEqual(shim.networks?.builds?.aliases, ['registry.example.com', 'build-registry'])
     const shimMount = (shim.volumes ?? []).find((volume) => volume.target === '/var/lib/registry')
     assert.ok(shimMount, 'shim mounts the registry volume for the quota scan')
     assert.equal(shimMount.source, 'build-registry-data')
@@ -831,7 +834,7 @@ test(
     const runner = model.services['build-runner']
     assert.ok(runner, 'build-runner missing from builds render')
     assert.deepEqual(runner.profiles, ['builds'])
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.15.1')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.15.2')
     assert.equal(runner.environment?.BUILD_RUNNER_TOKEN_FILE, '/run/secrets/build_runner_token')
     assert.equal(runner.environment?.BUILD_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(runner.environment?.BUILD_RUNNER_ID, 'fixture-builds')
@@ -841,6 +844,7 @@ test(
     )
     assert.equal(runner.environment?.BUILD_CACHE_ROOT, '/var/lib/openflare-buildrunner/cache')
     assert.equal(runner.environment?.BUILD_RUNNER_SHUTDOWN_GRACE_MS, '30000')
+    assert.equal(runner.environment?.BUILD_RUNNER_REGISTRY_CA_FILE, '')
     assert.deepEqual(Object.keys(runner.networks ?? {}), ['builds'])
     assert.equal(
       runner.depends_on?.['build-registry']?.condition,

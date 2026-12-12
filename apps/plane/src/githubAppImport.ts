@@ -22,13 +22,26 @@ export async function importLegacyGitHubApp(
   pool: Pick<Pool, 'query'>,
   options: { secrets: SecretsCipher; api?: GitHubAppApiDeps; log?: (message: string) => void }
 ): Promise<void> {
-  const appId = envSecret('GITHUB_APP_ID')
-  if (!appId) return
-  if (!/^[0-9]{1,39}$/.test(appId)) {
-    options.log?.('[openflare-plane] GITHUB_APP_ID is invalid; legacy App import skipped')
+  // The import is optional: an unreadable or empty credential file (for
+  // example a root-owned 0600 key on an install that predates the plane
+  // reading it as uid 1000) must not crash-loop the plane during an upgrade.
+  // The legacy secret reference fallback keeps git deploy working meanwhile.
+  let appId: string | undefined
+  let privateKey: string | undefined
+  try {
+    appId = envSecret('GITHUB_APP_ID')
+    if (!appId) return
+    if (!/^[0-9]{1,39}$/.test(appId)) {
+      options.log?.('[openflare-plane] GITHUB_APP_ID is invalid; legacy App import skipped')
+      return
+    }
+    privateKey = envSecret('GITHUB_APP_PRIVATE_KEY')
+  } catch {
+    options.log?.(
+      '[openflare-plane] legacy GitHub App credentials are unreadable by the plane; import skipped (make the mounted key readable by uid 1000 to import it)'
+    )
     return
   }
-  const privateKey = envSecret('GITHUB_APP_PRIVATE_KEY')
   if (!privateKey) return
   const existing = await pool.query('select 1 from plane_github_apps where app_id=$1', [appId])
   if ((existing.rowCount ?? 0) > 0) return
