@@ -1,4 +1,4 @@
-import { statfsSync } from 'node:fs'
+import { statSync, statfsSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { parseBuildCacheConfig } from 'openflare-build-cache'
@@ -25,6 +25,7 @@ import { envSecret } from './secrets.mjs'
  * @property {string | null} [networkImage]
  * @property {string[]} [dnsServers]
  * @property {string[]} [denyCidrs]
+ * @property {string | null} registryCaFile host path of the registry CA bundle, or null
  */
 
 /** @param {string} value @param {string} name */
@@ -263,5 +264,34 @@ export function loadConfig(env = process.env) {
     // Plane, cell, registry and any other platform-internal networks the
     // operator wants denied in addition to the fixed public-only ranges.
     denyCidrs: parseDenyCidrs(env.BUILD_RUNNER_DENY_CIDRS),
+    registryCaFile: registryCaFileFromEnv(env.BUILD_RUNNER_REGISTRY_CA_FILE),
   }
+}
+
+/**
+ * The optional registry CA bundle lives at the same absolute path inside
+ * and outside the runner (the host daemon resolves the daemon's bind
+ * mount), must be a regular file, and may not contain commas (the mount
+ * is one CSV argv entry).
+ *
+ * @param {string | undefined} value
+ * @returns {string | null}
+ */
+function registryCaFileFromEnv(value) {
+  if (value === undefined || value === '') return null
+  if (!isAbsolute(value) || value.includes(',') || hasControlCharacters(value)) {
+    throw new Error(
+      'BUILD_RUNNER_REGISTRY_CA_FILE must be an absolute path without commas or control characters'
+    )
+  }
+  let stats
+  try {
+    stats = statSync(value)
+  } catch {
+    throw new Error('BUILD_RUNNER_REGISTRY_CA_FILE does not name an existing file')
+  }
+  if (!stats.isFile()) {
+    throw new Error('BUILD_RUNNER_REGISTRY_CA_FILE does not name an existing file')
+  }
+  return value
 }

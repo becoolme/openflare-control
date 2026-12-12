@@ -801,7 +801,10 @@ test(
     )
     assert.equal(shim.environment?.BUILD_REGISTRY_ALLOW_INSECURE_HTTP, '0')
     assert.deepEqual(Object.keys(shim.networks ?? {}).sort(), ['builds', 'builds-registry'])
-    assert.deepEqual(shim.networks?.builds?.aliases, ['registry.example.com'])
+    // The bare-hostname alias defaults to the service name; operators whose
+    // registry host carries a port set PLANE_BUILD_REGISTRY_HOSTNAME to the
+    // bare host so in-network DNS can resolve it (see the compose comment).
+    assert.deepEqual(shim.networks?.builds?.aliases, ['registry.example.com', 'build-registry'])
     const shimMount = (shim.volumes ?? []).find((volume) => volume.target === '/var/lib/registry')
     assert.ok(shimMount, 'shim mounts the registry volume for the quota scan')
     assert.equal(shimMount.source, 'build-registry-data')
@@ -841,6 +844,7 @@ test(
     )
     assert.equal(runner.environment?.BUILD_CACHE_ROOT, '/var/lib/openflare-buildrunner/cache')
     assert.equal(runner.environment?.BUILD_RUNNER_SHUTDOWN_GRACE_MS, '30000')
+    assert.equal(runner.environment?.BUILD_RUNNER_REGISTRY_CA_FILE, '')
     assert.deepEqual(Object.keys(runner.networks ?? {}), ['builds'])
     assert.equal(
       runner.depends_on?.['build-registry']?.condition,
