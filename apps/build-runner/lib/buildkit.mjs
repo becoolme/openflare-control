@@ -1,5 +1,5 @@
 import { lookup as dnsLookup } from 'node:dns/promises'
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -667,7 +667,9 @@ export async function writeBuildSecretFiles(directory, variables) {
 /**
  * Read the exact Dockerfile bytes that will be handed to BuildKit. The plane
  * stores at most 256 KiB; an oversized file is a limit failure rather than a
- * truncated reproducibility record.
+ * truncated reproducibility record. `stat` follows a symlinked Dockerfile:
+ * the context extractor already guarantees every link stays inside the
+ * extraction root, and BuildKit itself builds from the link target.
  *
  * @param {string} repoDir
  * @param {string} dockerfile
@@ -675,10 +677,10 @@ export async function writeBuildSecretFiles(directory, variables) {
  */
 export async function readEffectiveDockerfile(repoDir, dockerfile) {
   const path = join(repoDir, dockerfile)
-  /** @type {Awaited<ReturnType<typeof lstat>>} */
+  /** @type {Awaited<ReturnType<typeof stat>>} */
   let info
   try {
-    info = await lstat(path)
+    info = await stat(path)
   } catch (cause) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'Dockerfile is missing or unreadable', {
       cause,

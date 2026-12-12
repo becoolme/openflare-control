@@ -677,16 +677,24 @@ test('the effective Dockerfile is capped before reading and must be valid UTF-8'
   }
 })
 
-test('the effective Dockerfile must be a regular file, never a symlink', async () => {
+test('the effective Dockerfile follows an in-root symlink but must be a file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ofbk-dockerfile-type-'))
   try {
     const linked = join(root, 'linked')
     await mkdir(linked, { recursive: true })
     await writeFile(join(linked, 'real'), 'FROM scratch\n')
     await symlink('real', join(linked, 'Dockerfile'))
+    assert.equal(await readEffectiveDockerfile(linked, 'Dockerfile'), 'FROM scratch\n')
+
+    const bigLink = join(root, 'big-link')
+    await mkdir(bigLink, { recursive: true })
+    await writeFile(join(bigLink, 'real'), Buffer.alloc(EFFECTIVE_DOCKERFILE_BYTES + 1, 65))
+    await symlink('real', join(bigLink, 'Dockerfile'))
     await assert.rejects(
-      () => readEffectiveDockerfile(linked, 'Dockerfile'),
-      (error) => isRunnerError(error, 'BUILD_INPUT_INVALID') && /regular file/.test(error.message)
+      () => readEffectiveDockerfile(bigLink, 'Dockerfile'),
+      (error) =>
+        isRunnerError(error, 'BUILD_LIMIT_EXCEEDED') &&
+        error.metadata.dockerfileBytes === EFFECTIVE_DOCKERFILE_BYTES + 1
     )
 
     const directory = join(root, 'directory')
