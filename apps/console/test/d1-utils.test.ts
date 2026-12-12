@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   cellText,
   columnsOf,
+  csvCell,
   opFailure,
   quoteIdent,
   quoteText,
@@ -52,6 +53,28 @@ describe('d1 utils', () => {
         { a: 'say "hi"', b: { k: 1 } },
       ])
     ).toBe('a,b\r\n"x,y",\r\n"say ""hi""","{""k"":1}"\r\n')
+  })
+
+  it('neutralizes spreadsheet formulas in CSV cells', () => {
+    // A D1 row can hold attacker-controlled text. Every marker is prefixed with
+    // an apostrophe so Excel/Sheets treat the cell as text, not a formula.
+    expect(csvCell('=1+1')).toBe("'=1+1")
+    expect(csvCell('+SUM(A1)')).toBe("'+SUM(A1)")
+    expect(csvCell('-2+3')).toBe("'-2+3")
+    expect(csvCell('@HYPERLINK("x")')).toBe(`"'@HYPERLINK(""x"")"`)
+    expect(csvCell(-5)).toBe("'-5")
+    // Padding is trimmed by spreadsheets before parsing, so look past it.
+    expect(csvCell('  =1+1')).toBe("'  =1+1")
+    expect(csvCell('\t@SUM(A1)')).toBe("'\t@SUM(A1)")
+    expect(csvCell('\r\n=1+1')).toBe(`"'\r\n=1+1"`)
+    // A leading control character is unsafe even without a formula marker.
+    expect(csvCell('\u0000plain')).toBe("'\u0000plain")
+    expect(csvCell('\u007fplain')).toBe("'\u007fplain")
+    // Ordinary text and structured values are untouched.
+    expect(csvCell('plain')).toBe('plain')
+    expect(csvCell(null)).toBe('')
+    expect(csvCell({ '=k': 1 })).toBe('"{""=k"":1}"')
+    expect(toCsv([{ v: '=1+1' }])).toBe("v\r\n'=1+1\r\n")
   })
 
   it('explains non-DONE ops', () => {

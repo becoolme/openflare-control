@@ -60,6 +60,28 @@ test('the runner refuses claims for another runner, another repository or anothe
   }
 })
 
+test('the deployment id must carry the plane dep_ shape a real claim sends', () => {
+  // Regression: the validator used to require a bare 26-char id, which no
+  // real plane claim (dep_ + 20 hex) ever satisfied, so every leased build
+  // was rejected as PLANE_JOB_INVALID before execution.
+  assert.equal(validateBuildClaim(buildClaim(), RUNNER_ID).deploymentId, 'dep_0123456789abcdef0123')
+  for (const deploymentId of [
+    'dep0123456789abcdef0123456',
+    'dep_0123456789abcdef012',
+    'dep_0123456789abcdef01234',
+    'dep_0123456789ABCDEF0123',
+    'not-a-deployment',
+    42,
+    null,
+  ]) {
+    assert.throws(
+      () => validateBuildClaim(buildClaim({ deploymentId }), RUNNER_ID),
+      (error) => error instanceof Error && 'code' in error && error.code === 'PLANE_JOB_INVALID',
+      String(deploymentId)
+    )
+  }
+})
+
 test('a build argument cannot collide with a secret build environment name', () => {
   assert.throws(
     () =>

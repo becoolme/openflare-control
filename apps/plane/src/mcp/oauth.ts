@@ -4,6 +4,7 @@ import { request as httpsRequest } from 'node:https'
 import { isIP, type LookupFunction } from 'node:net'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
+import type { Pool } from 'pg'
 import { z } from 'zod'
 import { readBody, readJson, sha256 } from '../admin/context.js'
 import { FailureBudget, insertAuditEvent } from '../audit.js'
@@ -78,6 +79,8 @@ export interface OAuthTokenRecord {
 }
 
 const MCP_SCOPE = 'mcp'
+/** Query surface shared by the pool and a dedicated transaction client. */
+type TokenQuery = Pick<Pool, 'query'>
 const CLIENT_ID_LENGTH = /^mcp_client_[0-9a-f]{24}$/
 const PUBLIC_GRANT_TYPES = ['authorization_code', 'refresh_token']
 const PUBLIC_RESPONSE_TYPES = ['code']
@@ -788,11 +791,8 @@ async function consumeAuthorizationCode(
  * client cannot distinguish a lost response). Revoke every token in the grant
  * and clear its delegated management credential material.
  */
-async function revokeAuthorizationCodeGrant(
-  deps: McpPrincipalDeps,
-  codeHash: string
-): Promise<void> {
-  await deps.pool.query(
+async function revokeAuthorizationCodeGrant(db: TokenQuery, codeHash: string): Promise<void> {
+  await db.query(
     `update plane_oauth_tokens
      set revoked_at=coalesce(revoked_at,now()),principal_credential=null
      where authorization_code_hash=$1`,
@@ -830,14 +830,14 @@ export function delegatedCredential(deps: McpPrincipalDeps, token: OAuthTokenRec
   })
 }
 
-async function revokeTokenChain(deps: McpPrincipalDeps, accessTokenHash: string): Promise<void> {
+async function revokeTokenChain(db: TokenQuery, accessTokenHash: string): Promise<void> {
   // Refresh-token reuse is a strong signal that one token in a rotated family
   // was copied. Revoke the complete replacement chain in one recursive query:
   // long-lived grants can legitimately rotate hundreds of times, so a small
   // iterative depth cap would leave the current descendant token usable. The
   // CYCLE guard prevents a manually corrupted database row from looping the
   // traversal; the application itself only ever appends fresh hashes.
-  await deps.pool.query(
+  await db.query(
     `with recursive chain(access_token_hash) as (
        select $1::text
        union all
@@ -852,6 +852,51 @@ async function revokeTokenChain(deps: McpPrincipalDeps, accessTokenHash: string)
      where target.access_token_hash=chain.access_token_hash`,
     [accessTokenHash]
   )
+}
+
+/**
+ * RFC 7009 revocation applies to the grant, not just the presented row.
+ * Rotation stores the ancestor revoked and links the live descendant through
+ * `replaced_by_hash`, so revoking only the row the caller named would leave a
+ * stolen token usable for its full lifetime after the attacker refreshed it.
+ * Revoke the row itself, every row minted from the same authorization code
+ * (which covers rotated descendants and the first token), and the replacement
+ * chain for legacy rows that have no code hash.
+ *
+ * The transaction locks the current family before updating it, so a concurrent
+ * rotation either commits first (and is covered by the update) or waits and
+ * then fails because the row it rotates is already revoked.
+ */
+async function revokeTokenGrant(
+  deps: McpPrincipalDeps,
+  token: Pick<OAuthTokenRecord, 'accessTokenHash' | 'authorizationCodeHash'>
+): Promise<void> {
+  const connection = await deps.pool.connect()
+  try {
+    await connection.query('begin')
+    await connection.query(
+      `select access_token_hash from plane_oauth_tokens
+       where access_token_hash=$1 or authorization_code_hash=$2
+       for update`,
+      [token.accessTokenHash, token.authorizationCodeHash]
+    )
+    await connection.query(
+      `update plane_oauth_tokens
+       set revoked_at=coalesce(revoked_at,now()),principal_credential=null
+       where access_token_hash=$1`,
+      [token.accessTokenHash]
+    )
+    if (token.authorizationCodeHash) {
+      await revokeAuthorizationCodeGrant(connection, token.authorizationCodeHash)
+    }
+    await revokeTokenChain(connection, token.accessTokenHash)
+    await connection.query('commit')
+  } catch (error) {
+    await connection.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    connection.release()
+  }
 }
 
 export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): Hono {
@@ -1334,7 +1379,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
         )
       }
       if (row.used_at) {
-        await revokeAuthorizationCodeGrant(deps, codeHash)
+        await revokeAuthorizationCodeGrant(deps.pool, codeHash)
         return oauthJsonError(
           c,
           400,
@@ -1351,7 +1396,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       if (!token) {
         // Both requests were otherwise valid, so the loser of a concurrent
         // exchange race is itself the replay signal required by OAuth 2.1.
-        await revokeAuthorizationCodeGrant(deps, codeHash)
+        await revokeAuthorizationCodeGrant(deps.pool, codeHash)
         return oauthJsonError(
           c,
           400,
@@ -1387,7 +1432,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       if (!row) return oauthJsonError(c, 400, 'invalid_grant', 'refresh token is invalid')
       const oldToken = mapTokenRow(row)
       if (oldToken.revokedAt) {
-        if (oldToken.replacedByHash) await revokeTokenChain(deps, oldToken.accessTokenHash)
+        if (oldToken.replacedByHash) await revokeTokenChain(deps.pool, oldToken.accessTokenHash)
         return oauthJsonError(
           c,
           400,
@@ -1430,7 +1475,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           'select replaced_by_hash from plane_oauth_tokens where access_token_hash=$1',
           [oldToken.accessTokenHash]
         )
-        if (current?.replaced_by_hash) await revokeTokenChain(deps, oldToken.accessTokenHash)
+        if (current?.replaced_by_hash) await revokeTokenChain(deps.pool, oldToken.accessTokenHash)
         return oauthJsonError(
           c,
           400,
@@ -1513,7 +1558,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       const {
         rows: [tokenRow],
       } = await deps.pool.query(
-        'select client_id from plane_oauth_tokens where access_token_hash=$1 or refresh_token_hash=$1',
+        'select client_id, access_token_hash, authorization_code_hash from plane_oauth_tokens where access_token_hash=$1 or refresh_token_hash=$1',
         [tokenHash]
       )
       // RFC 7009 requires revocation requests to be bound to the client that
@@ -1523,10 +1568,12 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
         return oauthJsonError(c, 400, 'invalid_grant', 'token was not issued to this client')
       }
       if (tokenRow) {
-        await deps.pool.query(
-          'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where access_token_hash=$1 or refresh_token_hash=$1',
-          [tokenHash]
-        )
+        await revokeTokenGrant(deps, {
+          accessTokenHash: String(tokenRow.access_token_hash),
+          authorizationCodeHash: tokenRow.authorization_code_hash
+            ? String(tokenRow.authorization_code_hash)
+            : null,
+        })
       }
     }
     c.header('cache-control', 'no-store')

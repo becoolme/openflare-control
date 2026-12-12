@@ -106,7 +106,7 @@ test('modules are embedded in the entrypoint sourcing order, verbatim', () => {
   }
   assert.deepEqual(
     moduleNames,
-    'core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli'.split(
+    'core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli'.split(
       ' '
     ),
     'the entrypoint module order changed — confirm the bundle still assembles correctly'

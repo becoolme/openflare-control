@@ -1079,4 +1079,129 @@ describe.skipIf(!run)('workers browser e2e', () => {
     }
     await page.context().close()
   }, 90_000)
+
+  it('bindings: shows observed resource sizes with exact tooltips', async () => {
+    const name = 'bind-size-w'
+    const sampled = '2026-12-12T10:00:00.000Z'
+    const doSampled = '2026-12-12T10:00:05.000Z'
+    const r2Sampled = '2026-12-12T10:01:00.000Z'
+    await createWorker(name)
+    const kv = await ok<{ namespace: { namespace_id: string } }>(
+      'POST',
+      `/api/v1/cells/${cell}/kv/namespaces`,
+      { teamId: team, title: 'size-kv' }
+    )
+    const d1 = await ok<Record<string, unknown>>('POST', `/api/v1/cells/${cell}/d1/databases`, {
+      teamId: team,
+      name: 'size-db',
+    })
+    const q = await ok<Record<string, unknown>>('POST', `/api/v1/cells/${cell}/queues`, {
+      teamId: team,
+      name: 'size-queue',
+    })
+    const pick = (o: Record<string, unknown>, keys: string[]): string => {
+      for (const v of Object.values(o)) {
+        if (v && typeof v === 'object') {
+          const found = pick(v as Record<string, unknown>, keys)
+          if (found) return found
+        }
+      }
+      for (const k of keys) if (typeof o[k] === 'string') return o[k] as string
+      return ''
+    }
+    const dbId = pick(d1, ['database_id', 'databaseId', 'uuid'])
+    const queueId = pick(q, ['queue_id', 'queueId'])
+    expect(dbId && queueId).toBeTruthy()
+    await ok('POST', `/api/v1/cells/${cell}/r2/buckets`, {
+      teamId: team,
+      bucketName: 'size-bucket',
+    })
+    const [bucket] = (
+      await h.pool.query(
+        'select bucket_id from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
+        ['size-bucket', cell]
+      )
+    ).rows as { bucket_id: string }[]
+    await ok('POST', `${workerApi(name)}/durable-object-classes`, {
+      className: 'Counter',
+      enableSql: true,
+    })
+    await deploy(name, src('bind-size'), cell, {
+      bindings: [
+        { name: 'BUCKET', type: 'R2', resourceId: 'size-bucket' },
+        { name: 'DB', type: 'D1', resourceId: dbId },
+        { name: 'DOB', type: 'DO', resourceId: `${team}:${name}:Counter` },
+        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespace_id },
+        { name: 'Q', type: 'QUEUE', resourceId: queueId },
+        { name: 'SVC', type: 'SERVICE', resourceId: `${team}:${main}` },
+      ],
+    })
+    await h.pool.query(
+      `insert into plane_cell_resources (cell_id, sampled_at, payload)
+       values ($1, $2, $3)
+       on conflict (cell_id) do update set sampled_at=excluded.sampled_at, payload=excluded.payload`,
+      [
+        cell,
+        new Date(sampled),
+        JSON.stringify({
+          sampledAtMs: Date.parse(sampled),
+          d1: {
+            [dbId]: {
+              sizeBytes: 1536,
+              pageCount: 1,
+              pageSize: 4096,
+              tableCount: 1,
+              tables: ['t'],
+              indexCount: 0,
+              userVersion: 0,
+            },
+          },
+          queues: {},
+          workflows: {},
+          durableObjects: {
+            [`${team}:${name}`]: {
+              Counter: {
+                declared: true,
+                instances: [],
+                instanceCount: 0,
+                storageBytes: 2048,
+                truncated: false,
+                sampledAtMs: Date.parse(doSampled),
+              },
+            },
+          },
+          errors: [],
+        }),
+      ]
+    )
+    await h.pool.query(
+      `insert into plane_cell_ops
+         (id, cell_id, worker_id, resource_key, kind, payload, status, result, created_at)
+       values ($1, $2, '', $3, 'R2_STATS', '{}'::jsonb, 'DONE', $4, $5)`,
+      [
+        `size-r2-${suffix}`,
+        cell,
+        bucket!.bucket_id,
+        { objects: 2, sizeBytes: 1048576, truncated: false, sampledAtMs: Date.parse(r2Sampled) },
+        new Date(r2Sampled),
+      ]
+    )
+
+    const page = await openPage(`/workers/${name}/bindings?team=${team}`)
+    await page.getByText('6 on the active version').waitFor()
+    const row = (binding: string) =>
+      page.getByRole('row').filter({ has: page.getByText(binding, { exact: true }) })
+    const size = async (binding: string, label: string, title: string) => {
+      const cellText = row(binding).getByText(label, { exact: true })
+      await cellText.waitFor()
+      expect(await cellText.getAttribute('title')).toBe(title)
+    }
+    await size('BUCKET', '1.0 MiB', '1,048,576 bytes · sampled 2026-12-12T10:01:00.000Z')
+    await size('DB', '1.5 KiB', '1,536 bytes · sampled 2026-12-12T10:00:00.000Z')
+    await size('DOB', '2.0 KiB', '2,048 bytes · sampled 2026-12-12T10:00:05.000Z')
+    for (const binding of ['KV', 'Q', 'SVC']) {
+      await row(binding).getByText('—', { exact: true }).waitFor()
+    }
+    await page.context().close()
+  }, 90_000)
 })

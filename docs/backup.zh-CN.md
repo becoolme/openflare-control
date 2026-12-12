@@ -74,25 +74,32 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 ## 恢复
 
 ```bash
-# 加密备份：提供离线 identity（或设置 OPENFLARE_BACKUP_AGE_IDENTITY）
-sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./openflare-backup.agekey
+# 加密备份：提供离线 identity（或设置 OPENFLARE_BACKUP_AGE_IDENTITY）和 console/API 独立记录的 artifactSha256
+sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
+  --sha256 <artifactSha256> --identity ./openflare-backup.agekey
 # 旧的明文备份：照常恢复，脚本会给出 WARNING
-sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz
+sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz --sha256 <artifactSha256>
 ```
 
 **完整性校验**：backup-runner 为每个归档在旁边写一个 `sha256sum` 格式的 `<归档名>.sha256`（同时上传到每个 S3 目的地，随保留策略一起裁剪），console/API 的 `artifactSha256` 是同一个值。restore.sh 在 root/docker 检查、解密和解包**之前**先校验 sha256：
 
-- 期望值来自 `--sha256 HEX`（例如从 console 复制的 `artifactSha256`），否则来自归档旁的 `<归档>.sha256`；只取摘要，不比对文件名（重命名/下载后的文件仍可校验）
-- 不匹配一律拒绝，`--skip-verify` 也不能绕过
-- 没有任何校验值时默认拒绝；只有在引入校验前产生的旧归档才应使用 `--skip-verify`（或 `OPENFLARE_RESTORE_SKIP_VERIFY=1`），脚本会打印醒目的 WARNING
+- 真正执行 root 恢复时必须显式传入 `--sha256 HEX`（从 console/API 独立复制的 `artifactSha256`）；归档旁的 `<归档>.sha256` 与归档处于同一信任域（异地副本也与归档共用同一组 S3 凭据和前缀），只用于腐坏检测，不能授权恢复
+- 不匹配一律拒绝；`--verify-only` 可以使用显式 `--sha256` 抽查副本，也可以在运维明确接受“仅腐坏检测”时加 `--trust-adjacent-sidecar` 使用同目录 sidecar
+- `--skip-verify`（或 `OPENFLARE_RESTORE_SKIP_VERIFY=1`）只允许 `--verify-only` 检查引入校验前产生的旧归档；它永远不能进入解密、解包或恢复路径，也不授权信任 sidecar
 - `--verify-only` 只做校验后退出（不需要 root/docker），可用于定期抽查异地副本
 
 ```bash
-sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./key.agekey   # 自动读取同目录的 .sha256
+sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
+  --sha256 <artifactSha256> --identity ./key.agekey
 ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --verify-only --sha256 <artifactSha256>
+./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --verify-only --trust-adjacent-sidecar   # 仅腐坏检测（不认证归档来源）
 ```
 
-校验值和归档存放在同一位置，因此它防的是截断、位腐烂和拿错文件，而不是能同时改写两者的攻击者；对抗篡改依赖 age 加密（AEAD）以及从 console/API 独立获取的 `artifactSha256`。
+校验值和归档存放在同一位置，因此 sidecar 防的是截断、位腐烂和拿错文件，而不是能同时改写两者的攻击者；恢复授权依赖从 console/API 独立获取的 `artifactSha256`（灾备前应离线保存），机密性依赖 age 加密（AEAD）。
+
+解包前 restore.sh 还会用不写入文件系统的解析器检查完整 tar 成员表：只允许 `manifest.json`、`plane.pgdump`、`bundles/`、`assets/`、`state/` 下的普通文件和目录，拒绝绝对路径、`..`、symlink、hard link、设备节点和 FIFO。解包使用 `--no-same-owner` 与 `--no-same-permissions`，随后重新推导安装器要求的 secret ownership/mode，而不是信任归档里的 uid/gid。该检查需要主机上有 `python3`。
+
+恢复流程不会执行归档里的 `state/docker-compose.yml`；该文件即使存在也会被忽略并从暂存区删除。Compose 输入始终来自运行 restore.sh 的完整 release checkout 中的 `docker-compose.all-in-one.yml`（以及 `.env` 选择的 containers/standalone overlay），归档只提供状态与秘密材料。
 
 restore.sh 按文件头（`age-encryption.org/v1`）而不是文件名判断是否加密；解密优先用主机上的 `age`，没有则用一次性的 `alpine` 容器（identity 只读挂载）。口令保护的 identity 需要交互输入，请在主机上安装 `age`；容器回退需要能拉取镜像并 `apk add age`，离线 / 隔离环境的灾备机请预先装好 `age`。解密产物只写进 0700 的临时目录（遵循 `TMPDIR`，大实例请指向有足够空间的磁盘目录）。
 
@@ -137,36 +144,31 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 **API**（master token 或带 `backups:read` / `backups:write` 的 API key）：
 
-| 方法与路径                                                           | 作用                              |
-| -------------------------------------------------------------------- | --------------------------------- |
-| `GET /api/v1/backups/volumes`                                        | 卷列表、策略、最近备份与就绪状态  |
-| `PUT /api/v1/backups/volumes/policies`                               | 批量设置策略（含部署前备份）      |
-| `DELETE /api/v1/backups/volumes/policies`                            | 批量删除策略（已有备份保留）      |
-| `POST /api/v1/backups/volumes/:volumeId/run`                         | 立即备份                          |
-| `GET /api/v1/backups/volumes/:volumeId/history`                      | 历史（含 1 小时有效的下载链接）   |
-| `PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection` | 保护/取消保护一个成功备份（审计） |
+| 方法与路径                                                           | 作用                                 |
+| -------------------------------------------------------------------- | ------------------------------------ |
+| `GET /api/v1/backups/volumes`                                        | 卷列表、策略、最近备份与就绪状态     |
+| `PUT /api/v1/backups/volumes/policies`                               | 批量设置策略（含部署前备份）         |
+| `DELETE /api/v1/backups/volumes/policies`                            | 批量删除策略（已有备份保留）         |
+| `POST /api/v1/backups/volumes/:volumeId/run`                         | 立即备份                             |
+| `GET /api/v1/backups/volumes/:volumeId/history`                      | 历史（含 1 小时有效的下载链接）      |
+| `POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore`   | 在目标 cell prepare 一个 staged 恢复 |
+| `GET /api/v1/backups/volumes/:volumeId/restores`                     | 恢复列表                             |
+| `GET /api/v1/backups/volumes/:volumeId/restores/:restoreId`          | 恢复状态/验证证据                    |
+| `POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply`   | 显式确认后 apply staged 恢复         |
+| `PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection` | 保护/取消保护一个成功备份（审计）    |
 
 ### 恢复一个卷
 
-恢复分两步，第一步不会改动线上卷。历史抽屉为每个成功备份给出两条可复制的命令（带下载链接与 sha256）。在**拥有该卷的 cell 主机**上执行：
+恢复分两步，由**目标 cell**执行；第一步不会改动线上卷。常规控制面路径不再要求操作员登录宿主机运行 `restore-volume.sh`（该脚本仍可作为离线/灾难恢复后备路径）。cell 必须报告 `containerVolumeRestore` 能力；没有该能力时 plane 会拒绝创建恢复。
 
-```bash
-# 1. prepare：校验 sha256 → 解密 → 解包到临时卷 → 校验载荷
-sudo ./scripts/restore-volume.sh '<下载链接或本地 .tar.zst.age 文件>' \
-  --sha256 <备份的 sha256> \
-  --identity /path/to/openflare-backup.agekey \
-  --volume-id vol_… \
-  --prepare --plan-out restore-plan-<backupId>.json
+1. `POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore` 创建 prepare。请求包含 `recipientPublicKey`（age X25519 公钥；对应私钥必须由运维或迁移流程带外提供给目标 runner，plane 永远不保存或下发私钥），可选 `targetCellId`、`applyMode`（默认 `swap-existing`）和 `preRestoreGraceDays`（默认 7，范围 1–30）。
+2. 目标 cell 拉到的 prepare op 只包含对象身份、字节数、sha256、payload 类型、验证方式和上述公开参数，**不包含** S3 凭据、预签名 URL 或解密私钥。cell 通过自己的内部认证通道临时索取一条短时下载 URL，先验证字节数和 sha256（不匹配即拒绝，任何字节都不会被解密），再解密、解包到独立的临时 Docker 卷并校验载荷；检测到 PostgreSQL 数据目录时按 PostgreSQL 布局校验。目标卷此时完全未被写入。
+3. 用 `GET /api/v1/backups/volumes/:volumeId/restores/:restoreId` 轮询。prepare 成功后状态为 `READY`，响应给出 `stageId` 与验证证据。
+4. 停止目标容器后，`POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply`，body 必须是 `{"confirm":true,"stageId":"<当前 stageId>"}`。要求回显确切 `stageId` 是为了把确认绑定到已验证的那份暂存内容，而不是一个裸布尔值。plane 此时才创建 apply op；如果暂存内容尚未就绪、确认过期、同一卷已有活动恢复、同一容器已有活动 apply，或 plane 已看到目标容器仍在运行，会返回 409。
 
-# 2. 在 console 停止容器，然后 apply（必须显式 --confirm）
-sudo ./scripts/restore-volume.sh --apply --plan restore-plan-<backupId>.json --confirm
-```
+apply 在 cell 上重新检查目标卷归属、运行中的写者、暂存卷标签和排他性。它先把当前内容复制到带 `openflare.prerestore.*` 标签的恢复前备份卷（按 `preRestoreGraceDays` 保留），再清空目标并把暂存内容换入；复制失败会回滚到恢复前备份。成功后 apply 结果记录恢复前备份卷名，目标容器可以重新启动。未知归属、无标签或所有权冲突的卷永远是冲突，不会被当作“可清理对象”。
 
-prepare 先校验 sha256（不匹配即拒绝，任何字节都不会被解密），再把 `age -d | zstd -d | tar -x` 写入一个新的、带 `openflare.restore.of=<目标>` 标签的临时 Docker 卷，并检查归档非空；如果检测到 `PG_VERSION`/`global/`，会按 PostgreSQL 数据目录校验。目标卷此时完全未被写入。
-
-apply 要求计划文件、`--confirm`、目标卷存在且没有运行中的容器，并对同一目标卷加进程锁（同一时间只能有一个 apply）。它先把当前内容复制到带 `openflare.prerestore.expires` 标签的自动恢复前备份卷（默认保留 7 天，可用 `--grace-days` 调整），再清空目标、把临时卷内容换入；复制失败会自动回滚到恢复前备份。成功后删除临时卷，并在输出中给出恢复前备份卷名。下次 prepare/apply 会自动清理过期的恢复前备份卷。
-
-主机没有 `age`/`zstd` 时在 alpine 容器里安装（需要访问 alpine 镜像源）。`--verify-only` 只做校验，不需要 Docker。恢复完成后在 console 启动容器。
+状态读取接口还有 `GET /api/v1/backups/volumes/:volumeId/restores`。这些接口使用 `backups:read` / `backups:write`；prepare/apply 都是 step-up 操作，apply 为 critical。失败状态保留 `E_VOLUME_RESTORE_*`（cell）或 `OF_VOLUME_RESTORE_*`（plane）错误码；prepare/apply 操作卡住会随过期清扫进入 `EXPIRED`。
 
 ## 关键边界
 

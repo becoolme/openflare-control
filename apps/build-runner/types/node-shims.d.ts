@@ -34,6 +34,10 @@ declare module 'node:fs' {
     bsize: number
   }
   export function statfsSync(path: string): Statfs
+  export interface Stats {
+    isFile(): boolean
+  }
+  export function statSync(path: string): Stats
   export interface ReadStream {
     [Symbol.asyncIterator](): AsyncIterator<Buffer>
   }

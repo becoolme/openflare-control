@@ -7,9 +7,7 @@ import { OfControlError } from 'openflare-control'
 import type { CellReportInstanceSet, CellReportResources } from '../cellReport.js'
 import { latestReportTs, metricsAggregateFromStore } from '../metrics/aggregate.js'
 import { type AdminDeps, rows, workerId } from './context.js'
-
-/** Reuse a bucket scan for a minute; a refresh (or a stale result) rescans. */
-const R2_STATS_TTL_MS = 60_000
+import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
 
 /** Query-metrics chart windows, the same periods resource history offers. */
 const queryPeriods = new Map([
@@ -17,34 +15,6 @@ const queryPeriods = new Map([
   ['24h', { window: 24 * 3_600_000, step: 3_600_000 }],
   ['7d', { window: 168 * 3_600_000, step: 6 * 3_600_000 }],
 ])
-
-interface R2Aggregate {
-  objects: number
-  sizeBytes: number
-  truncated: boolean
-  sampledAtMs: number
-}
-
-/** Validate the cell's op result before exposing it; a malformed result is
- * treated as "no stats", never rendered as a huge/negative number. */
-function parseR2Stats(value: unknown, createdAt: unknown): R2Aggregate | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const v = value as Record<string, unknown>
-  const { objects, sizeBytes } = v
-  const sampledAtMs =
-    v.sampledAtMs === undefined && createdAt instanceof Date ? createdAt.getTime() : v.sampledAtMs
-  if (typeof objects !== 'number' || !Number.isSafeInteger(objects) || objects < 0) return null
-  if (typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0)
-    return null
-  if (
-    typeof sampledAtMs !== 'number' ||
-    !Number.isSafeInteger(sampledAtMs) ||
-    sampledAtMs <= 0 ||
-    !Number.isFinite(new Date(sampledAtMs).getTime())
-  )
-    return null
-  return { objects, sizeBytes, truncated: v.truncated === true, sampledAtMs }
-}
 
 /**
  * Stats surfaces. Values are real wherever the runtime reports them:

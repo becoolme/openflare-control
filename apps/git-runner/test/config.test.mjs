@@ -309,3 +309,36 @@ test('builds run as an unprivileged uid:gid by default and the override is numer
     assert.throws(() => loadConfig(baseEnv({ GIT_BUILDER_USER: value })), /GIT_BUILDER_USER/, value)
   }
 })
+
+test('writable build workspace always has finite byte and entry budgets', () => {
+  const defaults = loadConfig(baseEnv()).build
+  assert.equal(defaults.workspaceLimitBytes, 2 * 1024 * 1024 * 1024)
+  assert.equal(defaults.workspaceLimitEntries, 250_000)
+  assert.equal(
+    loadConfig(baseEnv({ GIT_BUILDER_WORKSPACE_LIMIT_BYTES: '' })).build.workspaceLimitBytes,
+    defaults.workspaceLimitBytes
+  )
+  assert.equal(
+    loadConfig(baseEnv({ GIT_BUILDER_WORKSPACE_LIMIT_BYTES: '8388608' })).build.workspaceLimitBytes,
+    8 * 1024 * 1024
+  )
+  assert.equal(
+    loadConfig(baseEnv({ GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES: '5000' })).build
+      .workspaceLimitEntries,
+    5000
+  )
+  for (const [name, value] of [
+    ['GIT_BUILDER_WORKSPACE_LIMIT_BYTES', '1048575'],
+    ['GIT_BUILDER_WORKSPACE_LIMIT_BYTES', '1099511627777'],
+    ['GIT_BUILDER_WORKSPACE_LIMIT_BYTES', 'unbounded'],
+    ['GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES', '999'],
+    ['GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES', '10000001'],
+    ['GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES', 'many'],
+  ]) {
+    assert.throws(
+      () => loadConfig(baseEnv({ [name]: value })),
+      new RegExp(name),
+      `${name}=${value}`
+    )
+  }
+})

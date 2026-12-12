@@ -367,25 +367,71 @@ export function createBuildRegistryServer(
   const hostnameAllowed = (req: IncomingMessage): boolean =>
     config.hostname === '' || requestHostname(req) === config.hostname
 
-  const handleToken = (req: IncomingMessage, res: ServerResponse, url: URL): void => {
-    if (req.method !== 'GET') {
-      sendOciError(res, 400, 'UNSUPPORTED', 'token endpoint supports GET requests only')
+  /**
+   * The OCI token endpoint accepts GET (query parameters) and POST
+   * (form-encoded body) — Distribution serves both, and real clients
+   * differ: containerd/BuildKit fetch tokens with a POST form. The form
+   * carries the same service/scope fields, and credentials arrive either
+   * as Basic auth or as the password-grant `username`/`password` fields;
+   * both paths verify through the same credential check. Refresh-token
+   * grants are refused: each token request re-authenticates from the
+   * push/pull credential instead.
+   */
+  const handleToken = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL
+  ): Promise<void> => {
+    let service: string | null = url.searchParams.get('service')
+    let scopeParams = url.searchParams.getAll('scope')
+    let principal = parseBasicAuth(req, config.credentialSecret)
+    if (req.method === 'POST') {
+      const rawContentType = req.headers['content-type']
+      const mediaType =
+        typeof rawContentType === 'string'
+          ? (rawContentType.split(';', 1)[0]?.trim().toLowerCase() ?? '')
+          : ''
+      if (mediaType !== 'application/x-www-form-urlencoded') {
+        sendOciError(res, 400, 'UNSUPPORTED', 'token endpoint POST requires a form-encoded body')
+        return
+      }
+      const body = await readBody(req, 64 * 1024)
+      if (body === null) {
+        sendOciError(res, 413, 'UNSUPPORTED', 'token request body too large')
+        return
+      }
+      const form = new URLSearchParams(body.toString('utf8'))
+      const grantType = form.get('grant_type')
+      if (grantType !== null && grantType !== '' && grantType !== 'password') {
+        sendOciError(res, 400, 'UNSUPPORTED', `unsupported token grant_type: ${grantType}`)
+        return
+      }
+      service = form.get('service') ?? service
+      const formScopes = form.getAll('scope')
+      if (formScopes.length > 0) scopeParams = formScopes
+      if (!principal) {
+        const username = form.get('username')
+        const password = form.get('password')
+        if (username && password && username.length <= 512 && password.length <= 4096) {
+          principal = verifyBuildRegistryPassword(config.credentialSecret, username, password)
+        }
+      }
+    } else if (req.method !== 'GET') {
+      sendOciError(res, 400, 'UNSUPPORTED', 'token endpoint supports GET and POST requests only')
       return
     }
-    const principal = parseBasicAuth(req, config.credentialSecret)
     if (!principal) {
       sendOciError(res, 401, 'DENIED', 'invalid registry credential', {
         'www-authenticate': 'Basic realm="openflare-build-registry"',
       })
       return
     }
-    const service = url.searchParams.get('service')
     if (service !== null && service !== '' && service !== config.serviceName) {
       sendOciError(res, 400, 'UNSUPPORTED', `unknown registry service: ${service}`)
       return
     }
     const scopes = []
-    for (const raw of url.searchParams.getAll('scope')) {
+    for (const raw of scopeParams) {
       const parsed = parseBuildRegistryScope(raw)
       if (!parsed) {
         sendOciError(res, 400, 'UNSUPPORTED', `malformed token scope: ${raw}`)
@@ -591,7 +637,7 @@ export function createBuildRegistryServer(
         sendOciError(res, 421, 'DENIED', 'unknown build registry host')
         return
       }
-      handleToken(req, res, url)
+      await handleToken(req, res, url)
       return
     }
 

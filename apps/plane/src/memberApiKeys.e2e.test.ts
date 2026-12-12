@@ -4,15 +4,19 @@
  * dynamic member/team/scope intersection, master-only and credential-minting
  * boundaries, revocation/expiry/policy semantics and audit hygiene.
  */
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
+import { tailAuthorizationStillValid } from './admin/observability.js'
+import type { AdminDeps } from './admin/context.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { TailHub, testLogStore, type LogStore } from './logstore/index.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 
 const url = process.env.DATABASE_URL
@@ -34,6 +38,7 @@ type Headers = Record<string, string>
 maybe('member api keys e2e', () => {
   let app: ReturnType<typeof createApp>
   let pool: Pool
+  let logstore: LogStore
   const suffix = Date.now().toString(36)
   const teamA = `mk-a-${suffix}`.slice(0, 40)
   const teamB = `mk-b-${suffix}`.slice(0, 40)
@@ -116,6 +121,7 @@ maybe('member api keys e2e', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    logstore = testLogStore()
     app = createApp({
       store: createPlaneStore(pool),
       pool,
@@ -125,6 +131,8 @@ maybe('member api keys e2e', () => {
       secrets: createSecretsCipher('member-key-secrets-key-00000000000001'),
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
+      logstore,
+      tailHub: new TailHub(),
     })
     await master('POST', '/api/v1/teams', { teamId: teamA, name: teamA })
     await master('POST', '/api/v1/teams', { teamId: teamB, name: teamB })
@@ -144,6 +152,7 @@ maybe('member api keys e2e', () => {
   })
 
   afterAll(async () => {
+    logstore?.close()
     await pool?.end()
   })
 
@@ -255,6 +264,83 @@ maybe('member api keys e2e', () => {
     expect(denied.rows.length).toBeGreaterThan(0)
     expect(denied.rows[0].actor_kind).toBe('member_key')
     expect(JSON.stringify(denied.rows[0].details)).not.toContain(token)
+  })
+
+  it('bounds observability reads to the key team subset', async () => {
+    const member = await createMember('obs-scope')
+    const signed = await signIn(member.login, member.credential)
+    const created = await createKey(signed.token, {
+      label: 'team a observability',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['observability:read'],
+    })
+    const token = created.body.data.key.token as string
+
+    const write = (team: string, name: string, invocationId: string, field: string) =>
+      ({
+        workerId: `${team}:${name}`,
+        teamId: team,
+        bootId: 'boot-obs',
+        seq: 1,
+        tsMs: Date.now(),
+        level: 'info',
+        kind: 'outcome',
+        message: `obs-${name}-message`,
+        outcome: 'ok',
+        status: 200,
+        code: null,
+        truncated: false,
+        invocationId,
+        meta: null,
+        fields: { [field]: 'x' },
+      }) as never
+    logstore.writeBatch(cell, 'boot-obs', [
+      write(teamA, 'alpha', 'inv-obs-a', 'obsFieldA'),
+      write(teamB, 'beta', 'inv-obs-b', 'obsFieldB'),
+    ])
+
+    // The member belongs to team B, but the key subset does not: naming it
+    // is refused, and omitting `team` is bounded to the subset.
+    const outside = await call('GET', `/api/v1/observability/logs?team=${teamB}`, bearer(token))
+    expect(outside.status).toBe(403)
+    expect(outside.body.error.code).toBe('OF_MEMBER_API_KEY_SCOPE')
+    expect(outside.text).not.toContain('obs-beta-message')
+
+    const unfiltered = await call('GET', '/api/v1/observability/logs', bearer(token))
+    expect(unfiltered.status, unfiltered.text).toBe(200)
+    expect(unfiltered.body.data.logs.map((row: any) => row.teamId)).toEqual([teamA])
+    expect(unfiltered.text).not.toContain('obs-beta-message')
+
+    expect(
+      (await call('GET', `/api/v1/observability/logs?team=${teamA}`, bearer(token))).status
+    ).toBe(200)
+    expect(
+      (await call('GET', `/api/v1/observability/fields?team=${teamB}`, bearer(token))).status
+    ).toBe(403)
+    const fields = await call('GET', '/api/v1/observability/fields', bearer(token))
+    expect(fields.status).toBe(200)
+    expect(fields.body.data.fields).toContain('obsFieldA')
+    expect(fields.body.data.fields).not.toContain('obsFieldB')
+    expect(
+      (
+        await call(
+          'GET',
+          `/api/v1/observability/invocations/inv-obs-b?team=${teamB}`,
+          bearer(token)
+        )
+      ).status
+    ).toBe(403)
+
+    // The member session itself is not narrowed by the key.
+    const sessionRead = await call(
+      'GET',
+      `/api/v1/observability/logs?team=${teamB}`,
+      session(signed.token)
+    )
+    expect(sessionRead.status).toBe(200)
+    expect(sessionRead.text).toContain('obs-beta-message')
   })
 
   it('throttles member key last-used writes within one minute', async () => {
@@ -507,5 +593,81 @@ maybe('member api keys e2e', () => {
         maxKeysPerMember: 10,
       })
     }
+  })
+
+  it('bounds the live tail by the member key subset and revalidates key, session and team grants', async () => {
+    const member = await createMember('tail')
+    const signed = await signIn(member.login, member.credential)
+    const created = await createKey(signed.token, {
+      label: 'tail automation',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['observability:read'],
+    })
+    const token = created.body.data.key.token as string
+    const keyId = created.body.data.key.id as string
+    const deps = { pool } as unknown as AdminDeps
+    const keySnapshot = {
+      scopeTeamIds: [teamA],
+      memberLogin: member.login,
+      memberCredentialHash: createHash('sha256').update(member.credential).digest('hex'),
+      memberKeyId: keyId,
+    }
+    const sessionSnapshot = {
+      scopeTeamIds: [teamA, teamB],
+      memberLogin: member.login,
+      memberCredentialHash: createHash('sha256').update(member.credential).digest('hex'),
+      consoleSession: {
+        idHash: createHash('sha256').update(signed.token).digest('hex'),
+        kind: 'member' as const,
+        login: member.login,
+      },
+    }
+
+    // The key subset is intersected when the tail scope is computed: team B
+    // is refused even though the member belongs to it.
+    expect(
+      (await app.request(`/api/v1/observability/tail?team=${teamB}`, { headers: bearer(token) }))
+        .status
+    ).toBe(403)
+    const opened = await app.request(`/api/v1/observability/tail?team=${teamA}`, {
+      headers: bearer(token),
+    })
+    expect(opened.status).toBe(200)
+    const reader = opened.body!.getReader()
+    const first = await reader.read()
+    expect(new TextDecoder().decode(first.value)).toContain(': connected')
+    await reader.cancel()
+
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(true)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(true)
+
+    // Disabling member keys in policy ends the key tail's authorization.
+    try {
+      await master('PUT', '/api/v1/member-api-keys/policy', { enabled: false })
+      expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(false)
+      expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(true)
+    } finally {
+      await master('PUT', '/api/v1/member-api-keys/policy', {
+        enabled: true,
+        maxExpiryDays: 90,
+        maxKeysPerMember: 10,
+      })
+    }
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(true)
+
+    // Removing the team grant ends both snapshots for the captured scope.
+    await master('DELETE', `/api/v1/teams/${teamA}/members/${member.login}`)
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(false)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(false)
+    await master('PUT', `/api/v1/teams/${teamA}/members/${member.login}`, { role: 'deployer' })
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(true)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(true)
+
+    // Revoking the member ends every tail authorization it issued.
+    await master('DELETE', `/api/v1/members/${member.login}`)
+    expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(false)
+    expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(false)
   })
 })

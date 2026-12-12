@@ -314,6 +314,77 @@ export function parseDnsServers(input) {
 }
 
 /**
+ * Parse the claim's push registry (`host` or `host:port`) into the endpoint
+ * the daemon must reach to push. The claim shape is already validated, so
+ * this re-check is defence in depth: anything else fails closed.
+ *
+ * @param {string} registry
+ * @returns {{ hostname: string, port: number }}
+ */
+export function parseRegistryEndpoint(registry) {
+  const text = typeof registry === 'string' ? registry.trim().toLowerCase() : ''
+  const colon = text.lastIndexOf(':')
+  let hostname = text
+  let port = 443
+  if (colon > 0 && /^[0-9]+$/.test(text.slice(colon + 1))) {
+    hostname = text.slice(0, colon)
+    port = Number(text.slice(colon + 1))
+  }
+  if (
+    !/^[a-z0-9][a-z0-9.-]{0,251}$/.test(hostname) ||
+    !Number.isSafeInteger(port) ||
+    port < 1 ||
+    port > 65_535
+  ) {
+    policyFailure(`push registry endpoint is invalid: ${registry || '(empty)'}`)
+  }
+  return { hostname, port }
+}
+
+/**
+ * True for loopback addresses. A registry that resolves to loopback inside
+ * the daemon's network namespace is the daemon itself, never the registry,
+ * so the egress exception must refuse it rather than open a loopback hole.
+ *
+ * @param {string} address
+ * @returns {boolean}
+ */
+export function isLoopbackAddress(address) {
+  const parsed = parseIpAddress(address)
+  if (!parsed) return false
+  return parsed.version === 4 ? parsed.value >> 24n === 127n : parsed.value === 1n
+}
+
+/**
+ * Validate the narrow registry exception to the public-only policy: the
+ * resolved addresses of the claim's push registry host, on its port only.
+ * Metadata and loopback addresses are refused even though a DNS answer
+ * could otherwise smuggle them in.
+ *
+ * @param {{ address: string, port: number }[]} allowTcp
+ * @returns {{ address: string, port: number, version: 4 | 6 }[]}
+ */
+export function validateRegistryAllowTcp(allowTcp) {
+  return allowTcp.map((entry) => {
+    const parsed = parseIpAddress(entry?.address ?? '')
+    if (!parsed)
+      policyFailure(
+        `registry exception address is not an IP address: ${entry?.address ?? '(empty)'}`
+      )
+    if (!Number.isSafeInteger(entry.port) || entry.port < 1 || entry.port > 65_535) {
+      policyFailure(`registry exception port is invalid for ${entry.address}`)
+    }
+    if (isCloudMetadataAddress(entry.address)) {
+      policyFailure(`registry exception must not allow a cloud metadata address: ${entry.address}`)
+    }
+    if (isLoopbackAddress(entry.address)) {
+      policyFailure(`registry exception must not allow a loopback address: ${entry.address}`)
+    }
+    return { address: entry.address, port: entry.port, version: parsed.version }
+  })
+}
+
+/**
  * Validate operator-declared extra denied ranges (plane, cell and registry
  * networks).
  *
@@ -371,7 +442,13 @@ export function buildNetworkHolderName(buildId) {
  * two containers on the build bridge cannot talk to each other; the build
  * still reaches public addresses through the bridge NAT.
  *
- * @param {{ networkName: string, buildId: string, runnerId: string }} input
+ * `allowRegistryPeer` enables it for a bridge the runner attaches the local
+ * build registry to (see localRegistryAttachArguments). The bridge then holds
+ * exactly the daemon and the registry; the daemon's own egress chain still
+ * limits it to the registry port, and every build has its own bridge, so
+ * builds never share a peer.
+ *
+ * @param {{ networkName: string, buildId: string, runnerId: string, allowRegistryPeer?: boolean }} input
  * @returns {string[]}
  */
 export function buildNetworkCreateArguments(input) {
@@ -387,9 +464,108 @@ export function buildNetworkCreateArguments(input) {
     '--label',
     `openflare.runner=${input.runnerId}`,
     '--opt',
-    'com.docker.network.bridge.enable_icc=false',
+    `com.docker.network.bridge.enable_icc=${input.allowRegistryPeer === true ? 'true' : 'false'}`,
     input.networkName,
   ]
+}
+
+/**
+ * Label an operator puts on a build registry container running on the same
+ * Docker host as the runner. Linux Docker drops traffic routed between two
+ * user-defined bridges, so a daemon on its per-build bridge cannot reach the
+ * registry at its address on another bridge; the runner instead attaches the
+ * labelled registry to the build bridge for the build's lifetime.
+ */
+export const LOCAL_REGISTRY_LABEL = 'openflare.build-registry=true'
+
+/** `docker ps` argv listing running containers that carry LOCAL_REGISTRY_LABEL. */
+export function localRegistryListArguments() {
+  return ['ps', '--quiet', '--no-trunc', '--filter', `label=${LOCAL_REGISTRY_LABEL}`]
+}
+
+/**
+ * `docker inspect` argv printing one `<id> <networks json>` line per container.
+ *
+ * @param {string[]} containerIds
+ * @returns {string[]}
+ */
+export function localRegistryInspectArguments(containerIds) {
+  return ['inspect', '--format', '{{.Id}} {{json .NetworkSettings.Networks}}', ...containerIds]
+}
+
+/**
+ * @param {string} networkName
+ * @param {string} containerId
+ * @returns {string[]}
+ */
+export function localRegistryAttachArguments(networkName, containerId) {
+  return ['network', 'connect', networkName, containerId]
+}
+
+/**
+ * Parse `localRegistryInspectArguments` output into each container's
+ * addresses per network. Malformed output fails closed.
+ *
+ * @param {string} stdout
+ * @returns {{ id: string, networks: Map<string, string[]> }[]}
+ */
+export function parseLocalRegistryInspect(stdout) {
+  /** @type {{ id: string, networks: Map<string, string[]> }[]} */
+  const containers = []
+  for (const line of stdout.split('\n')) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    const space = trimmed.indexOf(' ')
+    const id = space === -1 ? trimmed : trimmed.slice(0, space)
+    if (!/^[0-9a-f]{64}$/.test(id)) policyFailure('local registry inspect returned an invalid id')
+    let parsed
+    try {
+      parsed = JSON.parse(trimmed.slice(space + 1))
+    } catch {
+      policyFailure('local registry inspect returned malformed networks')
+    }
+    /** @type {Map<string, string[]>} */
+    const networks = new Map()
+    if (parsed !== null && typeof parsed === 'object') {
+      for (const [name, settings] of Object.entries(parsed)) {
+        /** @type {string[]} */
+        const addresses = []
+        for (const key of ['IPAddress', 'GlobalIPv6Address']) {
+          const value = settings?.[key]
+          if (typeof value === 'string' && value !== '') addresses.push(value)
+        }
+        networks.set(name, addresses)
+      }
+    }
+    containers.push({ id, networks })
+  }
+  return containers
+}
+
+/**
+ * `docker network inspect` argv printing the ids of the containers still
+ * attached to a network, one per line.
+ *
+ * @param {string} networkName
+ * @returns {string[]}
+ */
+export function buildNetworkEndpointsArguments(networkName) {
+  return [
+    'network',
+    'inspect',
+    '--format',
+    '{{range $id, $endpoint := .Containers}}{{println $id}}{{end}}',
+    networkName,
+  ]
+}
+
+/**
+ * @param {string} networkName
+ * @param {string} containerId
+ * @returns {string[]}
+ */
+export function buildNetworkDisconnectArguments(networkName, containerId) {
+  return ['network', 'disconnect', '--force', networkName, containerId]
 }
 
 /**
@@ -498,11 +674,13 @@ export function parseNetworkGatewayAddresses(stdout) {
  *   denyCidrs?: string[],
  *   resolvers?: string[],
  *   gatewayAddresses?: string[],
+ *   allowTcp?: { address: string, port: number }[],
  * }} [input]
  * @returns {string}
  */
 export function buildEgressRuleset(input = {}) {
   const resolvers = parseDnsServers(input.resolvers)
+  const registryAllow = validateRegistryAllowTcp(input.allowTcp ?? [])
   const extraDeny = parseDenyCidrs(input.denyCidrs)
   const gateways = (input.gatewayAddresses ?? []).map(hostCidr)
   const deny = [...BASE_DENY_CIDRS.v4, ...BASE_DENY_CIDRS.v6, ...extraDeny, ...gateways]
@@ -533,6 +711,18 @@ export function buildEgressRuleset(input = {}) {
   for (const resolver of resolversV6) {
     lines.push(`    udp dport 53 ip6 daddr ${resolver} accept`)
     lines.push(`    tcp dport 53 ip6 daddr ${resolver} accept`)
+  }
+  // The one narrow exception to the public-only policy: the daemon itself
+  // must reach the configured push registry (image-build-pipeline §5.3).
+  // Build steps share the daemon's namespace, so they can reach the same
+  // host:port — but without push credentials the registry answers only
+  // authentication errors, and metadata/plane destinations stay dropped.
+  for (const entry of registryAllow) {
+    lines.push(
+      entry.version === 4
+        ? `    tcp dport ${entry.port} ip daddr ${entry.address} accept`
+        : `    tcp dport ${entry.port} ip6 daddr ${entry.address} accept`
+    )
   }
   lines.push(
     `    ip daddr { ${CLOUD_METADATA_ADDRESSES.v4.join(', ')} } drop`,

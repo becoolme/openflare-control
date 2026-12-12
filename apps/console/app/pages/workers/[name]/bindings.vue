@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { workerContainersPath } from '~/utils/containers'
+import { bindingSizeLabel, bindingSizeTitle, type BindingSizeInfo } from '~/utils/bindingSize'
 
 /** Bindings tab: the active version's resource bindings, linked to each
  * resource's detail page where one exists. */
@@ -54,6 +55,26 @@ const { data: queueList } = useLazyAsyncData(
       : Promise.resolve({ queues: [] }),
   { watch: [activeCell] }
 )
+
+/* Size observations are dynamic and live on a companion endpoint, so other
+ * Worker tabs and this table's version-resource lookups stay independent. */
+const { data: bindingSizeData } = useLazyAsyncData(
+  () =>
+    `binding-sizes:${activeCell.value}:${name.value}:${bindingVersion.value?.versionId ?? ''}`,
+  () =>
+    activeCell.value && name.value && bindingVersion.value && worker.value
+      ? consoleApi<{ versionId: string | null; sizes: Record<string, BindingSizeInfo> }>(
+          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(worker.value.teamId)}/workers/${encodeURIComponent(name.value)}/bindings/sizes`
+        )
+      : Promise.resolve({ versionId: null, sizes: {} }),
+  { watch: [activeCell, name, bindingVersion] }
+)
+const sizes = computed<Record<string, BindingSizeInfo>>(() => {
+  const data = bindingSizeData.value
+  if (!data || data.versionId !== bindingVersion.value?.versionId) return {}
+  return data.sizes
+})
+const sizeFor = (b: BindingInfo): BindingSizeInfo | null => sizes.value[b.name] ?? null
 
 function linkFor(b: BindingInfo): string | null {
   switch (b.type) {
@@ -116,7 +137,7 @@ const permissions = (b: BindingInfo) =>
       <div class="ch-h"><span class="t">Bindings</span><span class="muted" style="font-size: 12.5px">{{ bindings.length }} on the active version</span></div>
       <div v-if="bindings.length === 0" class="muted" style="font-size: 12.5px">No bindings on the active version.</div>
       <table v-else class="tbl" style="margin-top: 8px">
-        <thead><tr><th>Name</th><th>Type</th><th>Resource</th><th>Perms</th></tr></thead>
+        <thead><tr><th>Name</th><th>Type</th><th>Resource</th><th>Size</th><th>Perms</th></tr></thead>
         <tbody>
           <tr v-for="b in bindings" :key="b.name">
             <td><div class="nm mono">{{ b.name }}</div></td>
@@ -124,6 +145,10 @@ const permissions = (b: BindingInfo) =>
             <td>
               <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" class="bind-res">{{ resourceLabel(b) }}</NuxtLink>
               <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
+            </td>
+            <td>
+              <span v-if="sizeFor(b)" :title="bindingSizeTitle(sizeFor(b))">{{ bindingSizeLabel(sizeFor(b)) }}</span>
+              <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
             <td><span class="muted mono" style="font-size: 12px">{{ permissions(b) }}</span></td>
           </tr>

@@ -16,6 +16,7 @@ import { ifNoneMatchMatches } from '../httpCache.js'
 import { MAX_BODY, readJson } from '../requestJson.js'
 
 import { registerCellVolumeBackupRoutes } from '../cellVolumeBackups.js'
+import { registerCellVolumeRestoreRoutes } from '../cellVolumeRestores.js'
 
 import { registerCellArtifactRoutes } from './cellArtifactRoutes.js'
 import { registerCellOpsAckRoutes, registerCellOpsReadRoutes } from './cellOpsRoutes.js'
@@ -617,6 +618,13 @@ export function registerInternalCellRoutes(
   })
 
   registerCellVolumeBackupRoutes(
+    app,
+    deps,
+    (c) => auth(c, deps),
+    (c, error) => respondError(c, error)
+  )
+
+  registerCellVolumeRestoreRoutes(
     app,
     deps,
     (c) => auth(c, deps),

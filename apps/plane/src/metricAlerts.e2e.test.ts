@@ -12,7 +12,12 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { pgAlertStateStore, type AlertEvent } from './metrics/alerts.js'
+import {
+  ALERT_SUBJECT_MAX_BYTES,
+  ALERT_TEAM_ID_MAX_BYTES,
+  pgAlertStateStore,
+  type AlertEvent,
+} from './metrics/alerts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -90,6 +95,64 @@ maybe('metric alerts e2e', () => {
     expect(row.resolved_at).not.toBeNull()
     expect(row.last_notified_at).not.toBeNull()
     await pool.query('delete from plane_metric_alerts')
+  })
+
+  it('persists a sanitized byte-bounded identity for malformed alert text', async () => {
+    const state = pgAlertStateStore(pool)
+    const malformed = event({
+      rule: 'user:ar_malformed',
+      subject: `container:bad\u0000${'界'.repeat(800)}`,
+      teamId: `${teamA}\u0000${'x'.repeat(300)}`,
+      detail: { instance: 'i\u0000zero' },
+    })
+    try {
+      await state.save(malformed)
+      const loaded = [...(await state.load()).values()].find(
+        (alert) => alert.rule === 'user:ar_malformed'
+      )
+      expect(loaded).toBeDefined()
+      expect(loaded?.subject).not.toContain('\u0000')
+      expect(Buffer.byteLength(loaded?.subject ?? '', 'utf8')).toBeLessThanOrEqual(
+        ALERT_SUBJECT_MAX_BYTES
+      )
+      expect(loaded?.teamId).not.toContain('\u0000')
+      expect(Buffer.byteLength(loaded?.teamId ?? '', 'utf8')).toBeLessThanOrEqual(
+        ALERT_TEAM_ID_MAX_BYTES
+      )
+      expect(loaded?.detail.instance).toBe('izero')
+    } finally {
+      await pool.query('delete from plane_metric_alerts where rule=$1', ['user:ar_malformed'])
+    }
+  })
+
+  it('canonicalizes a legacy overlong identity without duplicating alert state', async () => {
+    const state = pgAlertStateStore(pool)
+    const legacySubject = `container:legacy-${'x'.repeat(2200)}`
+    try {
+      await pool.query(
+        `insert into plane_metric_alerts (rule, subject, team_id, state, started_at)
+         values ($1,$2,$3,'firing',$4)`,
+        ['user:ar_legacy_long', legacySubject, teamA, new Date(Date.UTC(2026, 5, 1, 12))]
+      )
+      const first = [...(await state.load()).values()].filter(
+        (alert) => alert.rule === 'user:ar_legacy_long'
+      )
+      expect(first).toHaveLength(1)
+      expect(first[0]).toMatchObject({ state: 'firing', teamId: teamA })
+      expect(first[0]!.subject).not.toBe(legacySubject)
+      expect(Buffer.byteLength(first[0]!.subject, 'utf8')).toBeLessThanOrEqual(
+        ALERT_SUBJECT_MAX_BYTES
+      )
+
+      await state.save({ ...first[0]!, state: 'resolved' })
+      const second = [...(await state.load()).values()].filter(
+        (alert) => alert.rule === 'user:ar_legacy_long'
+      )
+      expect(second).toHaveLength(1)
+      expect(second[0]).toMatchObject({ state: 'resolved', subject: first[0]!.subject })
+    } finally {
+      await pool.query('delete from plane_metric_alerts where rule=$1', ['user:ar_legacy_long'])
+    }
   })
 
   it('prunes only resolved alerts older than the cutoff', async () => {
@@ -205,6 +268,23 @@ maybe('metric alerts e2e', () => {
     expect(patch.body.data.rule.threshold).toBe(0.8)
     expect(patch.body.data.rule.enabled).toBe(false)
 
+    // The forced team label survives a patch, even one that sends an empty
+    // match, and a patch cannot re-point it at another team.
+    const stripped = await call(`/api/v1/metrics/alert-rules/${rule.ruleId}`, undefined, 'PATCH', {
+      match: {},
+    })
+    expect(stripped.status, JSON.stringify(stripped.body)).toBe(200)
+    expect(stripped.body.data.rule.match).toEqual({ team_id: teamA })
+    const repointed = await call(`/api/v1/metrics/alert-rules/${rule.ruleId}`, undefined, 'PATCH', {
+      match: { team_id: teamB },
+    })
+    expect(repointed.status).toBe(400)
+    expect(
+      (await call('/api/v1/metrics/alert-rules')).body.data.rules.find(
+        (r: any) => r.ruleId === rule.ruleId
+      ).match
+    ).toEqual({ team_id: teamA })
+
     // Identity fields are not patchable: unknown keys are rejected outright.
     const identity = await call(`/api/v1/metrics/alert-rules/${rule.ruleId}`, undefined, 'PATCH', {
       metric: 'cpu_seconds',
@@ -228,6 +308,9 @@ maybe('metric alerts e2e', () => {
     )
     expect(audit.rows.map((r) => r.action)).toEqual([
       'alert_rule.create',
+      'alert_rule.update',
+      // threshold/enabled, then the empty match that keeps the team label;
+      // the rejected team re-point is a failure, filtered out above.
       'alert_rule.update',
       'alert_rule.delete',
     ])
@@ -464,6 +547,61 @@ maybe('metric alerts e2e', () => {
     const resolved = [...after.values()].find((a) => a.rule === `user:${rule.ruleId}`)
     expect(resolved?.state).toBe('resolved')
     await call(`/api/v1/metrics/alert-rules/${rule.ruleId}`, undefined, 'DELETE')
+  })
+
+  it('evaluates a team rule only against its own team even if the stored match lost the label', async () => {
+    // A rule row can predate the forced team label or be written directly.
+    // Evaluation must still be bounded to the rule's team.
+    const created = await call(
+      '/api/v1/metrics/alert-rules',
+      undefined,
+      'POST',
+      ruleBody({ forMs: 60_000 })
+    )
+    const ruleId = created.body.data.rule.ruleId
+    await pool.query(`update plane_alert_rules set match='{}'::jsonb where rule_id=$1`, [ruleId])
+    const { evaluateUserRules } = await import('./metrics/userRules.js')
+    const metrics = testMetricsStore()
+    const minute = 60_000
+    const now = minute * Math.floor(Date.now() / minute)
+    const points = []
+    for (const [team, container] of [
+      [teamA, 'ctr-own'],
+      [teamB, 'ctr-other'],
+    ] as const) {
+      const labels = { cell: 'c1', team_id: team, container_id: container, instance: 'i-0' }
+      for (let ts = now - 2 * minute; ts <= now; ts += minute) {
+        points.push(
+          { metric: 'memory_max_bytes', kind: 'gauge' as const, labels, ts, value: 1000 },
+          { metric: 'memory_bytes', kind: 'gauge' as const, labels, ts, value: 990 }
+        )
+      }
+    }
+    metrics.write('container', points)
+    const globalRule = (
+      await call(
+        '/api/v1/metrics/alert-rules',
+        undefined,
+        'POST',
+        ruleBody({ name: 'global scan', teamId: null, forMs: 60_000 })
+      )
+    ).body.data.rule
+    const { candidates } = await evaluateUserRules(metrics, pool, now)
+    const mine = candidates.filter((c) => c.rule === `user:${ruleId}`)
+    expect(mine.map((c) => c.subject)).toContain(`container:${teamA}:ctr-own:i-0`)
+    for (const candidate of mine) {
+      expect(candidate.detail.team_id).toBe(teamA)
+      expect(candidate.subject).not.toContain(teamB)
+    }
+    // The same stripped match on a global rule does see both teams: the
+    // fixture has foreign series, so the bound above is the team force.
+    const everywhere = candidates.filter((c) => c.rule === `user:${globalRule.ruleId}`)
+    expect([...new Set(everywhere.map((c) => c.detail.team_id))].sort()).toEqual(
+      [teamA, teamB].sort()
+    )
+    expect(everywhere.some((c) => c.detail.container_id === 'ctr-other')).toBe(true)
+    await call(`/api/v1/metrics/alert-rules/${ruleId}`, undefined, 'DELETE')
+    await call(`/api/v1/metrics/alert-rules/${globalRule.ruleId}`, undefined, 'DELETE')
   })
 
   it('routes firing events into the notification outbox once per episode', async () => {

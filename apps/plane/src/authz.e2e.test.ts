@@ -181,6 +181,57 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('platform-managed sys-* Workers', () => {
+    const reserved = 'sys-browser-run-runner'
+    const target = worker('authz-a', reserved)
+
+    beforeAll(async () => {
+      // The create API reserves the sys- prefix, so seed the platform Worker
+      // directly: this is the row the browser-run controller owns.
+      await pool.query(
+        `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
+         values ($1,$2,$3,$4,'main.js','2025-01-01') on conflict (id) do nothing`,
+        [`authz-a:${reserved}`, 'authz-a', CELL, reserved]
+      )
+    })
+
+    it('a scoped workers:write key cannot deploy or rewrite its versions', async () => {
+      const auth = await key(['workers:write'])
+      const counts = async () => {
+        const { rows } = await pool.query(
+          `select (select count(*)::int from plane_versions where worker_id=$1) as versions,
+                  (select count(*)::int from plane_publications where worker_id=$1) as publications`,
+          [`authz-a:${reserved}`]
+        )
+        return rows[0]
+      }
+      const before = await counts()
+      const requests: [string, string, unknown?][] = [
+        [
+          'POST',
+          `${target}/deploy`,
+          { versionId: 'attacker', bundleSha256: 'a'.repeat(64), vars: {} },
+        ],
+        [
+          'POST',
+          `${target}/versions`,
+          { versionId: 'attacker', bundleSha256: 'a'.repeat(64), vars: {} },
+        ],
+        ['POST', `${target}/json-vars`, { baseVersionId: 'missing', jsonVars: {} }],
+        ['POST', `${target}/versions/missing/activate`, {}],
+      ]
+      for (const [method, path, body] of requests) {
+        const res = await call(method, path, auth, body)
+        expect(res.status, `${method} ${path}`).toBe(403)
+        expect(res.body.error.message, `${method} ${path}`).toBe(
+          'This Worker is managed by the platform'
+        )
+      }
+      // The guard runs before version creation or publication allocation.
+      expect(await counts()).toEqual(before)
+    })
+  })
+
   describe('API keys: master-only surfaces', () => {
     it('team membership grants cannot be changed by any key, including *', async () => {
       for (const scopes of [['teams:write'], ['*']]) {
@@ -220,6 +271,48 @@ maybe('authorization negative matrix e2e', () => {
         {}
       )
       expect(imported.status).toBe(403)
+    })
+
+    it('the team secrets store is master-only, not teams:read/write', async () => {
+      await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+        CELL,
+        JSON.stringify({ secretsStore: true }),
+      ])
+      const base = `/api/v1/cells/${CELL}/teams/authz-a/secrets-store`
+      const existing = `${base}/default/EXISTING`
+      expect((await call('PUT', existing, admin, { value: 'master-owned' })).status).toBe(200)
+      const rows = async () =>
+        (
+          await pool.query(
+            'select store_id, secret_name, value from plane_secrets_store where team_id=$1 order by secret_name',
+            ['authz-a']
+          )
+        ).rows
+      const before = await rows()
+
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        ['GET', `${existing}/references`],
+        ['PUT', `${base}/default/INJECTED`, { value: 'attacker' }],
+        ['DELETE', existing],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['*']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          expect((await call(method, path, auth, body)).status, `${scopes} ${method} ${path}`).toBe(
+            403
+          )
+        }
+      }
+      // Refused calls never reached the handlers: no secret was written,
+      // replaced or deleted.
+      expect(await rows()).toEqual(before)
+
+      // The master token still drives the whole surface.
+      expect((await call('GET', base, admin)).status).toBe(200)
+      expect((await call('GET', `${existing}/references`, admin)).status).toBe(200)
+      expect((await call('DELETE', existing, admin)).status).toBe(200)
+      expect(await rows()).toEqual([])
     })
 
     it('credential-issuing routes (cell, edge and worker tokens) are master-only', async () => {

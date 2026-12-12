@@ -79,8 +79,11 @@ async function executeOne(job) {
               `${config.backupDir}/${artifact.file}`,
               artifact.file
             )
-            // The checksum sidecar travels with the offsite copy so a restore
-            // from the bucket can verify the archive before decrypting it.
+            // The checksum sidecar travels with the offsite copy as a
+            // corruption check only. It is uploaded under the same
+            // credentials and prefix as the artifact, so it is not a trust
+            // gate: scripts/restore.sh requires the independently recorded
+            // console/API artifactSha256 (--sha256) for a root restore.
             await uploadToS3(
               s3Target,
               `${config.backupDir}/${checksumSidecarName(artifact.file)}`,

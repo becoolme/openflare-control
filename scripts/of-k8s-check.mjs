@@ -1697,6 +1697,19 @@ export function validateRendered(rendered, { template = false } = {}) {
       )
     }
   }
+  // The example overlay once shipped a concrete trust anchor
+  // (keyId prod-2026-10). A rendered config still carrying it trusts a
+  // published keypair, so any holder of that private key can forge signed
+  // desired state. Reject it in every mode; operators must fill in a
+  // freshly generated key.
+  if (
+    rendered.includes('prod-2026-10') ||
+    rendered.includes('MCowBQYDK2VwAyEAO4cbNjsO7FQzisOvZshKKMa67lIim3ikig7RdntOAZM')
+  ) {
+    failures.push(
+      'rendered config trusts the withdrawn example signing key (prod-2026-10) — generate a fresh keypair and replace trusted_keys'
+    )
+  }
   // Ingress must target ONLY the ingress port — no control/metrics/data.
   // Per Ingress document (RV-R199 review: not only the first one).
   if (

@@ -164,8 +164,9 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'teams:write'
     case 'AE_QUERY':
       return 'cells:read'
-    // Server-minted by the volume backup run/scheduler paths only.
+    // Server-minted by the volume backup run/scheduler and staged-restore paths only.
     case 'CONTAINER_VOLUME_BACKUP':
+    case 'CONTAINER_VOLUME_RESTORE':
       return 'backups:write'
     case 'DROP': {
       const kind =
@@ -277,7 +278,8 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
  * surface: the cell pull token (`/cells/:c/token`), edge-router tokens
  * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`),
  * plus imported TLS certificates, whose cell endpoint returns decrypted
- * private keys to the materializer.
+ * private keys to the materializer, and the team secrets store, whose values
+ * are consumed by that team's workers.
  * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
@@ -288,6 +290,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'api-tokens',
   'member-api-keys',
   'certificates',
+  'secrets-store',
 ])
 
 /** A parameter or wildcard position in a route template. Never compared

@@ -260,16 +260,18 @@ export async function patchAlertRule(
 ): Promise<AlertRule> {
   const current = await getAlertRule(pool, ruleId)
   if (!current) throw new OfControlError(404, 'Alert rule not found', 'OF_ALERT_RULE_NOT_FOUND')
-  const match = patch.match ?? current.match
-  const groupBy = patch.groupBy ? [...new Set(patch.groupBy)] : current.groupBy
-  // Re-validate the merged shape against the immutable identity.
-  validateRuleSemantics({
+  // Re-validate the merged shape against the immutable identity and store the
+  // normalized result: validateRuleSemantics forces the team label for a team
+  // rule, and the caller must persist that forced value rather than the
+  // caller-supplied match, or a patch could drop (or re-point) the team
+  // constraint and evaluate across teams.
+  const { match, groupBy } = validateRuleSemantics({
     bucket: current.bucket,
     teamId: current.teamId,
     metric: current.metric,
     denominatorMetric: current.denominatorMetric ?? undefined,
-    match,
-    groupBy,
+    match: patch.match ?? current.match,
+    groupBy: patch.groupBy ?? current.groupBy,
   })
   const { rows } = await pool.query(
     `update plane_alert_rules set
@@ -350,6 +352,18 @@ function rateSlots(slots: Map<number, number>): Map<number, number> {
   return out
 }
 
+/** The match a rule is actually evaluated with. A team rule's team label is
+ *  forced here as well as on write: rows created before the write path forced
+ *  it must not read another team's series.
+ */
+export function effectiveMatch(rule: AlertRule): Record<string, string> {
+  const teamId = rule.teamId
+  if (!teamId) return rule.match
+  const teamLabel = TEAM_RULE_LABEL[rule.bucket]
+  if (!teamLabel) return rule.match
+  return { ...rule.match, [teamLabel]: teamId }
+}
+
 /** Evaluate one rule into at most one candidate per subject group. */
 export function evaluateRule(store: MetricsStore, rule: AlertRule, now: number): RuleCandidate[] {
   const from = now - rule.forMs
@@ -358,10 +372,11 @@ export function evaluateRule(store: MetricsStore, rule: AlertRule, now: number):
   // rate needs the slot preceding it, or the breach can never start at the
   // window edge and the rule would silently never fire.
   const queryFrom = rule.rate ? from - SLOT_MS : from
+  const match = effectiveMatch(rule)
   const read = (metric: string, agg: 'last' | 'min' | 'max') =>
     store.query(rule.bucket, {
       metric,
-      match: rule.match,
+      match,
       from: queryFrom,
       to: now + 1,
       agg,

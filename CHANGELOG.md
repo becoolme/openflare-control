@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-12 — 0.15.2: upgrade fix for installs with a GitHub App
+
+0.15.2 fixes upgrades to 0.15.x on installs that configured a GitHub App for git deploy. Read the 0.15.1 and 0.15.0 notes below, including their upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `9661abb`.
+
+### Upgrade fix
+
+- **The plane no longer crash-loops on a GitHub App private key it cannot read.** On installs created before 0.15, the key is root-owned with mode 0600 and the plane runs as uid 1000. In 0.15.0 and 0.15.1 the boot-time legacy App import threw, the plane restarted until the runtime stage failed with `plane is unhealthy`, and the updater rolled the upgrade back. The import now logs and skips unreadable or empty credentials, and git deploy keeps working through the existing secret reference. New installs and reconfigures hand the key to the plane uid. To have an existing install import its App into the console-managed store, run `chown 1000:1000 <config root>/secrets/github_app_private_key` (#810).
+
+### Builds, containers and updater
+
+- Completed image builds are checked against the team's image storage quota (#801), and build images and terminal build rows are garbage-collected (#800).
+- During a staged rollout the updater no longer re-gates dependencies that belong to another stage (#807).
+- Operators can supply their own application template catalog for standalone containers (#806).
+
 ## 2026-12-11 — 0.15.1: release gate fixes, app previews, console-managed GitHub Apps, and request body logging
 
 0.15.1 supersedes 0.15.0, whose release gate failed before any image was published. Read the 0.15.0 notes below, including its upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `9661abb`.

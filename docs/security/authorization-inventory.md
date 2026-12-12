@@ -372,6 +372,11 @@ permissions, backups, and log redaction are part of the isolation boundary.
      handler also calls `requireMasterToken` (`admin/context.ts`), so the
      invariant that a key can never mint a credential holds even if the
      matrix changes.
+   - `secrets-store`: the team-level secrets store
+     (`/cells/:c/teams/:t/secrets-store*`). Its values are injected into that
+     team's Workers, so a `teams:write` key could otherwise overwrite or
+     delete deployed application secrets. Each handler also calls
+     `requireMasterToken`.
 
    Master-only segments are checked before any special-case classification
    (containers, ops, registry credentials), so no nested route can reopen
@@ -391,6 +396,7 @@ permissions, backups, and log redaction are part of the isolation boundary.
 | 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                                                                       |
 | 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below).                                               |
 | 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days. |
+| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                            | `secrets-store` is a master-only segment, re-checked in each handler.                                                           |
 
 ## Cell meter ownership
 
@@ -669,8 +675,9 @@ checks the member's `plane_team_members` row for that team: any grant lists
 the team's rules, `deployer` creates, updates and deletes them. A rule of
 another team, or a global rule, answers `404` on update and delete so its
 existence does not leak. Team rules are limited to the `container` and
-`tenant` buckets, and the team label is forced into `match` server-side, so a
-team rule can only ever evaluate that team's series.
+`tenant` buckets, and the team label is forced into `match` server-side on
+create and update (and again at evaluation), so a team rule can only ever
+evaluate that team's series.
 
 Creating a rule is capped at 50 rules per team (global rules count as one
 scope; `409 OF_ALERT_RULE_LIMIT`). The mutations are step-up actions
@@ -943,6 +950,28 @@ Recommended `grace`). A successful reveal is audited as
 name only; the value never appears in audit details, logs, notifications or
 error messages. Pinned by `standaloneContainers.e2e.test.ts` and
 `stepUp.unit.test.ts`.
+
+## Staged container volume restores
+
+`POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore`,
+`GET /api/v1/backups/volumes/:volumeId/restores`,
+`GET /api/v1/backups/volumes/:volumeId/restores/:restoreId` and
+`POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply` use the
+`backups` resource segment: API keys need `backups:write` for prepare/apply and
+`backups:read` for status reads; worker tokens are not admitted. Prepare and
+apply are separate step-up actions (`backups.volume_restore.prepare`, high, and
+`backups.volume_restore.apply`, critical). Apply additionally requires
+`confirm: true` and the exact current `stageId`, so the acknowledgement is
+bound to the validated stage rather than to a bare boolean.
+
+The cell download-url endpoint is not an operator authorization surface. It is
+under the existing per-cell pull token, accepts only the authenticated cell
+that owns the still-pending prepare op, and returns one short-lived presigned
+GET for the exact backup object. The URL is never persisted in the op payload,
+restore row or audit details. Runtime execution remains fail-closed behind the
+`containerVolumeRestore` capability. Prepare is audit-recorded as
+`backup.volume_restore.prepare`, apply as `backup.volume_restore.apply`, and
+cell completion/failure/download-url issuance have cell-actor audit rows.
 
 ## Container cross-cell migrations
 

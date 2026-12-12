@@ -13,6 +13,7 @@
   "containerStoppedState",
   "containerTcpPorts",
   "containerVolumeBackup",
+  "containerVolumeRestore",
   "containers",
   "cron",
   "d1",

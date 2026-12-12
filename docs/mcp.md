@@ -212,6 +212,11 @@ family is revoked rather than leaving concurrent use as a confusion/availability
 edge case. If an already rotated refresh token is reused later, the plane treats
 the grant family as compromised and revokes descendant tokens as well.
 
+Revoking an access or refresh token revokes the complete grant family, not only
+the presented row. A client that revokes the token it knows about therefore also
+invalidates any descendant the token was rotated into, including when the
+rotation happened before the revocation request.
+
 Clients registered with `client_secret_basic` must use the HTTP Basic
 authorization header at the token/revocation endpoints; a body `client_secret`
 is deliberately not accepted as a second authentication method. Client ID

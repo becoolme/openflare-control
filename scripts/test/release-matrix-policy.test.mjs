@@ -13,9 +13,12 @@ const load = () =>
   )
 const commands = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n')
 const needs = (job) => [job.needs ?? []].flat()
-function mandatory(job, label) {
+function mandatory(job, label, allowedIf) {
   assert.ok(job, `${label} missing`)
-  assert.equal(job.if, undefined, `${label} must not be conditional`)
+  // A job either has no condition at all, or exactly the one ref guard the
+  // caller passed in (npm publication is main-only, #828). Any other
+  // condition could silently skip the gate or the publication admission.
+  assert.equal(job.if, allowedIf, `${label} must not be conditional`)
   assert.equal(job['continue-on-error'], undefined, `${label} must block failures`)
 }
 function checkPolicy(workflows) {
@@ -107,12 +110,44 @@ function checkPolicy(workflows) {
     real.steps.some((s) => s.if === 'always()' && s.run === 'docker compose down -v'),
     'release cleanup required'
   )
+  // The real build-pipeline lane (#495) is part of the same blocking
+  // matrix: it must stay unconditional, verify the exact Runtime source
+  // it builds the cell images from, run the pipeline script against the
+  // full builds-profile stack, and clean its compose project up.
+  const pipeline = matrix.jobs['e2e-build-pipeline']
+  mandatory(pipeline, 'real build pipeline e2e')
+  assert.ok(
+    commands(pipeline).includes('node scripts/e2e-build-pipeline.mjs'),
+    'build pipeline lane must run the pipeline e2e script'
+  )
+  assert.ok(
+    commands(pipeline).includes('node scripts/e2e-build-fixtures.mjs'),
+    'build pipeline lane must run the framework fixture e2e script'
+  )
+  assert.match(
+    pipeline.env.COMPOSE_PROFILES,
+    /(?:^|,)gitdeploy(?:,|$)/,
+    'framework fixture lane must start the real git-runner'
+  )
+  assert.ok(
+    (pipeline.steps ?? []).some(
+      (s) => s.uses?.startsWith('actions/checkout@') && s.with?.repository === 'becoolme/openflare'
+    ),
+    'build pipeline lane must checkout the pinned Runtime source'
+  )
+  assert.ok(
+    (pipeline.steps ?? []).some((s) => s.if === 'always()' && s.run === 'docker compose down -v'),
+    'build pipeline lane cleanup required'
+  )
   const gate = workflows['release-security'].jobs['resource-matrix']
   mandatory(gate, 'release matrix caller')
   assert.equal(gate.uses, './.github/workflows/release-matrix.yml')
-  for (const [name, target] of [
-    ['release-images', 'prepare'],
-    ['release-npm', 'publish'],
+  for (const [name, target, allowedIf] of [
+    ['release-images', 'prepare', undefined],
+    // npm publication is main-only (#828): the exact ref guard is the one
+    // condition the gate and admission jobs may carry, and the dedicated
+    // release-authorization policy test pins it.
+    ['release-npm', 'publish', "github.ref == 'refs/heads/main'"],
   ]) {
     const publisher = workflows[name]
     assert.equal(
@@ -125,9 +160,9 @@ function checkPolicy(workflows) {
       undefined,
       'publishers must not consume matrix dispatch events'
     )
-    mandatory(publisher.jobs.security, `${name} gate`)
+    mandatory(publisher.jobs.security, `${name} gate`, allowedIf)
     assert.equal(publisher.jobs.security.uses, './.github/workflows/release-security.yml')
-    mandatory(publisher.jobs[target], `${name} publication admission`)
+    mandatory(publisher.jobs[target], `${name} publication admission`, allowedIf)
     assert.ok(needs(publisher.jobs[target]).includes('security'), `${name} must wait for full gate`)
   }
 }
@@ -257,6 +292,20 @@ for (const [name, mutate, message] of [
       w['release-matrix'].jobs.publisher = { steps: [{ run: 'gh release create v1.2.3' }] }
     },
     /must not publish or dispatch/,
+  ],
+  [
+    'build pipeline lane removed',
+    (w) => {
+      delete w['release-matrix'].jobs['e2e-build-pipeline']
+    },
+    /real build pipeline e2e missing/,
+  ],
+  [
+    'build pipeline lane made conditional',
+    (w) => {
+      w['release-matrix'].jobs['e2e-build-pipeline'].if = 'false'
+    },
+    /real build pipeline e2e must not be conditional/,
   ],
   [
     'fast catalog check removed',

@@ -5,7 +5,7 @@ import { IMAGE_BUILD_STAGE_LOG_BYTES } from 'openflare-runner-core'
 
 export const RUNNER_ID = 'build-runner-test'
 export const BUILD_ID = 'bld_0123456789abcdef01234567'
-export const DEPLOYMENT_ID = 'dep0123456789abcdef0123456'
+export const DEPLOYMENT_ID = 'dep_0123456789abcdef0123'
 export const BUILD_SECRET = 'build-secret-0123456789abcdef'
 export const PUSH_PASSWORD = 'push-password-0123456789abcdef'
 

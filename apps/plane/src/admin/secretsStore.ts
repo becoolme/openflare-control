@@ -1,7 +1,15 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, rows, teamId, withAdvisoryLocks } from './context.js'
+import {
+  type AdminDeps,
+  parse,
+  readJson,
+  requireMasterToken,
+  rows,
+  teamId,
+  withAdvisoryLocks,
+} from './context.js'
 
 const identifier = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/)
 
@@ -28,6 +36,7 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
   }
 
   app.get(base, async (c) => {
+    requireMasterToken(c, deps)
     parse(teamId, c.req.param('teamId'))
     const list = await rows(
       deps,
@@ -44,6 +53,7 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
   })
 
   app.get(`${base}/:storeId/:secretName/references`, async (c) => {
+    requireMasterToken(c, deps)
     const team = parse(teamId, c.req.param('teamId'))
     const store = parse(identifier, c.req.param('storeId'))
     const secret = parse(identifier, c.req.param('secretName'))
@@ -69,6 +79,7 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
   })
 
   app.put(`${base}/:storeId/:secretName`, async (c) => {
+    requireMasterToken(c, deps)
     await assertCell(c)
     const team = c.req.param('teamId')
     parse(teamId, team)
@@ -104,6 +115,7 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete(`${base}/:storeId/:secretName`, async (c) => {
+    requireMasterToken(c, deps)
     await assertCell(c)
     const team = c.req.param('teamId')
     parse(teamId, team)

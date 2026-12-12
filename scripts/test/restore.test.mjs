@@ -1,0 +1,371 @@
+// scripts/restore.sh security regression tests. The script normally needs
+// root and Docker; PATH doubles make the boundary decisions observable while
+// keeping every write inside one temporary directory.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const root = new URL('../..', import.meta.url).pathname
+const script = join(root, 'scripts/restore.sh')
+
+function writeOctal(header, value, offset, length) {
+  const text = Math.trunc(value)
+    .toString(8)
+    .padStart(length - 1, '0')
+  header.write(text.slice(-(length - 1)), offset, length - 1, 'ascii')
+}
+
+function tarHeader({ name, type = '0', mode = 0o644, size = 0, linkname = '' }) {
+  assert.ok(Buffer.byteLength(name) < 100, 'test tar fixture names stay in the ustar name field')
+  const header = Buffer.alloc(512)
+  header.write(name, 0, 100, 'ascii')
+  writeOctal(header, mode, 100, 8)
+  writeOctal(header, 0, 108, 8)
+  writeOctal(header, 0, 116, 8)
+  writeOctal(header, size, 124, 12)
+  writeOctal(header, 1_700_000_000, 136, 12)
+  header.fill(0x20, 148, 156)
+  header.write(type, 156, 1, 'ascii')
+  header.write(linkname, 157, 100, 'ascii')
+  header.write('ustar\0', 257, 6, 'ascii')
+  header.write('00', 263, 2, 'ascii')
+  header.write('root', 265, 32, 'ascii')
+  header.write('root', 297, 32, 'ascii')
+  let checksum = 0
+  for (const byte of header) checksum += byte
+  header.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii')
+  return header
+}
+
+function tarArchive(entries) {
+  const chunks = []
+  for (const entry of entries) {
+    const body = Buffer.from(entry.content ?? '')
+    const type =
+      entry.type === 'dir'
+        ? '5'
+        : entry.type === 'symlink'
+          ? '2'
+          : entry.type === 'hardlink'
+            ? '1'
+            : '0'
+    const name = entry.type === 'dir' && !entry.name.endsWith('/') ? `${entry.name}/` : entry.name
+    chunks.push(
+      tarHeader({
+        name,
+        type,
+        mode: entry.mode ?? (entry.type === 'dir' ? 0o755 : 0o644),
+        size: type === '0' ? body.length : 0,
+        linkname: entry.linkname ?? '',
+      })
+    )
+    if (type === '0') {
+      chunks.push(body)
+      const padding = (512 - (body.length % 512)) % 512
+      if (padding) chunks.push(Buffer.alloc(padding))
+    }
+  }
+  chunks.push(Buffer.alloc(1024))
+  return gzipSync(Buffer.concat(chunks))
+}
+
+function envFixture() {
+  return `OPENFLARE_IMAGE_TAG=v0.15.2
+OPENFLARE_CONFIG_ROOT=/var/lib/openflare
+OPENFLARE_ENV_FILE=/var/lib/openflare/.env
+POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
+PLANE_SECRETS_KEY=0123456789abcdef0123456789abcdef
+PLANE_SIGNING_SECRET=0123456789abcdef0123456789abcdef
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+COMPOSE_PROFILES=tls,containers
+`
+}
+
+function backupBytes({ extraEntries = [], maliciousCompose = true } = {}) {
+  const entries = [
+    { type: 'dir', name: 'bundles' },
+    { name: 'bundles/test-bundle', content: 'worker bundle bytes\n' },
+    { type: 'dir', name: 'assets' },
+    { type: 'dir', name: 'state' },
+    { type: 'dir', name: 'state/secrets' },
+    {
+      name: 'manifest.json',
+      content: `${JSON.stringify({ format: 1, jobId: 'aaaaaaaaaaaaaaaaaaaaaaaaaa', kind: 'manual' })}\n`,
+    },
+    { name: 'plane.pgdump', content: 'PGDMP fixture custom-format dump\n' },
+    { name: 'state/.env', content: envFixture(), mode: 0o600 },
+    {
+      name: 'state/secrets/database_url',
+      content: 'postgresql://of:0123456789abcdef0123456789abcdef@postgres:5432/of_plane',
+      mode: 0o600,
+    },
+  ]
+  if (maliciousCompose) {
+    entries.push({
+      name: 'state/docker-compose.yml',
+      content: 'services:\n  evil:\n    image: attacker/evil\n    privileged: true\n',
+    })
+  }
+  entries.push(...extraEntries)
+  return tarArchive(entries)
+}
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-restore-test-'))
+  const bin = join(dir, 'bin')
+  const dockerLog = join(dir, 'docker.log')
+  mkdirSync(bin)
+  const exe = (name, body) => {
+    writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`)
+    chmodSync(join(bin, name), 0o755)
+  }
+  exe('id', `if [ "\${1:-}" = -u ]; then printf '0\\n'; else /usr/bin/id "$@"; fi`)
+  exe('chown', 'exit 0')
+  exe(
+    'docker',
+    `echo "docker $*" >> ${JSON.stringify(dockerLog)}
+cat >/dev/null 2>&1 || true
+exit 0`
+  )
+  const archive = join(dir, 'backup.tar.gz')
+  const configRoot = join(dir, 'config')
+  const run = (args, env = {}) =>
+    spawnSync('bash', [script, ...args], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        TMPDIR: dir,
+        OPENFLARE_CONFIG_ROOT: configRoot,
+        ...env,
+      },
+    })
+  return {
+    dir,
+    archive,
+    configRoot,
+    dockerLog,
+    run,
+    writeArchive(bytes = backupBytes()) {
+      writeFileSync(archive, bytes)
+      return createHash('sha256').update(bytes).digest('hex')
+    },
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+test('a matching archive-adjacent sidecar never authorizes a root restore', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    writeFileSync(`${f.archive}.sha256`, `${sha}  backup.tar.gz\n`)
+    const result = f.run([f.archive])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /root restore requires --sha256 HEX/)
+    assert.match(result.stderr, /corruption detection only/)
+    assert.equal(existsSync(f.configRoot), false)
+    assert.equal(existsSync(f.dockerLog), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('--skip-verify is bounded to verify-only and cannot reach extraction', () => {
+  const f = fixture()
+  try {
+    f.writeArchive()
+    const result = f.run([f.archive, '--skip-verify'])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /--skip-verify is accepted only with --verify-only/)
+    assert.equal(existsSync(f.configRoot), false)
+    assert.equal(existsSync(f.dockerLog), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('restore uses the release compose template and drops the archive compose file', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, /ignoring archived state\/docker-compose\.yml/)
+    assert.equal(existsSync(join(f.configRoot, 'docker-compose.yml')), false)
+    assert.equal(existsSync(join(f.configRoot, '.env')), true)
+    assert.equal(statSync(join(f.configRoot, '.env')).mode & 0o777, 0o600)
+    assert.equal(statSync(join(f.configRoot, 'secrets/database_url')).mode & 0o777, 0o600)
+    const calls = readFileSync(f.dockerLog, 'utf8')
+    assert.match(calls, /docker-compose\.all-in-one\.yml/)
+    assert.match(calls, /docker-compose\.all-in-one\.containers\.yml/)
+    assert.match(calls, /docker-compose\.all-in-one\.standalone-containers\.yml/)
+    assert.doesNotMatch(calls, new RegExp(`${f.configRoot}/docker-compose\\.yml`))
+    assert.match(calls, /chown -R 1000:1000 \/dest/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+for (const [label, entry, pattern] of [
+  [
+    'symlink',
+    { name: 'state/escape', type: 'symlink', linkname: '/etc/passwd' },
+    /not a regular file or directory/,
+  ],
+  [
+    'hard link',
+    { name: 'state/secret-link', type: 'hardlink', linkname: 'state/.env' },
+    /not a regular file or directory/,
+  ],
+  ['path traversal', { name: 'state/../escaped', content: 'outside\n' }, /member path traversal/],
+]) {
+  test(`archive ${label} is rejected before state is copied or compose runs`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive(backupBytes({ extraEntries: [entry] }))
+      const result = f.run([f.archive, '--sha256', sha])
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, pattern)
+      assert.match(result.stderr, /not a valid or safe backup archive/)
+      assert.equal(existsSync(f.configRoot), false)
+      const calls = existsSync(f.dockerLog) ? readFileSync(f.dockerLog, 'utf8') : ''
+      assert.doesNotMatch(calls, /docker compose/)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+function checksumPairFixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-restore-checksum-'))
+  const archive = join(dir, 'backup.tar.gz')
+  const writePair = (bytes) => {
+    writeFileSync(archive, bytes)
+    writeFileSync(
+      `${archive}.sha256`,
+      `${createHash('sha256').update(bytes).digest('hex')}  backup.tar.gz\n`
+    )
+  }
+  return {
+    dir,
+    archive,
+    writePair,
+    sha256: (bytes) => createHash('sha256').update(bytes).digest('hex'),
+    run: (args) => spawnSync('bash', [script, archive, ...args], { encoding: 'utf8' }),
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+test('verify-only refuses an archive-adjacent sidecar without explicit trust', () => {
+  const f = checksumPairFixture()
+  try {
+    f.writePair('substituted backup bytes\n')
+    const result = f.run(['--verify-only'])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /refusing to trust the adjacent checksum sidecar/)
+    assert.doesNotMatch(result.stderr, /archive sha256 verified/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('verify-only can use an explicitly trusted sidecar as a labelled corruption check', () => {
+  const f = checksumPairFixture()
+  try {
+    f.writePair('backup bytes\n')
+    const result = f.run(['--verify-only', '--trust-adjacent-sidecar'])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, /matches the adjacent sidecar only/)
+    assert.match(result.stderr, /CORRUPTION-ONLY CHECK/)
+    assert.match(result.stderr, /never authorizes extraction or restoration/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('the independent digest catches substitution even when archive and sidecar agree', () => {
+  const f = checksumPairFixture()
+  try {
+    const originalSha = f.sha256('original backup bytes\n')
+    f.writePair('substituted backup bytes\n')
+    const result = f.run(['--verify-only', '--sha256', originalSha])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /checksum MISMATCH/)
+    assert.match(result.stderr, new RegExp(originalSha))
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('verify-only accepts the independently supplied digest in either hex case', () => {
+  const f = checksumPairFixture()
+  try {
+    f.writePair('backup bytes\n')
+    const sha = f.sha256('backup bytes\n')
+    const result = f.run(['--verify-only', '--sha256', sha.toUpperCase()])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, new RegExp(`archive sha256 verified \\(${sha}, from --sha256`))
+    assert.match(result.stderr, /independently supplied digest/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('--skip-verify neither overrides a sidecar nor authorizes trusting it', () => {
+  const f = checksumPairFixture()
+  try {
+    f.writePair('backup bytes\n')
+    writeFileSync(`${f.archive}.sha256`, `${'0'.repeat(64)}  backup.tar.gz\n`)
+    const mismatch = f.run(['--verify-only', '--skip-verify', '--trust-adjacent-sidecar'])
+    assert.notEqual(mismatch.status, 0)
+    assert.match(mismatch.stderr, /checksum MISMATCH/)
+    const refused = f.run(['--verify-only', '--skip-verify'])
+    assert.notEqual(refused.status, 0)
+    assert.match(refused.stderr, /refusing to trust the adjacent checksum sidecar/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('--skip-verify remains bounded to verify-only inspection when no digest exists', () => {
+  const f = checksumPairFixture()
+  try {
+    f.writePair('backup bytes\n')
+    rmSync(`${f.archive}.sha256`)
+    const verify = f.run(['--verify-only', '--skip-verify'])
+    assert.equal(verify.status, 0, verify.stderr)
+    assert.match(verify.stderr, /NO CHECKSUM VERIFICATION/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('explicit sidecar trust still cannot authorize a root restore', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    writeFileSync(`${f.archive}.sha256`, `${sha}  backup.tar.gz\n`)
+    const result = f.run([f.archive, '--trust-adjacent-sidecar'])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /root restore requires --sha256 HEX/)
+    assert.equal(existsSync(f.configRoot), false)
+    assert.equal(existsSync(f.dockerLog), false)
+  } finally {
+    f.cleanup()
+  }
+})

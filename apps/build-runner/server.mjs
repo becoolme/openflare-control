@@ -69,6 +69,7 @@ try {
     networkImage: config.networkImage,
     dnsServers: config.dnsServers,
     denyCidrs: config.denyCidrs,
+    registryCaFile: config.registryCaFile,
   })
   try {
     const sweep = await executor.sweepOrphanedDaemons({ runnerId: config.runnerId })

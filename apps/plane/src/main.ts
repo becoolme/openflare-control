@@ -54,6 +54,7 @@ import { openLogStore, TailHub } from './logstore/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
 import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
+import { observeR2StatsOnce } from './r2Observation.js'
 import { jobRunPoints, startTableGrowthSampler } from './metrics/growth.js'
 import {
   alertConfigFromEnv,
@@ -778,6 +779,30 @@ const imageBuildQueueSampler = startImageBuildQueueSampler(pool, metrics, {
     logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
   reportError: (error) => reportError(error, { exporter: errorExporter }),
 })
+
+// R2 storage observations for the Bindings tab. The existing bounded
+// R2_STATS cell op is periodically enqueued only for buckets whose last
+// completed observation is stale, so opening a Worker never scans a bucket
+// and concurrent viewers share one result. 0 disables the loop.
+const r2ObservationMs = intEnv('PLANE_R2_STATS_INTERVAL_MS', 15 * 60_000, 0, 86_400_000)
+if (r2ObservationMs > 0) {
+  const observe = () =>
+    void runPlaneJob(
+      'r2-stats-observation',
+      async () => {
+        const report = await observeR2StatsOnce(pool, { staleMs: r2ObservationMs })
+        if (report.enqueued > 0)
+          logPlaneEvent('info', 'R2 stats observation enqueued', {
+            details: { enqueued: report.enqueued, scanned: report.scanned },
+          })
+        return report
+      },
+      { intervalMs: r2ObservationMs }
+    )
+  observe()
+  const timer = setInterval(observe, r2ObservationMs)
+  timer.unref()
+}
 
 // Retention sweep: one pass shortly after boot (a plane restarting more
 // often than the interval must still prune and roll up traffic days), then

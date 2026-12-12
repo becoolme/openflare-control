@@ -150,7 +150,14 @@ test('completion posts the digest and image with attempt fencing', async () => {
     `http://plane.test/api/internal/image-builds/jobs/${BUILD_ID}/complete`
   )
   assert.equal(calls[0].init.method, 'POST')
-  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { runnerId: RUNNER_ID, ...completion })
+  // The plane completion schema is strict and names the field `imageRef`;
+  // the client must translate the executor result's `image` at the wire.
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    runnerId: RUNNER_ID,
+    attempt: completion.attempt,
+    digest: completion.digest,
+    imageRef: completion.image,
+  })
 })
 
 test('completion retries a transient failure with the same payload and stops on a 4xx', async () => {

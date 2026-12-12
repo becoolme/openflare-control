@@ -103,9 +103,10 @@ Commands:
   config keys                     list the keys config set accepts
   backup [--output DIR]           enqueue the existing backup-runner job and
                                   copy its verified artifact to DIR (default: .)
-  restore --prepare ARCHIVE [--sha256 HEX] [--identity FILE] [--plan-out FILE]
+  restore --prepare ARCHIVE --sha256 HEX [--identity FILE] [--plan-out FILE]
                                   verify, decrypt into staging and validate an
                                   archive; writes a restore plan, changes nothing
+                                  (HEX must be the console/API artifactSha256)
   restore --confirm --plan FILE [--identity FILE]
                                   apply a prepared system restore (destructive;
                                   requires a release checkout for scripts/restore.sh)
@@ -138,6 +139,11 @@ ofctl_print_version() {
 
 ofctl_init() {
   installer_init_core
+  # Mutating commands take the install lock without ever running the
+  # installer's argument defaults, so establish the shared config-root
+  # default here. An explicit environment value or --config-root (parsed
+  # before ofctl_init) always wins.
+  installation_ensure_config_root_default
 }
 
 # Common option parsing. Command-specific flags are left in OFCTL_ARGS for the
@@ -946,20 +952,25 @@ ofctl_cmd_backup() {
 # implementation.
 
 ofctl_restore_expected_sha_or_die() {
-  local archive=$1 override=${2:-} skip=${3:-0}
+  local archive=$1 override=${2:-} skip=${3:-0} trust_sidecar=${4:-0}
   local sidecar="$archive.sha256" expected=''
-  if [[ -n $override ]]; then
-    expected=$override
-  elif [[ -f $sidecar ]]; then
-    expected=$(sed -n '1p' "$sidecar" | awk '{print $1}')
-  elif ((skip == 1)); then
-    log_warn 'no checksum sidecar and --skip-verify was given: the archive integrity is unproven'
-    printf '%s' ''
-    return 0
-  else
+  if ((skip == 1)); then
     die_input 'E_RESTORE_CHECKSUM' \
-      "no checksum for $archive; keep the $sidecar sidecar, pass --sha256 HEX (the artifactSha256 the backup job recorded), or use --skip-verify after checking the archive by other means"
+      '--skip-verify cannot prepare a root restore; pass --sha256 HEX (the independent artifactSha256 the backup job recorded)'
   fi
+  if ((trust_sidecar == 1)); then
+    die_input 'E_RESTORE_CHECKSUM' \
+      '--trust-adjacent-sidecar is limited to restore.sh --verify-only corruption inspection and cannot prepare a root restore; pass --sha256 HEX (the independent artifactSha256 the backup job recorded)'
+  fi
+  if [[ -z $override ]]; then
+    if [[ -f $sidecar ]]; then
+      die_input 'E_RESTORE_CHECKSUM' \
+        "archive-adjacent $sidecar is corruption detection only, not restore authorization; pass --sha256 HEX (the artifactSha256 the backup job recorded)"
+    fi
+    die_input 'E_RESTORE_CHECKSUM' \
+      "no independent checksum for $archive; pass --sha256 HEX (the artifactSha256 the backup job recorded)"
+  fi
+  expected=$override
   expected=$(printf '%s' "$expected" | tr 'A-F' 'a-f')
   printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$' || \
     die_input 'E_RESTORE_CHECKSUM' "expected sha256 is not a 64-character hex digest: $expected"
@@ -1046,7 +1057,7 @@ ofctl_restore_validate_payload_or_die() {
 }
 
 ofctl_restore_require_empty_config_root_or_die() {
-  local root=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+  local root=${OPENFLARE_CONFIG_ROOT:-$OPENFLARE_DEFAULT_CONFIG_ROOT}
   installation_require_absolute_path "$root" 'config root'
   # restore.sh reads this from the environment; keep the CLI's chosen target
   # and the applied target identical.
@@ -1067,24 +1078,23 @@ ofctl_restore_plan_field() {
 }
 
 ofctl_restore_prepare() {
-  local archive=$1 override_sha=${2:-} identity=${3:-} skip=${4:-0} plan_out=${5:-}
+  local archive=$1 override_sha=${2:-} identity=${3:-} skip=${4:-0} plan_out=${5:-} trust_sidecar=${6:-0}
   archive=$(ofctl_abs_path "$archive")
   [[ ! -L $archive ]] || die_input 'E_RESTORE_ARCHIVE' "refusing symlink archive: $archive"
   [[ -f $archive && -r $archive ]] || die_input 'E_RESTORE_ARCHIVE' "archive is not a readable file: $archive"
 
   ofctl_restore_require_empty_config_root_or_die
 
-  local expected actual checksum_verified=0
-  if [[ -n $override_sha || -f "$archive.sha256" ]]; then
-    checksum_verified=1
-  fi
-  expected=$(ofctl_restore_expected_sha_or_die "$archive" "$override_sha" "$skip") || exit $?
+  # A plan is preparation for a root restore, so the digest must be the
+  # independently supplied plane record. Sidecar agreement and verification
+  # bypasses are limited to restore.sh --verify-only inspection.
+  local expected actual checksum_source='sha256-flag'
+  expected=$(ofctl_restore_expected_sha_or_die "$archive" "$override_sha" "$skip" "$trust_sidecar") || exit $?
   actual=$(ofctl_sha256_file "$archive") || exit $?
-  if [[ -n $expected && $actual != "$expected" ]]; then
+  if [[ $actual != "$expected" ]]; then
     die_input 'E_RESTORE_CHECKSUM' \
       "archive checksum mismatch: expected $expected, got $actual. The archive is truncated, corrupted or not the backup you think it is"
   fi
-  expected=$actual
 
   local encrypted=0 identity_abs=''
   if ofctl_restore_archive_is_age_encrypted "$archive"; then
@@ -1109,8 +1119,8 @@ ofctl_restore_prepare() {
     chmod 600 "$plain"
     ofctl_restore_decrypt_or_die "$archive" "$plain" "$identity"
   fi
-  tar -xzf "$plain" -C "$stage/extract" || \
-    die_input 'E_RESTORE_ARCHIVE' 'archive extraction failed: not a valid OpenFlare backup archive'
+  restore_archive_extract "$plain" "$stage/extract" || \
+    die_input 'E_RESTORE_ARCHIVE' 'archive extraction failed: not a valid or safe OpenFlare backup archive'
   ofctl_restore_validate_payload_or_die "$stage/extract"
 
   local manifest_body job_id kind started database plan archive_bytes
@@ -1129,10 +1139,7 @@ ofctl_restore_prepare() {
     die_input 'E_RESTORE_PLAN' "plan file already exists: $plan (remove it or pass --plan-out with another path)"
   fi
 
-  local integrity_note='archive verified'
-  if ((checksum_verified == 0)); then
-    integrity_note='archive integrity was not independently verified (--skip-verify)'
-  fi
+  local integrity_note='archive verified against the independently supplied artifactSha256'
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: $integrity_note ($actual), payload validated; would write plan $plan"
     log_info "dry-run: apply later with: ofctl restore --confirm --plan $plan"
@@ -1147,6 +1154,7 @@ ofctl_restore_prepare() {
   "archive": "$(ofctl_json_escape "$archive")",
   "archiveBytes": $archive_bytes,
   "archiveSha256": "$(ofctl_json_escape "$expected")",
+  "checksumSource": "$(ofctl_json_escape "$checksum_source")",
   "encrypted": $([[ $encrypted == 1 ]] && printf true || printf false),
   "identity": "$(ofctl_json_escape "$identity_abs")",
   "manifest": {
@@ -1202,12 +1210,23 @@ ofctl_restore_confirm() {
   [[ ! -L $plan ]] || die_input 'E_RESTORE_PLAN' "refusing symlink plan: $plan"
   [[ -f $plan && -r $plan ]] || die_input 'E_RESTORE_PLAN' "restore plan is not readable: $plan"
 
-  local body version archive sha encrypted plan_identity identity archive_bytes actual
+  local body version archive sha encrypted plan_identity identity archive_bytes actual checksum_source
   body=$(cat "$plan")
   version=$(printf '%s' "$body" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
   [[ $version == 1 ]] || die_input 'E_RESTORE_PLAN' 'unsupported restore plan version'
   archive=$(ofctl_restore_plan_field "$body" archive) || archive=''
   sha=$(ofctl_restore_plan_field "$body" archiveSha256) || sha=''
+  # Plans written before checksumSource existed carry no source; the digest
+  # is still re-verified against the archive bytes below and by restore.sh.
+  checksum_source=$(ofctl_restore_plan_field "$body" checksumSource) || checksum_source=''
+  case $checksum_source in
+    ''|sha256-flag) ;;
+    adjacent-sidecar|none)
+      die_input 'E_RESTORE_PLAN' \
+        "restore plan checksum source '$checksum_source' is not independent restore authorization; prepare again with --sha256 HEX (the console/API artifactSha256)"
+      ;;
+    *) die_input 'E_RESTORE_PLAN' "restore plan has an invalid checksum source: $checksum_source" ;;
+  esac
   encrypted=$(printf '%s' "$body" | sed -n \
     -e 's/.*"encrypted"[[:space:]]*:[[:space:]]*true.*/true/p' \
     -e 's/.*"encrypted"[[:space:]]*:[[:space:]]*false.*/false/p' | head -n 1)
@@ -1251,6 +1270,8 @@ ofctl_restore_confirm() {
   if [[ $encrypted == true ]]; then
     args+=(--identity "$identity")
   fi
+  # The plan digest is passed to restore.sh as --sha256 so the exact bytes
+  # validated at prepare time are verified again immediately before restore.
   log_info "applying restore from $archive"
   ofctl_restore_exec_or_die "$script" "${args[@]}"
 }
@@ -1258,7 +1279,7 @@ ofctl_restore_confirm() {
 ofctl_cmd_restore() {
   ofctl_parse_options "$@"
   set -- "${OFCTL_ARGS[@]}"
-  local mode='' archive='' plan='' plan_out='' sha='' identity='' skip=0
+  local mode='' archive='' plan='' plan_out='' sha='' identity='' skip=0 trust_sidecar=0
   while (($#)); do
     case $1 in
       --prepare)
@@ -1304,6 +1325,9 @@ ofctl_cmd_restore() {
       --skip-verify)
         skip=1
         ;;
+      --trust-adjacent-sidecar)
+        trust_sidecar=1
+        ;;
       -*)
         die_usage 'E_CLI' "unknown option: $1"
         ;;
@@ -1317,7 +1341,7 @@ ofctl_cmd_restore() {
   # A system restore republishes the whole config root, including its .env;
   # an env-file override would silently apply to a file the archive replaces.
   if [[ -n ${OPENFLARE_ENV_FILE:-} ]]; then
-    local root=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+    local root=${OPENFLARE_CONFIG_ROOT:-$OPENFLARE_DEFAULT_CONFIG_ROOT}
     [[ $OPENFLARE_ENV_FILE == "$root/.env" ]] || \
       die_usage 'E_CLI' 'restore rebuilds the config root; --env-file is not supported (use --config-root)'
   fi
@@ -1326,13 +1350,13 @@ ofctl_cmd_restore() {
     prepare)
       [[ -z $plan ]] || die_usage 'E_CLI' '--plan belongs to restore --confirm; use --plan-out for --prepare'
       [[ -n $archive ]] || die_usage 'E_CLI' 'restore --prepare requires an archive path'
-      ofctl_restore_prepare "$archive" "$sha" "${identity:-${OPENFLARE_BACKUP_AGE_IDENTITY:-}}" "$skip" "$plan_out"
+      ofctl_restore_prepare "$archive" "$sha" "${identity:-${OPENFLARE_BACKUP_AGE_IDENTITY:-}}" "$skip" "$plan_out" "$trust_sidecar"
       ;;
     confirm)
       [[ -z $archive ]] || die_usage 'E_CLI' 'restore --confirm reads the archive from the plan; no archive argument is accepted'
       [[ -z $plan_out ]] || die_usage 'E_CLI' '--plan-out belongs to restore --prepare'
-      [[ -z $sha && $skip == 0 ]] || \
-        die_usage 'E_CLI' '--sha256 and --skip-verify belong to restore --prepare; --confirm reuses the verified plan'
+      [[ -z $sha && $skip == 0 && $trust_sidecar == 0 ]] || \
+        die_usage 'E_CLI' '--sha256, --skip-verify and --trust-adjacent-sidecar belong to restore --prepare; --confirm reuses the prepared plan'
       [[ -n $plan ]] || die_usage 'E_CLI' 'restore --confirm requires --plan FILE from restore --prepare'
       ofctl_restore_confirm "$plan" "$identity"
       ;;

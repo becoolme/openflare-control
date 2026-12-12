@@ -42,18 +42,25 @@ export class WorkspaceManager {
   async cleanupStale() {
     await this.prepare()
     for (const entry of await readdir(this.rootDir)) {
-      if (/^[a-z0-9]{26}-/.test(entry)) {
+      if (/^([a-z0-9]{26}|dep_[0-9a-f]{20})-/.test(entry)) {
         await rm(join(this.rootDir, entry), { recursive: true, force: true })
       }
     }
   }
 
   /**
-   * @param {string} deploymentId 26 lowercase alphanumeric plane id
+   * The id only names the per-job directory (via mkdtemp), so this accepts
+   * both plane deployment id shapes that share this manager: the git
+   * runner's bare 26 lowercase alphanumeric ids and the container build
+   * runner's `dep_` + 20 hex ids. Anything else is refused before it can
+   * become a path.
+   *
+   * @param {string} deploymentId plane deployment id
    * @returns {Promise<{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> }>}
    */
   async create(deploymentId) {
-    if (!/^[a-z0-9]{26}$/.test(deploymentId)) throw new Error('invalid deployment id for workspace')
+    if (!/^([a-z0-9]{26}|dep_[0-9a-f]{20})$/.test(deploymentId))
+      throw new Error('invalid deployment id for workspace')
     await this.prepare()
     const rootDir = await mkdtemp(join(this.rootDir, `${deploymentId}-`))
     await chmod(rootDir, 0o700)

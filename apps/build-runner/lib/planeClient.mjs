@@ -379,11 +379,18 @@ export class PlaneClient {
    * @returns {Promise<Record<string, unknown>>}
    */
   async completeBuild(buildId, runnerId, completion) {
+    // The plane wire field is `imageRef` (its completion schema is strict);
+    // the executor result names the same value `image` internally.
     const send = () =>
       this.request(
         'POST',
         `/api/internal/image-builds/jobs/${encodeURIComponent(buildId)}/complete`,
-        { runnerId, ...completion },
+        {
+          runnerId,
+          attempt: completion.attempt,
+          digest: completion.digest,
+          imageRef: completion.image,
+        },
         'complete'
       )
     let payload
