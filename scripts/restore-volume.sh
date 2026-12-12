@@ -26,7 +26,10 @@
 # with a short-lived download URL and the recorded sha256.
 #
 # Safety rules:
-#   * the archive checksum must match before a byte is decrypted;
+#   * the archive checksum must match before a byte is decrypted — an
+#     adjacent .sha256 sidecar is not trusted by default (it can be replaced
+#     together with the archive) and needs explicit --trust-adjacent-sidecar,
+#     which downgrades the check to corruption-only;
 #   * the archive must be age-encrypted (volume backups always are);
 #   * prepare never writes the target volume — it extracts into a volume
 #     labelled `openflare.restore.of=<target>`;
@@ -42,11 +45,13 @@ info() { echo "restore-volume: $*" >&2; }
 
 USAGE="usage: $0 <archive.tar.zst.age | https-url> --sha256 HEX --identity AGE_IDENTITY_FILE (--volume-id ID | --docker-volume NAME) --prepare [--plan-out FILE]
        $0 --apply --plan FILE --confirm [--grace-days N]
-       $0 <archive.tar.zst.age | https-url> --sha256 HEX --verify-only"
+       $0 <archive.tar.zst.age | https-url> --sha256 HEX --verify-only
+       (--trust-adjacent-sidecar accepts an adjacent .sha256 sidecar as a corruption-only check instead of --sha256)"
 MODE=''
 SOURCE=''
 IDENTITY="${OPENFLARE_BACKUP_AGE_IDENTITY:-}"
 EXPECTED_SHA256=''
+TRUST_ADJACENT_SIDECAR=0
 VOLUME_ID=''
 DOCKER_VOLUME=''
 PLAN_IN=''
@@ -64,6 +69,7 @@ while [ $# -gt 0 ]; do
     --identity=*) IDENTITY="${1#*=}" ;;
     --sha256) need_arg "$1" $#; shift; EXPECTED_SHA256="$1" ;;
     --sha256=*) EXPECTED_SHA256="${1#*=}" ;;
+    --trust-adjacent-sidecar) TRUST_ADJACENT_SIDECAR=1 ;;
     --volume-id) need_arg "$1" $#; shift; VOLUME_ID="$1" ;;
     --volume-id=*) VOLUME_ID="${1#*=}" ;;
     --docker-volume) need_arg "$1" $#; shift; DOCKER_VOLUME="$1" ;;
@@ -139,11 +145,28 @@ verify_checksum() {
   local source_name="$1" archive="$2"
   local sidecar="${archive}.sha256"
   local checksum_source=''
+  local checksum_trust=''
   if [ -n "$EXPECTED_SHA256" ]; then
     checksum_source='--sha256'
+    checksum_trust='independent'
   elif [ -f "$sidecar" ]; then
+    # An adjacent sidecar travels with the archive (offsite copies share the
+    # same storage credentials and prefix), so it is not an independent trust
+    # source: whoever replaces the archive can replace the sidecar to match.
+    # Accept it only on the operator's explicit --trust-adjacent-sidecar, as
+    # a corruption-only check, before anything is decrypted or extracted.
+    [ "$TRUST_ADJACENT_SIDECAR" = 1 ] \
+      || die "refusing to trust the adjacent checksum sidecar ${sidecar} as the restore integrity gate.
+  A sidecar stored next to the archive can be replaced together with the
+  archive, so matching it proves only that the two files agree — not that
+  this is the backup the plane recorded.
+  Pass --sha256 HEX with the sha256 the console/API recorded for this
+  backup, obtained independently of the archive's storage. Only if that
+  digest is genuinely unavailable, re-run with --trust-adjacent-sidecar
+  to accept a corruption-only check."
     EXPECTED_SHA256="$(head -n 1 -- "$sidecar" | awk '{print $1}')"
     checksum_source="$sidecar"
+    checksum_trust='adjacent-sidecar'
   fi
   if [ -n "$checksum_source" ]; then
     EXPECTED_SHA256="$(printf '%s' "$EXPECTED_SHA256" | tr 'A-F' 'a-f')"
@@ -155,13 +178,24 @@ verify_checksum() {
   expected ${EXPECTED_SHA256} (from ${checksum_source})
   actual   ${actual}
   The archive is truncated, corrupted or not the backup you think it is."
-    info "archive sha256 verified (${actual}, from ${checksum_source})"
+    if [ "$checksum_trust" = 'independent' ]; then
+      info "archive sha256 verified (${actual}, from ${checksum_source} — independently supplied digest)"
+    else
+      info "archive sha256 matches the adjacent sidecar only (${actual}, from ${checksum_source})"
+      info 'WARNING: CORRUPTION-ONLY CHECK — authenticity NOT established.'
+      info '         The sidecar travels with the archive, so anyone able to replace'
+      info '         the archive could replace the sidecar to match. This check detects'
+      info '         truncation and corruption, not substitution. Prefer --sha256 HEX'
+      info '         with the sha256 the console/API recorded for this backup.'
+    fi
   elif [ "$SKIP_VERIFY" = 1 ]; then
     info 'WARNING: NO CHECKSUM VERIFICATION (--skip-verify) — the archive integrity is UNPROVEN.'
   else
     die "no checksum for ${source_name} — refusing to restore an unverified archive.
-  Keep the ${source_name}.sha256 sidecar next to the archive, or pass --sha256 HEX
-  (the sha256 shown for this backup in the console/API)."
+  Pass --sha256 HEX (the sha256 the console/API recorded for this backup,
+  obtained independently of the archive's storage). A ${source_name}.sha256
+  sidecar next to the archive is accepted only with the explicit
+  --trust-adjacent-sidecar flag, and then only as a corruption check."
   fi
 }
 
