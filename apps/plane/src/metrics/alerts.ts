@@ -152,18 +152,30 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
       const { rows } = await pool.query(
         `select rule, subject, team_id, state, started_at, detail from plane_metric_alerts`
       )
-      const out = new Map<string, AlertEvent>()
+      const out = new Map<string, { event: AlertEvent; keyCanonical: boolean }>()
       for (const r of rows) {
-        out.set(stateKey(r.rule, r.subject), {
+        const stored = {
           rule: r.rule as AnyRuleId,
           subject: r.subject as string,
           teamId: (r.team_id as string | null) ?? null,
           state: r.state as AlertEvent['state'],
           startedAt: new Date(r.started_at as Date).getTime(),
           detail: (r.detail ?? {}) as Record<string, unknown>,
-        })
+        }
+        const event = persistentAlertFields(stored)
+        const key = stateKey(event.rule, event.subject)
+        const keyCanonical = event.subject === stored.subject
+        const prev = out.get(key)
+        if (
+          !prev ||
+          (keyCanonical && !prev.keyCanonical) ||
+          (keyCanonical === prev.keyCanonical &&
+            event.state === 'firing' &&
+            prev.event.state !== 'firing')
+        )
+          out.set(key, { event, keyCanonical })
       }
-      return out
+      return new Map([...out].map(([key, value]) => [key, value.event]))
     },
     async save(raw) {
       const e = persistentAlertFields(raw)

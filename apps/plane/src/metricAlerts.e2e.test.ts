@@ -125,6 +125,36 @@ maybe('metric alerts e2e', () => {
     }
   })
 
+  it('canonicalizes a legacy overlong identity without duplicating alert state', async () => {
+    const state = pgAlertStateStore(pool)
+    const legacySubject = `container:legacy-${'x'.repeat(2200)}`
+    try {
+      await pool.query(
+        `insert into plane_metric_alerts (rule, subject, team_id, state, started_at)
+         values ($1,$2,$3,'firing',$4)`,
+        ['user:ar_legacy_long', legacySubject, teamA, new Date(Date.UTC(2026, 5, 1, 12))]
+      )
+      const first = [...(await state.load()).values()].filter(
+        (alert) => alert.rule === 'user:ar_legacy_long'
+      )
+      expect(first).toHaveLength(1)
+      expect(first[0]).toMatchObject({ state: 'firing', teamId: teamA })
+      expect(first[0]!.subject).not.toBe(legacySubject)
+      expect(Buffer.byteLength(first[0]!.subject, 'utf8')).toBeLessThanOrEqual(
+        ALERT_SUBJECT_MAX_BYTES
+      )
+
+      await state.save({ ...first[0]!, state: 'resolved' })
+      const second = [...(await state.load()).values()].filter(
+        (alert) => alert.rule === 'user:ar_legacy_long'
+      )
+      expect(second).toHaveLength(1)
+      expect(second[0]).toMatchObject({ state: 'resolved', subject: first[0]!.subject })
+    } finally {
+      await pool.query('delete from plane_metric_alerts where rule=$1', ['user:ar_legacy_long'])
+    }
+  })
+
   it('prunes only resolved alerts older than the cutoff', async () => {
     const state = pgAlertStateStore(pool)
     await state.save(event({ subject: 'old-resolved', state: 'resolved' }))
