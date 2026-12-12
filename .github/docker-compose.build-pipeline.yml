@@ -31,5 +31,9 @@ services:
   build-runner:
     environment:
       BUILD_RUNNER_REGISTRY_CA_FILE: '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}'
+      # The lane proves the per-owner build cache end to end (§13.3 of the
+      # build-cache design): the plane records a per-project policy on new
+      # jobs and the runner's cache mode is what actually enables reuse.
+      BUILD_CACHE_MODE: 'per-project'
     volumes:
       - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:ro'
