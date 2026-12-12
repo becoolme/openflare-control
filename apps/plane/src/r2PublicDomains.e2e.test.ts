@@ -186,6 +186,16 @@ maybe('R2 public bucket domain ownership', () => {
     })
     expect(await publishedHostnames()).toContain(hostname)
 
+    // Later reconciles (toggling public access) must keep a proven claim
+    // verified instead of sending it back through the challenge.
+    for (const enabled of [false, true]) {
+      expect(
+        (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled })).status
+      ).toBe(200)
+    }
+    expect(await claim(hostname)).toMatchObject({ status: 'VERIFIED', kind: 'CUSTOM' })
+    expect(await publishedHostnames()).toContain(hostname)
+
     const removed = await call('DELETE', `${base}/r2/buckets/${bucket}/domains/${hostname}`)
     expect(removed.status).toBe(200)
     expect(await claim(hostname)).toBeUndefined()

@@ -284,8 +284,10 @@ export async function syncR2PublicAccess(
         if (managed) continue
         // Earlier plane builds inserted operator-supplied R2 domains as
         // MANAGED/VERIFIED. Force those rows back through the DNS challenge
-        // instead of letting a pre-existing takeover keep routing.
-        if (claim.kind !== 'CUSTOM' || claim.status !== 'PENDING') {
+        // instead of letting a pre-existing takeover keep routing. A CUSTOM
+        // row that already passed the challenge keeps its verification: every
+        // later reconcile (toggle, another domain) would otherwise unroute it.
+        if (claim.kind !== 'CUSTOM') {
           await client.query(
             `update plane_hostnames set status='PENDING', kind='CUSTOM', verified_at=null,
                verification_token=null, verification_expires_at=null, last_checked_at=null
