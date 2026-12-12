@@ -453,6 +453,32 @@ function generateJwt(token: CatalogToken): string {
   return `${encodedHeader}.${encodedPayload}.${signature}`
 }
 
+const GENERATED_TOKEN = /__OPENFLARE_GENERATED_\d+__/g
+
+/**
+ * A JWT signed with a key that is readable in the operator catalog could be
+ * forged for every deployment of the template. A catalog-supplied signing
+ * secret is therefore accepted only when it references sensitive tokens that
+ * this expansion already generated; a forward reference would otherwise sign
+ * with the literal, public placeholder.
+ */
+function assertJwtSecretIsGenerated(
+  templateId: string,
+  token: CatalogToken,
+  generated: ReadonlyMap<string, CatalogToken>
+): void {
+  if (token.helper !== 'jwt' || token.length) return
+  if (typeof token.secret !== 'string' || token.secret === '') return
+  const referenced = token.secret.match(GENERATED_TOKEN) ?? []
+  if (referenced.length > 0 && referenced.every((name) => generated.get(name)?.sensitive === true))
+    return
+  throw new OfControlError(
+    422,
+    `Catalog template '${templateId}' signs a generated JWT with a secret that is not generated for this deployment`,
+    'OF_TEMPLATE_UNSUPPORTED'
+  )
+}
+
 function substituteTokens(value: unknown, replacements: ReadonlyMap<string, string>): unknown {
   if (typeof value === 'string') {
     let out = value
@@ -633,8 +659,11 @@ export function expandCatalogTemplate(
   const domainValue = (token: CatalogToken) => domainTokenHosts.get(token.token) ?? primaryDomain
 
   const replacements = new Map<string, string>()
+  const generatedTokens = new Map<string, CatalogToken>()
   for (const token of recipe.tokens) {
+    assertJwtSecretIsGenerated(template.id, token, generatedTokens)
     replacements.set(token.token, generateTokenValue(token, replacements, domainValue))
+    generatedTokens.set(token.token, token)
   }
   const materialized = scrubInputPlaceholders(
     substituteTokens(
