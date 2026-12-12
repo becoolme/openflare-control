@@ -300,7 +300,7 @@ export async function runLiveRecipe({
           assert.ok(Array.isArray(rows))
           body = {
             ...body,
-            [step.select.path]: rows.filter((row) => row[step.select.key] === step.select.value),
+            [step.select.path]: rows.filter((row) => valueAt(row, step.select.key) === step.select.value),
           }
         }
         for (const assertion of step.assertions) {
