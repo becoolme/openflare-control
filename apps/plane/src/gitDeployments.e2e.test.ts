@@ -457,9 +457,11 @@ maybe('GitHub git-deploy plane foundation', () => {
         branch: 'main',
         rootDirectory,
       })
+    // The fixture already binds this repository at '.', so both claimants use
+    // their own unused roots; only the installation claim can refuse one.
     const [a, b] = await Promise.all([
-      bind(first, firstWorker, '.'),
-      bind(second, secondWorker, 'apps/other'),
+      bind(first, firstWorker, 'apps/first'),
+      bind(second, secondWorker, 'apps/second'),
     ])
     expect([a.status, b.status].sort()).toEqual([201, 403])
     const winner = a.status === 201 ? first : second
