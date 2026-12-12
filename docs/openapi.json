@@ -21339,6 +21339,7 @@
                     ]
                   },
                   "exportedClassNames": {
+                    "maxItems": 64,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -25817,6 +25818,7 @@
                     ]
                   },
                   "exportedClassNames": {
+                    "maxItems": 64,
                     "type": "array",
                     "items": {
                       "type": "string",
