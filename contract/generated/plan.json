@@ -8951,6 +8951,66 @@
           "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
         },
         {
+          "id": "backups.volumes.backups.restore.prepare",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts"
+          ],
+          "description": "Prepare a staged container volume restore on the target cell. The plane mints object identity and validation facts only; the cell obtains a short-lived download URL through its authenticated internal channel and validates into staging without touching the target volume."
+        },
+        {
+          "id": "backups.volumes.restores.list",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes/{volumeId}/restores",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts"
+          ],
+          "description": "List staged restores for one container volume, including prepare/apply state, stage identity, validation evidence and terminal errors."
+        },
+        {
+          "id": "backups.volumes.restores.get",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts"
+          ],
+          "description": "Read one staged restore for polling between prepare, confirmation and apply."
+        },
+        {
+          "id": "backups.volumes.restores.apply",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts"
+          ],
+          "description": "Apply a validated staged restore after explicit confirmation bound to the exact current stageId. The apply op is minted only at this step."
+        },
+        {
           "id": "backups.volumes.backups.protection.put",
           "method": "PUT",
           "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
@@ -9034,6 +9094,38 @@
             "kind": "status-quo"
           },
           "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+        },
+        {
+          "operation": "backups.volumes.backups.restore.prepare",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+          "io": "body",
+          "fields": [
+            "applyMode",
+            "preRestoreGraceDays",
+            "recipientPublicKey",
+            "targetCellId"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted prepare bodies, unsupported target cells, busy conflicts and API-key denial."
+        },
+        {
+          "operation": "backups.volumes.restores.apply",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+          "io": "body",
+          "fields": [
+            "confirm",
+            "stageId"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers missing confirmation, stale stage confirmation, successful apply minting and API-key denial."
         },
         {
           "operation": "backups.volumes.backups.protection.put",
@@ -9250,6 +9342,186 @@
             "kind": "status-quo"
           },
           "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.volumes.backups.restore.prepare",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+          "fields": [
+            "restore.applyMode",
+            "restore.applyOpId",
+            "restore.applyResult",
+            "restore.applyStartedAt",
+            "restore.backupId",
+            "restore.bytes",
+            "restore.confirmedAt",
+            "restore.confirmedBy",
+            "restore.containerId",
+            "restore.containerName",
+            "restore.createdAt",
+            "restore.destinationId",
+            "restore.error",
+            "restore.errorCode",
+            "restore.finishedAt",
+            "restore.id",
+            "restore.objectKey",
+            "restore.payloadKind",
+            "restore.preRestoreGraceDays",
+            "restore.prepareOpId",
+            "restore.prepareResult",
+            "restore.preparedAt",
+            "restore.recipientPublicKey",
+            "restore.sha256",
+            "restore.sourceCellId",
+            "restore.stageId",
+            "restore.startedAt",
+            "restore.status",
+            "restore.targetCellId",
+            "restore.teamId",
+            "restore.validation",
+            "restore.volumeId",
+            "restore.volumeName"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/volumeBackups.e2e.test.ts asserts the prepare response, exact op payload without URLs or secrets, staging ack validation and audit rows."
+        },
+        {
+          "operation": "backups.volumes.restores.list",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes/{volumeId}/restores",
+          "fields": [
+            "restores[].applyMode",
+            "restores[].applyOpId",
+            "restores[].applyResult",
+            "restores[].applyStartedAt",
+            "restores[].backupId",
+            "restores[].bytes",
+            "restores[].confirmedAt",
+            "restores[].confirmedBy",
+            "restores[].containerId",
+            "restores[].containerName",
+            "restores[].createdAt",
+            "restores[].destinationId",
+            "restores[].error",
+            "restores[].errorCode",
+            "restores[].finishedAt",
+            "restores[].id",
+            "restores[].objectKey",
+            "restores[].payloadKind",
+            "restores[].preRestoreGraceDays",
+            "restores[].prepareOpId",
+            "restores[].prepareResult",
+            "restores[].preparedAt",
+            "restores[].recipientPublicKey",
+            "restores[].sha256",
+            "restores[].sourceCellId",
+            "restores[].stageId",
+            "restores[].startedAt",
+            "restores[].status",
+            "restores[].targetCellId",
+            "restores[].teamId",
+            "restores[].validation",
+            "restores[].volumeId",
+            "restores[].volumeName"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/volumeBackups.e2e.test.ts reads the restore list while polling the staged lifecycle."
+        },
+        {
+          "operation": "backups.volumes.restores.get",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}",
+          "fields": [
+            "restore.applyMode",
+            "restore.applyOpId",
+            "restore.applyResult",
+            "restore.applyStartedAt",
+            "restore.backupId",
+            "restore.bytes",
+            "restore.confirmedAt",
+            "restore.confirmedBy",
+            "restore.containerId",
+            "restore.containerName",
+            "restore.createdAt",
+            "restore.destinationId",
+            "restore.error",
+            "restore.errorCode",
+            "restore.finishedAt",
+            "restore.id",
+            "restore.objectKey",
+            "restore.payloadKind",
+            "restore.preRestoreGraceDays",
+            "restore.prepareOpId",
+            "restore.prepareResult",
+            "restore.preparedAt",
+            "restore.recipientPublicKey",
+            "restore.sha256",
+            "restore.sourceCellId",
+            "restore.stageId",
+            "restore.startedAt",
+            "restore.status",
+            "restore.targetCellId",
+            "restore.teamId",
+            "restore.validation",
+            "restore.volumeId",
+            "restore.volumeName"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/volumeBackups.e2e.test.ts reads READY and DONE restore rows and asserts stage/result/confirmation fields."
+        },
+        {
+          "operation": "backups.volumes.restores.apply",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+          "fields": [
+            "restore.applyMode",
+            "restore.applyOpId",
+            "restore.applyResult",
+            "restore.applyStartedAt",
+            "restore.backupId",
+            "restore.bytes",
+            "restore.confirmedAt",
+            "restore.confirmedBy",
+            "restore.containerId",
+            "restore.containerName",
+            "restore.createdAt",
+            "restore.destinationId",
+            "restore.error",
+            "restore.errorCode",
+            "restore.finishedAt",
+            "restore.id",
+            "restore.objectKey",
+            "restore.payloadKind",
+            "restore.preRestoreGraceDays",
+            "restore.prepareOpId",
+            "restore.prepareResult",
+            "restore.preparedAt",
+            "restore.recipientPublicKey",
+            "restore.sha256",
+            "restore.sourceCellId",
+            "restore.stageId",
+            "restore.startedAt",
+            "restore.status",
+            "restore.targetCellId",
+            "restore.teamId",
+            "restore.validation",
+            "restore.volumeId",
+            "restore.volumeName"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/volumeBackups.e2e.test.ts asserts the apply response and exact apply op payload bound to the validated stageId."
         },
         {
           "operation": "backups.volumes.backups.protection.put",
@@ -10238,6 +10510,66 @@
       "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
     },
     {
+      "id": "backups.volumes.backups.restore.prepare",
+      "method": "POST",
+      "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts"
+      ],
+      "description": "Prepare a staged container volume restore on the target cell. The plane mints object identity and validation facts only; the cell obtains a short-lived download URL through its authenticated internal channel and validates into staging without touching the target volume."
+    },
+    {
+      "id": "backups.volumes.restores.list",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes/{volumeId}/restores",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts"
+      ],
+      "description": "List staged restores for one container volume, including prepare/apply state, stage identity, validation evidence and terminal errors."
+    },
+    {
+      "id": "backups.volumes.restores.get",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts"
+      ],
+      "description": "Read one staged restore for polling between prepare, confirmation and apply."
+    },
+    {
+      "id": "backups.volumes.restores.apply",
+      "method": "POST",
+      "path": "/api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts"
+      ],
+      "description": "Apply a validated staged restore after explicit confirmation bound to the exact current stageId. The apply op is minted only at this step."
+    },
+    {
       "id": "backups.volumes.backups.protection.put",
       "method": "PUT",
       "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
@@ -10270,7 +10602,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4021,
+    "generatedCases": 4048,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -114349,6 +114681,1208 @@
       "owner": "derived-zod-surface",
       "status": "supported",
       "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "applyMode",
+      "derivedField": {
+        "path": "applyMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "swap-existing",
+            "require-empty"
+          ]
+        },
+        "values": [
+          "swap-existing",
+          "require-empty"
+        ]
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "applyMode",
+      "derivedField": {
+        "path": "applyMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "swap-existing",
+            "require-empty"
+          ]
+        },
+        "values": [
+          "swap-existing",
+          "require-empty"
+        ]
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "applyMode",
+      "derivedField": {
+        "path": "applyMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "swap-existing",
+            "require-empty"
+          ]
+        },
+        "values": [
+          "swap-existing",
+          "require-empty"
+        ]
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "applyMode",
+      "derivedField": {
+        "path": "applyMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "swap-existing",
+            "require-empty"
+          ]
+        },
+        "values": [
+          "swap-existing",
+          "require-empty"
+        ]
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "preRestoreGraceDays",
+      "derivedField": {
+        "path": "preRestoreGraceDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 30,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 31,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "preRestoreGraceDays",
+      "derivedField": {
+        "path": "preRestoreGraceDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 30,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "preRestoreGraceDays",
+      "derivedField": {
+        "path": "preRestoreGraceDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 30,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 30
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 30
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "preRestoreGraceDays",
+      "derivedField": {
+        "path": "preRestoreGraceDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 30,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "preRestoreGraceDays",
+      "derivedField": {
+        "path": "preRestoreGraceDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 30,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "preRestoreGraceDays",
+      "derivedField": {
+        "path": "preRestoreGraceDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 30,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "preRestoreGraceDays",
+      "derivedField": {
+        "path": "preRestoreGraceDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 30,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "recipientPublicKey",
+      "derivedField": {
+        "path": "recipientPublicKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^age1[02-9ac-hj-np-z]{58}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "recipientPublicKey",
+      "derivedField": {
+        "path": "recipientPublicKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^age1[02-9ac-hj-np-z]{58}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "recipientPublicKey",
+      "derivedField": {
+        "path": "recipientPublicKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^age1[02-9ac-hj-np-z]{58}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "recipientPublicKey",
+      "derivedField": {
+        "path": "recipientPublicKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^age1[02-9ac-hj-np-z]{58}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "applyMode": "swap-existing",
+        "preRestoreGraceDays": 1,
+        "recipientPublicKey": "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "confirm",
+      "derivedField": {
+        "path": "confirm",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            true
+          ]
+        },
+        "values": [
+          true
+        ]
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "confirm",
+      "derivedField": {
+        "path": "confirm",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            true
+          ]
+        },
+        "values": [
+          true
+        ]
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "confirm",
+      "derivedField": {
+        "path": "confirm",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            true
+          ]
+        },
+        "values": [
+          true
+        ]
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "confirm",
+      "derivedField": {
+        "path": "confirm",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            true
+          ]
+        },
+        "values": [
+          true
+        ]
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "stageId",
+      "derivedField": {
+        "path": "stageId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        }
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "stageId",
+      "derivedField": {
+        "path": "stageId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        }
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "stageId",
+      "derivedField": {
+        "path": "stageId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        }
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+      "operationPart": "body",
+      "path": "stageId",
+      "derivedField": {
+        "path": "stageId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        }
+      },
+      "base": {
+        "confirm": true,
+        "stageId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
     },
     {
       "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.null",
@@ -341535,6 +343069,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "953d0795a4809e2f873132d30986535bf09ab4a6f2cddc444a0e42ae3d30997e",
-  "planDigest": "f0df807a4fee29a4f4c0481d9a3426f9cc632638ca0b964d074eef4960848981"
+  "definitionsDigest": "36f1940b212a223f88bc91b9f22ccfe9f82771f454e8bb4e525390279e35e772",
+  "planDigest": "5bf44dd457d2f77dea35a53d1d76aa817019cd00224b282a2c969bbd22ddfbf0"
 }

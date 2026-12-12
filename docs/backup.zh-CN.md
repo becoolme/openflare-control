@@ -140,36 +140,31 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 **API**（master token 或带 `backups:read` / `backups:write` 的 API key）：
 
-| 方法与路径                                                           | 作用                              |
-| -------------------------------------------------------------------- | --------------------------------- |
-| `GET /api/v1/backups/volumes`                                        | 卷列表、策略、最近备份与就绪状态  |
-| `PUT /api/v1/backups/volumes/policies`                               | 批量设置策略（含部署前备份）      |
-| `DELETE /api/v1/backups/volumes/policies`                            | 批量删除策略（已有备份保留）      |
-| `POST /api/v1/backups/volumes/:volumeId/run`                         | 立即备份                          |
-| `GET /api/v1/backups/volumes/:volumeId/history`                      | 历史（含 1 小时有效的下载链接）   |
-| `PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection` | 保护/取消保护一个成功备份（审计） |
+| 方法与路径                                                           | 作用                                 |
+| -------------------------------------------------------------------- | ------------------------------------ |
+| `GET /api/v1/backups/volumes`                                        | 卷列表、策略、最近备份与就绪状态     |
+| `PUT /api/v1/backups/volumes/policies`                               | 批量设置策略（含部署前备份）         |
+| `DELETE /api/v1/backups/volumes/policies`                            | 批量删除策略（已有备份保留）         |
+| `POST /api/v1/backups/volumes/:volumeId/run`                         | 立即备份                             |
+| `GET /api/v1/backups/volumes/:volumeId/history`                      | 历史（含 1 小时有效的下载链接）      |
+| `POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore`   | 在目标 cell prepare 一个 staged 恢复 |
+| `GET /api/v1/backups/volumes/:volumeId/restores`                     | 恢复列表                             |
+| `GET /api/v1/backups/volumes/:volumeId/restores/:restoreId`          | 恢复状态/验证证据                    |
+| `POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply`   | 显式确认后 apply staged 恢复         |
+| `PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection` | 保护/取消保护一个成功备份（审计）    |
 
 ### 恢复一个卷
 
-恢复分两步，第一步不会改动线上卷。历史抽屉为每个成功备份给出两条可复制的命令（带下载链接与 sha256）。在**拥有该卷的 cell 主机**上执行：
+恢复分两步，由**目标 cell**执行；第一步不会改动线上卷。常规控制面路径不再要求操作员登录宿主机运行 `restore-volume.sh`（该脚本仍可作为离线/灾难恢复后备路径）。cell 必须报告 `containerVolumeRestore` 能力；没有该能力时 plane 会拒绝创建恢复。
 
-```bash
-# 1. prepare：校验 sha256 → 解密 → 解包到临时卷 → 校验载荷
-sudo ./scripts/restore-volume.sh '<下载链接或本地 .tar.zst.age 文件>' \
-  --sha256 <备份的 sha256> \
-  --identity /path/to/openflare-backup.agekey \
-  --volume-id vol_… \
-  --prepare --plan-out restore-plan-<backupId>.json
+1. `POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore` 创建 prepare。请求包含 `recipientPublicKey`（age X25519 公钥；对应私钥必须由运维或迁移流程带外提供给目标 runner，plane 永远不保存或下发私钥），可选 `targetCellId`、`applyMode`（默认 `swap-existing`）和 `preRestoreGraceDays`（默认 7，范围 1–30）。
+2. 目标 cell 拉到的 prepare op 只包含对象身份、字节数、sha256、payload 类型、验证方式和上述公开参数，**不包含** S3 凭据、预签名 URL 或解密私钥。cell 通过自己的内部认证通道临时索取一条短时下载 URL，先验证字节数和 sha256（不匹配即拒绝，任何字节都不会被解密），再解密、解包到独立的临时 Docker 卷并校验载荷；检测到 PostgreSQL 数据目录时按 PostgreSQL 布局校验。目标卷此时完全未被写入。
+3. 用 `GET /api/v1/backups/volumes/:volumeId/restores/:restoreId` 轮询。prepare 成功后状态为 `READY`，响应给出 `stageId` 与验证证据。
+4. 停止目标容器后，`POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply`，body 必须是 `{"confirm":true,"stageId":"<当前 stageId>"}`。要求回显确切 `stageId` 是为了把确认绑定到已验证的那份暂存内容，而不是一个裸布尔值。plane 此时才创建 apply op；如果暂存内容尚未就绪、确认过期、同一卷已有活动恢复、同一容器已有活动 apply，或 plane 已看到目标容器仍在运行，会返回 409。
 
-# 2. 在 console 停止容器，然后 apply（必须显式 --confirm）
-sudo ./scripts/restore-volume.sh --apply --plan restore-plan-<backupId>.json --confirm
-```
+apply 在 cell 上重新检查目标卷归属、运行中的写者、暂存卷标签和排他性。它先把当前内容复制到带 `openflare.prerestore.*` 标签的恢复前备份卷（按 `preRestoreGraceDays` 保留），再清空目标并把暂存内容换入；复制失败会回滚到恢复前备份。成功后 apply 结果记录恢复前备份卷名，目标容器可以重新启动。未知归属、无标签或所有权冲突的卷永远是冲突，不会被当作“可清理对象”。
 
-prepare 先校验 sha256（不匹配即拒绝，任何字节都不会被解密），再把 `age -d | zstd -d | tar -x` 写入一个新的、带 `openflare.restore.of=<目标>` 标签的临时 Docker 卷，并检查归档非空；如果检测到 `PG_VERSION`/`global/`，会按 PostgreSQL 数据目录校验。目标卷此时完全未被写入。
-
-apply 要求计划文件、`--confirm`、目标卷存在且没有运行中的容器，并对同一目标卷加进程锁（同一时间只能有一个 apply）。它先把当前内容复制到带 `openflare.prerestore.expires` 标签的自动恢复前备份卷（默认保留 7 天，可用 `--grace-days` 调整），再清空目标、把临时卷内容换入；复制失败会自动回滚到恢复前备份。成功后删除临时卷，并在输出中给出恢复前备份卷名。下次 prepare/apply 会自动清理过期的恢复前备份卷。
-
-主机没有 `age`/`zstd` 时在 alpine 容器里安装（需要访问 alpine 镜像源）。`--verify-only` 只做校验，不需要 Docker。恢复完成后在 console 启动容器。
+状态读取接口还有 `GET /api/v1/backups/volumes/:volumeId/restores`。这些接口使用 `backups:read` / `backups:write`；prepare/apply 都是 step-up 操作，apply 为 critical。失败状态保留 `E_VOLUME_RESTORE_*`（cell）或 `OF_VOLUME_RESTORE_*`（plane）错误码；prepare/apply 操作卡住会随过期清扫进入 `EXPIRED`。
 
 ## 关键边界
 

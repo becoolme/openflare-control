@@ -95,6 +95,8 @@ import {
   volumeBackupPolicyInput,
   volumeBackupProtectionInput,
   volumeBackupRunInput,
+  volumeRestoreApplyInput,
+  volumeRestorePrepareInput,
 } from '../admin/volumeBackups.js'
 import { deployBody, versionBody } from '../admin/workers.js'
 import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
@@ -391,6 +393,60 @@ export const VolumeBackup = named(
     payloadFacts: z.looseObject({}),
   }),
   'One container volume backup attempt. The archive is tar + zstd, age-encrypted.'
+)
+
+export const VolumeRestore = named(
+  'VolumeRestore',
+  z.looseObject({
+    id: z.string(),
+    backupId: z.string(),
+    volumeId: z.string(),
+    teamId: z.string(),
+    sourceCellId: z.string(),
+    targetCellId: z.string(),
+    containerId: z.string(),
+    volumeName: z.string(),
+    containerName: z.string(),
+    status: z.enum([
+      'PREPARE_PENDING',
+      'PREPARING',
+      'READY',
+      'APPLY_PENDING',
+      'APPLYING',
+      'DONE',
+      'FAILED',
+      'EXPIRED',
+    ]),
+    destinationId: z.string().nullable(),
+    objectKey: z.string(),
+    bytes: z.number().int(),
+    sha256: z.string(),
+    payloadKind: z.string(),
+    payloadFacts: z.looseObject({}),
+    validation: z.string(),
+    applyMode: z.enum(['swap-existing', 'require-empty']),
+    recipientPublicKey: z.string(),
+    preRestoreGraceDays: z.number().int(),
+    prepareOpId: z.string(),
+    applyOpId: z.string().nullable(),
+    stageId: z.string().nullable(),
+    prepareResult: z.unknown().nullable(),
+    applyResult: z.unknown().nullable(),
+    confirmedBy: z.string().nullable(),
+    confirmedAt: timestamp,
+    error: z.string().nullable(),
+    errorCode: z
+      .string()
+      .nullable()
+      .describe('`E_VOLUME_RESTORE_*` from the cell or `OF_VOLUME_RESTORE_*` from the plane.'),
+    createdAt: z.string(),
+    startedAt: timestamp,
+    preparedAt: timestamp,
+    applyStartedAt: timestamp,
+    finishedAt: timestamp,
+  }),
+  'One staged container volume restore. Prepare validates the verified archive into cell-owned staging; ' +
+    'apply exists only after explicit confirmation and swaps the staged content into the target volume.'
 )
 
 export const VolumeBackupPolicy = named(
@@ -1842,6 +1898,37 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
     }),
+  },
+  'POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore': {
+    summary: 'Prepare a staged container volume restore',
+    description:
+      'Mints a target-cell prepare operation. The payload carries object identity, sha256, byte count, ' +
+      'payload validation metadata and the recipient public key, never a presigned URL or secret. The cell ' +
+      'requests one short-lived download URL through its authenticated internal channel, verifies the archive, ' +
+      'then decrypts/extracts and validates it into staging without touching the target volume. ' +
+      '409 `OF_VOLUME_RESTORE_BUSY` / `_UNSUPPORTED` / `_BACKUP_NOT_RESTORABLE`.',
+    body: volumeRestorePrepareInput,
+    status: 202,
+    response: z.looseObject({ restore: VolumeRestore }),
+  },
+  'GET /api/v1/backups/volumes/:volumeId/restores': {
+    summary: 'List staged restores of a container volume',
+    response: z.looseObject({ restores: z.array(VolumeRestore) }),
+  },
+  'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': {
+    summary: 'Get one staged container volume restore',
+    response: z.looseObject({ restore: VolumeRestore }),
+  },
+  'POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply': {
+    summary: 'Apply a staged container volume restore',
+    description:
+      'Requires `confirm: true` and the exact current `stageId`, binding the confirmation to the validated stage. ' +
+      'The plane refuses while a target container instance is reported running and the runtime re-checks target ' +
+      'ownership, emptiness/exclusivity and write safety before swapping. ' +
+      '409 `OF_VOLUME_RESTORE_NOT_READY` / `_CONFIRMATION_STALE` / `_CONTAINER_RUNNING` / `_BUSY`.',
+    body: volumeRestoreApplyInput,
+    status: 202,
+    response: z.looseObject({ restore: VolumeRestore }),
   },
   'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': {
     summary: 'Protect or unprotect one container volume backup',

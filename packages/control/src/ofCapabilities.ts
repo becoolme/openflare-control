@@ -127,6 +127,8 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'containerVolumeBackup',
   /** `CONTAINER_EXEC` mediated read-only fixed-template ops execute on this cell. */
   'containerExec',
+  /** `CONTAINER_VOLUME_RESTORE` staged prepare/apply ops execute on this cell. */
+  'containerVolumeRestore',
   /** `StandaloneContainerDesired.stopped` is understood: the runner
    * converges stopped containers to zero instances without removing them
    * from desired state. Reported with `standaloneContainers`; an older
