@@ -3323,7 +3323,7 @@ create trigger plane_hostnames_release after delete on plane_hostnames
 -- ciphertext. `revision` bumps on every rotation.
 create table if not exists plane_registry_credentials (
   credential_ref text primary key,
-  team_id text not null,
+  team_id text not null references plane_teams(team_id) on delete cascade,
   name text not null,
   registry text not null,
   username text not null,
@@ -3340,6 +3340,32 @@ create table if not exists plane_registry_credentials (
   unique (team_id, name)
 );
 alter table plane_registry_credentials add column if not exists kind text not null default 'user';
+-- Registry credentials must not outlive their team. Older schemas stored only a
+-- plain `team_id`, so deleting a team left the ciphertext rows behind and a
+-- recycled `team_id` inherited the previous owner's private-registry password
+-- through the list, lookup and render-input paths. Purge whatever those schemas
+-- orphaned, then enforce the cascade the other team-scoped tables already have.
+delete from plane_registry_credentials c
+ where not exists (select 1 from plane_teams t where t.team_id = c.team_id);
+-- A team id may already have been reused before the upgrade. The replacement
+-- team row was inserted after every credential the previous incarnation owned,
+-- and a credential can never legitimately predate the team it belongs to, so
+-- drop those rows as well instead of leaving them readable by the new owner.
+delete from plane_registry_credentials c
+ using plane_teams t
+ where t.team_id = c.team_id
+   and c.created_at < t.created_at;
+do $$ begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_registry_credentials_team_id_fkey'
+       and conrelid = 'plane_registry_credentials'::regclass
+  ) then
+    alter table plane_registry_credentials
+      add constraint plane_registry_credentials_team_id_fkey
+      foreign key (team_id) references plane_teams(team_id) on delete cascade;
+  end if;
+end $$;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname='plane_registry_credentials_kind_check') then
     alter table plane_registry_credentials add constraint plane_registry_credentials_kind_check
@@ -4074,6 +4100,64 @@ create unique index if not exists plane_volume_backups_op
 create unique index if not exists plane_volume_backups_one_active
   on plane_volume_backups (volume_id)
   where status in ('PENDING','RUNNING','UPLOADING');
+
+-- Staged, cell-executed volume restores. The plane stores immutable object
+-- identity and validation evidence, never a presigned URL or decryption secret.
+-- Prepare and apply are separate ops so prepare can validate staging without
+-- any write authority over the target volume; apply exists only after an
+-- explicit management-API confirmation.
+create table if not exists plane_volume_restores (
+  id text primary key,
+  backup_id text not null,
+  volume_id text not null,
+  team_id text not null,
+  source_cell_id text not null,
+  target_cell_id text not null,
+  container_id text not null,
+  volume_name text not null default '',
+  container_name text not null default '',
+  destination_id text,
+  object_key text not null,
+  bytes bigint not null check (bytes >= 0),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  payload_kind text not null,
+  validation text not null,
+  apply_mode text not null check (apply_mode in ('swap-existing','require-empty')),
+  recipient_public_key text not null check (recipient_public_key ~ '^age1[02-9ac-hj-np-z]{58}$'),
+  pre_restore_grace_days integer not null default 7 check (pre_restore_grace_days between 1 and 30),
+  status text not null default 'PREPARE_PENDING' check (status in (
+    'PREPARE_PENDING','PREPARING','READY','APPLY_PENDING','APPLYING','DONE','FAILED','EXPIRED'
+  )),
+  -- Not foreign keys: terminal cell ops are pruned, while a restore row is the
+  -- durable operator/audit history of what was staged or applied.
+  prepare_op_id text not null,
+  apply_op_id text,
+  stage_id text,
+  prepare_result jsonb,
+  apply_result jsonb,
+  confirmed_by text,
+  confirmed_at timestamptz,
+  error text,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  prepared_at timestamptz,
+  apply_started_at timestamptz,
+  finished_at timestamptz
+);
+create index if not exists plane_volume_restores_volume on plane_volume_restores(volume_id, created_at desc);
+create index if not exists plane_volume_restores_backup on plane_volume_restores(backup_id);
+create unique index if not exists plane_volume_restores_prepare_op on plane_volume_restores(prepare_op_id);
+create unique index if not exists plane_volume_restores_apply_op
+  on plane_volume_restores(apply_op_id) where apply_op_id is not null;
+-- Staged content is exclusive: one active restore per volume, and one active
+-- destructive apply per container. Database uniqueness is the race authority;
+-- a refused duplicate never depends on application-side timing.
+create unique index if not exists plane_volume_restores_active_volume
+  on plane_volume_restores(volume_id)
+  where status in ('PREPARE_PENDING','PREPARING','READY','APPLY_PENDING','APPLYING');
+create unique index if not exists plane_volume_restores_apply_container
+  on plane_volume_restores(container_id)
+  where status in ('APPLY_PENDING','APPLYING');
 
 -- Per-hostname traffic analytics (issue #355). The cell counts completed
 -- requests in memory and pushes minute snapshots; a retry re-sends the same

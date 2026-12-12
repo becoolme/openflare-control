@@ -482,6 +482,16 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/backups/volumes/{volumeId}/restores",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/backups/volumes/{volumeId}/restores/{restoreId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/backups/{id}",
           "schema": null,
           "typed": false
@@ -505,6 +515,16 @@
           "key": "POST /api/v1/backups",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "POST /api/v1/backups/volumes/{volumeId}/backups/{backupId}/restore",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/backups/volumes/{volumeId}/restores/{restoreId}/apply",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/backups/volumes/{volumeId}/run",
@@ -546,6 +566,33 @@
         "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].omit",
         "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].pattern-negative",
         "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.invalid-choice",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.null",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.omit",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.applyMode.wrong-type",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.above-max",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.below-min",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.max",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.min",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.null",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.omit",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.preRestoreGraceDays.wrong-type",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.null",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.omit",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.pattern-negative",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.recipientPublicKey.wrong-type",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.null",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.omit",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.pattern-negative",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_backups_backupId_restore.body.targetCellId.wrong-type",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.invalid-choice",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.null",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.omit",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.confirm.wrong-type",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.null",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.omit",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.pattern-negative",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_restores_restoreId_apply.body.stageId.wrong-type",
         "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.null",
         "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.omit",
         "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.wrong-type",

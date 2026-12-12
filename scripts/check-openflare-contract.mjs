@@ -40,6 +40,12 @@ const FILES = [
   'volume-backup-complete-body.json',
   'volume-backup-ack-done.json',
   'volume-backup-ack-failed.json',
+  // CONTAINER_VOLUME_RESTORE: the plane-facing terminal acks. As with the
+  // backup runner files, the restore controller<->runner files stay in the
+  // runtime repository because the plane never parses them.
+  'volume-restore-ack-prepare-done.json',
+  'volume-restore-ack-apply-done.json',
+  'volume-restore-ack-failed.json',
 ]
 
 const localDir = join(root, 'packages/control/test/fixtures')
