@@ -59,17 +59,35 @@ export function cellText(v: unknown): string {
   return typeof v === 'object' ? JSON.stringify(v) : String(v)
 }
 
+/** A formula marker after any leading whitespace or control characters: a
+ *  spreadsheet trims that padding before it decides whether to evaluate a
+ *  cell, so `  =1+1` is still a formula. */
+const FORMULA_MARKER = /^[\s\p{Cc}]*[=+\-@]/u
+/** A cell that starts with a non-whitespace control character is unsafe on
+ *  its own, even without a formula marker behind it. */
+const LEADING_CONTROL = /^(?!\s)\p{Cc}/u
+
+/** RFC 4180 quoting plus a spreadsheet formula-injection guard: a cell whose
+ *  first meaningful character is `= + - @`, or which starts with a control
+ *  character, is prefixed with `'` so Excel/Sheets keep it as text. */
+export function csvCell(value: unknown): string {
+  let text =
+    value === null || value === undefined
+      ? ''
+      : typeof value === 'object'
+        ? JSON.stringify(value)
+        : String(value)
+  if (FORMULA_MARKER.test(text) || LEADING_CONTROL.test(text)) text = `'${text}`
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
 /** RFC 4180 CSV; NULL becomes an empty field, objects are JSON-encoded. */
 export function toCsv(rows: D1Row[], cols = columnsOf(rows, rows.length)): string {
-  const field = (v: unknown) => {
-    if (v === null || v === undefined) return ''
-    const s = typeof v === 'object' ? JSON.stringify(v) : String(v)
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
   return (
-    [cols.map(field).join(','), ...rows.map((r) => cols.map((c) => field(r[c])).join(','))].join(
-      '\r\n'
-    ) + '\r\n'
+    [
+      cols.map((c) => csvCell(c)).join(','),
+      ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(',')),
+    ].join('\r\n') + '\r\n'
   )
 }
 
