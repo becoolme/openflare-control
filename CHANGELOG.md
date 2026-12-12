@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-11 — 0.15.1: release gate fixes, standalone app previews, and Durable Object usage
+## 2026-12-11 — 0.15.1: release gate fixes, app previews, console-managed GitHub Apps, and request body logging
 
 0.15.1 supersedes 0.15.0, whose release gate failed before any image was published. Read the 0.15.0 notes below, including its upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `9661abb`.
 
@@ -9,12 +9,29 @@
 - **Standalone app previews:** pull requests build and tear down preview deployments, and the preview's status and URL are reported back to the pull request (#739, #749).
 - The plane now receives the GitHub App private key it needs to mint installation tokens (#751).
 - The console shows Durable Object usage and cost estimates (#743).
+- **Pull request preview controls** on standalone app settings: opt in, set the preview TTL, manage preview-only variables, and list, approve, retry, share or tear down previews (#763).
+- **GitHub Apps from the console:** create and install a GitHub App for git deploy without hand-editing configuration (#759).
+- **Request body logging (opt-in):** a worker version can enable masked request body capture. The plane re-applies the masking rules at ingest, enforces size caps, and shows the body in the invocation drawer. The `PLANE_LOGS_REQUEST_BODY=off` instance switch strips captured bodies (#783).
+- The generated worker config is listed last in the file view, and file rows stay on one line (#778).
+
+### Plane, builds and deploy
+
+- **Conditional polls:** unchanged route-index and desired-snapshot polls are answered with `304 Not Modified` instead of rebuilding the payload, and the cell-router revalidates with the returned ETag (#773). Route-index revisions are tracked per input table and carry a per-database epoch, so a restored database cannot reissue an ETag that routers already saw (#781).
+- **First-party build registry:** an opt-in `builds` compose profile starts a digest-pinned registry behind an auth shim (per-team repository ACL and storage quota) together with the build-runner. The default profile is unchanged, and image builds stay off until configured (#785).
+- Traffic analytics: deploy forms now set the analytics token and the cell-controller collector section, so per-hostname analytics reach the plane (#624).
+- Cross-cell container migrations have real cutover and rollback executors (#733).
+- Template image digests for MongoDB and Redis are refreshed (#784).
+
+### Security
+
+- The internal GitHub App installation-token endpoint now requires the calling runner to hold a live claim on the deployment job or commit-status delivery it names, scoped to the requested installation and repository. A runner credential alone can no longer mint tokens for arbitrary repositories (#780).
 
 ### Fixes
 
 - A queued image build that the plane cannot cancel at boot no longer crashes the plane. The boot-time sweep logs the error and keeps serving (#754).
 - The build network's bridge gateway is now added to the egress deny list on Docker 28 hosts, which omit an auto-assigned gateway from the network inspect output (#756).
 - Release gate fixes: the matrix fixtures for Hyperdrive and Postgres work under the Runtime's private-origin guard, the real metric matrix supports plane-only scenarios, and the build network test no longer relies on traffic between containers on the build bridge (#755, #761, #762). The all-in-one backup drill expects the manifest entry, and the invocation-metrics check waits for the usage meter to settle before taking its baseline (#764, #770). Tests also cover R2 public-bucket serving and real-machine installs (#742, #745).
+- Release pipeline: image legs built with provenance and SBOM attestations resolve their config digest from the registry, and the all-in-one e2e lanes retry third-party image pulls (#787, #779). The real-install lane verifies the published `ofctl`, the stable bootstrap URL is documented, and installer tests cover reinstall, pull failure and compose parity with the updater (#771, #769, #775, #772). A seeded scale and soak suite covers the plane (#718).
 
 ### Upgrade notes
 

@@ -144,7 +144,7 @@ services:
   of-container-agent:
     <<: *of-cell-containers
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.15.0}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.15.1}}
     network_mode: host
     cap_drop: ['ALL']
     cap_add: ['NET_ADMIN']
