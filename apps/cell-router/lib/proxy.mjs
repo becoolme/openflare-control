@@ -31,6 +31,27 @@ const HOP_BY_HOP = new Set([
   'upgrade',
 ])
 
+/** Base only used to give origin-form request targets a parseable absolute
+ *  form; nothing derived from it reaches a response or an upstream. */
+const REQUEST_TARGET_BASE = 'http://preview.invalid'
+
+/**
+ * Parse a client request target (origin-form, absolute-form or `*`) without
+ * ever throwing. A target such as `//[` is syntactically impossible, and an
+ * exception raised while parsing it would escape the server's request
+ * callback, where Node has no error channel: the process would exit and take
+ * every tenant down with it. Callers answer `null` with a 400.
+ * @param {string | undefined} rawUrl
+ * @returns {URL | null}
+ */
+function parseRequestTarget(rawUrl) {
+  try {
+    return new URL(rawUrl ?? '/', REQUEST_TARGET_BASE)
+  } catch {
+    return null
+  }
+}
+
 /** Copy end-to-end headers, dropping hop-by-hop ones and Connection nominees.
  * @param {Record<string, string | string[] | undefined>} incoming
  * @param {string | null | undefined} extraXff
@@ -162,7 +183,12 @@ function cookieParts(header) {
  * @returns {{ status: number, headers: Record<string, string>, body: string } | null}
  */
 export function previewAccess(req, tokenSha256) {
-  const url = new URL(req.url ?? '/', 'http://preview.invalid')
+  const url = parseRequestTarget(req.url)
+  // A target the URL parser rejects is refused here as well as at the handler
+  // entry, because this function is also reachable from the WebSocket path.
+  if (!url) {
+    return { status: 400, headers: {}, body: 'cell-router: malformed request target\n' }
+  }
   const queryToken = url.searchParams.get(PREVIEW_TOKEN_PARAM)
   if (queryToken !== null) {
     if (!tokenMatches(queryToken, tokenSha256)) {
@@ -239,7 +265,13 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
    * @param {object} req node IncomingMessage
    * @param {object} res node ServerResponse
    */
-  return (req, res) => {
+  const handle = (req, res) => {
+    if (!parseRequestTarget(req.url)) {
+      // Never resolve, gate or forward a target we could not parse.
+      writeError(res, 400, 'cell-router: malformed request target\n')
+      req.resume()
+      return
+    }
     const resolution = resolveOrError(resolve, req.headers.host, res)
     if (!resolution) return
     if (resolution.tokenSha256) {
@@ -322,6 +354,17 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
     }
     attempt(0)
   }
+  // Last resort. A throw from a request callback is fatal to the process and
+  // would deny every tenant, so any unexpected failure becomes one bounded
+  // 500 instead of an uncaught exception.
+  return (req, res) => {
+    try {
+      handle(req, res)
+    } catch (error) {
+      console.error('[cell-router] request handler failed:', error)
+      writeError(res, 500, 'cell-router: internal proxy error\n')
+    }
+  }
 }
 
 /**
@@ -340,15 +383,30 @@ export function createUpgradeHandler({ resolve, connectTimeoutMs = 5000 }) {
    * @param {object} socket node net.Socket
    * @param {Uint8Array} head
    */
-  return (req, socket, head) => {
+  const handle = (req, socket, head) => {
+    if (!parseRequestTarget(req.url)) {
+      socket.end(
+        'HTTP/1.1 400 Bad Request\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: malformed request target\n'
+      )
+      return
+    }
     const hostHeader = req.headers.host
     const host = hostKeyOf(hostHeader)
     const resolution = host ? resolve(host) : { kind: 'no-fallback' }
-    if (resolution.tokenSha256 && previewAccess(req, resolution.tokenSha256)) {
-      socket.end(
-        'HTTP/1.1 401 Unauthorized\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: this preview is protected\n'
-      )
-      return
+    if (resolution.tokenSha256) {
+      const denied = previewAccess(req, resolution.tokenSha256)
+      if (denied) {
+        // A redirect (the query-token exchange) cannot be followed by a
+        // WebSocket handshake, so anything short of a valid token is a 401;
+        // a malformed target stays a 400.
+        const status = denied.status === 400 ? '400 Bad Request' : '401 Unauthorized'
+        const body =
+          denied.status === 400 ? denied.body : 'cell-router: this preview is protected\n'
+        socket.end(
+          `HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\n${body}`
+        )
+        return
+      }
     }
     if (resolution.kind !== 'routed' && resolution.kind !== 'fallback') {
       // There is no status channel in an upgrade once the socket is ours;
@@ -402,5 +460,21 @@ export function createUpgradeHandler({ resolve, connectTimeoutMs = 5000 }) {
       })
     }
     connect(0)
+  }
+  // Same last-resort rule as the HTTP handler: an uncaught throw here runs in
+  // the server's upgrade callback and kills the whole edge.
+  return (req, socket, head) => {
+    try {
+      handle(req, socket, head)
+    } catch (error) {
+      console.error('[cell-router] upgrade handler failed:', error)
+      if (!socket.destroyed && socket.writable) {
+        socket.end(
+          'HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: internal proxy error\n'
+        )
+      } else {
+        socket.destroy()
+      }
+    }
   }
 }
