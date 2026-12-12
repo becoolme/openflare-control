@@ -368,7 +368,7 @@ test('checksum sidecar is sha256sum-compatible and follows its artifact through 
       await utimes(path, when, when)
       names.push(name)
     }
-    // "<hex>  <name>\n" — the exact line `sha256sum -c` and restore.sh read.
+    // "<hex>  <name>\n" — the exact line `sha256sum -c` and restore verification read.
     const line = await readFile(join(dir, checksumSidecarName(names[2])), 'utf8')
     assert.match(line, /^[0-9a-f]{64} {2}openflare-backup-[^/\s]+\.tar\.gz\n$/)
     // A sidecar never counts as an artifact itself.

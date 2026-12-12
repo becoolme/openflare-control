@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
@@ -1850,6 +1850,22 @@ test_restore_never_sources_archive_env() {
 test_restore_verifies_archive_checksum() {
   test_begin 'restore.sh verifies the archive sha256 before decrypting or extracting'
   local restore="$INSTALLER_ROOT/restore.sh"
+  grep -Fq -- '--no-same-owner' "$INSTALLER_ROOT/install/lib/restorearchive.sh" || {
+    test_fail 'safe extraction drops archive ownership'
+    return 1
+  }
+  grep -Fq -- '--no-same-permissions' "$INSTALLER_ROOT/install/lib/restorearchive.sh" || {
+    test_fail 'safe extraction drops archive permission control'
+    return 1
+  }
+  grep -Fq 'COMPOSE_FILE="${REPO_ROOT}/docker-compose.all-in-one.yml"' "$restore" || {
+    test_fail 'restore does not pin the release compose template'
+    return 1
+  }
+  if grep -Fq 'COMPOSE_FILE="${CONFIG_ROOT}/docker-compose.yml"' "$restore"; then
+    test_fail 'restore still selects the archive-supplied compose file'
+    return 1
+  fi
   local dir="$TEST_TMP/restore-checksum"
   local archive="$dir/openflare-backup-2026-01-01T00-00-00-000Z-manual-aaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz"
   local out="$dir/out" digest status
@@ -1928,8 +1944,21 @@ test_restore_verifies_archive_checksum() {
   grep -Fq 'refusing to restore an unverified archive' "$out" || { test_fail 'missing-checksum refusal text'; return 1; }
   status=0
   OPENFLARE_RESTORE_SKIP_VERIFY=1 bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
-  assert_eq 0 "$status" 'OPENFLARE_RESTORE_SKIP_VERIFY=1 allows a legacy archive' || return 1
+  assert_eq 0 "$status" 'OPENFLARE_RESTORE_SKIP_VERIFY=1 allows verify-only inspection of a legacy archive' || return 1
   grep -Fq 'NO CHECKSUM VERIFICATION' "$out" || { test_fail 'skip-verify must warn loudly'; return 1; }
+
+  # The archive-adjacent sidecar is never restore authorization, even when it
+  # matches. This refusal happens before root, docker, decryption or extraction.
+  printf '%s  %s\n' "$digest" "$(basename -- "$archive")" >"$archive.sha256"
+  status=0
+  bash "$restore" "$archive" >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'matching sidecar alone does not restore' || return 1
+  grep -Fq 'root restore requires --sha256 HEX' "$out" || { test_fail 'sidecar-only root refusal text'; return 1; }
+  rm -f -- "$archive.sha256"
+  status=0
+  OPENFLARE_RESTORE_SKIP_VERIFY=1 bash "$restore" "$archive" >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'skip-verify does not restore' || return 1
+  grep -Fq -- '--skip-verify is accepted only with --verify-only' "$out" || { test_fail 'skip-verify root refusal text'; return 1; }
 
   # ordering: the check runs before any decrypt/extract step
   local verify_line extract_line
@@ -6948,7 +6977,7 @@ EOF
   expect_failure_with 'must not contain secret key' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_init_core
@@ -6960,7 +6989,7 @@ EOF
   expect_failure_with 'unknown answer-file key' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_init_core
@@ -7110,7 +7139,7 @@ test_ofctl_release_alignment_guard() {
   expect_failure_with 'installation is pinned to v1.2.3' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.4
@@ -7141,7 +7170,7 @@ test_ofctl_foreign_stack_guard() {
   expect_failure_with 'E_FOREIGN_STACK' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_controlled_docker() {
@@ -7430,7 +7459,7 @@ test_ofctl_upgrade_delegates_to_updater() {
   expect_failure_with 'E_UPGRADE_FAILED' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_updater_exclusion_check() { return 0; }
@@ -7461,7 +7490,7 @@ set -Eeuo pipefail
 INSTALLER_ROOT=$1
 ROOT=$2
 CALLS=$3
-for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 installer_updater_exclusion_check() { return 0; }
@@ -7746,49 +7775,49 @@ test_ofctl_config_get_and_set() {
 
   expect_failure_with 'E_CONFIG_SECRET' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_config get POSTGRES_PASSWORD --config-root "$2/config" --env-file "$2/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
   expect_failure_with 'E_CONFIG_KEY' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_config get OPENFLARE_NOT_SETTABLE --config-root "$2/config" --env-file "$2/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
   expect_failure_with 'E_CONFIG_SECRET' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_config set POSTGRES_PASSWORD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --config-root "$2/config" --env-file "$2/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
   expect_failure_with 'E_CONFIG_VERSION' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_config set OPENFLARE_VERSION v9.9.9 --config-root "$2/config" --env-file "$2/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
   expect_failure_with 'E_CONFIG_IDENTITY' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_config set OPENFLARE_CONFIG_ROOT /srv/elsewhere --config-root "$2/config" --env-file "$2/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
   expect_failure_with 'E_CONFIG_KEY' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_config set OPENFLARE_NOT_SETTABLE value --config-root "$2/config" --env-file "$2/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
   expect_failure_with 'must be proxied or dns-only' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_config set OPENFLARE_CLOUDFLARE_EDGE_MODE mixed --config-root "$2/config" --env-file "$2/config/.env"
@@ -7876,7 +7905,7 @@ test_ofctl_backup_delegates_to_plane() {
 
   expect_failure_with 'E_BACKUP_FAILED' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_begin_mutation() { return 0; }
@@ -7896,7 +7925,7 @@ test_ofctl_backup_delegates_to_plane() {
   expect_failure_with 'E_BACKUP_VERIFY' bash -c '
     INSTALLER_ROOT=$1
     ROOT=$2 ARTIFACT=$3
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     printf "different-bytes\n" >"$ROOT/wrong-src"
@@ -7953,7 +7982,7 @@ POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
 PLANE_SECRETS_KEY=0123456789abcdef0123456789abcdef
 PLANE_SIGNING_SECRET=0123456789abcdef0123456789abcdef
 EOF
-  tar -czf "$dir/backup.tar.gz" -C "$dir/payload" .
+  COPYFILE_DISABLE=1 tar -czf "$dir/backup.tar.gz" -C "$dir/payload" .
   local sha
   sha=$(sha256_hex "$dir/backup.tar.gz")
   printf '%s  backup.tar.gz\n' "$sha" >"$dir/backup.tar.gz.sha256"
@@ -7972,9 +8001,9 @@ test_ofctl_restore_prepare_and_confirm() {
   # The fixture's adjacent sidecar matches the archive bytes, but prepare
   # must refuse it as a trust gate by default: the sidecar can be replaced
   # together with a substituted archive in the same storage.
-  expect_failure_with 'refusing to trust the adjacent checksum sidecar' bash -c '
+  expect_failure_with 'corruption detection only, not restore authorization' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
@@ -8010,23 +8039,20 @@ test_ofctl_restore_prepare_and_confirm() {
     return 1
   }
 
-  # Explicit sidecar trust prepares successfully but is labelled
-  # corruption-only in both the output and the plan, never as verified.
+  # Explicit sidecar trust is bounded to verify-only inspection in restore.sh;
+  # it can never prepare a root restore.
   local sidecar_plan="$root/plan-sidecar.json"
-  out=$(
-    exec 2>&1
-    ofctl_cmd_restore --prepare "$root/backup.tar.gz" --trust-adjacent-sidecar \
-      --plan-out "$sidecar_plan" --config-root "$root/newconfig"
-  )
-  grep -Fq '"checksumSource": "adjacent-sidecar"' "$sidecar_plan" || {
-    test_fail 'sidecar-trusted plan does not record the adjacent-sidecar source'
-    cat "$out" >&2
+  expect_failure_with '--trust-adjacent-sidecar is limited to restore.sh --verify-only' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --trust-adjacent-sidecar --plan-out "$2/plan-sidecar.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  [[ ! -e $sidecar_plan ]] || {
+    test_fail 'sidecar-trusted prepare wrote a plan'
     return 1
   }
-  if [[ $out != *'authenticity NOT established'* ]]; then
-    test_fail "sidecar-trusted prepare did not label the corruption-only check: $out"
-    return 1
-  fi
 
   local fake="$root/fake-restore.sh" applied="$root/applied"
   cat >"$fake" <<'EOF'
@@ -8047,23 +8073,23 @@ EOF
 
   expect_failure_with 'already exists' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
-    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --trust-adjacent-sidecar --plan-out "$2/plan.json" --config-root "$2/newconfig"
-  ' _ "$INSTALLER_ROOT" "$root" || return 1
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$3" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" "$sha" || return 1
 
   # The plan is bound to the exact archive bytes.
   printf 'x' >>"$root/backup.tar.gz"
   expect_failure_with 'E_RESTORE_CHECKSUM' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_restore --confirm --plan "$2/plan.json" --config-root "$2/newconfig"
   ' _ "$INSTALLER_ROOT" "$root" || return 1
 
-  # Missing checksum refuses unless --skip-verify; prepare never writes.
+  # An archive-adjacent checksum is not restore authorization; prepare never writes.
   local unsafedir="$root/unverified"
   mkdir -p "$unsafedir/payload/state"
   printf '{"format":1}\n' >"$unsafedir/payload/manifest.json"
@@ -8076,13 +8102,21 @@ POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
 PLANE_SECRETS_KEY=0123456789abcdef0123456789abcdef
 PLANE_SIGNING_SECRET=0123456789abcdef0123456789abcdef
 EOF
-  tar -czf "$unsafedir/backup.tar.gz" -C "$unsafedir/payload" .
-  expect_failure_with 'no checksum' bash -c '
+  COPYFILE_DISABLE=1 tar -czf "$unsafedir/backup.tar.gz" -C "$unsafedir/payload" .
+  printf '%s  backup.tar.gz\n' "$(sha256_hex "$unsafedir/backup.tar.gz")" >"$unsafedir/backup.tar.gz.sha256"
+  expect_failure_with 'corruption detection only' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$unsafedir" || return 1
+  expect_failure_with '--skip-verify cannot prepare a root restore' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --skip-verify --plan-out "$2/plan.json" --config-root "$2/newconfig"
   ' _ "$INSTALLER_ROOT" "$unsafedir" || return 1
 
   # Payload shape is validated, not just the checksum.
@@ -8091,26 +8125,44 @@ EOF
   printf '{"format":1}\n' >"$badmagic/payload/manifest.json"
   printf 'NOTPG\n' >"$badmagic/payload/plane.pgdump"
   cp "$unsafedir/payload/state/.env" "$badmagic/payload/state/.env"
-  tar -czf "$badmagic/backup.tar.gz" -C "$badmagic/payload" .
+  COPYFILE_DISABLE=1 tar -czf "$badmagic/backup.tar.gz" -C "$badmagic/payload" .
   printf '%s  backup.tar.gz\n' "$(sha256_hex "$badmagic/backup.tar.gz")" >"$badmagic/backup.tar.gz.sha256"
   expect_failure_with 'not a PostgreSQL custom-format dump' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
-    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --trust-adjacent-sidecar --plan-out "$2/plan.json" --config-root "$2/newconfig"
-  ' _ "$INSTALLER_ROOT" "$badmagic" || return 1
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$3" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$badmagic" "$(sha256_hex "$badmagic/backup.tar.gz")" || return 1
+
+  # ofctl uses the same non-extracting member boundary: archive links never
+  # reach the staging filesystem even when their digest is correct.
+  local linked="$root/linkmember"
+  mkdir -p "$linked/payload/state"
+  cp "$unsafedir/payload/manifest.json" "$linked/payload/manifest.json"
+  cp "$unsafedir/payload/plane.pgdump" "$linked/payload/plane.pgdump"
+  cp "$unsafedir/payload/state/.env" "$linked/payload/state/.env"
+  ln -s /etc/passwd "$linked/payload/state/escape"
+  COPYFILE_DISABLE=1 tar -czf "$linked/backup.tar.gz" -C "$linked/payload" .
+  expect_failure_with 'not a regular file or directory' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$3" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$linked" "$(sha256_hex "$linked/backup.tar.gz")" || return 1
+  [[ ! -e $linked/plan.json ]] || { test_fail 'link-member archive wrote a restore plan'; return 1; }
 
   # A non-empty target is refused before anything is staged or applied.
   mkdir -p "$root/full"
   printf 'occupied\n' >"$root/full/existing"
   expect_failure_with 'E_RESTORE_TARGET_NOT_EMPTY' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
-    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/full-plan.json" --config-root "$3"
-  ' _ "$INSTALLER_ROOT" "$root" "$root/full" || return 1
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$4" --plan-out "$2/full-plan.json" --config-root "$3"
+  ' _ "$INSTALLER_ROOT" "$root" "$root/full" "$sha" || return 1
 
   # An age header without an identity is refused before decrypting.
   local aged="$root/aged"
@@ -8119,11 +8171,11 @@ EOF
   printf '%s  x\n' "$(sha256_hex "$aged/backup.tar.gz.age")" >"$aged/backup.tar.gz.age.sha256"
   expect_failure_with 'E_RESTORE_DECRYPT' bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
-    ofctl_cmd_restore --prepare "$2/backup.tar.gz.age" --trust-adjacent-sidecar --plan-out "$2/plan.json" --config-root "$2/newconfig"
-  ' _ "$INSTALLER_ROOT" "$aged" || return 1
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz.age" --sha256 "$3" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$aged" "$(sha256_hex "$aged/backup.tar.gz.age")" || return 1
 }
 
 test_ofctl_purge_guard_and_confirmation() {
@@ -8135,7 +8187,7 @@ test_ofctl_purge_guard_and_confirmation() {
   for dangerous in '' '/' '/etc' '/var' '/var/lib' '/srv/data' '/var/lib/openflare/../openflare'; do
     expect_failure_with 'E_CONFIG_PATH' bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       ofctl_assert_purge_root_safe_or_die "$2"
@@ -8144,7 +8196,7 @@ test_ofctl_purge_guard_and_confirmation() {
 
   bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_assert_purge_root_safe_or_die "$2"
@@ -8158,7 +8210,7 @@ test_ofctl_purge_guard_and_confirmation() {
   expect_failure_with 'E_CONFIRMATION_REQUIRED' bash -c '
     exec </dev/null
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow restorearchive cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     installer_updater_exclusion_check() { return 0; }

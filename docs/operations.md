@@ -134,34 +134,34 @@ sudo ofctl install --non-interactive \
 sudo ofctl install --non-interactive --config answers.env
 ```
 
-| Command                                            | Behaviour                                                                                                                                                                                                                                                              |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                            |
-| `ofctl status [--json]`                            | Read-only release tag, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                                                                                      |
-| `ofctl doctor`                                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                                                                              |
-| `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                           |
-| `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                        |
-| `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                         |
-| `ofctl rollback [--to TAG]`                        | Delegates to the updater's operator-triggered rollback job. Reads its read-only admission preview, starts and streams the job, and exits non-zero on refusal or failure. `--to` must equal the recorded previous release; `--dry-run` runs the same preview.           |
-| `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                               |
-| `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                             |
-| `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                               |
-| `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                   |
-| `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.               |
-| `ofctl restore --prepare ARCHIVE`                  | Verifies sha256 against `--sha256` (plane-recorded digest; an adjacent sidecar is refused by default, `--trust-adjacent-sidecar` means corruption-only), decrypts to staging, validates the payload, writes a `0600` plan with the checksum source. Changes nothing.   |
-| `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                  |
-| `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused. |
+| Command                                            | Behaviour                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                                                  |
+| `ofctl status [--json]`                            | Read-only release tag, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                                                                                                            |
+| `ofctl doctor`                                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                                                                                                    |
+| `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                                                 |
+| `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                                              |
+| `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                                               |
+| `ofctl rollback [--to TAG]`                        | Delegates to the updater's operator-triggered rollback job. Reads its read-only admission preview, starts and streams the job, and exits non-zero on refusal or failure. `--to` must equal the recorded previous release; `--dry-run` runs the same preview.                                 |
+| `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                                                     |
+| `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                                                   |
+| `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                                                     |
+| `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                                         |
+| `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.                                     |
+| `ofctl restore --prepare ARCHIVE --sha256 HEX`     | Verifies the archive against the independently supplied console/API digest, decrypts into a private staging directory, validates the archive member shape, `manifest.json`, `plane.pgdump`, `state/.env` and the release pin, and writes a `0600` restore plan. Changes nothing on the host. |
+| `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                                        |
+| `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused.                       |
 
 `ofctl backup` is a terminal front end for the same manual backup job the
 console enqueues. `ofctl restore` prepares first, then applies; the prepared
-plan records the exact archive digest and its checksum source, and the
-archive is re-verified before anything is written, so swapping the file
-after validation is refused. A digest taken from the adjacent `.sha256`
-sidecar is never presented as independent verification: the sidecar is
-stored and uploaded next to the archive (offsite copies share the same S3
-credentials and prefix), so prepare refuses it unless
-`--trust-adjacent-sidecar` is given, and then labels the result
-corruption-only in its output and in the plan. Apply
+plan records the exact archive digest and the archive is re-verified before
+anything is written, so swapping the file after validation is refused. The
+operator must supply that digest with `--sha256` from the console/API backup
+record. The adjacent `.sha256` sidecar remains useful corruption detection,
+but because it sits in the same trust domain as the archive it is never
+restore authorization; `restore.sh --verify-only` may use it only with the
+explicit `--trust-adjacent-sidecar` inspection flag. Archive member validation
+before extraction uses the host `python3` tar parser. Apply
 needs the release checkout's `scripts/restore.sh` (found under
 `OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
 override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
@@ -971,14 +971,10 @@ does not rotate the database password or remove the volume automatically.
 Choose one of these operator-visible recovery paths:
 
 1. **Preferred: restore a backup.** Use `scripts/restore.sh` with a backup
-   archive on a fresh host, passing `--sha256` with the `artifactSha256` the
-   console/API recorded for that backup. The adjacent `.sha256` sidecar is
-   not accepted as a trust gate by default (it can be replaced together with
-   the archive in the same storage); `--trust-adjacent-sidecar` accepts it
-   as a corruption-only check with a loud warning. The archive contains the
-   original installer state and database contents, so the restored password
-   and data match. Do not run a normal reinstall first if you intend to
-   restore a backup.
+   archive and its independently recorded console/API `--sha256` digest on a
+   fresh host. The archive contains the original installer state and database
+   contents, so the restored password and data match. Do not run a normal
+   reinstall first if you intend to restore a backup.
 2. **Recover the original state.** If `.env` or the `secrets/` directory was
    preserved outside the lost config root, restore it at the original absolute
    path (mode `0700` for directories and `0600` for secret files) before
