@@ -103,7 +103,9 @@ export async function waitForVolumeBackupRows(
   let rowsById = new Map<string, Record<string, unknown>>()
   for (;;) {
     const { rows: statuses } = await pool.query(
-      `select id, status, bytes, sha256, error from plane_volume_backups where id = any($1::text[])`,
+      `select id, volume_id, kind, status, bytes, sha256, object_key, error,
+              protected, protected_by
+         from plane_volume_backups where id = any($1::text[])`,
       [ids]
     )
     rowsById = new Map((statuses as Record<string, unknown>[]).map((row) => [String(row.id), row]))
