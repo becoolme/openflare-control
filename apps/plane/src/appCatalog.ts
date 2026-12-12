@@ -12,6 +12,7 @@
  */
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -238,7 +239,7 @@ function emptyCatalog(): Catalog {
 function loadCatalog(): Catalog {
   const file = process.env.OPENFLARE_APP_CATALOG_FILE
   if (catalogCache && catalogCache.file === file) return catalogCache.catalog
-  const bundled = new URL('./appCatalog.default.v1.json', import.meta.url).pathname
+  const bundled = fileURLToPath(new URL('./appCatalog.default.v1.json', import.meta.url))
   const resolved = file ?? (existsSync(bundled) ? bundled : undefined)
   if (!resolved) {
     catalogCache = { file, catalog: emptyCatalog() }
