@@ -411,6 +411,19 @@ exclusively to those upstreams; no cell or plane resolver is configured.
 Setup failures are terminal `BUILD_NETWORK_POLICY_FAILED` failures; there is no
 unfiltered fallback.
 
+One narrow exception exists because the daemon itself (not a build step)
+must push the result: before the daemon starts, the runner resolves the
+claim's push registry host from its own network and allows exactly those
+addresses on the registry port, pinning the answers into the daemon with
+`--add-host`. Metadata and loopback answers are refused, resolution
+failure fails the build closed, and no other private destination opens.
+Build steps share the daemon's namespace and can therefore reach the same
+registry host:port, but they hold no push credentials, so the registry
+answers them with authentication errors only; every other platform and
+metadata destination stays dropped. When the registry certificate is
+signed by a private CA, `BUILD_RUNNER_REGISTRY_CA_FILE` pins that bundle
+into the daemon as a single read-only mount for the same reason.
+
 Operators can tune the policy with `BUILD_RUNNER_DNS_SERVERS` (comma-separated
 public resolvers), `BUILD_RUNNER_DENY_CIDRS` (extra plane/cell/registry ranges)
 and `BUILD_RUNNER_NETWORK_IMAGE` (an explicit holder image; the runner defaults
