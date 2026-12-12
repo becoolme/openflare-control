@@ -2159,6 +2159,18 @@ export const contracts: Record<string, OperationContract> = {
       ),
     }),
   },
+  [`GET ${W}/bindings/sizes`]: {
+    summary: "Get current storage sizes for a worker's bound resources",
+    description:
+      'Read-only observations for the active (or newest) version: D1/DO/workflow sizes come from the cell resource snapshot and R2 sizes from the latest completed bounded `R2_STATS` op. Bindings without a known size are omitted.',
+    response: z.looseObject({
+      versionId: z.string().nullable(),
+      sizes: z.record(
+        z.string(),
+        z.looseObject({ bytes: z.number().int().nonnegative(), sampledAt: z.string().nullable() })
+      ),
+    }),
+  },
   [`PATCH ${W}`]: {
     summary: 'Update worker settings',
     body: patchWorkerInput,

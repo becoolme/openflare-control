@@ -107,6 +107,26 @@ function checkPolicy(workflows) {
     real.steps.some((s) => s.if === 'always()' && s.run === 'docker compose down -v'),
     'release cleanup required'
   )
+  // The real build-pipeline lane (#495) is part of the same blocking
+  // matrix: it must stay unconditional, verify the exact Runtime source
+  // it builds the cell images from, run the pipeline script against the
+  // full builds-profile stack, and clean its compose project up.
+  const pipeline = matrix.jobs['e2e-build-pipeline']
+  mandatory(pipeline, 'real build pipeline e2e')
+  assert.ok(
+    commands(pipeline).includes('node scripts/e2e-build-pipeline.mjs'),
+    'build pipeline lane must run the pipeline e2e script'
+  )
+  assert.ok(
+    (pipeline.steps ?? []).some(
+      (s) => s.uses?.startsWith('actions/checkout@') && s.with?.repository === 'becoolme/openflare'
+    ),
+    'build pipeline lane must checkout the pinned Runtime source'
+  )
+  assert.ok(
+    (pipeline.steps ?? []).some((s) => s.if === 'always()' && s.run === 'docker compose down -v'),
+    'build pipeline lane cleanup required'
+  )
   const gate = workflows['release-security'].jobs['resource-matrix']
   mandatory(gate, 'release matrix caller')
   assert.equal(gate.uses, './.github/workflows/release-matrix.yml')
@@ -257,6 +277,20 @@ for (const [name, mutate, message] of [
       w['release-matrix'].jobs.publisher = { steps: [{ run: 'gh release create v1.2.3' }] }
     },
     /must not publish or dispatch/,
+  ],
+  [
+    'build pipeline lane removed',
+    (w) => {
+      delete w['release-matrix'].jobs['e2e-build-pipeline']
+    },
+    /real build pipeline e2e missing/,
+  ],
+  [
+    'build pipeline lane made conditional',
+    (w) => {
+      w['release-matrix'].jobs['e2e-build-pipeline'].if = 'false'
+    },
+    /real build pipeline e2e must not be conditional/,
   ],
   [
     'fast catalog check removed',
