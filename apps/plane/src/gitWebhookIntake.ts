@@ -104,6 +104,10 @@ import {
   type GitInstallationUpsertInput,
   type GitInstallationUpsertResult,
 } from './gitDeploymentPersistence.js'
+import {
+  assertGitHubInstallationOwnedByTeam,
+  loadActiveGitHubInstallation,
+} from './gitInstallationOwnership.js'
 
 export {
   appendGitDeploymentEvent,
@@ -386,13 +390,13 @@ export async function queueWorkerImport(
   importDigest: string,
   sealedEnvironment: string | null
 ): Promise<string> {
-  const installation = await client.query(
-    'select status from plane_github_installations where installation_id=$1 for share',
-    [source.installationId]
-  )
-  if (!installation.rows.length) throw new OfControlError(404, 'GitHub installation not found')
-  if (installation.rows[0].status !== 'ACTIVE')
-    throw new OfControlError(409, 'GitHub installation is not active')
+  // Serialize the first-use claim of an installation with the other binding
+  // paths before checking team ownership and inserting the binding.
+  await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+    `plane-git-installation:${source.installationId}`,
+  ])
+  const installation = await loadActiveGitHubInstallation(client, source.installationId, true)
+  await assertGitHubInstallationOwnedByTeam(client, worker.team, installation.installation_id)
   const binding = await client.query(
     `insert into plane_git_repositories
        (binding_id,installation_id,team_id,cell_id,target_type,worker_id,worker_name,repo_owner,repo_name,branch,root_directory,install_command,build_command,status,build_environment)

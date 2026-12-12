@@ -42,6 +42,11 @@ import { requireGitRunner } from '../gitRunnerAuth.js'
 import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
 import { mintInstallationToken } from '../gitProviders/githubAppApi.js'
 import { isValidGitHubRepositoryName } from '../gitDeploymentModel.js'
+import {
+  assertGitHubInstallationOwnedByTeam,
+  loadGitHubInstallation,
+  type GitHubInstallationRow,
+} from '../gitInstallationOwnership.js'
 import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
 import {
   githubCredentialsUnavailable,
@@ -311,8 +316,12 @@ function parseAdvertisedProviders(header: string | undefined): string[] {
 
 interface BindingScopeStatus {
   status: string
-  /** Installation credentials for a bind-time GitHub repository check. */
-  github?: { appId: string; privateKeySecretRef: string }
+  /** Installation credentials and row for a bind-time GitHub repository check. */
+  github?: {
+    appId: string
+    privateKeySecretRef: string
+    installation: GitHubInstallationRow
+  }
 }
 
 /** Status and credentials of the installation or connection a binding names. */
@@ -331,24 +340,22 @@ async function bindingScopeStatus(
     }
     return { status: String(connection.status) }
   }
-  const [installation] = await rows(
-    deps,
-    `select status, app_id, private_key_secret_ref
-       from plane_github_installations where installation_id=$1`,
-    [body.installationId]
-  )
-  if (!installation) {
+  // The status check is separate from the lookup: DISABLED is the disconnect
+  // transition and stays available while the installation is suspended.
+  if (body.installationId === undefined) {
     throw new OfControlError(
       404,
       'GitHub installation not found',
       'OF_GITHUB_INSTALLATION_NOT_FOUND'
     )
   }
+  const installation = await loadGitHubInstallation(deps.pool, body.installationId)
   return {
-    status: String(installation.status),
+    status: installation.status,
     github: {
-      appId: String(installation.app_id),
-      privateKeySecretRef: String(installation.private_key_secret_ref),
+      appId: installation.app_id,
+      privateKeySecretRef: installation.private_key_secret_ref,
+      installation,
     },
   }
 }
@@ -859,14 +866,34 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
           )
     }
     const repository = bindingRepository(body)
+    // The team claim check runs before the GitHub repository probe so a foreign
+    // installation is never asked about with its own credential.
+    if (scope.github) {
+      await assertGitHubInstallationOwnedByTeam(
+        deps.pool,
+        params.team,
+        scope.github.installation.installation_id
+      )
+    }
     await verifyBindingRepository(deps, body, scope, repository)
-    const existing = await rows(
-      deps,
-      'select binding_id from plane_git_repositories where worker_id=$1',
-      [workerIdValue]
-    )
+    const client = await deps.pool.connect()
     try {
-      const result = await deps.pool.query(
+      await client.query('begin')
+      // Serialize the first-use claim of the installation with every other
+      // binding path, then repeat the ownership check under the lock.
+      if (body.provider === 'github' && body.installationId !== undefined) {
+        await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+          `plane-git-installation:${body.installationId}`,
+        ])
+        const locked = await loadGitHubInstallation(client, body.installationId, true)
+        await assertGitHubInstallationOwnedByTeam(client, params.team, locked.installation_id)
+      }
+      const existing = await rows(
+        client,
+        'select binding_id from plane_git_repositories where worker_id=$1',
+        [workerIdValue]
+      )
+      const result = await client.query(
         `insert into plane_git_repositories
            (binding_id, installation_id, team_id, cell_id, target_type, worker_id, worker_name,
             repo_owner, repo_name, branch, root_directory, watch_paths,
@@ -911,12 +938,14 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         ]
       )
       const bindingId = String(result.rows[0]?.binding_id ?? '')
-      const [enriched] = await rows(deps, `${bindingSelect} where b.binding_id=$1`, [bindingId])
+      const [enriched] = await rows(client, `${bindingSelect} where b.binding_id=$1`, [bindingId])
+      await client.query('commit')
       return c.json(
         { data: { binding: mapGitRepositoryBinding(enriched ?? result.rows[0]) } },
         existing.length === 0 ? 201 : 200
       )
     } catch (error) {
+      await client.query('rollback').catch(() => undefined)
       if (isUniqueViolation(error)) {
         throw new OfControlError(
           409,
@@ -925,6 +954,8 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         )
       }
       throw error
+    } finally {
+      client.release()
     }
   })
 
