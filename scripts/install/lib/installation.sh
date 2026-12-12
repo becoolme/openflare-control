@@ -25,6 +25,24 @@ INSTALLATION_CONSOLE_HOST=''
 INSTALLATION_OVERLAYS=()
 INSTALLATION_COMPOSE_ARGS=()
 
+# The one default config root. The installer defaults (args.sh), this
+# resolver, the install lock (flow.sh) and every ofctl entry point
+# (cli.sh) share it through the helper below instead of repeating the
+# literal, so the paths that create the root and the paths that merely
+# load or lock it cannot drift apart. Mutating ofctl commands reach the
+# lock without installer_init_defaults ever running, so they depend on
+# this establishment; under `set -u` reading an unset
+# OPENFLARE_CONFIG_ROOT would otherwise abort the command.
+OPENFLARE_DEFAULT_CONFIG_ROOT='/var/lib/openflare'
+
+# Establish OPENFLARE_CONFIG_ROOT from the shared default when the caller
+# supplied neither the environment variable nor --config-root. Idempotent
+# and never overrides an explicit value; an empty value counts as unset,
+# matching installer_init_defaults.
+installation_ensure_config_root_default() {
+  OPENFLARE_CONFIG_ROOT=${OPENFLARE_CONFIG_ROOT:-$OPENFLARE_DEFAULT_CONFIG_ROOT}
+}
+
 installation_truthy() {
   case ${1:-} in
     1|true|yes) return 0 ;;
@@ -75,7 +93,8 @@ installation_require_absolute_path() {
 installation_load_or_die() {
   local stored_version stored_image
 
-  INSTALLATION_CONFIG_ROOT=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+  installation_ensure_config_root_default
+  INSTALLATION_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT
   if [[ -z ${OPENFLARE_ENV_FILE:-} ]]; then
     OPENFLARE_ENV_FILE="$INSTALLATION_CONFIG_ROOT/.env"
   fi

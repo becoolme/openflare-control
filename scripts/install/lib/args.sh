@@ -201,7 +201,8 @@ installer_init_defaults() {
   OPENFLARE_INSTALL_DIR=${OPENFLARE_INSTALL_DIR:-/opt/openflare}
   OPENFLARE_OFCTL_PATH=${OPENFLARE_OFCTL_PATH:-/usr/local/bin/ofctl}
   OPENFLARE_REPO_URL=${OPENFLARE_REPO_URL:-https://github.com/becoolme/openflare-control.git}
-  OPENFLARE_CONFIG_ROOT=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+  # Shared with the ofctl/installation resolver; see installation.sh.
+  installation_ensure_config_root_default
   OPENFLARE_INSTALL_DOCKER=${OPENFLARE_INSTALL_DOCKER:-0}
   OPENFLARE_CREATE_DNS_RECORDS=${OPENFLARE_CREATE_DNS_RECORDS:-0}
   OPENFLARE_ENABLE_UPDATER=${OPENFLARE_ENABLE_UPDATER:-0}

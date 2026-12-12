@@ -138,6 +138,11 @@ ofctl_print_version() {
 
 ofctl_init() {
   installer_init_core
+  # Mutating commands take the install lock without ever running the
+  # installer's argument defaults, so establish the shared config-root
+  # default here. An explicit environment value or --config-root (parsed
+  # before ofctl_init) always wins.
+  installation_ensure_config_root_default
 }
 
 # Common option parsing. Command-specific flags are left in OFCTL_ARGS for the
@@ -1046,7 +1051,7 @@ ofctl_restore_validate_payload_or_die() {
 }
 
 ofctl_restore_require_empty_config_root_or_die() {
-  local root=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+  local root=${OPENFLARE_CONFIG_ROOT:-$OPENFLARE_DEFAULT_CONFIG_ROOT}
   installation_require_absolute_path "$root" 'config root'
   # restore.sh reads this from the environment; keep the CLI's chosen target
   # and the applied target identical.
@@ -1317,7 +1322,7 @@ ofctl_cmd_restore() {
   # A system restore republishes the whole config root, including its .env;
   # an env-file override would silently apply to a file the archive replaces.
   if [[ -n ${OPENFLARE_ENV_FILE:-} ]]; then
-    local root=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+    local root=${OPENFLARE_CONFIG_ROOT:-$OPENFLARE_DEFAULT_CONFIG_ROOT}
     [[ $OPENFLARE_ENV_FILE == "$root/.env" ]] || \
       die_usage 'E_CLI' 'restore rebuilds the config root; --env-file is not supported (use --config-root)'
   fi
