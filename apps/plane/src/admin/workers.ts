@@ -48,7 +48,7 @@ import {
   versionBody,
   type VersionBody,
 } from './workerVersionSchemas.js'
-import { assertNotPreviewWorker, assertNotSystemWorker } from './workerGuards.js'
+import { assertNotSystemWorker } from './workerGuards.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 
 export {
@@ -174,7 +174,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    assertNotPreviewWorker(name)
+    assertNotSystemWorker(name)
     const id = workerId(team, name)
     const [worker] = await rows(deps, 'select * from plane_workers where id=$1 and cluster_id=$2', [
       id,
@@ -190,6 +190,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
   // bundle reference, then snapshot the live text vars under the env lock.
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/json-vars', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
+    assertNotSystemWorker(name)
     const id = workerId(team, name)
     const request = parse(
       z
@@ -289,7 +290,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
   // `PUT /cells/{cell}/bundles/{sha256}`; this endpoint validates that upload.
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    assertNotPreviewWorker(name)
+    assertNotSystemWorker(name)
     const id = workerId(team, name)
     const [worker] = await rows(
       deps,
@@ -335,7 +336,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     '/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/activate',
     async (c) => {
       const { cellId: cell, teamId: team, name, versionId } = c.req.param()
-      assertNotPreviewWorker(name)
+      assertNotSystemWorker(name)
       const id = workerId(team, name)
       const [worker] = await rows(
         deps,
