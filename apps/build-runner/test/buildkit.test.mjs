@@ -923,6 +923,49 @@ test('buildctl receives the registry CA pin because it fetches the push token', 
   }
 })
 
+test('a daemon that exits before the holder joins logs its redacted tail for operators only', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(async (command, args) => {
+    if (command !== 'docker') return undefined
+    if (args[0] === 'run' && args.includes('openflare.component=image-build-network-holder')) {
+      return processResult({
+        code: 125,
+        stderr: 'cannot join network namespace of a non running container',
+      })
+    }
+    if (args[0] === 'inspect' && String(args[2]).includes('.State.Status')) {
+      return processResult({ stdout: 'exited exit=1 \n' })
+    }
+    if (args[0] === 'logs') {
+      return processResult({ stderr: '[rootlesskit] newuidmap failed token=sekret-value' })
+    }
+    return undefined
+  })
+  /** @type {string[]} */
+  const warnings = []
+  const originalWarn = console.warn
+  console.warn = (/** @type {unknown} */ message) => warnings.push(String(message))
+  const redactor = {
+    redact: (/** @type {unknown} */ input) =>
+      String(input).replaceAll('sekret-value', '[redacted]'),
+  }
+  try {
+    await assert.rejects(
+      () => executor(processes, { redactor }).execute(executeInput({ processes, workspace })),
+      (error) =>
+        isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED') && !/rootlesskit/.test(error.message)
+    )
+    const line = warnings.find((message) => message.includes('stopped during startup'))
+    assert.ok(line, JSON.stringify(warnings))
+    assert.match(line, /exited exit=1/)
+    assert.match(line, /newuidmap failed token=\[redacted\]/)
+    assert.doesNotMatch(line, /sekret-value/)
+  } finally {
+    console.warn = originalWarn
+    await cleanup()
+  }
+})
+
 test('a failed rule installation fails the build closed before buildctl', async () => {
   const { workspace, cleanup } = await fixture()
   const processes = fakeProcesses(async (command, args) => {

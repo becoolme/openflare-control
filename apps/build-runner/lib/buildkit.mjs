@@ -1301,7 +1301,50 @@ export class BuildKitExecutor {
       return holderName
     } catch (error) {
       await this.cleanupContainer(holderName, input.envDir)
+      if (!input.signal.aborted) await this.logExitedDaemon(input.daemonName, input.envDir)
       throw error
+    }
+  }
+
+  /**
+   * Operator diagnostics for a BuildKit daemon that stopped before the build
+   * network was installed. The redacted log tail goes to the runner log only,
+   * never into the tenant-visible build error. A running daemon logs nothing.
+   *
+   * @param {string} daemonName
+   * @param {string} envDir
+   */
+  async logExitedDaemon(daemonName, envDir) {
+    const signal = AbortSignal.timeout(12_000)
+    try {
+      const state = await this.runDocker(
+        [
+          'inspect',
+          '--format',
+          '{{.State.Status}} exit={{.State.ExitCode}} {{.State.Error}}',
+          daemonName,
+        ],
+        5_000,
+        envDir,
+        signal
+      )
+      const status = state.code === 0 ? state.stdout.trim() : ''
+      if (!status.startsWith('exited') && !status.startsWith('dead')) return
+      let tail = ''
+      if (this.redactor) {
+        const logs = await this.runDocker(
+          ['logs', '--tail', '40', daemonName],
+          5_000,
+          envDir,
+          signal
+        )
+        tail = conciseText(this.redactor.redact(`${logs.stdout}\n${logs.stderr}`), 4000)
+      }
+      console.warn(
+        `[openflare-build-runner] BuildKit daemon ${daemonName} stopped during startup (${conciseText(status, 200)})${tail ? `: ${tail}` : ''}`
+      )
+    } catch {
+      // Diagnostics only: the caller already reports the build failure.
     }
   }
 
