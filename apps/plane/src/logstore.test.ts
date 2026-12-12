@@ -1,10 +1,15 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { applyClientIpMode } from './logstore/clientIp.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
-import { LogStore, dayForTs } from './logstore/store.js'
+import {
+  LogStore,
+  MAX_LOG_DAYS_PER_BATCH,
+  MAX_OPEN_LOG_DB_HANDLES,
+  dayForTs,
+} from './logstore/store.js'
 import { parsePushRecords } from './logstore/push.js'
 import { remaskRequestBody, sanitizeRequestBody } from './logstore/requestBody.js'
 import { TailHub, tailMatches } from './logstore/tail.js'
@@ -166,14 +171,18 @@ describe('LogStore', () => {
   })
 
   it('deletes expired and over-cap UTC day files', () => {
-    const f = fixture({ retentionDays: 7, maxBytes: 0 })
+    // Write with retention disabled, then maintain with a 7-day window: the
+    // ingest bound now refuses records that are already expired, so the
+    // expired file has to be seeded the way a pre-existing deployment would
+    // have produced it.
+    const f = fixture({ retentionDays: 0, maxBytes: 0 })
     try {
       f.store.writeBatch('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 9 * DAY }),
         record({ seq: 2, tsMs: now - 2 * DAY }),
         record({ seq: 3, tsMs: now }),
       ])
-      const report = f.store.maintain()
+      const report = f.store.maintain({ retentionDays: 7 })
       expect(report.deletedFiles).toBeGreaterThanOrEqual(1)
       expect(dayForTs(now - 9 * DAY) < dayForTs(now - 7 * DAY)).toBe(true)
       const remaining = f.store
@@ -207,9 +216,128 @@ describe('LogStore', () => {
       f.cleanup()
     }
   })
+
+  it('refuses a push batch that would create hundreds of past day files', () => {
+    const f = fixture({ retentionDays: 7 })
+    try {
+      // The attacker path from the issue: a cell token posts 500 records
+      // whose tsMs values name 500 distinct past days. Parsing must refuse
+      // every one before the store allocates a day file or handle for it.
+      const attackerRecords = Array.from({ length: 500 }, (_, i) => ({
+        workerId: 'team-a:api',
+        seq: i + 1,
+        tsMs: now - (i + 30) * DAY,
+        message: 'backdated',
+      }))
+      const parsed = parsePushRecords(attackerRecords, () => 'team-a', {
+        now: () => now,
+        retentionDays: 7,
+      })
+      expect(parsed.records).toEqual([])
+      expect(parsed.malformed).toHaveLength(500)
+      expect(parsed.malformed[0]!.reason).toMatch(/retention/)
+      const written = f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      expect(written).toEqual([])
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('drops out-of-retention and far-future records at write time', () => {
+    const f = fixture({ retentionDays: 7 })
+    try {
+      const written = f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: now - 30 * DAY }),
+        record({ seq: 2, tsMs: now + 30 * DAY }),
+        record({ seq: 3, tsMs: now }),
+      ])
+      expect(written.map((row) => row.seq)).toEqual([3])
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toEqual([
+        `${dayForTs(now)}.db`,
+      ])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('caps the distinct days opened by one batch to the newest days', () => {
+    const f = fixture({ retentionDays: 365 })
+    try {
+      const batch = Array.from({ length: 20 }, (_, i) =>
+        record({ seq: i + 1, tsMs: now - i * DAY })
+      )
+      const written = f.store.writeBatch('cell-a', 'boot-1', batch)
+      expect(written).toHaveLength(MAX_LOG_DAYS_PER_BATCH)
+      expect(new Set(written.map((row) => row.day)).size).toBe(MAX_LOG_DAYS_PER_BATCH)
+      expect(written.map((row) => row.seq).sort((a, b) => a - b)).toEqual(
+        Array.from({ length: MAX_LOG_DAYS_PER_BATCH }, (_, i) => i + 1)
+      )
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toHaveLength(
+        MAX_LOG_DAYS_PER_BATCH
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('evicts least-recently-used day handles beyond the open cap', () => {
+    const f = fixture({ retentionDays: 365 })
+    try {
+      const openHandles = () => (f.store as unknown as { dbs: Map<string, unknown> }).dbs.size
+      const daysToTouch = MAX_OPEN_LOG_DB_HANDLES + 4
+      for (let i = 0; i < daysToTouch; i++) {
+        f.store.writeBatch('cell-a', 'boot-1', [
+          record({ seq: i + 1, tsMs: now - i * DAY, message: `day-${i}` }),
+        ])
+        expect(openHandles()).toBeLessThanOrEqual(MAX_OPEN_LOG_DB_HANDLES)
+      }
+      // Eviction closes the handle, not the file: the oldest day touched
+      // still reads back (reopening on demand) and stays within the cap.
+      const oldest = now - (daysToTouch - 1) * DAY
+      const page = f.store.query({
+        teamIds: ['team-a'],
+        since: oldest,
+        until: oldest + DAY - 1,
+        limit: 10,
+      })
+      expect(page.logs.map((row) => row.message)).toEqual([`day-${daysToTouch - 1}`])
+      expect(openHandles()).toBeLessThanOrEqual(MAX_OPEN_LOG_DB_HANDLES)
+    } finally {
+      f.cleanup()
+    }
+  })
 })
 
 describe('push parsing and tail hub', () => {
+  it('rejects tsMs older than the retention window and accepts its first day', () => {
+    // now is 2026-01-10T12:00Z with a 7-day retention, so maintenance keeps
+    // the 2026-01-03 day file; records before that day start are refused.
+    const cutoffDayStart = Date.parse('2026-01-03T00:00:00Z')
+    const parsed = parsePushRecords(
+      [
+        { workerId: 'team-a:api', seq: 1, tsMs: cutoffDayStart - 1, message: 'too old' },
+        { workerId: 'team-a:api', seq: 2, tsMs: cutoffDayStart, message: 'boundary' },
+        { workerId: 'team-a:api', seq: 3, tsMs: now - 30 * DAY, message: 'backdated' },
+      ],
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
+    )
+    expect(parsed.records.map((row) => row.seq)).toEqual([2])
+    expect(parsed.malformed).toEqual([
+      { index: 0, reason: 'tsMs is older than the log retention window' },
+      { index: 2, reason: 'tsMs is older than the log retention window' },
+    ])
+    // Retention 0 means keep forever, so the lower bound is disabled there.
+    const forever = parsePushRecords(
+      [{ workerId: 'team-a:api', seq: 1, tsMs: now - 30 * DAY, message: 'old but kept' }],
+      () => 'team-a',
+      { now: () => now, retentionDays: 0 }
+    )
+    expect(forever.malformed).toEqual([])
+    expect(forever.records.map((row) => row.seq)).toEqual([1])
+  })
+
   it('redacts URL query values and drops non-allowlisted headers', () => {
     const parsed = parsePushRecords(
       [
@@ -224,7 +352,8 @@ describe('push parsing and tail hub', () => {
           },
         },
       ],
-      () => 'team-a'
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
     expect(parsed.records[0]!.meta?.url).not.toContain('secret')
@@ -300,7 +429,8 @@ describe('push parsing and tail hub', () => {
           },
         },
       ],
-      () => 'team-a'
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
     const stored = parsed.records[0]!.meta!.requestBody as {
@@ -449,7 +579,7 @@ describe('push parsing and tail hub', () => {
         },
       ],
       () => 'team-a',
-      { requestBodyMode: 'off' }
+      { requestBodyMode: 'off', now: () => now, retentionDays: 7 }
     )
     expect((parsed.records[0]!.meta!.requestBody as { reason?: string }).reason).toBe('disabled')
   })

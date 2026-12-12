@@ -1163,7 +1163,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
         [teamId + ':' + worker, worker, teamId, cell]
       )
       harness.seedLogs(cell, [
-        { workerId: teamId + ':' + worker, seq: 1, tsMs: 1, message: 'activity for ' + teamId },
+        {
+          workerId: teamId + ':' + worker,
+          seq: 1,
+          tsMs: Date.now(),
+          message: 'activity for ' + teamId,
+        },
       ])
     }
     const admin = await openPage('/settings')
@@ -1360,8 +1365,13 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect((await request(base + '/deployment-state')).status).toBe(200)
       const logs = cellPath + '/logs?workerId=' + encodeURIComponent(team + ':' + worker)
       harness.seedLogs(cell, [
-        { workerId: team + ':' + worker, seq: 1, tsMs: 1, message: 'release ready' },
-        { workerId: team + ':' + workerName, seq: 1, tsMs: 1, message: 'another worker' },
+        { workerId: team + ':' + worker, seq: 1, tsMs: Date.now(), message: 'release ready' },
+        {
+          workerId: team + ':' + workerName,
+          seq: 1,
+          tsMs: Date.now(),
+          message: 'another worker',
+        },
       ])
       const logged = await request(logs)
       expect(logged.status).toBe(200)
