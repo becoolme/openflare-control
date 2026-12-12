@@ -403,19 +403,31 @@ services:
     networks:
       builds:
         # In-network resolution for the public registry hostname, so the
-        # runner and plane reach the shim by the same name cells use.
-        aliases: ['${PLANE_BUILD_REGISTRY_HOST:-build-registry}']
+        # runner and plane reach the shim by the same name cells use. The
+        # first alias is the configured host as-is (bare when it carries no
+        # port); the second is the bare hostname for host:port registry
+        # settings, because a DNS name never contains the port — without it
+        # the plane and runner cannot resolve `registry.example.test` when
+        # PLANE_BUILD_REGISTRY_HOST is `registry.example.test:5000`.
+        aliases:
+          - '${PLANE_BUILD_REGISTRY_HOST:-build-registry}'
+          - '${PLANE_BUILD_REGISTRY_HOSTNAME:-build-registry}'
       builds-registry: {}
     healthcheck:
       # /healthz answers 200 only when the shim can reach the upstream
-      # registry, so this probe covers both processes.
+      # registry, so this probe covers both processes. The shim serves
+      # HTTPS whenever TLS material is configured and plain HTTP only in
+      # the explicit insecure local-development mode, so the probe tries
+      # HTTPS first (certificate verification off: the probe runs on
+      # loopback inside the container and only needs liveness) and falls
+      # back to HTTP.
       test:
-        - CMD
-        - node
-        - -e
-        - "fetch('http://127.0.0.1:5000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        - CMD-SHELL
+        - >-
+          node -e "const https=require('https');const r=https.get('https://127.0.0.1:5000/healthz',{rejectUnauthorized:false},res=>process.exit(res.statusCode===200?0:1));r.on('error',()=>process.exit(1));r.setTimeout(2000,()=>r.destroy())"
+          || node -e "fetch('http://127.0.0.1:5000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 12
       start_period: 5s
 
@@ -451,6 +463,11 @@ services:
       BUILD_CACHE_ROOT: /var/lib/openflare-buildrunner/cache
       BUILD_CACHE_MODE: ${BUILD_CACHE_MODE:-off}
       BUILD_RUNNER_SHUTDOWN_GRACE_MS: ${BUILD_RUNNER_SHUTDOWN_GRACE_MS:-30000}
+      # Optional PEM CA bundle (same absolute host path bind-mounted read-only
+      # below) for a first-party registry served with a private-CA
+      # certificate: the runner pins it into the BuildKit daemon so pushes
+      # verify. Empty keeps the daemon on the system CA bundle.
+      BUILD_RUNNER_REGISTRY_CA_FILE: ${BUILD_RUNNER_REGISTRY_CA_FILE:-}
     secrets:
       - build_runner_token
     volumes:
