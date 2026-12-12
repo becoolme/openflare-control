@@ -15,23 +15,58 @@
       "logo": null,
       "tags": ["productivity"],
       "status": "compatible-current",
-      "verification": { "status": "not-run", "evidence": [] },
-      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "verification": {
+        "status": "not-run",
+        "evidence": []
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
       "diagnostics": [],
       "recipe": {
         "autoDomain": true,
-        "domainRequests": [{ "portName": "p8080", "requestedHost": "__OPENFLARE_GENERATED_1__" }],
-        "env": [
-          { "name": "NOTES_HOST", "value": "__OPENFLARE_GENERATED_1__" },
-          { "name": "PUBLIC_URL", "value": "https://__OPENFLARE_GENERATED_1__/" },
-          { "name": "NOTES_PORT", "value": "8080" },
-          { "name": "TIMEZONE", "value": "UTC" }
+        "domainRequests": [
+          {
+            "portName": "p8080",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
         ],
-        "secrets": [{ "name": "NOTES_SECRET_KEY", "value": "__OPENFLARE_GENERATED_2__" }],
+        "env": [
+          {
+            "name": "NOTES_HOST",
+            "value": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "name": "PUBLIC_URL",
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "name": "NOTES_PORT",
+            "value": "8080"
+          },
+          {
+            "name": "TIMEZONE",
+            "value": "UTC"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "NOTES_SECRET_KEY",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
         "image": "docker.io/acme/notes:1.0",
         "inputPlaceholders": [],
         "instance": "basic",
-        "ports": [{ "containerPort": 8080, "name": "p8080", "protocol": "http" }],
+        "ports": [
+          {
+            "containerPort": 8080,
+            "name": "p8080",
+            "protocol": "http"
+          }
+        ],
         "replicas": 1,
         "restartPolicy": "always",
         "settings": [
@@ -73,7 +108,11 @@
           }
         ],
         "tokens": [
-          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_1__" },
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
           {
             "helper": "password",
             "length": 16,
@@ -81,7 +120,14 @@
             "token": "__OPENFLARE_GENERATED_2__"
           }
         ],
-        "volumes": [{ "mountPath": "/data", "name": "notes-data", "readOnly": false, "sizeGb": 1 }]
+        "volumes": [
+          {
+            "mountPath": "/data",
+            "name": "notes-data",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
       }
     },
     {
@@ -92,30 +138,67 @@
       "logo": null,
       "tags": ["storage"],
       "status": "compatible-current",
-      "verification": { "status": "not-run", "evidence": [] },
-      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "verification": {
+        "status": "not-run",
+        "evidence": []
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
       "diagnostics": [],
       "recipe": {
         "autoDomain": true,
         "domainRequests": [
-          { "portName": "p9001", "requestedHost": "__OPENFLARE_GENERATED_1__" },
-          { "portName": "p9000", "requestedHost": "__OPENFLARE_GENERATED_2__" }
+          {
+            "portName": "p9001",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "portName": "p9000",
+            "requestedHost": "__OPENFLARE_GENERATED_2__"
+          }
         ],
         "env": [
-          { "name": "STORAGE_CONSOLE_URL", "value": "http://__OPENFLARE_GENERATED_1__" },
-          { "name": "STORAGE_SERVER_URL", "value": "http://__OPENFLARE_GENERATED_2__" }
+          {
+            "name": "STORAGE_CONSOLE_URL",
+            "value": "http://__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "name": "STORAGE_SERVER_URL",
+            "value": "http://__OPENFLARE_GENERATED_2__"
+          }
         ],
         "secrets": [
-          { "name": "STORAGE_ROOT_USER", "value": "__OPENFLARE_GENERATED_3__" },
-          { "name": "STORAGE_ROOT_PASSWORD", "value": "__OPENFLARE_GENERATED_4__" }
+          {
+            "name": "STORAGE_ROOT_USER",
+            "value": "__OPENFLARE_GENERATED_3__"
+          },
+          {
+            "name": "STORAGE_ROOT_PASSWORD",
+            "value": "__OPENFLARE_GENERATED_4__"
+          }
         ],
         "image": "docker.io/acme/storage:2.1",
         "inputPlaceholders": [],
         "instance": "basic",
         "ports": [
-          { "containerPort": 9000, "name": "p9000", "protocol": "http" },
-          { "containerPort": 9001, "name": "p9001", "protocol": "http" },
-          { "containerPort": 9002, "name": "p9002", "protocol": "tcp" }
+          {
+            "containerPort": 9000,
+            "name": "p9000",
+            "protocol": "http"
+          },
+          {
+            "containerPort": 9001,
+            "name": "p9001",
+            "protocol": "http"
+          },
+          {
+            "containerPort": 9002,
+            "name": "p9002",
+            "protocol": "tcp"
+          }
         ],
         "replicas": 1,
         "restartPolicy": "always",
@@ -132,9 +215,21 @@
           }
         ],
         "tokens": [
-          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_1__" },
-          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_2__" },
-          { "helper": "username", "sensitive": true, "token": "__OPENFLARE_GENERATED_3__" },
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_2__"
+          },
+          {
+            "helper": "username",
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_3__"
+          },
           {
             "helper": "password",
             "length": 24,
@@ -143,7 +238,12 @@
           }
         ],
         "volumes": [
-          { "mountPath": "/data", "name": "storage-data", "readOnly": false, "sizeGb": 4 }
+          {
+            "mountPath": "/data",
+            "name": "storage-data",
+            "readOnly": false,
+            "sizeGb": 4
+          }
         ]
       }
     },
@@ -155,30 +255,75 @@
       "logo": null,
       "tags": ["payments"],
       "status": "compatible-current",
-      "verification": { "status": "not-run", "evidence": [] },
-      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "verification": {
+        "status": "not-run",
+        "evidence": []
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
       "diagnostics": [],
       "recipe": {
         "autoDomain": true,
-        "domainRequests": [{ "portName": "p3000", "requestedHost": "__OPENFLARE_GENERATED_1__" }],
+        "domainRequests": [
+          {
+            "portName": "p3000",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
         "env": [
-          { "name": "BASE_URL", "value": "https://__OPENFLARE_GENERATED_1__" },
-          { "name": "SMTP_HOST", "value": "openflare-required-smtp-host" },
-          { "name": "SMTP_PORT", "value": "587" },
-          { "name": "BILLING_MODE", "value": "openflare-required-billing-mode" }
+          {
+            "name": "BASE_URL",
+            "value": "https://__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "name": "SMTP_HOST",
+            "value": "openflare-required-smtp-host"
+          },
+          {
+            "name": "SMTP_PORT",
+            "value": "587"
+          },
+          {
+            "name": "BILLING_MODE",
+            "value": "openflare-required-billing-mode"
+          }
         ],
         "secrets": [
-          { "name": "STRIPE_API_KEY", "value": "openflare-required-stripe-api-key" },
-          { "name": "APP_SECRET", "value": "__OPENFLARE_GENERATED_2__" }
+          {
+            "name": "STRIPE_API_KEY",
+            "value": "openflare-required-stripe-api-key"
+          },
+          {
+            "name": "APP_SECRET",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
         ],
         "image": "docker.io/acme/payments:0.9",
         "inputPlaceholders": [
-          { "key": "SMTP_HOST", "placeholder": "openflare-required-smtp-host" },
-          { "key": "BILLING_MODE", "placeholder": "openflare-required-billing-mode" },
-          { "key": "STRIPE_API_KEY", "placeholder": "openflare-required-stripe-api-key" }
+          {
+            "key": "SMTP_HOST",
+            "placeholder": "openflare-required-smtp-host"
+          },
+          {
+            "key": "BILLING_MODE",
+            "placeholder": "openflare-required-billing-mode"
+          },
+          {
+            "key": "STRIPE_API_KEY",
+            "placeholder": "openflare-required-stripe-api-key"
+          }
         ],
         "instance": "basic",
-        "ports": [{ "containerPort": 3000, "name": "p3000", "protocol": "http" }],
+        "ports": [
+          {
+            "containerPort": 3000,
+            "name": "p3000",
+            "protocol": "http"
+          }
+        ],
         "replicas": 1,
         "restartPolicy": "always",
         "settings": [
@@ -187,7 +332,7 @@
             "inputPlaceholder": true,
             "key": "SMTP_HOST",
             "kind": "env",
-            "required": true,
+            "required": false,
             "sensitive": false,
             "value": "openflare-required-smtp-host"
           },
@@ -211,7 +356,11 @@
           }
         ],
         "tokens": [
-          { "helper": "domain", "sensitive": false, "token": "__OPENFLARE_GENERATED_1__" },
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
           {
             "helper": "base64",
             "bytes": 32,
@@ -230,8 +379,15 @@
       "logo": null,
       "tags": ["database"],
       "status": "blocked-platform",
-      "verification": { "status": "not-run", "evidence": [] },
-      "features": { "serviceCount": 3, "activeServiceCount": 3, "multiService": true },
+      "verification": {
+        "status": "not-run",
+        "evidence": []
+      },
+      "features": {
+        "serviceCount": 3,
+        "activeServiceCount": 3,
+        "multiService": true
+      },
       "diagnostics": [
         {
           "severity": "platform",
@@ -269,8 +425,15 @@
       "logo": null,
       "tags": ["media"],
       "status": "unsupported-network",
-      "verification": { "status": "not-run", "evidence": [] },
-      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "verification": {
+        "status": "not-run",
+        "evidence": []
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
       "diagnostics": [
         {
           "severity": "network",
@@ -289,8 +452,15 @@
       "logo": null,
       "tags": ["infrastructure"],
       "status": "unsupported-by-design",
-      "verification": { "status": "not-run", "evidence": [] },
-      "features": { "serviceCount": 1, "activeServiceCount": 1, "multiService": false },
+      "verification": {
+        "status": "not-run",
+        "evidence": []
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
       "diagnostics": [
         {
           "severity": "hard",

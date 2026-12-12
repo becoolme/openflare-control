@@ -557,6 +557,15 @@ describe('new app from the application catalog', () => {
     )
   })
 
+  it('hides the catalog entrypoint when the loaded catalog is empty', async () => {
+    appCatalog = { ...catalogSummary, templates: [] }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const segments = w.findAll('[role="group"] button').map((b) => b.text())
+    expect(segments).not.toContain('App catalog')
+    expect(w.find('[data-app-catalog]').exists()).toBe(false)
+  })
+
   it('filters the catalog client-side', async () => {
     appCatalog = catalogSummary
     const w = mountPage(NewContainerPage)

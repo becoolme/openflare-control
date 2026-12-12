@@ -1,14 +1,17 @@
 /**
  * Application catalog template integration.
  *
- * Recipes are compile artifacts in an operator-supplied catalog bundle
- * (OPENFLARE_APP_CATALOG_FILE). Plane materializes them into the ordinary
+ * Recipes are compile artifacts in a catalog bundle. Operators can supply
+ * their own bundle through OPENFLARE_APP_CATALOG_FILE; without it the plane
+ * falls back to the curated bundle shipped beside this module
+ * (appCatalog.default.v1.json), and when even that is absent the catalog is
+ * simply empty. Plane materializes templates into the ordinary
  * standalone-container create body; neither plane nor cells execute Docker
  * Compose. Generated helper values are represented by tokens in the bundle
  * and are created with fresh randomness for each deployment.
  */
-import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -235,12 +238,27 @@ function emptyCatalog(): Catalog {
 function loadCatalog(): Catalog {
   const file = process.env.OPENFLARE_APP_CATALOG_FILE
   if (catalogCache && catalogCache.file === file) return catalogCache.catalog
-  if (!file) {
+  const bundled = new URL('./appCatalog.default.v1.json', import.meta.url).pathname
+  const resolved = file ?? (existsSync(bundled) ? bundled : undefined)
+  if (!resolved) {
     catalogCache = { file, catalog: emptyCatalog() }
     return catalogCache.catalog
   }
-  const parsed = catalogSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')))
+  const raw = readFileSync(resolved, 'utf8')
+  const parsed = catalogSchema.safeParse(JSON.parse(raw))
   if (!parsed.success) throw new Error(`invalid application catalog bundle: ${parsed.error}`)
+  if (!file) {
+    // The bundled catalog is the platform's own data rather than an operator
+    // attestation, so its integrity metadata is derived from the bytes on
+    // disk instead of trusting whatever the file claims about itself.
+    const digest = createHash('sha256').update(raw).digest('hex')
+    parsed.data.source = {
+      repository: 'openflare-control/bundled',
+      revision: digest.slice(0, 40),
+      license: parsed.data.source.license,
+      contentSha256: digest,
+    }
+  }
   const ids = new Set<string>()
   for (const template of parsed.data.templates) {
     if (ids.has(template.id)) throw new Error(`duplicate catalog template id ${template.id}`)
@@ -723,6 +741,12 @@ export function expandCatalogTemplate(
     )
   const env = applyOverrides(materialized.env)
   const secrets = applyOverrides(materialized.secrets)
+  for (const setting of recipe.settings) {
+    if (setting.inputPlaceholder !== true || setting.required !== true) continue
+    const entries = setting.kind === 'secret' ? secrets : env
+    if ((entries.find((entry) => entry.name === setting.key)?.value ?? '') === '')
+      invalid(`template input '${setting.key}' is required`)
+  }
 
   const volumeOverrides = opts.volumes ?? {}
   const knownVolumes = new Set(materialized.volumes.map((volume) => volume.name))
