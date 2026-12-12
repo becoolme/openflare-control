@@ -207,6 +207,13 @@ jobs:
             -days 2 -extfile "$work/san.ext"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" \
             "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+          # The plane, build-registry and build-runner containers run as
+          # uid 1000 and read these 0600 files through compose secrets, the
+          # same ownership the installer's chown_secret_for_plane applies.
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
           rm -rf "$work"
           # Restrict the mode while the runner still owns the directories;
           # after the chown to the build runner's uid only root can chmod.
