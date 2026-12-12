@@ -28,6 +28,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'su-admin-token-0123456789abcdef01234'
 const PASSWORD = 'su-console-password-0123456789abcdef'
+const SECRETS_KEY = 'su-secrets-key-test-000000000000001'
 const RESOURCE = 'http://localhost/mcp'
 const REDIRECT = 'http://127.0.0.1:39125/callback'
 
@@ -245,7 +246,7 @@ maybe('step-up enforcement e2e', () => {
       adminToken: ADMIN,
       consolePassword: PASSWORD,
       signing: resolvePlaneSigningKey('su-signing-secret-test-0000000000001'),
-      secrets: createSecretsCipher('su-secrets-key-test-000000000000001'),
+      secrets: createSecretsCipher(SECRETS_KEY),
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
       mcp: {
@@ -374,6 +375,97 @@ maybe('step-up enforcement e2e', () => {
     )
     expect(succeeded.details).toMatchObject({ method: 'totp' })
     expect(JSON.stringify([...denied, succeeded])).not.toContain(token)
+  })
+
+  it('stale console sessions cannot read certificate private keys or decrypted render inputs', async () => {
+    const { secret } = await adminWithTotp()
+    const token = await verifiedSession('admin', 'admin', PASSWORD, secret)
+    await expireGrace(token)
+
+    const unique = randomBytes(6).toString('hex')
+    const cell = `su-sensitive-${unique}`
+    const workerId = `su-worker-${unique}`
+    const versionId = `su-version-${unique}`
+    const fingerprint = randomBytes(32).toString('hex')
+    const legacyPlaintextSecret = `legacy-render-input-secret-${unique}`
+    const privateKey = `step-up-private-key-plaintext-${unique}`
+    const renderPath = `/api/v1/cells/${cell}/render-inputs`
+    const certificatesPath = `/api/v1/cells/${cell}/certificates`
+
+    try {
+      await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+      await pool.query(
+        `insert into plane_workers
+           (id, team_id, cluster_id, name, runtime, status, active_version_id)
+         values ($1,$2,$3,$4,'OF','ACTIVE',$5)`,
+        [workerId, team, cell, `sensitive-${unique}`, versionId]
+      )
+      await pool.query(
+        `insert into plane_versions
+           (version_id, worker_id, bundle_sha256, bindings_fingerprint, status, row)
+         values ($1,$2,$3,$4,'ACTIVE',$5::jsonb)`,
+        [versionId, workerId, 'a'.repeat(64), 'b'.repeat(64), JSON.stringify({ bindings: [] })]
+      )
+      await pool.query('insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)', [
+        workerId,
+        'TOKEN',
+        legacyPlaintextSecret,
+      ])
+      const notBefore = new Date(Date.now() - 3_600_000)
+      const notAfter = new Date(Date.now() + 180 * 86_400_000)
+      await pool.query(
+        `insert into plane_certificates
+           (fingerprint, hostnames, matched_hostnames, certificate_pem, private_key_enc,
+            not_before, not_after)
+         values ($1,$2,$2,$3,$4,$5,$6)`,
+        [
+          fingerprint,
+          [`step-up-${unique}.example.test`],
+          'step-up test certificate',
+          createSecretsCipher(SECRETS_KEY).encrypt(privateKey),
+          notBefore,
+          notAfter,
+        ]
+      )
+
+      const render = await call('GET', renderPath, session(token))
+      expect(render.status, render.text).toBe(403)
+      expect(render.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'cells.render_inputs.read',
+        mode: 'grace',
+        resource: renderPath,
+      })
+      expect(JSON.stringify(render.body)).not.toContain(legacyPlaintextSecret)
+
+      const certificates = await call('GET', certificatesPath, session(token))
+      expect(certificates.status, certificates.text).toBe(403)
+      expect(certificates.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'certificates.private_key.read',
+        mode: 'grace',
+        resource: certificatesPath,
+      })
+      expect(JSON.stringify(certificates.body)).not.toContain(privateKey)
+
+      const stored = await pool.query(
+        'select value from plane_secrets where worker_id=$1 and key=$2',
+        [workerId, 'TOKEN']
+      )
+      expect(stored.rows[0]?.value).toBe(legacyPlaintextSecret)
+
+      expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
+      const allowedRender = await call('GET', renderPath, session(token))
+      expect(allowedRender.status, allowedRender.text).toBe(200)
+      expect(JSON.stringify(allowedRender.body)).toContain(legacyPlaintextSecret)
+      const allowedCertificates = await call('GET', certificatesPath, session(token))
+      expect(allowedCertificates.status, allowedCertificates.text).toBe(200)
+      expect(JSON.stringify(allowedCertificates.body)).toContain(privateKey)
+    } finally {
+      await pool.query('delete from plane_certificates where fingerprint=$1', [fingerprint])
+      await pool.query('delete from plane_workers where id=$1', [workerId])
+      await pool.query('delete from plane_cells where cell_id=$1', [cell])
+    }
   })
 
   it('enrolling a factor does not open or extend the grace window', async () => {
