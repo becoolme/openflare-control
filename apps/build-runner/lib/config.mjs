@@ -1,8 +1,12 @@
 import { statSync, statfsSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { parseBuildCacheConfig } from 'openflare-build-cache'
+import {
+  DEFAULT_BUILD_CACHE_MAX_OWNER_LABEL_SETS,
+  parseBuildCacheConfig,
+} from 'openflare-build-cache'
 import { hasControlCharacters } from 'openflare-runner-core'
+import { DEFAULT_BUILD_CACHE_METRICS_PORT } from './cacheMetricsServer.mjs'
 import { parseDenyCidrs, parseDnsServers, validateNetworkImage } from './networkPolicy.mjs'
 import { envSecret } from './secrets.mjs'
 
@@ -22,6 +26,8 @@ import { envSecret } from './secrets.mjs'
  * @property {import('openflare-build-cache').BuildCacheConfig} cacheConfig
  * @property {number} cacheWorkerIdleMs
  * @property {number} cacheLeaseMs
+ * @property {number} cacheMetricsPort loopback metrics port; 0 disables the endpoint
+ * @property {number} cacheMetricsMaxOwnerLabels owner label sets exported before `other` aggregation
  * @property {string | null} [networkImage]
  * @property {string[]} [dnsServers]
  * @property {string[]} [denyCidrs]
@@ -251,6 +257,23 @@ export function loadConfig(env = process.env) {
       120_000,
       5_000,
       3_600_000
+    ),
+    // Loopback-only Prometheus endpoint (§9.2). Port 0 disables it; the
+    // owner-label cap bounds `openflare_build_cache_size_bytes` cardinality
+    // (owners beyond the cap aggregate into `other`).
+    cacheMetricsPort: integerInRange(
+      env.BUILD_CACHE_METRICS_PORT,
+      'BUILD_CACHE_METRICS_PORT',
+      DEFAULT_BUILD_CACHE_METRICS_PORT,
+      0,
+      65_535
+    ),
+    cacheMetricsMaxOwnerLabels: integerInRange(
+      env.BUILD_CACHE_METRICS_MAX_OWNER_LABELS,
+      'BUILD_CACHE_METRICS_MAX_OWNER_LABELS',
+      DEFAULT_BUILD_CACHE_MAX_OWNER_LABEL_SETS,
+      0,
+      10_000
     ),
     // The network holder is the runner's own image by default so it carries
     // the pinned nftables userspace. An operator can name an explicit
