@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { dbPoolConfigFromEnv, dbPoolOptions, isDatabaseBusyError } from './dbPool.js'
+import { EventEmitter } from 'node:events'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  attachPoolErrorHandler,
+  dbPoolConfigFromEnv,
+  dbPoolOptions,
+  isDatabaseBusyError,
+} from './dbPool.js'
 
 describe('dbPoolConfigFromEnv', () => {
   it('defaults keep the pg pool size and bound waits', () => {
@@ -83,6 +89,38 @@ describe('dbPoolOptions', () => {
     const options = dbPoolOptions('postgres://db/plane', dbPoolConfigFromEnv({}))
     expect(options).not.toHaveProperty('statement_timeout')
     expect(options).not.toHaveProperty('lock_timeout')
+  })
+})
+
+describe('attachPoolErrorHandler', () => {
+  it('reports an idle-client pool error instead of letting Node throw it (issue #805)', () => {
+    // A pg Pool with no `error` listener throws the event as an uncaught
+    // exception: a database connection drop while clients are idle (Postgres
+    // recreated mid-upgrade) used to exit the plane process outright.
+    const pool = new EventEmitter()
+    const onError = vi.fn()
+    attachPoolErrorHandler(pool as never, onError)
+    const failure = new Error('Connection terminated unexpectedly')
+    expect(() => pool.emit('error', failure)).not.toThrow()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledWith(failure)
+  })
+
+  it('never throws through the reporter path', () => {
+    const pool = new EventEmitter()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      attachPoolErrorHandler(pool as never, () => {
+        throw new Error('reporter boom')
+      })
+      expect(() => pool.emit('error', new Error('idle client dropped'))).not.toThrow()
+      expect(logged).toHaveBeenCalledWith(
+        '[openflare-plane] postgres pool error reporter failed:',
+        'reporter boom'
+      )
+    } finally {
+      logged.mockRestore()
+    }
   })
 })
 
