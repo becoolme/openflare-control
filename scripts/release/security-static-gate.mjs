@@ -62,13 +62,17 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/workerGuards.ts',
-    why: 'preview Workers are plane-owned and refused by the general Worker routes',
-    tokens: ['export function assertNotPreviewWorker', 'OF_PREVIEW_MANAGED'],
+    why: 'platform-managed and preview Workers are plane-owned and refused by the general Worker routes',
+    tokens: [
+      'export function assertNotSystemWorker',
+      'export function assertNotPreviewWorker',
+      'OF_PREVIEW_MANAGED',
+    ],
   },
   {
     file: 'apps/plane/src/admin/workers.ts',
-    why: 'Worker version and settings routes refuse preview Workers',
-    tokens: ['assertNotPreviewWorker(name)'],
+    why: 'every Worker deploy and version route refuses platform-managed and preview Workers',
+    tokens: [{ token: 'assertNotSystemWorker(name)', min: 5 }],
   },
   {
     file: 'apps/plane/src/admin/workerLifecycleRoutes.ts',
