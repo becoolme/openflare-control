@@ -527,8 +527,12 @@ contract, but external deployments are not part of the `builds` profile.
   `of1.<purpose>.<teamId>.<revision>` with purpose `pull` or `push` — and the
   password is
   `base64url(HMAC-SHA256(secret, "openflare-build-registry/v1\0<purpose>\0<teamId>\0<revision>"))`.
-  Rotating a credential is a revision bump; the old pair stops verifying
-  immediately. A `pull` credential may only pull; a `push` credential may
+  Rotating a credential is a revision bump. The old pair stops verifying when
+  the shared secret changes; under the same secret the shim still accepts
+  older revisions, so existing deployments keep pulling until they are
+  republished with the new revision. Build completion owns the rotation and
+  republishes every cell whose active container spec names the credential.
+  A `pull` credential may only pull; a `push` credential may
   pull, push and delete, each only under its own `<teamId>/` prefix. The
   catalog endpoint is never granted. The plane mints through
   `buildRegistryCredential` in `apps/plane/src/buildRegistryCredentials.ts`, so

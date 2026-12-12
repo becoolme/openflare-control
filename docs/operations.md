@@ -520,9 +520,12 @@ bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 reference and its `sha256:<64 hex>` digest. The plane accepts only the
 `<teamId>/<containerName>` repository and the exact `build-<buildId>` tag, then
 resolves that tag with the team's hidden read credential through the injected
-manifest verifier. The same secret rotates that credential by bumping its
-`revision`; activation republishes the cell revision so the new fingerprint is
-rendered. A missing manifest, an authentication
+manifest verifier. Changing the shared secret rotates that credential by
+bumping its `revision` before verification, and completion republishes every
+cell whose active container spec names the credential; activation then
+republishes the build's own cell so the new fingerprint is rendered. Claims and
+stage-log redaction only read the stored revision and never rotate it. A
+missing manifest, an authentication
 failure or a digest mismatch terminally fails the build without changing the
 active deployment or publishing a revision. Successful completion writes the
 digest-pinned spec, frozen environment metadata, deployment/container

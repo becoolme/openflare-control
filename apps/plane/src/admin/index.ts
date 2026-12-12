@@ -104,18 +104,10 @@ export function createAdminApp(deps: AdminDeps): Hono {
         ...configuredImageBuilds,
         pushCredentialProvider:
           configuredImageBuilds.pushCredentialProvider ??
-          createBuildRegistryPushCredentialProvider(
-            deps.pool,
-            deps.secrets,
-            configuredImageBuilds.buildRegistry
-          ),
+          createBuildRegistryPushCredentialProvider(deps.pool, configuredImageBuilds.buildRegistry),
         readCredentialProvider:
           configuredImageBuilds.readCredentialProvider ??
-          createBuildRegistryReadCredentialProvider(
-            deps.pool,
-            deps.secrets,
-            configuredImageBuilds.buildRegistry
-          ),
+          createBuildRegistryReadCredentialProvider(deps.pool, configuredImageBuilds.buildRegistry),
       }
     : configuredImageBuilds
   const normalizedDeps: AdminDeps = {
