@@ -32,6 +32,7 @@ const copy = vi.fn()
 let hasStandalone = true
 let caps: Record<string, unknown> = {}
 let templateCatalog: unknown = null
+let appCatalog: unknown = null
 let buildSettings: unknown = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
 // `/apps/new` opens the image form only once a source is chosen.
 let routeQuery: Record<string, string> = {}
@@ -56,6 +57,7 @@ beforeEach(() => {
   hasStandalone = true
   caps = {}
   templateCatalog = null
+  appCatalog = null
   buildSettings = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
   routeQuery = { team: 'team-1', source: 'image' }
   principalKind = 'admin'
@@ -91,9 +93,11 @@ beforeEach(() => {
       data: ref(
         key().startsWith('container-templates')
           ? templateCatalog
-          : key().startsWith('image-build-settings')
-            ? buildSettings
-            : []
+          : key().startsWith('app-catalog')
+            ? appCatalog
+            : key().startsWith('image-build-settings')
+              ? buildSettings
+              : []
       ),
       pending: ref(false),
       error: ref(null),
@@ -428,6 +432,250 @@ describe('new container from a template', () => {
       .find((b) => b.text() === 'Custom image')!
       .trigger('click')
     expect(w.find('input[aria-label="Image reference"]').exists()).toBe(true)
+  })
+})
+
+const catalogSummary = {
+  source: {
+    repository: 'test-fixtures/app-catalog',
+    revision: '0123456789abcdef0123456789abcdef01234567',
+    license: 'test-fixture',
+    contentSha256: 'a'.repeat(64),
+  },
+  templates: [
+    {
+      id: 'acme-notes',
+      name: 'Acme Notes',
+      description: 'Note taking.',
+      tags: ['productivity'],
+      status: 'compatible-current',
+      verification: 'not-run',
+      serviceCount: 1,
+      multiService: false,
+      available: true,
+      reasons: [],
+    },
+    {
+      id: 'acme-stack',
+      name: 'Acme Stack',
+      description: 'Grouped services.',
+      tags: ['database'],
+      status: 'blocked-platform',
+      verification: 'not-run',
+      serviceCount: 2,
+      multiService: true,
+      available: false,
+      unavailableReason: 'blocked-platform',
+      reasons: [
+        {
+          severity: 'platform',
+          code: 'multi-service',
+          message: 'template has 2 default-active services',
+        },
+      ],
+    },
+  ],
+}
+
+const notesDetail = {
+  ...catalogSummary.templates[0],
+  diagnostics: [
+    {
+      severity: 'hard',
+      code: 'host-socket',
+      message: 'mounting the host control socket gives host control',
+      optional: true,
+    },
+  ],
+  recipe: {
+    image: 'docker.io/acme/notes:1.0',
+    ports: [{ name: 'p8080', containerPort: 8080, protocol: 'http' }],
+    volumes: [{ name: 'notes-data', mountPath: '/data', readOnly: false, sizeGb: 1 }],
+    autoDomain: true,
+    domainRequests: [{ requestedHost: '<automatic hostname>', portName: 'p8080' }],
+    settings: [
+      {
+        key: 'TIMEZONE',
+        kind: 'env',
+        sensitive: false,
+        required: false,
+        inputPlaceholder: false,
+        generated: false,
+        editable: true,
+        defaultValue: 'Europe/Berlin',
+      },
+      {
+        key: 'NOTES_SECRET_KEY',
+        kind: 'secret',
+        sensitive: true,
+        required: false,
+        inputPlaceholder: false,
+        generated: true,
+        editable: true,
+        defaultValue: null,
+      },
+    ],
+  },
+}
+
+const stackDetail = {
+  ...catalogSummary.templates[1],
+  diagnostics: [
+    {
+      severity: 'platform',
+      code: 'multi-service',
+      message:
+        'template has 2 default-active services; current runtime model has no grouped lifecycle',
+      directive: 'services',
+    },
+  ],
+}
+
+describe('new app from the application catalog', () => {
+  it('lists deployable and unavailable templates with reasons and refuses unavailable creation', async () => {
+    appCatalog = catalogSummary
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/app-catalog/acme-stack')) return { template: stackDetail }
+      return { projects: [] }
+    })
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('[data-app-catalog]').exists()).toBe(true)
+    expect(w.findAll('[data-catalog-template]')).toHaveLength(2)
+    expect(w.get('[data-catalog-template="acme-stack"]').text()).toContain('Platform gap')
+
+    await w.get('[data-catalog-template="acme-stack"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-catalog-reasons]').text()).toContain('multi-service')
+    expect(w.text()).toContain('has not been runtime-verified')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.get('ul[role="alert"]').text()).toContain('cannot be deployed')
+    expect(api).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ method: 'POST' })
+    )
+  })
+
+  it('filters the catalog client-side', async () => {
+    appCatalog = catalogSummary
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('input[aria-label="Search app catalog"]').setValue('stack')
+    await flushPromises()
+    expect(w.findAll('[data-catalog-template]')).toHaveLength(1)
+    expect(w.get('[data-catalog-template="acme-stack"]').exists()).toBe(true)
+    await w.get('select[aria-label="Catalog status filter"]').setValue('deployable')
+    await flushPromises()
+    expect(w.findAll('[data-catalog-template]')).toHaveLength(0)
+    expect(w.text()).toContain('No catalog templates match')
+  })
+
+  it('keeps placeholder settings visible before the advanced toggle', async () => {
+    appCatalog = catalogSummary
+    const normalSetting = (index: number) => ({
+      key: `SETTING_${index}`,
+      kind: 'env',
+      sensitive: false,
+      required: false,
+      inputPlaceholder: false,
+      generated: false,
+      editable: true,
+      defaultValue: `value-${index}`,
+    })
+    const detail = {
+      ...notesDetail,
+      recipe: {
+        ...notesDetail.recipe,
+        settings: [
+          ...Array.from({ length: 10 }, (_, index) => normalSetting(index)),
+          {
+            key: 'EXTERNAL_URL',
+            kind: 'env',
+            sensitive: false,
+            required: false,
+            inputPlaceholder: true,
+            generated: false,
+            editable: true,
+            defaultValue: null,
+          },
+        ],
+      },
+    }
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/app-catalog/acme-notes')) return { template: detail }
+      return { projects: [] }
+    })
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('[data-catalog-template="acme-notes"]').trigger('click')
+    await flushPromises()
+
+    expect(w.find('input[aria-label="Setting EXTERNAL_URL"]').exists()).toBe(true)
+    expect(w.find('input[aria-label="Setting SETTING_6"]').exists()).toBe(true)
+    expect(w.find('input[aria-label="Setting SETTING_7"]').exists()).toBe(false)
+    await w
+      .findAll('button')
+      .find((button) => button.text().includes('Show advanced settings'))!
+      .trigger('click')
+    await flushPromises()
+    expect(w.find('input[aria-label="Setting SETTING_7"]').exists()).toBe(true)
+  })
+
+  it('posts settings, volume and custom domain overrides and shows generated secrets once', async () => {
+    appCatalog = catalogSummary
+    api.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (opts?.method === 'POST') {
+        return {
+          container: {
+            name: 'notes-app',
+            teamId: 'team-1',
+            hostnames: [{ hostname: 'notes.example.com' }],
+          },
+          generatedSecrets: [{ name: 'NOTES_SECRET_KEY', value: 'generated-secret' }],
+          connection: null,
+        }
+      }
+      if (path.endsWith('/app-catalog/acme-notes')) return { template: notesDetail }
+      return { projects: [] }
+    })
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('[data-catalog-template="acme-notes"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-catalog-detail]').text()).toContain('docker.io/acme/notes:1.0')
+    expect(w.get('[data-catalog-ports]').text()).toContain('8080 · http')
+    expect(w.get('[data-catalog-optional-diagnostics]').text()).toContain(
+      'Optional template profiles are not deployed'
+    )
+    expect((w.get('input[aria-label="Setting TIMEZONE"]').element as HTMLInputElement).value).toBe(
+      'Europe/Berlin'
+    )
+    await w.get('input[aria-label="Catalog app name"]').setValue('notes-app')
+    await w.get('input[aria-label="Setting TIMEZONE"]').setValue('UTC')
+    await w.get('input[aria-label="Setting NOTES_SECRET_KEY"]').setValue('chosen-secret')
+    await w.get('input[aria-label="Volume notes-data size"]').setValue(3)
+    await w.get('select[aria-label="Catalog domain mode"]').setValue('custom')
+    await w.get('input[aria-label="Hostname for p8080"]').setValue('notes.example.com')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
+    expect(post[0]).toBe('/api/v1/cells/cell-1/teams/team-1/containers')
+    expect(post[1].body).toEqual({
+      name: 'notes-app',
+      template: { source: 'catalog', id: 'acme-notes' },
+      templateInput: {
+        values: { TIMEZONE: 'UTC', NOTES_SECRET_KEY: 'chosen-secret' },
+        volumes: { 'notes-data': 3 },
+        autoDomain: false,
+        domains: [{ hostname: 'notes.example.com', portName: 'p8080' }],
+      },
+    })
+    expect(w.get('[data-generated-secret]').text()).toContain('generated-secret')
+    expect(w.get('[data-created-hostnames]').text()).toContain('notes.example.com')
+    expect(w.text()).toContain('only once')
   })
 })
 

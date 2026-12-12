@@ -103,7 +103,12 @@ export async function bootHarness(
     gitCatalogUrl: string
     gitRunnerToken: string
   },
-  options: { legacyBasicAuth?: boolean; consolePublicOrigin?: boolean; imageBuilds?: boolean } = {}
+  options: {
+    legacyBasicAuth?: boolean
+    consolePublicOrigin?: boolean
+    imageBuilds?: boolean
+    resolveImageDigest?: (image: string) => Promise<string>
+  } = {}
 ): Promise<Harness> {
   // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be
   // known before the plane is configured.
@@ -138,6 +143,7 @@ export async function bootHarness(
     tailHub: new TailHub(),
     // Bind-time repository checks hit GitHub; answer them in-process.
     gitBinding: createGitHubBindingTestDeps().deps,
+    ...(options.resolveImageDigest ? { resolveImageDigest: options.resolveImageDigest } : {}),
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
