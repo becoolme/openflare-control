@@ -387,7 +387,7 @@ maybe('step-up enforcement e2e', () => {
     const workerId = `su-worker-${unique}`
     const versionId = `su-version-${unique}`
     const fingerprint = randomBytes(32).toString('hex')
-    const renderSecret = `legacy-render-input-secret-${unique}`
+    const legacyPlaintextSecret = `legacy-render-input-secret-${unique}`
     const privateKey = `step-up-private-key-plaintext-${unique}`
     const renderPath = `/api/v1/cells/${cell}/render-inputs`
     const certificatesPath = `/api/v1/cells/${cell}/certificates`
@@ -406,12 +406,10 @@ maybe('step-up enforcement e2e', () => {
          values ($1,$2,$3,$4,'ACTIVE',$5::jsonb)`,
         [versionId, workerId, 'a'.repeat(64), 'b'.repeat(64), JSON.stringify({ bindings: [] })]
       )
-      // A pre-encryption row doubles as an oracle: if the handler runs, the
-      // render-inputs collector decrypts it and re-seals it in place.
       await pool.query('insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)', [
         workerId,
         'TOKEN',
-        renderSecret,
+        legacyPlaintextSecret,
       ])
       const notBefore = new Date(Date.now() - 3_600_000)
       const notAfter = new Date(Date.now() + 180 * 86_400_000)
@@ -438,7 +436,7 @@ maybe('step-up enforcement e2e', () => {
         mode: 'grace',
         resource: renderPath,
       })
-      expect(JSON.stringify(render.body)).not.toContain(renderSecret)
+      expect(JSON.stringify(render.body)).not.toContain(legacyPlaintextSecret)
 
       const certificates = await call('GET', certificatesPath, session(token))
       expect(certificates.status, certificates.text).toBe(403)
@@ -450,20 +448,16 @@ maybe('step-up enforcement e2e', () => {
       })
       expect(JSON.stringify(certificates.body)).not.toContain(privateKey)
 
-      // The denial happened before the render-inputs lookup: the legacy
-      // plaintext row was not even read far enough to be re-sealed.
       const stored = await pool.query(
         'select value from plane_secrets where worker_id=$1 and key=$2',
         [workerId, 'TOKEN']
       )
-      expect(stored.rows[0]?.value).toBe(renderSecret)
+      expect(stored.rows[0]?.value).toBe(legacyPlaintextSecret)
 
-      // Positive control: after a fresh step-up the fixtures really are the
-      // secret-bearing responses the regression protects.
       expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
       const allowedRender = await call('GET', renderPath, session(token))
       expect(allowedRender.status, allowedRender.text).toBe(200)
-      expect(JSON.stringify(allowedRender.body)).toContain(renderSecret)
+      expect(JSON.stringify(allowedRender.body)).toContain(legacyPlaintextSecret)
       const allowedCertificates = await call('GET', certificatesPath, session(token))
       expect(allowedCertificates.status, allowedCertificates.text).toBe(200)
       expect(JSON.stringify(allowedCertificates.body)).toContain(privateKey)
