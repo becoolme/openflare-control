@@ -1,0 +1,1434 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "repository": "openflare-control/bundled",
+    "revision": "0000000000000000000000000000000000000000",
+    "license": "MIT",
+    "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "templates": [
+    {
+      "id": "vaultwarden",
+      "name": "Vaultwarden",
+      "version": "1.37.5",
+      "description": "Bitwarden-compatible password manager server. The first account you create owns the instance; the generated admin token unlocks the /admin panel.",
+      "logo": null,
+      "tags": ["security", "passwords"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "vaultwarden/server:1.37.5",
+            "probe": {
+              "port": 80,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p80",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [
+          {
+            "name": "DOMAIN",
+            "value": "https://__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "name": "SIGNUPS_ALLOWED",
+            "value": "true"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "ADMIN_TOKEN",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "vaultwarden/server:1.37.5",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 80,
+            "name": "p80",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "DOMAIN",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "https://__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "SIGNUPS_ALLOWED",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "true"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "ADMIN_TOKEN",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "password",
+            "length": 32,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/data",
+            "name": "data",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "12.4.0",
+      "description": "Dashboards, alerting and data exploration for metrics, logs and traces. Sign in as admin with the generated password and connect your data sources.",
+      "logo": null,
+      "tags": ["monitoring", "dashboards"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "grafana/grafana:12.4.0",
+            "probe": {
+              "port": 3000,
+              "protocol": "http",
+              "httpStatus": 302
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p3000",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [
+          {
+            "name": "GF_SERVER_ROOT_URL",
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "name": "GF_USERS_ALLOW_SIGN_UP",
+            "value": "false"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "GF_SECURITY_ADMIN_PASSWORD",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "grafana/grafana:12.4.0",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 3000,
+            "name": "p3000",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "GF_SERVER_ROOT_URL",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "GF_USERS_ALLOW_SIGN_UP",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "false"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "GF_SECURITY_ADMIN_PASSWORD",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "password",
+            "length": 16,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/var/lib/grafana",
+            "name": "grafana-data",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "n8n",
+      "name": "n8n",
+      "version": "1.104.0",
+      "description": "Workflow automation with hundreds of integrations. Credentials are encrypted with the generated key, so keep a backup of it if you ever move the volume.",
+      "logo": null,
+      "tags": ["automation", "workflows"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "docker.n8n.io/n8nio/n8n:1.104.0",
+            "probe": {
+              "port": 5678,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p5678",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [
+          {
+            "name": "N8N_HOST",
+            "value": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "name": "N8N_PROTOCOL",
+            "value": "https"
+          },
+          {
+            "name": "WEBHOOK_URL",
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "name": "N8N_PROXY_HOPS",
+            "value": "1"
+          },
+          {
+            "name": "GENERIC_TIMEZONE",
+            "value": "UTC"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "N8N_ENCRYPTION_KEY",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "docker.n8n.io/n8nio/n8n:1.104.0",
+        "inputPlaceholders": [],
+        "instance": "standard-1",
+        "ports": [
+          {
+            "containerPort": 5678,
+            "name": "p5678",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "N8N_HOST",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "WEBHOOK_URL",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "N8N_PROTOCOL",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "https"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "N8N_PROXY_HOPS",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "1"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "GENERIC_TIMEZONE",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "UTC"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "N8N_ENCRYPTION_KEY",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "password",
+            "length": 32,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/home/node/.n8n",
+            "name": "n8n-data",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "uptime-kuma",
+      "name": "Uptime Kuma",
+      "version": "2.5.13",
+      "description": "Self-hosted uptime monitoring with status pages and many notification channels. Create the admin account on first visit.",
+      "logo": null,
+      "tags": ["monitoring"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "louislam/uptime-kuma:2.5.13",
+            "probe": {
+              "port": 3001,
+              "protocol": "http",
+              "httpStatus": 302
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p3001",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [],
+        "image": "louislam/uptime-kuma:2.5.13",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 3001,
+            "name": "p3001",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/app/data",
+            "name": "kuma-data",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "gitea",
+      "name": "Gitea",
+      "version": "1.25.3",
+      "description": "Lightweight Git hosting with issues, pull requests, packages and Actions-style CI. The first registered account becomes the administrator. Git-over-SSH is exposed as a public TCP endpoint when the cell supports TCP ingress.",
+      "logo": null,
+      "tags": ["git", "development"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "docker.gitea.com/gitea:1.25.3",
+            "probe": {
+              "port": 3000,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p3000",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [
+          {
+            "name": "GITEA__server__ROOT_URL",
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "name": "GITEA__server__SSH_DOMAIN",
+            "value": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "name": "GITEA__server__INSTALL_LOCK",
+            "value": "true"
+          }
+        ],
+        "secrets": [],
+        "image": "docker.gitea.com/gitea:1.25.3",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 3000,
+            "name": "p3000",
+            "protocol": "http"
+          },
+          {
+            "containerPort": 22,
+            "name": "p22",
+            "protocol": "tcp"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "GITEA__server__ROOT_URL",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "https://__OPENFLARE_GENERATED_1__/"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "GITEA__server__SSH_DOMAIN",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "GITEA__server__INSTALL_LOCK",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "true"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/data",
+            "name": "gitea-data",
+            "readOnly": false,
+            "sizeGb": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "code-server",
+      "name": "code-server",
+      "version": "4.132.0",
+      "description": "Visual Studio Code in the browser, running on your own infrastructure. Sign in with the generated password; extensions and projects persist in the volume.",
+      "logo": null,
+      "tags": ["development", "editor"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "codercom/code-server:4.132.0",
+            "probe": {
+              "port": 8080,
+              "protocol": "http",
+              "httpStatus": 302
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p8080",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [
+          {
+            "name": "PASSWORD",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "codercom/code-server:4.132.0",
+        "inputPlaceholders": [],
+        "instance": "standard-1",
+        "ports": [
+          {
+            "containerPort": 8080,
+            "name": "p8080",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "PASSWORD",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "password",
+            "length": 16,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/home/coder",
+            "name": "coder-home",
+            "readOnly": false,
+            "sizeGb": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "typesense",
+      "name": "Typesense",
+      "version": "29.0",
+      "description": "Fast typo-tolerant search engine with a REST API. Authenticate clients with the generated API key.",
+      "logo": null,
+      "tags": ["search", "database"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "typesense/typesense:29.0",
+            "probe": {
+              "port": 8108,
+              "protocol": "http",
+              "httpStatus": 404
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p8108",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [
+          {
+            "name": "TYPESENSE_DATA_DIR",
+            "value": "/data"
+          },
+          {
+            "name": "TYPESENSE_ENABLE_CORS",
+            "value": "true"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "TYPESENSE_API_KEY",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "typesense/typesense:29.0",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 8108,
+            "name": "p8108",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "TYPESENSE_DATA_DIR",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "/data"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "TYPESENSE_ENABLE_CORS",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "true"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "TYPESENSE_API_KEY",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "password",
+            "length": 32,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/data",
+            "name": "typesense-data",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "changedetection",
+      "name": "changedetection.io",
+      "version": "0.49.0",
+      "description": "Website change monitoring with diffing, filters and notifications. Watch pages for price, restock or content changes.",
+      "logo": null,
+      "tags": ["monitoring", "automation"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "ghcr.io/dgtlmoon/changedetection.io:0.49.0",
+            "probe": {
+              "port": 5000,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p5000",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [],
+        "image": "ghcr.io/dgtlmoon/changedetection.io:0.49.0",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 5000,
+            "name": "p5000",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/datastore",
+            "name": "datastore",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "stirling-pdf",
+      "name": "Stirling PDF",
+      "version": "2.4.3",
+      "description": "Self-hosted PDF toolbox: merge, split, compress, convert, OCR and more, all from the browser. Sign-in is enabled by default — the initial login is admin/stirling with a forced password change.",
+      "logo": null,
+      "tags": ["documents", "pdf"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "docker.stirlingpdf.com/stirlingtools/stirling-pdf:2.4.3",
+            "probe": {
+              "port": 8080,
+              "protocol": "http",
+              "httpStatus": 401
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p8080",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [],
+        "image": "docker.stirlingpdf.com/stirlingtools/stirling-pdf:2.4.3",
+        "inputPlaceholders": [],
+        "instance": "standard-1",
+        "ports": [
+          {
+            "containerPort": 8080,
+            "name": "p8080",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/configs",
+            "name": "stirling-configs",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "filebrowser",
+      "name": "File Browser",
+      "version": "2.62.0",
+      "description": "Web file manager for the volume contents. The default login is admin/admin — change it immediately after first sign-in.",
+      "logo": null,
+      "tags": ["files", "storage"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "filebrowser/filebrowser:v2.62.0",
+            "probe": {
+              "port": 80,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p80",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [],
+        "image": "filebrowser/filebrowser:v2.62.0",
+        "inputPlaceholders": [],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 80,
+            "name": "p80",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/srv",
+            "name": "files",
+            "readOnly": false,
+            "sizeGb": 2
+          },
+          {
+            "mountPath": "/database",
+            "name": "fb-database",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "adminer",
+      "name": "Adminer",
+      "version": "4.8.1",
+      "description": "Single-file database management UI for PostgreSQL, MySQL, SQLite and more. Point it at any reachable database server; it stores no state itself.",
+      "logo": null,
+      "tags": ["database", "tools"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "adminer:4.8.1",
+            "probe": {
+              "port": 8080,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p8080",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [],
+        "image": "adminer:4.8.1",
+        "inputPlaceholders": [],
+        "instance": "lite",
+        "ports": [
+          {
+            "containerPort": 8080,
+            "name": "p8080",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "volumes": []
+      }
+    },
+    {
+      "id": "clickhouse",
+      "name": "ClickHouse",
+      "version": "24.12",
+      "description": "Column-oriented analytics database. The HTTP interface is exposed on the managed hostname and the native protocol as a TCP endpoint; authenticate with user 'default' and the generated password.",
+      "logo": null,
+      "tags": ["database", "analytics"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "clickhouse/clickhouse-server:24.12-alpine",
+            "probe": {
+              "port": 8123,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p8123",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [
+          {
+            "name": "CLICKHOUSE_PASSWORD",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "clickhouse/clickhouse-server:24.12-alpine",
+        "inputPlaceholders": [],
+        "instance": "standard-1",
+        "ports": [
+          {
+            "containerPort": 8123,
+            "name": "p8123",
+            "protocol": "http"
+          },
+          {
+            "containerPort": 9000,
+            "name": "p9000",
+            "protocol": "tcp"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "CLICKHOUSE_PASSWORD",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "password",
+            "length": 24,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/var/lib/clickhouse",
+            "name": "clickhouse-data",
+            "readOnly": false,
+            "sizeGb": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "umami",
+      "name": "Umami",
+      "version": "3.5.1",
+      "description": "Privacy-focused web analytics. Requires a PostgreSQL database: deploy the official postgres template first (or use any reachable PostgreSQL) and paste its connection string in the form postgresql://user:password@host:5432/database.",
+      "logo": null,
+      "tags": ["analytics"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "ghcr.io/umami-software/umami:3.5.1",
+            "probe": {
+              "port": 3000,
+              "protocol": "http",
+              "httpStatus": 200
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p3000",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [],
+        "secrets": [
+          {
+            "name": "DATABASE_URL",
+            "value": "openflare-required-database-url"
+          },
+          {
+            "name": "APP_SECRET",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "ghcr.io/umami-software/umami:3.5.1",
+        "inputPlaceholders": [
+          {
+            "key": "DATABASE_URL",
+            "placeholder": "openflare-required-database-url"
+          }
+        ],
+        "instance": "basic",
+        "ports": [
+          {
+            "containerPort": 3000,
+            "name": "p3000",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": false,
+            "inputPlaceholder": true,
+            "key": "DATABASE_URL",
+            "kind": "secret",
+            "required": true,
+            "sensitive": true,
+            "value": "openflare-required-database-url"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "APP_SECRET",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "hash",
+            "length": 64,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": []
+      }
+    },
+    {
+      "id": "plausible",
+      "name": "Plausible Analytics",
+      "version": "3.2.2",
+      "description": "Lightweight, privacy-friendly web analytics. Requires two databases: PostgreSQL (deploy the official postgres template) and ClickHouse (deploy the clickhouse template), then paste both connection strings. Database migrations run automatically on startup.",
+      "logo": null,
+      "tags": ["analytics"],
+      "status": "compatible-current",
+      "verification": {
+        "status": "boot-verified",
+        "evidence": [
+          {
+            "type": "docker-boot-probe-restart",
+            "date": "2026-12-12",
+            "image": "ghcr.io/plausible/community-edition:v3.2.2",
+            "probe": {
+              "port": 8000,
+              "protocol": "http",
+              "httpStatus": 302
+            },
+            "restart": true
+          }
+        ]
+      },
+      "features": {
+        "serviceCount": 1,
+        "activeServiceCount": 1,
+        "multiService": false
+      },
+      "diagnostics": [],
+      "recipe": {
+        "autoDomain": true,
+        "domainRequests": [
+          {
+            "portName": "p8000",
+            "requestedHost": "__OPENFLARE_GENERATED_1__"
+          }
+        ],
+        "env": [
+          {
+            "name": "BASE_URL",
+            "value": "https://__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "name": "TMPDIR",
+            "value": "/var/lib/plausible/tmp"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "DATABASE_URL",
+            "value": "openflare-required-database-url"
+          },
+          {
+            "name": "CLICKHOUSE_DATABASE_URL",
+            "value": "openflare-required-clickhouse-database-url"
+          },
+          {
+            "name": "SECRET_KEY_BASE",
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "image": "ghcr.io/plausible/community-edition:v3.2.2",
+        "inputPlaceholders": [
+          {
+            "key": "DATABASE_URL",
+            "placeholder": "openflare-required-database-url"
+          },
+          {
+            "key": "CLICKHOUSE_DATABASE_URL",
+            "placeholder": "openflare-required-clickhouse-database-url"
+          }
+        ],
+        "instance": "standard-1",
+        "ports": [
+          {
+            "containerPort": 8000,
+            "name": "p8000",
+            "protocol": "http"
+          }
+        ],
+        "replicas": 1,
+        "restartPolicy": "always",
+        "settings": [
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "BASE_URL",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "https://__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": false,
+            "key": "TMPDIR",
+            "kind": "env",
+            "required": false,
+            "sensitive": false,
+            "value": "/var/lib/plausible/tmp"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": true,
+            "key": "DATABASE_URL",
+            "kind": "secret",
+            "required": true,
+            "sensitive": true,
+            "value": "openflare-required-database-url"
+          },
+          {
+            "generated": false,
+            "inputPlaceholder": true,
+            "key": "CLICKHOUSE_DATABASE_URL",
+            "kind": "secret",
+            "required": true,
+            "sensitive": true,
+            "value": "openflare-required-clickhouse-database-url"
+          },
+          {
+            "generated": true,
+            "inputPlaceholder": false,
+            "key": "SECRET_KEY_BASE",
+            "kind": "secret",
+            "required": false,
+            "sensitive": true,
+            "value": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "tokens": [
+          {
+            "helper": "domain",
+            "sensitive": false,
+            "token": "__OPENFLARE_GENERATED_1__"
+          },
+          {
+            "helper": "base64",
+            "bytes": 48,
+            "sensitive": true,
+            "token": "__OPENFLARE_GENERATED_2__"
+          }
+        ],
+        "volumes": [
+          {
+            "mountPath": "/var/lib/plausible",
+            "name": "plausible-data",
+            "readOnly": false,
+            "sizeGb": 1
+          }
+        ],
+        "args": [
+          "sh",
+          "-c",
+          "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
+        ]
+      }
+    }
+  ]
+}

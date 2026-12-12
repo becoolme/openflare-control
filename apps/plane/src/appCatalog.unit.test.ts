@@ -30,7 +30,16 @@ describe('app catalog template materialization', () => {
     const compatible = listCatalogTemplates().filter((template) => template.recipe)
     expect(compatible).toHaveLength(3)
     for (const template of compatible) {
-      const out = expand({ name: 'app', template: { source: 'catalog', id: template.id } })
+      const requiredInputs = Object.fromEntries(
+        (template.recipe?.settings ?? [])
+          .filter((setting) => setting.inputPlaceholder === true && setting.required === true)
+          .map((setting) => [setting.key, 'test-input-value'])
+      )
+      const out = expand({
+        name: 'app',
+        template: { source: 'catalog', id: template.id },
+        templateInput: { values: requiredInputs },
+      })
       const body = createContainerInput.parse(out.body)
       expect(body.image).toBeTruthy()
       expect(body.ports.length).toBeGreaterThan(0)
@@ -186,17 +195,21 @@ describe('app catalog template materialization', () => {
     const out = expand({
       name: 'pay',
       template: { source: 'catalog', id: 'acme-payments' },
-      templateInput: { values: { APP_SECRET: 'chosen-by-user' } },
+      templateInput: { values: { APP_SECRET: 'chosen-by-user', STRIPE_API_KEY: 'sk_test' } },
     })
     expect(out.body.secrets).toContainEqual({ name: 'APP_SECRET', value: 'chosen-by-user' })
     expect(out.generatedSecrets).toEqual([])
   })
 
-  it('blanks operator-input sentinels by default but keeps them editable', () => {
-    const out = expand({ name: 'pay', template: { source: 'catalog', id: 'acme-payments' } })
+  it('blanks optional operator-input sentinels by default but keeps them editable', () => {
+    const out = expand({
+      name: 'pay',
+      template: { source: 'catalog', id: 'acme-payments' },
+      templateInput: { values: { STRIPE_API_KEY: 'sk_test' } },
+    })
     expect(out.body.env).toContainEqual({ name: 'SMTP_HOST', value: '' })
     expect(out.body.env).toContainEqual({ name: 'BILLING_MODE', value: '' })
-    expect(out.body.secrets).toContainEqual({ name: 'STRIPE_API_KEY', value: '' })
+    expect(out.body.secrets).toContainEqual({ name: 'STRIPE_API_KEY', value: 'sk_test' })
     expect((out.body.env ?? []).some((entry) => entry.name === 'STRIPE_API_KEY')).toBe(false)
     const overridden = expand({
       name: 'pay',
@@ -213,6 +226,19 @@ describe('app catalog template materialization', () => {
       name: 'STRIPE_API_KEY',
       value: 'sk_test_123',
     })
+  })
+
+  it('rejects creation when a required operator input is missing or emptied', () => {
+    expect(() =>
+      expand({ name: 'pay', template: { source: 'catalog', id: 'acme-payments' } })
+    ).toThrow(/template input 'STRIPE_API_KEY' is required/)
+    expect(() =>
+      expand({
+        name: 'pay',
+        template: { source: 'catalog', id: 'acme-payments' },
+        templateInput: { values: { STRIPE_API_KEY: '' } },
+      })
+    ).toThrow(/template input 'STRIPE_API_KEY' is required/)
   })
 
   it('applies volume size overrides only to compiled volumes', () => {
