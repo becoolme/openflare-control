@@ -195,6 +195,8 @@
                         "queues:write",
                         "hyperdrive:read",
                         "hyperdrive:write",
+                        "pg:read",
+                        "pg:write",
                         "workflows:read",
                         "workflows:write",
                         "durable-objects:read",
@@ -443,6 +445,8 @@
                         "queues:write",
                         "hyperdrive:read",
                         "hyperdrive:write",
+                        "pg:read",
+                        "pg:write",
                         "workflows:read",
                         "workflows:write",
                         "durable-objects:read",
@@ -925,6 +929,8 @@
                         "queues:write",
                         "hyperdrive:read",
                         "hyperdrive:write",
+                        "pg:read",
+                        "pg:write",
                         "workflows:read",
                         "workflows:write",
                         "durable-objects:read",
@@ -8878,12 +8884,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "pg:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "pg:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -8919,12 +8925,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "pg:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "pg:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -8970,12 +8976,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "pg:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "pg:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -9019,12 +9025,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "pg:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "pg:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -9068,12 +9074,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "pg:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "pg:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -9119,12 +9125,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "pg:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "pg:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -9170,12 +9176,12 @@
           },
           {
             "apiKey": [
-              "cells:write"
+              "pg:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:write"
+          "pg:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false,

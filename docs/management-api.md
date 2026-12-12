@@ -346,7 +346,7 @@ edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 any API key, member or worker token. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
-`r2`, `queues`, `hyperdrive`, `workflows`, `durable-objects`, `domains`,
+`r2`, `queues`, `hyperdrive`, `pg`, `workflows`, `durable-objects`, `domains`,
 `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
 `containers`, `browser-run` and `notifications`, or `*` for full resource
 access. The scope each operation needs is published per operation in the
@@ -1036,7 +1036,10 @@ Credential rotation increments `credential_version` and is
 reflected only in cell render-inputs, never in desired state or admin reads.
 
 PG tenant rows are cell/team-scoped catalog entries for the of-native HTTP
-Postgres binding. `endpoint` and `tenantSlug` are non-secret connection
+Postgres binding. The resource has its own API-key scope, mirroring
+Hyperdrive: reads need `pg:read` and mutations (create, PATCH, credential
+rotation, delete) need `pg:write`, while `cells:*` does not reach the PG
+catalog. `endpoint` and `tenantSlug` are non-secret connection
 metadata; the token is write-only, encrypted at rest, never returned by admin
 reads, and delivered only through the provider-only `pg` map in cell
 render-inputs. Creation is not idempotent for the same reason as Hyperdrive:

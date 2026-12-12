@@ -51,6 +51,7 @@ export const API_KEY_RESOURCES = [
   'r2',
   'queues',
   'hyperdrive',
+  'pg',
   'workflows',
   'durable-objects',
   'domains',
