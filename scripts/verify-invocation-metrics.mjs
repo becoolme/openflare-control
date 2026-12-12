@@ -287,6 +287,46 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
     3000
   )
 
+  // ---- phase 2b: prove every worker A series shape is baselined. A series
+  // first seen by a scrape contributes 0 for that window, and the boundary
+  // above is cell-level: it cannot show that each per-worker series (5xx,
+  // exception, request bytes, ...) was already exposed when the boundary
+  // scrape ran. Re-drive every shape once more (still uncounted, it cancels
+  // in the difference); a series that was baselined now yields a positive
+  // delta in the report totals. Wait until every shape shows up there and
+  // the totals hold still, so nothing can be first-seen inside the counted
+  // window. Positivity is judged against a pre-prime read, so seed traffic
+  // already in the 24h totals cannot satisfy it.
+  const prime0 = await reportMetrics(team, workerA)
+  await hitSeed(hostA, { path: '/ok-small', status: 200 })
+  await hitSeed(hostA, { path: '/ok-large', status: 200 })
+  await hitSeed(hostA, { path: '/echo', method: 'POST', upload: 'seed2', status: 200 })
+  await hitSeed(hostA, { path: '/throw', status: 500 })
+  await hitSeed(hostA, { path: '/missing', status: 404 })
+  await hitSeed(hostA, { path: '/kv', status: 200 })
+  let lastPrimeSnapshot = ''
+  await waitFor(
+    async () => {
+      const d = await reportMetrics(team, workerA)
+      const primed = ['requests', 'errors', 'exceptions', 'requestBytes', 'responseBytes'].every(
+        (k) => num(d[k]) > num(prime0[k])
+      )
+      const snapshot = JSON.stringify([
+        d.requests,
+        d.errors,
+        d.exceptions,
+        d.requestBytes,
+        d.responseBytes,
+      ])
+      const stable = primed && snapshot === lastPrimeSnapshot
+      lastPrimeSnapshot = snapshot
+      return stable
+    },
+    'worker A report series baselined for every counted shape',
+    180000,
+    5000
+  )
+
   // ---- phase 3: baseline reads. Everything before these reads — readiness
   // probes, seed traffic, baseline swallows — cancels out of the two-read
   // difference, in BOTH pipelines.
