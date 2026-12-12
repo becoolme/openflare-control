@@ -66,6 +66,16 @@ async function restart() {
   if (done !== undefined) await refresh()
 }
 
+const stopped = computed(() => container.value?.status === 'STOPPED')
+async function stop() {
+  const done = await action.run(() => consoleApi(`${apiPath.value}/stop`, { method: 'POST' }), { success: 'App stopped — volumes and deployment retained' })
+  if (done !== undefined) await refresh()
+}
+async function start() {
+  const done = await action.run(() => consoleApi(`${apiPath.value}/start`, { method: 'POST' }), { success: 'App started' })
+  if (done !== undefined) await refresh()
+}
+
 const deleteOpen = ref(false)
 const purgeVolumes = ref(false)
 const confirmText = ref('')
@@ -123,7 +133,18 @@ async function submitDelete() {
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
       <div><div class="sec-t" style="font-size: 14px">Restart</div><div class="muted" style="font-size: 12.5px">Replace every replica with the current deployment.</div></div>
-      <UiButton variant="secondary" :disabled="action.pending.value" @click="restart"><UiIcon name="redo" :size="13" />Restart</UiButton>
+      <UiButton variant="secondary" :disabled="action.pending.value || stopped" @click="restart"><UiIcon name="redo" :size="13" />Restart</UiButton>
+    </section>
+
+    <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
+      <div>
+        <div class="sec-t" style="font-size: 14px">{{ stopped ? 'Start app' : 'Stop app' }}</div>
+        <div class="muted" style="font-size: 12.5px">
+          {{ stopped ? 'Start the retained deployment again; volumes and history are unchanged.' : 'Stop every replica while keeping volumes, deployment history and routes. Nothing is deleted.' }}
+        </div>
+      </div>
+      <UiButton v-if="stopped" variant="secondary" :disabled="action.pending.value" @click="start"><UiIcon name="play" :size="13" />Start</UiButton>
+      <UiButton v-else variant="secondary" :disabled="action.pending.value" @click="stop">Stop</UiButton>
     </section>
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-color: var(--err)">

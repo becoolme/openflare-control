@@ -82,6 +82,7 @@ describe('capability bits', () => {
       containerTcpPorts: false,
       containerVolumeBackup: false,
       containerExec: false,
+      containerStoppedState: false,
     })
     expect(normalizeOfCellCapabilities(null)).toBeNull()
     expect(normalizeOfCellCapabilities([])).toBeNull()

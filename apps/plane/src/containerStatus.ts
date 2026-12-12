@@ -51,6 +51,8 @@ const containerSchema = z.object({
   deploymentId: id,
   desiredReplicas: count,
   readyReplicas: count,
+  /** Runner-confirmed stopped desired state; absent on older cells. */
+  stopped: z.boolean().optional().default(false),
   error: text(2048).optional(),
   instances: z.array(instanceSchema).max(MAX_INSTANCES).default([]),
   publicTcp: z.array(publicTcpSchema).max(16).default([]),
@@ -139,12 +141,13 @@ export async function storeContainerStatus(
     for (const c of accepted) {
       await client.query(
         `insert into plane_container_runtime
-           (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, error, public_tcp, observed_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8)
+           (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, error, public_tcp, observed_at, stopped)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
          on conflict (container_id, cluster_id) do update set
            deployment_id=excluded.deployment_id, desired_replicas=excluded.desired_replicas,
            ready_replicas=excluded.ready_replicas, error=excluded.error,
-           public_tcp=excluded.public_tcp, observed_at=excluded.observed_at`,
+           public_tcp=excluded.public_tcp, observed_at=excluded.observed_at,
+           stopped=excluded.stopped`,
         [
           c.containerId,
           cellId,
@@ -154,6 +157,7 @@ export async function storeContainerStatus(
           c.error ?? null,
           JSON.stringify(c.publicTcp),
           observedAt,
+          c.stopped === true,
         ]
       )
       const instances = [...new Map(c.instances.map((i) => [i.id, i])).values()]
@@ -196,6 +200,8 @@ export interface ContainerRuntimeView {
   deploymentId: string
   desiredReplicas: number
   readyReplicas: number
+  /** Runner-confirmed stopped desired state from its latest push. */
+  stopped: boolean
   error: string | null
   observedAt: string | null
   /** Per-exposure ingress state as the cell last reported it. */
@@ -238,6 +244,7 @@ export async function containerRuntimeOf(
       deploymentId: String(r.deployment_id),
       desiredReplicas: Number(r.desired_replicas),
       readyReplicas: Number(r.ready_replicas),
+      stopped: r.stopped === true,
       error: r.error == null ? null : String(r.error),
       observedAt: iso(r.observed_at),
       publicTcp: Array.isArray(r.public_tcp)

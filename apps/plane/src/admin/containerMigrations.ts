@@ -532,6 +532,16 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       )
     }
 
+    // A manually stopped container is operator-held down; a migration
+    // plans from a running source and quiesces it itself. Start the
+    // container first.
+    if (s(container.status) === 'STOPPED')
+      throw new OfControlError(
+        409,
+        'Container is stopped; start it before planning a migration',
+        'OF_CONTAINER_STOPPED'
+      )
+
     const frozen = await frozenActiveDeployment(deps, container)
     const target = await checkTargetCell(deps, container, body.targetCellId, frozen.spec)
     await assertTargetNameFree(deps, container, body.targetCellId)

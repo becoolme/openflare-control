@@ -269,7 +269,7 @@ export type Container = {
   projectName: string
   environmentName: string
   environmentId: string
-  status: 'ACTIVE' | 'BUILDING' | 'ERROR'
+  status: 'ACTIVE' | 'BUILDING' | 'ERROR' | 'STOPPED'
   activeDeploymentId: string | null
   rollbackRetention: number
   spec: Record<string, unknown> | null

@@ -7,6 +7,7 @@ import {
   OF_MAX_CONTAINER_DELETIONS,
   parseCidr,
   publicTcpCapabilityOf,
+  standaloneStateNeedsStoppedState,
   standaloneStateNeedsTcpPorts,
   type OfCellWorkerView,
   type OfStandaloneContainerView,
@@ -329,6 +330,59 @@ describe('tcp ports and public TCP', () => {
         assets: true,
         containerTcpPorts: true,
         standaloneContainersPublicTcp: cap,
+      }).success
+    ).toBe(true)
+  })
+})
+
+describe('stopped desired state', () => {
+  const one = (c: OfStandaloneContainerView) => {
+    const built = build([], state({ workerNetworks: {}, containers: [c] }))
+    if (built.excluded.length) throw new Error(JSON.stringify(built.excluded))
+    return built.payload.tenants[0]!.standaloneContainers![0] as Record<string, unknown>
+  }
+
+  it('emits stopped only when true and keeps the same deployment fields', () => {
+    expect(one(container())).not.toHaveProperty('stopped')
+    expect(one(container({ stopped: false }))).not.toHaveProperty('stopped')
+    const stopped = one(container({ stopped: true }))
+    expect(stopped.stopped).toBe(true)
+    expect(stopped.deploymentId).toBe('dep_1')
+    expect(stopped.volumes).toEqual([{ volumeId: 'vol_1', mountPath: '/data', readOnly: false }])
+    expect(stopped.routes).toEqual([{ hostname: 'api.example.com', portName: 'http' }])
+  })
+
+  it('rejects a non-boolean stopped and stopped with active publicTcp', () => {
+    expect(() => one(container({ stopped: 'yes' as never }))).toThrow(/stopped/)
+    expect(() =>
+      one(
+        container({
+          stopped: true,
+          ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
+          routes: [],
+          publicTcp: [{ portName: 'pg', hostPort: 20000, allowCidrs: ['10.0.0.0/8'] }],
+        })
+      )
+    ).toThrow(/publicTcp with stopped/)
+  })
+
+  it('detects when the cell needs the stopped-state bit', () => {
+    expect(standaloneStateNeedsStoppedState(state())).toBe(false)
+    expect(
+      standaloneStateNeedsStoppedState(state({ containers: [container({ stopped: true })] }))
+    ).toBe(true)
+    expect(standaloneStateNeedsStoppedState(undefined)).toBe(false)
+  })
+
+  it('accepts the containerStoppedState capability bit', () => {
+    expect(normalizeOfCellCapabilities({ containerStoppedState: true })).toMatchObject({
+      containerStoppedState: true,
+    })
+    expect(
+      ofCellCapabilitiesSchema.safeParse({
+        cron: true,
+        assets: true,
+        containerStoppedState: true,
       }).success
     ).toBe(true)
   })

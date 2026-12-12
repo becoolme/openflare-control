@@ -957,6 +957,31 @@ secret material. Pinned by `containerMigrations.e2e.test.ts`,
 `containerMigrationDriver.test.ts`, `containerMigrationStore.test.ts` and
 the migration block in `authz.e2e.test.ts`.
 
+## Container stop and start
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/stop` and
+`POST .../containers/:name/start` sit under the `containers` API-key
+resource like every other container mutation: API keys need
+`containers:write` (a `containers:read` key answers 403). Members use the
+same container allow-list as deployments and restart: any grant of the URL
+team reads, only a `deployer` with `allow_member_container_deploy` enabled
+writes, and a member of another team reaches nothing. Worker tokens are not
+on the allow-list. The step-up actions are `containers.stop` (medium) and
+`containers.start` (low) in the containers category.
+
+Stop is refused before any mutation when the cell lacks the
+`containerStoppedState` capability (`409
+container_stopped_state_unsupported`), when the container is already stopped
+or not `ACTIVE`, and while a cross-cell migration is active (`409
+OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`); start is refused unless the
+container is `STOPPED` (and likewise during an active migration). Neither
+route creates a deployment: stop renders the retained deployment with
+`stopped: true`, and start restores it unchanged. Both transitions write a
+platform audit event (`container.stop` / `container.start`) carrying the
+actor, team, container id and active deployment id — no secret material.
+Pinned by `standaloneContainers.e2e.test.ts` (including the API-key scope
+and member-role cases) and `stepUp.unit.test.ts`.
+
 ## Adding a route
 
 - Put the resource name as a literal segment in the template, e.g.

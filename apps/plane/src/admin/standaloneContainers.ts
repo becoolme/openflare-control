@@ -418,6 +418,37 @@ async function assertCapability(db: Db, cell: string): Promise<void> {
     )
 }
 
+/** Stopping renders the signed `stopped` field, which an older cell
+ * rejects wholesale (`deny_unknown_fields`); refuse before mutating so
+ * the container never enters a state the cell cannot render. */
+async function assertStoppedStateCapability(db: Db, cell: string): Promise<void> {
+  const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
+  if ((row?.capabilities as OfCellCapabilities | null)?.containerStoppedState !== true)
+    throw new OfControlError(
+      409,
+      'Cell lacks capability: containerStoppedState',
+      'container_stopped_state_unsupported'
+    )
+}
+
+/** A non-terminal cross-cell migration owns the container's placement and
+ * stopped state (quiesce/rollback restart the source itself), so manual
+ * stop/start is refused while one is active. */
+async function assertNoActiveContainerMigration(db: Db, containerId: string): Promise<void> {
+  const [row] = await rows(
+    db,
+    `select migration_id from plane_container_migrations
+      where container_id=$1 and state not in ('done','rolled-back') limit 1`,
+    [containerId]
+  )
+  if (row)
+    throw new OfControlError(
+      409,
+      'Container has an active cross-cell migration; stop and start are managed by the migration',
+      'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
+    )
+}
+
 async function cellCapabilities(db: Db, cell: string): Promise<OfCellCapabilities | null> {
   const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
   return (row?.capabilities as OfCellCapabilities | null) ?? null
@@ -1644,6 +1675,16 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const team = c.req.param('teamId')!
     return mutateContainer(c, cause, async (client, row) => {
       const id = s(row.container_id)
+      // Restart means "replace the running deployment"; a stopped
+      // container has nothing to restart — start it first. Other
+      // redeploys (patch/deploy/rollback) stay allowed while stopped
+      // and keep the stopped desired state.
+      if (cause === 'RESTART' && s(row.status) === 'STOPPED')
+        throw new OfControlError(
+          409,
+          'Container is stopped; start it before restarting',
+          'OF_CONTAINER_STOPPED'
+        )
       const spec = await next(row.spec as ContainerSpec, client, row)
       const secrets = await secretKeys(client, id)
       assertContainerSpec(
@@ -3005,6 +3046,74 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  // Stop flips only the container status: the same deployment keeps
+  // rendering with `stopped: true`, so volumes, secrets, hostnames,
+  // public-port allocations and deployment history are all retained,
+  // and start restores exactly that deployment.
+  app.post(`${base}/:name/stop`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const mutation = await mutateContainer(c, 'CONTAINER_STOP', async (client, row) => {
+      await assertStoppedStateCapability(client, cell)
+      const id = s(row.container_id)
+      await assertNoActiveContainerMigration(client, id)
+      const status = s(row.status)
+      if (status === 'STOPPED')
+        throw new OfControlError(
+          409,
+          'Container is already stopped',
+          'OF_CONTAINER_ALREADY_STOPPED'
+        )
+      if (status !== 'ACTIVE')
+        throw new OfControlError(
+          409,
+          `Container is ${status}; only an available container can be stopped`,
+          'OF_CONTAINER_NOT_ACTIVE'
+        )
+      await client.query(
+        `update plane_containers set status='STOPPED', updated_at=now() where container_id=$1`,
+        [id]
+      )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.stop',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          deploymentId: row.active_deployment_id == null ? null : s(row.active_deployment_id),
+        },
+      })
+      return id
+    })
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return c.json({ data: { container, revision: mutation.revision } })
+  })
+
+  app.post(`${base}/:name/start`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const mutation = await mutateContainer(c, 'CONTAINER_START', async (client, row) => {
+      const id = s(row.container_id)
+      await assertNoActiveContainerMigration(client, id)
+      if (s(row.status) !== 'STOPPED')
+        throw new OfControlError(409, 'Container is not stopped', 'OF_CONTAINER_NOT_STOPPED')
+      await client.query(
+        `update plane_containers set status='ACTIVE', updated_at=now() where container_id=$1`,
+        [id]
+      )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.start',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          deploymentId: row.active_deployment_id == null ? null : s(row.active_deployment_id),
+        },
+      })
+      return id
+    })
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    return c.json({ data: { container, revision: mutation.revision } })
+  })
+
   // Runner spools stdout/stderr per instance; cell-controller ships them into
   // plane_logs under worker id `ctr:<containerId>` (one boot id per instance).
   app.get(`${base}/:name/logs`, async (c) => {
@@ -3029,6 +3138,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     }
     await requireTeam(deps, team)
     const container = await loadContainer(deps, team, cell, name)
+    if (s(container.status) === 'STOPPED')
+      throw new OfControlError(
+        409,
+        'Container is stopped; start it before running exec',
+        'OF_CONTAINER_STOPPED'
+      )
     if ((await cellCapabilities(deps, cell))?.containerExec !== true)
       throw new OfControlError(
         409,

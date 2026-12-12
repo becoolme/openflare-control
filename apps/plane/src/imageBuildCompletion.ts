@@ -486,8 +486,13 @@ async function activateImageBuild(
         )
       }
       const containerUpdate = await client.query(
+        // A build that finishes for a stopped container activates the new
+        // deployment spec but keeps the container stopped; starting it
+        // later runs the new deployment.
         `update plane_containers
-            set active_deployment_id=$2, status='ACTIVE', updated_at=now()
+            set active_deployment_id=$2,
+                status=(case when status='STOPPED' then 'STOPPED' else 'ACTIVE' end),
+                updated_at=now()
           where container_id=$1 and deleted_at is null`,
         [coordinates.containerId, coordinates.deploymentId]
       )
