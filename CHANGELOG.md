@@ -20,6 +20,7 @@
 - **First-party build registry:** an opt-in `builds` compose profile starts a digest-pinned registry behind an auth shim (per-team repository ACL and storage quota) together with the build-runner. The default profile is unchanged, and image builds stay off until configured (#785).
 - Traffic analytics: deploy forms now set the analytics token and the cell-controller collector section, so per-hostname analytics reach the plane (#624).
 - Cross-cell container migrations have real cutover and rollback executors (#733).
+- Standalone containers can be stopped and started: a stopped desired state and stop/start API keep the container's configuration while it is not running (#786).
 - Template image digests for MongoDB and Redis are refreshed (#784).
 
 ### Security

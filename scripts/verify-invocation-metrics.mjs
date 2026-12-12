@@ -439,7 +439,17 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
         }
         if (overshoots.length > 0) return { overshot: true }
         if (exact(ra, expectedReport) && exact(ma, expectedMeter)) return { ra, rb, ma, mb }
-        return false
+        // Throwing (instead of returning false) keeps the latest shortfall as
+        // waitFor's `last` error, so a timeout names the lagging counters.
+        const lagging = [
+          ...Object.entries(expectedReport)
+            .filter(([k, want]) => (ra[k] ?? 0) !== want)
+            .map(([k, want]) => `reportA.${k}=${ra[k] ?? 0}/${want}`),
+          ...Object.entries(expectedMeter)
+            .filter(([k, want]) => (ma[k] ?? 0) !== want)
+            .map(([k, want]) => `meterA.${k}=${ma[k] ?? 0}/${want}`),
+        ]
+        throw new Error(`not converged: ${lagging.join(', ')}`)
       },
       'invocation metrics converging to the exact traffic ledger',
       300000,
