@@ -2655,6 +2655,15 @@ test_gitdeploy_env_and_secret_files() {
   assert_eq 600 "$(file_mode "$webhook_copy")" 'GitHub webhook secret copy mode' || return 1
   cmp -s "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" "$key_copy" || {
     test_fail 'GitHub App key copy content differs'; return 1; }
+  # As root the installer hands both plane-read copies to uid 1000 (#810):
+  # a root-owned 0600 key is unreadable by the plane container. Non-root
+  # runs cannot chown and keep their own uid, so assert only under root.
+  if [[ $(id -u) == 0 ]]; then
+    if stat -c %u "$key_copy" >/dev/null 2>&1; then
+      assert_eq 1000 "$(stat -c %u "$key_copy")" 'GitHub App key copy owner under root' || return 1
+      assert_eq 1000 "$(stat -c %u "$webhook_copy")" 'GitHub webhook secret copy owner under root' || return 1
+    fi
+  fi
   cmp -s "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$webhook_copy" || {
     test_fail 'GitHub webhook secret copy content differs'; return 1; }
 

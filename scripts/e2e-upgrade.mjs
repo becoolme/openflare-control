@@ -19,7 +19,7 @@
 // The harness needs Docker (linux/amd64 release images), git, network access
 // to the release repository and ghcr.io, and ~15 minutes.
 
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
@@ -33,6 +33,7 @@ import {
 } from './upgrade/fixture.mjs'
 import { packageInstaller } from './release/package-installer.mjs'
 import { assertSurvived, sortByIdentity } from './upgrade/survival.mjs'
+import { assertZeroRestarts, probePlaneBootSecrets } from './lib/plane-boot-secrets.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -46,12 +47,14 @@ function parseArgs(argv) {
     baseline: null,
     candidate: null,
     keep: false,
+    gitDeploy: false,
     root: null,
     repo: RELEASE_REPO,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--keep') options.keep = true
+    else if (arg === '--git-deploy') options.gitDeploy = true
     else if (arg === '--baseline') options.baseline = argv[++index]
     else if (arg === '--candidate') options.candidate = argv[++index]
     else if (arg === '--root') options.root = argv[++index]
@@ -64,9 +67,13 @@ function parseArgs(argv) {
 
 function usage() {
   process.stdout.write(`usage: node scripts/e2e-upgrade.mjs --baseline vX.Y.Z --candidate vX.Y.Z
-  --keep       leave the deployment and temp root for inspection
-  --root DIR   use a specific temp root (default: a fresh directory below $TMPDIR)
-  --repo URL   release repository (default: ${RELEASE_REPO})
+  --keep        leave the deployment and temp root for inspection
+  --git-deploy  install the baseline with git deploy enabled (fixture
+                GitHub App), make its key root-owned before the upgrade,
+                and assert the candidate plane boots with zero restarts
+                and no rollback (issue #812)
+  --root DIR    use a specific temp root (default: a fresh directory below $TMPDIR)
+  --repo URL    release repository (default: ${RELEASE_REPO})
 `)
 }
 
@@ -222,7 +229,27 @@ function setEnvValue(text, key, value) {
   return pattern.test(text) ? text.replace(pattern, line) : `${text.replace(/\n*$/, '\n')}${line}\n`
 }
 
-function materializeDeploymentEnv({ fixture, checkoutDir, configRoot, envFile, ofctlPath }) {
+// Ownership hand-off for file-backed secrets the plane (uid 1000) reads.
+// Linux CI runners offer passwordless sudo; elsewhere (macOS Docker masks
+// ownership entirely) the chown is best-effort and the in-container probe
+// remains the authority on readability.
+function tryChown(file, owner) {
+  try {
+    execFileSync('sudo', ['-n', 'chown', owner, file], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function materializeDeploymentEnv({
+  fixture,
+  checkoutDir,
+  configRoot,
+  envFile,
+  ofctlPath,
+  gitDeploy = false,
+}) {
   const baseDomain = 'upgrade.test'
   const workerBaseDomain = 'workers.upgrade.test'
   const secrets = new Map()
@@ -257,6 +284,36 @@ function materializeDeploymentEnv({ fixture, checkoutDir, configRoot, envFile, o
   // a verified upgrade. Seeding it beside the deployment keeps the harness
   // independent of /usr/local/bin on the runner.
   text = setEnvValue(text, 'OPENFLARE_OFCTL_PATH', ofctlPath)
+  if (gitDeploy) {
+    // Git deploy enabled (#812): the same rendered env keys the installer
+    // writes for an explicit gitdeploy install, with a fixture (fake) App.
+    // The key itself is generated below and handed to the plane uid exactly
+    // like the installer's write_github_secret_files does.
+    const gitSecrets = join(configRoot, 'secrets')
+    text = setEnvValue(text, 'OPENFLARE_ENABLE_GIT_DEPLOY', '1')
+    text = setEnvValue(text, 'OPENFLARE_GITHUB_APP_ID', '123456')
+    text = setEnvValue(text, 'OPENFLARE_GITHUB_WEBHOOK_HOST', `hooks.${baseDomain}`)
+    text = setEnvValue(text, 'COMPOSE_PROFILES', 'update,tls,gitdeploy')
+    text = setEnvValue(
+      text,
+      'OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE',
+      join(gitSecrets, 'github_app_private_key')
+    )
+    text = setEnvValue(
+      text,
+      'OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE',
+      join(gitSecrets, 'github_webhook_secret')
+    )
+    text = setEnvValue(
+      text,
+      'OPENFLARE_GIT_RUNNER_TOKEN_SOURCE',
+      join(gitSecrets, 'git_runner_token')
+    )
+    text = setEnvValue(text, 'GITHUB_APP_PRIVATE_KEY_FILE', '/run/secrets/github_app_private_key')
+    text = setEnvValue(text, 'GITHUB_WEBHOOK_SECRET_FILE', '/run/secrets/github_webhook_secret')
+    text = setEnvValue(text, 'PLANE_GIT_RUNNER_TOKEN_FILE', '/run/secrets/git_runner_token')
+    text = setEnvValue(text, 'GIT_RUNNER_TOKEN_FILE', '/run/secrets/git_runner_token')
+  }
   mkdirSync(configRoot, { recursive: true, mode: 0o700 })
   // mkdir does not tighten an existing directory; the reconciler refuses a
   // reused config root that is not exactly 0700.
@@ -286,6 +343,21 @@ function materializeDeploymentEnv({ fixture, checkoutDir, configRoot, envFile, o
     `postgresql://of:${secretFor('POSTGRES_PASSWORD')}@postgres:5432/of_plane`,
     { mode: 0o600 }
   )
+  if (gitDeploy) {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const gitFiles = [
+      ['github_app_private_key', privateKey.export({ type: 'pkcs8', format: 'pem' })],
+      ['github_webhook_secret', `${randomBytes(32).toString('hex')}\n`],
+      ['git_runner_token', `${randomBytes(32).toString('hex')}\n`],
+    ]
+    for (const [name, contents] of gitFiles) {
+      const path = join(configRoot, 'secrets', name)
+      writeFileSync(path, contents, { mode: 0o600 })
+      // The plane reads all three at boot as uid 1000 (the runner is root
+      // and reads any ownership); mirror the installer hand-off.
+      tryChown(path, '1000:1000')
+    }
+  }
   const body = text.split('\n')
   const secretValues = new Map()
   for (const line of body) {
@@ -792,6 +864,7 @@ async function main() {
       configRoot,
       envFile,
       ofctlPath: installedOfctl.path,
+      gitDeploy: options.gitDeploy,
     })
     process.stdout.write(`upgrade e2e: baseline checkout ${baselineFixture.commit}\n`)
 
@@ -821,9 +894,20 @@ async function main() {
     )
 
     process.stdout.write('upgrade e2e: starting baseline stack\n')
-    deployment.compose(['--profile', 'update', '--profile', 'tls', 'up', '-d'], {
-      timeout: (COMPOSE_WAIT_SECONDS + 120) * 1000,
-    })
+    deployment.compose(
+      [
+        '--profile',
+        'update',
+        '--profile',
+        'tls',
+        ...(options.gitDeploy ? ['--profile', 'gitdeploy'] : []),
+        'up',
+        '-d',
+      ],
+      {
+        timeout: (COMPOSE_WAIT_SECONDS + 120) * 1000,
+      }
+    )
     await deployment.waitHealthy(COMPOSE_WAIT_SECONDS * 1000)
     await waitFor(
       async () => (await fetch(`http://127.0.0.1:${PLANE_PORT}/healthz`)).ok,
@@ -838,6 +922,20 @@ async function main() {
     process.stdout.write(
       `upgrade e2e: seeded team=${seedData.team} worker=${seedData.worker} host=${seedData.hostname}\n`
     )
+
+    if (options.gitDeploy) {
+      // The regression shape (#805/#810): an install that predates the
+      // plane reading the App key keeps it root-owned 0600, unreadable by
+      // uid 1000. Reproduce that ownership now — after the baseline booted
+      // and seeded — so the candidate plane meets it at its first boot in
+      // the upgraded stack. The boot import must log and skip, never
+      // crash-loop into a rollback.
+      const appKey = join(configRoot, 'secrets', 'github_app_private_key')
+      const chowned = tryChown(appKey, '0:0')
+      process.stdout.write(
+        `upgrade e2e: baseline GitHub App key made root-owned 0600 before upgrade (chown applied: ${chowned})\n`
+      )
+    }
 
     process.stdout.write(`upgrade e2e: requesting updater upgrade to ${options.candidate}\n`)
     const started = deployment.updaterApi('POST', '/v1/update', {
@@ -929,6 +1027,64 @@ async function main() {
     }
     if (after.rollback.backupFiles.length === 0) {
       throw new Error('updater succeeded without a rollback backup point under /state/backups')
+    }
+    if (options.gitDeploy) {
+      // No rollback is the point of the drill: the candidate plane must
+      // have booted on the root-owned App key without crash-looping. The
+      // SUCCEEDED status above already proves the updater never rolled
+      // back; assert the candidate container's own restart count and the
+      // derived boot-secret probe on top of it.
+      if (job.status !== 'SUCCEEDED' || job.rollback) {
+        throw new Error(
+          `git-deploy upgrade rolled back (job ${job.id} ${job.status}${job.rollback ? ' with rollback evidence' : ''}); the candidate plane must tolerate the unreadable legacy App key`
+        )
+      }
+      const planeId = deployment.serviceContainer('plane')
+      assertZeroRestarts(
+        JSON.parse(run('docker', ['inspect', planeId])),
+        'candidate plane after git-deploy upgrade'
+      )
+      const candidateModel = JSON.parse(
+        run('docker', [
+          'compose',
+          '--project-directory',
+          candidateDir,
+          '--env-file',
+          envFile,
+          '-f',
+          join(candidateDir, 'docker-compose.all-in-one.yml'),
+          'config',
+          '--format',
+          'json',
+        ])
+      )
+      const bootSecrets = await probePlaneBootSecrets({
+        model: candidateModel,
+        service: 'plane',
+        execInService: async (script) => deployment.exec('plane', ['node', '-e', script]),
+      })
+      for (const entry of bootSecrets.evaluation.entries) {
+        process.stdout.write(`upgrade e2e: plane boot secret ${entry.source}: ${entry.status}\n`)
+      }
+      if (!bootSecrets.evaluation.ok) {
+        throw new Error(
+          `candidate plane boot-secret probe failed:\n${bootSecrets.evaluation.failures.join('\n')}\n\n${deployment.logsTail(120)}`
+        )
+      }
+      const planeLogs = deployment.composeTry(['logs', '--no-color', 'plane'])
+      const logText = `${planeLogs.stdout}\n${planeLogs.stderr}`
+      if (
+        !/legacy GitHub App (credentials are unreadable by the plane; import skipped|import failed; will retry on next boot)/.test(
+          logText
+        )
+      ) {
+        throw new Error(
+          `candidate plane log has no legacy GitHub App skip line:\n${logText.slice(-4000)}`
+        )
+      }
+      process.stdout.write(
+        'upgrade e2e: git-deploy plane booted on the root-owned App key with 0 restarts and no rollback\n'
+      )
     }
     const images = observedReleaseImages(deployment, candidateFixture)
     for (const [service, evidence] of Object.entries(images)) {

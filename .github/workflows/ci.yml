@@ -623,6 +623,10 @@ jobs:
       OF_CELL_ID: aio-prebuilt-e2e
       OPENFLARE_IMAGE_TAG: ci-prebuilt
       E2E_ALL_IN_ONE_SMOKE: '1'
+      # Git deploy enabled for the plane (#812): the fixture step below writes
+      # the GitHub App key/webhook secret/git-runner token through the real
+      # installer functions as root and exports the rendered paths they imply.
+      OPENFLARE_ENABLE_GIT_DEPLOY: '1'
     steps:
       - uses: actions/checkout@v7
       - id: contract
@@ -647,6 +651,24 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          # Git deploy (#812): write the fixture GitHub App key, webhook
+          # secret and git-runner token through the real installer secret
+          # functions as root, so the copies land mode 0600 owned by the
+          # plane uid exactly like a one-click install. The App id is fake:
+          # the plane boot import must log and skip it, not crash-loop, and
+          # the e2e asserts zero plane restarts.
+          fixture_dir="${GITHUB_WORKSPACE}/gitdeploy-e2e-fixture"
+          sudo bash scripts/prepare-gitdeploy-e2e.sh "$OPENFLARE_CONFIG_ROOT" "$fixture_dir"
+          {
+            echo "OPENFLARE_GITHUB_APP_ID=123456"
+            echo "OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=${OPENFLARE_CONFIG_ROOT}/secrets/github_app_private_key"
+            echo "OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=${OPENFLARE_CONFIG_ROOT}/secrets/github_webhook_secret"
+            echo "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=${OPENFLARE_CONFIG_ROOT}/secrets/git_runner_token"
+            echo "GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key"
+            echo "GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret"
+            echo "PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token"
+            echo "E2E_GITHUB_APP_IMPORT_EXPECTED=1"
+          } >> "$GITHUB_ENV"
       # buildx docker-container builder + the Actions runtime env, so the
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml.
