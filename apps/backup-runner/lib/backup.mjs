@@ -44,8 +44,13 @@ export function artifactName(kind, jobId, now = new Date(), { encrypted = false 
 
 /**
  * Integrity sidecar written next to every artifact: `<artifact>.sha256` in
- * `sha256sum` format, so `sha256sum -c` works from the backup dir and
- * scripts/restore.sh refuses a mismatching archive before decrypting it.
+ * `sha256sum` format, so `sha256sum -c` works from the backup dir. It is a
+ * corruption check only: the sidecar is stored and uploaded alongside the
+ * artifact (offsite copies share the destination credentials and prefix), so
+ * scripts/restore.sh does not accept it as an independent trust gate by
+ * default — a restore needs the plane-recorded artifactSha256 (--sha256),
+ * or an explicit --trust-adjacent-sidecar opt-in — and refuses any mismatch
+ * before decrypting.
  */
 export const checksumSidecarName = (file) => `${file}.sha256`
 export const checksumSidecarContent = (file, sha256) => `${sha256}  ${file}\n`

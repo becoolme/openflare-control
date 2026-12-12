@@ -12,7 +12,12 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { pgAlertStateStore, type AlertEvent } from './metrics/alerts.js'
+import {
+  ALERT_SUBJECT_MAX_BYTES,
+  ALERT_TEAM_ID_MAX_BYTES,
+  pgAlertStateStore,
+  type AlertEvent,
+} from './metrics/alerts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -90,6 +95,64 @@ maybe('metric alerts e2e', () => {
     expect(row.resolved_at).not.toBeNull()
     expect(row.last_notified_at).not.toBeNull()
     await pool.query('delete from plane_metric_alerts')
+  })
+
+  it('persists a sanitized byte-bounded identity for malformed alert text', async () => {
+    const state = pgAlertStateStore(pool)
+    const malformed = event({
+      rule: 'user:ar_malformed',
+      subject: `container:bad\u0000${'界'.repeat(800)}`,
+      teamId: `${teamA}\u0000${'x'.repeat(300)}`,
+      detail: { instance: 'i\u0000zero' },
+    })
+    try {
+      await state.save(malformed)
+      const loaded = [...(await state.load()).values()].find(
+        (alert) => alert.rule === 'user:ar_malformed'
+      )
+      expect(loaded).toBeDefined()
+      expect(loaded?.subject).not.toContain('\u0000')
+      expect(Buffer.byteLength(loaded?.subject ?? '', 'utf8')).toBeLessThanOrEqual(
+        ALERT_SUBJECT_MAX_BYTES
+      )
+      expect(loaded?.teamId).not.toContain('\u0000')
+      expect(Buffer.byteLength(loaded?.teamId ?? '', 'utf8')).toBeLessThanOrEqual(
+        ALERT_TEAM_ID_MAX_BYTES
+      )
+      expect(loaded?.detail.instance).toBe('izero')
+    } finally {
+      await pool.query('delete from plane_metric_alerts where rule=$1', ['user:ar_malformed'])
+    }
+  })
+
+  it('canonicalizes a legacy overlong identity without duplicating alert state', async () => {
+    const state = pgAlertStateStore(pool)
+    const legacySubject = `container:legacy-${'x'.repeat(2200)}`
+    try {
+      await pool.query(
+        `insert into plane_metric_alerts (rule, subject, team_id, state, started_at)
+         values ($1,$2,$3,'firing',$4)`,
+        ['user:ar_legacy_long', legacySubject, teamA, new Date(Date.UTC(2026, 5, 1, 12))]
+      )
+      const first = [...(await state.load()).values()].filter(
+        (alert) => alert.rule === 'user:ar_legacy_long'
+      )
+      expect(first).toHaveLength(1)
+      expect(first[0]).toMatchObject({ state: 'firing', teamId: teamA })
+      expect(first[0]!.subject).not.toBe(legacySubject)
+      expect(Buffer.byteLength(first[0]!.subject, 'utf8')).toBeLessThanOrEqual(
+        ALERT_SUBJECT_MAX_BYTES
+      )
+
+      await state.save({ ...first[0]!, state: 'resolved' })
+      const second = [...(await state.load()).values()].filter(
+        (alert) => alert.rule === 'user:ar_legacy_long'
+      )
+      expect(second).toHaveLength(1)
+      expect(second[0]).toMatchObject({ state: 'resolved', subject: first[0]!.subject })
+    } finally {
+      await pool.query('delete from plane_metric_alerts where rule=$1', ['user:ar_legacy_long'])
+    }
   })
 
   it('prunes only resolved alerts older than the cutoff', async () => {

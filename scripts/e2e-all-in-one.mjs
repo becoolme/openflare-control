@@ -28,6 +28,7 @@ import { verifyInvocationMetrics } from './verify-invocation-metrics.mjs'
 import { verifyWorkerLogs } from './verify-logs.mjs'
 import { verifyEnrollNode } from './verify-enroll-node.mjs'
 import { verifyVectorize } from './verify-vectorize.mjs'
+import { assertZeroRestarts, probePlaneBootSecrets } from './lib/plane-boot-secrets.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 // Compose invocations honor COMPOSE_FILE (colon-separated, the docker
@@ -161,24 +162,77 @@ const init = states.find((s) => s.Service === 'cell-init')
 assert.ok(init, 'cell-init container missing')
 assert.equal(init.State + '|' + init.ExitCode, 'exited|0', `cell-init: ${init.Status}`)
 
-// GitHub App private key (#748): detection preview, the push compare fallback
-// and the bind-time repository check read the installation key in the plane,
-// so the all-in-one render must mount it into the plane, not only the runner.
-// Run the read inside the plane: before the mount existed this failed with
-// ENOENT. A gitdeploy install validates the PEM; the disabled default is the
-// zero-byte placeholder and must stay empty.
-const keyProbe = [
-  "const fs=require('node:fs')",
-  "const {createPrivateKey}=require('node:crypto')",
-  "const path=process.env.GITHUB_APP_PRIVATE_KEY_FILE||'/run/secrets/github_app_private_key'",
-  "const value=fs.readFileSync(path,'utf8')",
-  // One statement: joining an if and its else with ';' is a syntax error.
-  "if(process.env.GITHUB_APP_PRIVATE_KEY_FILE){createPrivateKey(value)}else if(value.length!==0){throw new Error('disabled placeholder must be empty')}",
-].join(';')
-execFileSync('docker', ['compose', ...composeArgs, 'exec', '-T', 'plane', 'node', '-e', keyProbe], {
-  encoding: 'utf8',
+// Boot-secret probe (#812): every secret the plane reads at boot must be
+// readable by the plane uid (1000) inside the container. The probe list is
+// derived from the rendered compose `secrets:` mounts paired with their
+// `<NAME>_FILE` variables (scripts/lib/plane-boot-secrets.mjs), so a boot
+// secret added to compose is probed here without editing this script. A
+// root-owned 0600 file (the v0.15 GitHub App key regression) fails the probe
+// for required secrets; the GitHub App key is guarded (the boot import logs
+// and skips), so an unreadable key there is reported, not fatal — the
+// gitdeploy lane below additionally proves the readable path end to end.
+const renderedConfig = JSON.parse(
+  execFileSync('docker', ['compose', ...composeArgs, 'config', '--format', 'json'], {
+    encoding: 'utf8',
+  })
+)
+const bootSecrets = await probePlaneBootSecrets({
+  model: renderedConfig,
+  service: 'plane',
+  execInService: async (script) =>
+    execFileSync(
+      'docker',
+      ['compose', ...composeArgs, 'exec', '-T', 'plane', 'node', '-e', script],
+      {
+        encoding: 'utf8',
+      }
+    ),
 })
-console.log('ok git deploy: the plane can read the GitHub App private key mount')
+for (const entry of bootSecrets.evaluation.entries) {
+  console.log(
+    `ok plane boot secret ${entry.source} (${entry.envName ?? 'mount path'}): ${entry.status}`
+  )
+}
+assert.ok(
+  bootSecrets.evaluation.ok,
+  `plane boot-secret probe failed:\n${bootSecrets.evaluation.failures.join('\n')}`
+)
+console.log('ok git deploy: every plane boot secret is readable by the plane uid')
+
+const assertPlaneDidNotRestart = (label) => {
+  const containerId = execFileSync('docker', ['compose', ...composeArgs, 'ps', '-q', 'plane'], {
+    encoding: 'utf8',
+  }).trim()
+  assert.ok(containerId, 'plane container id missing for restart check')
+  const inspected = execFileSync('docker', ['inspect', '--format', '{{json .}}', containerId], {
+    encoding: 'utf8',
+  })
+  assertZeroRestarts(JSON.parse(inspected), `plane (${label})`)
+}
+
+assertPlaneDidNotRestart('boot')
+
+// Git-deploy lane (#812 ask 1): the plane booted with a fixture GitHub App
+// through the installer secret path. The App is fake, so the boot import must
+// reach GitHub, fail, log its skip, and leave the plane healthy with zero
+// restarts. The unreadable-skip line here would mean the installer hand-off
+// (chown to uid 1000) regressed instead.
+if (process.env.E2E_GITHUB_APP_IMPORT_EXPECTED === '1') {
+  const planeLogs = execFileSync(
+    'docker',
+    ['compose', ...composeArgs, 'logs', '--no-color', 'plane'],
+    { encoding: 'utf8' }
+  )
+  assert.ok(
+    planeLogs.includes('legacy GitHub App import failed; will retry on next boot'),
+    'plane log must show the fake legacy GitHub App import failing and being skipped'
+  )
+  assert.ok(
+    !planeLogs.includes('legacy GitHub App credentials are unreadable by the plane'),
+    'plane log shows the installer-provided GitHub App key was unreadable by uid 1000'
+  )
+  console.log('ok git deploy: fake GitHub App import logged its skip on a healthy plane')
+}
 
 // Console gate: anonymous → 401; the admin signs in (the plane verifies the
 // console password) and the session cookie proxies through.
@@ -399,6 +453,7 @@ await expectIngress('aio:all-in-one-var', hostname)
 // it exists to prove. The source-build lane continues below with the full
 // cell-router/R2/cache/template/assets/secret/compatibility/queue/backup matrix.
 if (process.env.E2E_ALL_IN_ONE_SMOKE === '1') {
+  assertPlaneDidNotRestart('smoke deploy')
   console.log(
     'all-in-one smoke e2e: healthy compose stack + cell-init + console auth + deploy + ingress OK'
   )

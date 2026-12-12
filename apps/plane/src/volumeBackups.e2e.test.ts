@@ -147,6 +147,24 @@ maybe('container volume backups e2e', () => {
     return rows[0] as { id: string; seq: string; payload: any }
   }
 
+  async function pendingRestoreOp(volumeId: string, phase: 'prepare' | 'apply') {
+    const { rows } = await pool.query(
+      `select o.id, o.seq, o.cell_id, o.payload from plane_cell_ops o
+        where o.resource_key=$1 and o.kind='CONTAINER_VOLUME_RESTORE' and o.status='PENDING'
+          and o.payload->>'phase'=$2
+        order by seq desc limit 1`,
+      [volumeId, phase]
+    )
+    return rows[0] as { id: string; seq: string; cell_id: string; payload: any }
+  }
+
+  async function completedBackup(volumeId = 'vol_pg') {
+    await call('POST', `/api/v1/backups/volumes/${volumeId}/run`, { stopContainer: false })
+    await finishBackup(await pendingOp(volumeId))
+    const history = await call('GET', `/api/v1/backups/volumes/${volumeId}/history`)
+    return history.body.data.backups[0]
+  }
+
   const ack = (seq: string | number, status: string, result?: unknown, error?: string) =>
     call(
       'POST',
@@ -251,11 +269,13 @@ maybe('container volume backups e2e', () => {
     s3Calls.length = 0
     s3Fail = false
     await pool.query(
-      `truncate plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
+      `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_container_volumes, plane_container_deployments, plane_containers,
                 plane_backup_destinations, plane_cell_tokens, plane_cells, plane_publications cascade`
     )
-    await pool.query(`delete from plane_cell_ops where kind='CONTAINER_VOLUME_BACKUP'`)
+    await pool.query(
+      `delete from plane_cell_ops where kind in ('CONTAINER_VOLUME_BACKUP','CONTAINER_VOLUME_RESTORE')`
+    )
     await pool.query(
       `insert into plane_teams (team_id, name) values ('vbteam','vb') on conflict do nothing`
     )
@@ -272,7 +292,14 @@ maybe('container volume backups e2e', () => {
     ] as const) {
       await pool.query(
         `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)`,
-        [cell, { containerVolumeBackup: capable, standaloneContainers: capable }]
+        [
+          cell,
+          {
+            containerVolumeBackup: capable,
+            containerVolumeRestore: capable,
+            standaloneContainers: capable,
+          },
+        ]
       )
       await pool.query(`insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)`, [
         cell,
@@ -292,10 +319,12 @@ maybe('container volume backups e2e', () => {
     // Files share one database: leave no destinations/settings behind for
     // suites (backup.e2e) that assume an empty destination list.
     await pool?.query(
-      `truncate plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
+      `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_backup_destinations, plane_publications cascade`
     )
-    await pool?.query(`delete from plane_cell_ops where kind='CONTAINER_VOLUME_BACKUP'`)
+    await pool?.query(
+      `delete from plane_cell_ops where kind in ('CONTAINER_VOLUME_BACKUP','CONTAINER_VOLUME_RESTORE')`
+    )
     await pool?.end()
     await new Promise((resolve) => s3?.close(resolve))
   })
@@ -1285,6 +1314,337 @@ maybe('container volume backups e2e', () => {
     expect(await expireStuckVolumeBackups(deps())).toBe(0)
   })
 
+  it('prepares a restore into staging without an apply op and requires bound confirmation', async () => {
+    const backup = await completedBackup()
+    const restorePath = `/api/v1/backups/volumes/vol_pg/backups/${backup.id}/restore`
+    const prepared = await call('POST', restorePath, { recipientPublicKey: RECIPIENT })
+    expect(prepared.status).toBe(202)
+    const restore = prepared.body.data.restore
+    expect(restore).toMatchObject({
+      backupId: backup.id,
+      volumeId: 'vol_pg',
+      sourceCellId: CELL,
+      targetCellId: CELL,
+      status: 'PREPARE_PENDING',
+      bytes: 10,
+      sha256: SHA,
+      payloadKind: 'volume-tar',
+      validation: 'volume-shape',
+      applyMode: 'swap-existing',
+      recipientPublicKey: RECIPIENT,
+      preRestoreGraceDays: 7,
+      stageId: null,
+      applyOpId: null,
+    })
+    expect(restore.payloadFacts.restore).toEqual({
+      strategy: 'volume-swap',
+      validation: 'volume-shape',
+      stage: 'docker-volume',
+    })
+
+    const op = await pendingRestoreOp('vol_pg', 'prepare')
+    expect(op.payload).toEqual({
+      phase: 'prepare',
+      restoreId: restore.id,
+      backupId: backup.id,
+      tenant: 'vbteam',
+      containerId: 'ctr_pg',
+      volumeId: 'vol_pg',
+      bytes: 10,
+      sha256: SHA,
+      payloadKind: 'volume-tar',
+      validation: 'volume-shape',
+      recipientPublicKey: RECIPIENT,
+      applyMode: 'swap-existing',
+      preRestoreGraceDays: 7,
+    })
+    // Object identity is allowed; bearer credentials and archive locations are not.
+    expect(JSON.stringify(op.payload)).not.toMatch(/http|secret|AKID|X-Amz|objectKey/)
+    const { rows: applyRows } = await pool.query(
+      `select count(*)::int as n from plane_cell_ops
+        where kind='CONTAINER_VOLUME_RESTORE' and resource_key='vol_pg' and payload->>'phase'='apply'`
+    )
+    expect(applyRows[0].n).toBe(0)
+
+    const pulled = await call(
+      'GET',
+      `/api/internal/clusters/${CELL}/of/cell-ops`,
+      undefined,
+      cellHeaders
+    )
+    expect(pulled.body.data.ops.some((o: any) => o.id === op.id)).toBe(true)
+    const { rows: preparing } = await pool.query(
+      'select status from plane_volume_restores where id=$1',
+      [restore.id]
+    )
+    expect(preparing[0].status).toBe('PREPARING')
+
+    const download = await call(
+      'POST',
+      `/api/internal/clusters/${CELL}/of/volume-restores/${op.id}/download-url`,
+      {},
+      cellHeaders
+    )
+    expect(download.status).toBe(200)
+    expect(download.body.data).toMatchObject({ method: 'GET', bytes: 10, sha256: SHA })
+    expect(download.body.data.url).toContain('X-Amz-Signature=')
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/internal/clusters/${OTHER_CELL}/of/volume-restores/${op.id}/download-url`,
+          {},
+          { authorization: `Bearer ${OTHER_TOKEN}`, 'content-type': 'application/json' }
+        )
+      ).status
+    ).toBe(404)
+
+    const shapeless = await ack(op.seq, 'DONE', { phase: 'prepare' })
+    expect(shapeless.body.data).toEqual({ acked: 0, malformed: 1 })
+    const prepareWithPreRestore = await ack(op.seq, 'DONE', {
+      phase: 'prepare',
+      restoreId: restore.id,
+      stageId: 'ofrestore-stage-01',
+      validation: 'volume-shape',
+      bytes: 1000,
+      fileCount: 3,
+      durationMs: 12,
+      preRestoreVolume: 'of-prerestore-1',
+    })
+    expect(prepareWithPreRestore.body.data).toEqual({ acked: 0, malformed: 1 })
+    const wrongRestore = await ack(op.seq, 'DONE', {
+      phase: 'prepare',
+      restoreId: 'vres_ffffffffffffffffffff',
+      stageId: 'ofrestore-stage-01',
+      validation: 'volume-shape',
+      bytes: 1000,
+      fileCount: 3,
+      durationMs: 12,
+    })
+    expect(wrongRestore.body.data).toEqual({ acked: 0, malformed: 1 })
+    const prepareWire = await wireFixture('volume-restore-ack-prepare-done.json')
+    const preparedAck = await ack(op.seq, 'DONE', {
+      ...prepareWire.result,
+      restoreId: restore.id,
+    })
+    expect(preparedAck.body.data).toEqual({ acked: 1, malformed: 0 })
+
+    const getPath = `/api/v1/backups/volumes/vol_pg/restores/${restore.id}`
+    const ready = await call('GET', getPath)
+    expect(ready.body.data.restore).toMatchObject({
+      status: 'READY',
+      stageId: 'ofrestore-stage-01',
+      prepareResult: { bytes: 15204352, fileCount: 1204 },
+    })
+    expect(
+      (await call('GET', '/api/v1/backups/volumes/vol_pg/restores')).body.data.restores
+    ).toHaveLength(1)
+
+    const applyPath = `${getPath}/apply`
+    for (const body of [{}, { confirm: true }]) {
+      const denied = await call('POST', applyPath, body)
+      expect([400, 409], `${JSON.stringify(body)} -> ${denied.status}`).toContain(denied.status)
+    }
+    const wrongStage = await call('POST', applyPath, { confirm: true, stageId: 'wrong-stage' })
+    expect(wrongStage.body.error.code).toBe('OF_VOLUME_RESTORE_CONFIRMATION_STALE')
+    await pool.query(
+      `insert into plane_container_instances
+         (container_id, instance_id, cluster_id, deployment_id, state, observed_at)
+       values ('ctr_pg','inst-1',$1,'dep_ctr_pg','running',now())`,
+      [CELL]
+    )
+    const running = await call('POST', applyPath, { confirm: true, stageId: 'ofrestore-stage-01' })
+    expect(running.status).toBe(409)
+    expect(running.body.error.code).toBe('OF_VOLUME_RESTORE_CONTAINER_RUNNING')
+    await pool.query(
+      `update plane_container_instances set state='exited' where container_id='ctr_pg'`
+    )
+    const duplicatePrepare = await call('POST', restorePath, { recipientPublicKey: RECIPIENT })
+    expect(duplicatePrepare.status).toBe(409)
+    expect(duplicatePrepare.body.error.code).toBe('OF_VOLUME_RESTORE_BUSY')
+
+    const applied = await call('POST', applyPath, { confirm: true, stageId: 'ofrestore-stage-01' })
+    expect(applied.status).toBe(202)
+    expect(applied.body.data.restore.status).toBe('APPLY_PENDING')
+    const applyOp = await pendingRestoreOp('vol_pg', 'apply')
+    expect(applyOp.payload).toEqual({
+      ...op.payload,
+      phase: 'apply',
+      stageId: 'ofrestore-stage-01',
+    })
+    expect(JSON.stringify(applyOp.payload)).not.toMatch(/http|secret|AKID|X-Amz|objectKey/)
+
+    await call('GET', `/api/internal/clusters/${CELL}/of/cell-ops`, undefined, cellHeaders)
+    const { rows: applying } = await pool.query(
+      'select status from plane_volume_restores where id=$1',
+      [restore.id]
+    )
+    expect(applying[0].status).toBe('APPLYING')
+    const missingPreRestore = await ack(applyOp.seq, 'DONE', {
+      phase: 'apply',
+      restoreId: restore.id,
+      stageId: 'ofrestore-stage-01',
+      validation: 'volume-shape',
+      bytes: 1000,
+      fileCount: 3,
+      durationMs: 8,
+    })
+    expect(missingPreRestore.body.data).toEqual({ acked: 0, malformed: 1 })
+    const wrongApplyStage = await ack(applyOp.seq, 'DONE', {
+      phase: 'apply',
+      restoreId: restore.id,
+      stageId: 'ofrestore-other-stage',
+      validation: 'volume-shape',
+      bytes: 1000,
+      fileCount: 3,
+      durationMs: 8,
+      preRestoreVolume: 'of-prerestore-1',
+    })
+    expect(wrongApplyStage.body.data).toEqual({ acked: 0, malformed: 1 })
+    const applyWire = await wireFixture('volume-restore-ack-apply-done.json')
+    const applyDone = await ack(applyOp.seq, 'DONE', {
+      ...applyWire.result,
+      restoreId: restore.id,
+    })
+    expect(applyDone.body.data).toEqual({ acked: 1, malformed: 0 })
+
+    const done = await call('GET', getPath)
+    expect(done.body.data.restore).toMatchObject({
+      status: 'DONE',
+      applyResult: {
+        preRestoreVolume: 'of-prerestore-vol-01-01',
+        bytes: 15204352,
+        fileCount: 1204,
+      },
+      confirmedBy: 'admin:master',
+    })
+    expect(done.body.data.restore.confirmedAt).toBeTruthy()
+
+    // Terminal cell ops are pruned by retention; the restore row is the durable
+    // operator/audit history and must survive that prune.
+    await pool.query('delete from plane_cell_ops where id = any($1::text[])', [[op.id, applyOp.id]])
+    const retained = await call('GET', getPath)
+    expect(retained.status).toBe(200)
+    expect(retained.body.data.restore.status).toBe('DONE')
+
+    const { rows: audit } = await pool.query(
+      'select action, actor_kind, details from plane_audit_events where resource_id=$1 order by id',
+      [restore.id]
+    )
+    expect(audit.map((r) => r.action)).toEqual(
+      expect.arrayContaining([
+        'backup.volume_restore.prepare',
+        'backup.volume_restore.download_url',
+        'backup.volume_restore.prepare_done',
+        'backup.volume_restore.apply',
+        'backup.volume_restore.apply_done',
+      ])
+    )
+    expect(JSON.stringify(audit.map((r) => r.details))).not.toMatch(/X-Amz-Signature/)
+  })
+
+  it('targets another capable cell and binds the restore channel to that cell', async () => {
+    const backup = await completedBackup('vol_app')
+    const restorePath = `/api/v1/backups/volumes/vol_app/backups/${backup.id}/restore`
+    const unsupported = await call('POST', restorePath, {
+      targetCellId: OTHER_CELL,
+      recipientPublicKey: RECIPIENT,
+    })
+    expect(unsupported.status).toBe(409)
+    expect(unsupported.body.error.code).toBe('OF_VOLUME_RESTORE_UNSUPPORTED')
+
+    await pool.query(
+      `update plane_cells
+          set capabilities=jsonb_set(capabilities, '{containerVolumeRestore}', 'true'::jsonb)
+        where cell_id=$1`,
+      [OTHER_CELL]
+    )
+    const prepared = await call('POST', restorePath, {
+      targetCellId: OTHER_CELL,
+      recipientPublicKey: RECIPIENT,
+    })
+    expect(prepared.status).toBe(202)
+    expect(prepared.body.data.restore.targetCellId).toBe(OTHER_CELL)
+    const op = await pendingRestoreOp('vol_app', 'prepare')
+    expect(op.cell_id).toBe(OTHER_CELL)
+
+    const otherHeaders = {
+      authorization: `Bearer ${OTHER_TOKEN}`,
+      'content-type': 'application/json',
+    }
+    const download = await call(
+      'POST',
+      `/api/internal/clusters/${OTHER_CELL}/of/volume-restores/${op.id}/download-url`,
+      {},
+      otherHeaders
+    )
+    expect(download.status).toBe(200)
+    const wrongCell = await call(
+      'POST',
+      `/api/internal/clusters/${OTHER_CELL}/of/volume-restores/${op.id}/download-url`,
+      {},
+      cellHeaders
+    )
+    expect(wrongCell.status).toBe(401)
+    const acked = await call(
+      'POST',
+      `/api/internal/clusters/${OTHER_CELL}/of/cell-ops/ack`,
+      {
+        acks: [
+          {
+            seq: Number(op.seq),
+            status: 'DONE',
+            result: {
+              phase: 'prepare',
+              restoreId: prepared.body.data.restore.id,
+              stageId: 'ofrestore-cross-cell',
+              validation: 'volume-shape',
+              bytes: 1000,
+              fileCount: 2,
+              durationMs: 7,
+            },
+          },
+        ],
+      },
+      otherHeaders
+    )
+    expect(acked.body.data).toEqual({ acked: 1, malformed: 0 })
+    const restore = await call(
+      'GET',
+      `/api/v1/backups/volumes/vol_app/restores/${prepared.body.data.restore.id}`
+    )
+    expect(restore.body.data.restore).toMatchObject({
+      status: 'READY',
+      targetCellId: OTHER_CELL,
+      stageId: 'ofrestore-cross-cell',
+    })
+  })
+
+  it('expires stuck restore prepare and apply operations', async () => {
+    const backup = await completedBackup()
+    const prepared = await call(
+      'POST',
+      `/api/v1/backups/volumes/vol_pg/backups/${backup.id}/restore`,
+      {
+        recipientPublicKey: RECIPIENT,
+      }
+    )
+    const op = await pendingRestoreOp('vol_pg', 'prepare')
+    await pool.query(
+      `update plane_cell_ops set expires_at=now() - interval '1 second' where id=$1`,
+      [op.id]
+    )
+    const tick = await runVolumeBackupTick(deps())
+    expect(tick.restoresExpired).toBe(1)
+    const restore = await call(
+      'GET',
+      `/api/v1/backups/volumes/vol_pg/restores/${prepared.body.data.restore.id}`
+    )
+    expect(restore.body.data.restore.status).toBe('EXPIRED')
+    const { rows } = await pool.query('select status from plane_cell_ops where id=$1', [op.id])
+    expect(rows[0].status).toBe('EXPIRED')
+  })
+
   it('enforces backups:read / backups:write API-key scopes', async () => {
     const created = await call('POST', '/api/v1/api-keys', {
       label: 'vb-read',
@@ -1295,7 +1655,20 @@ maybe('container volume backups e2e', () => {
     expect((await call('GET', '/api/v1/backups/volumes', undefined, keyHeaders)).status).toBe(200)
     expect((await call('GET', '/api/v1/backups/settings', undefined, keyHeaders)).status).toBe(200)
     expect(
+      (await call('GET', '/api/v1/backups/volumes/vol_pg/restores', undefined, keyHeaders)).status
+    ).toBe(200)
+    expect(
       (await call('POST', '/api/v1/backups/volumes/vol_pg/run', undefined, keyHeaders)).status
+    ).toBe(403)
+    expect(
+      (
+        await call(
+          'POST',
+          '/api/v1/backups/volumes/vol_pg/backups/vbk_x/restore',
+          { recipientPublicKey: RECIPIENT },
+          keyHeaders
+        )
+      ).status
     ).toBe(403)
     expect(
       (

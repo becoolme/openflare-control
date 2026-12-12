@@ -2,6 +2,10 @@ import { hostname, tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { envSecret } from './secrets.mjs'
 import { hasControlCharacters } from 'openflare-runner-core'
+import {
+  DEFAULT_WORKSPACE_LIMIT_BYTES,
+  DEFAULT_WORKSPACE_LIMIT_ENTRIES,
+} from './workspaceBudget.mjs'
 
 /** Unprivileged identity for untrusted builds (the builder image's `node` user). */
 export const DEFAULT_BUILD_USER = '1000:1000'
@@ -39,6 +43,8 @@ export const DEFAULT_BUILD_USER = '1000:1000'
  * @property {number} build.pidsLimit
  * @property {number} build.timeoutMs
  * @property {number} build.outputLimitBytes
+ * @property {number} build.workspaceLimitBytes writable repo/artifact byte budget
+ * @property {number} build.workspaceLimitEntries writable repo/artifact entry budget
  * @property {'internal' | 'bridge'} build.networkEgress
  * @property {string} build.user numeric `uid:gid` the untrusted build runs as
  */
@@ -417,6 +423,24 @@ export function loadConfig(env = process.env) {
         256 * 1024,
         1024,
         4 * 1024 * 1024
+      ),
+      // A failed budget terminates the job with BUILD_LIMIT_EXCEEDED. Bounds
+      // are wide enough for a large monorepo but always finite: docker bind
+      // mounts have no quota of their own, and an unbounded workspace lets an
+      // untrusted build fill the shared runner disk.
+      workspaceLimitBytes: integerInRange(
+        env.GIT_BUILDER_WORKSPACE_LIMIT_BYTES,
+        'GIT_BUILDER_WORKSPACE_LIMIT_BYTES',
+        DEFAULT_WORKSPACE_LIMIT_BYTES,
+        1024 * 1024,
+        1024 * 1024 * 1024 * 1024
+      ),
+      workspaceLimitEntries: integerInRange(
+        env.GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES,
+        'GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES',
+        DEFAULT_WORKSPACE_LIMIT_ENTRIES,
+        1000,
+        10_000_000
       ),
       networkEgress: egress,
       user,

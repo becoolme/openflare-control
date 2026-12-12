@@ -283,8 +283,9 @@ watch(
   [templateData, templatesPending, appCatalogData, appCatalogPending],
   ([official, officialPending, catalog, catalogPending]) => {
     if (officialPending || catalogPending || mode.value !== 'template') return
-    if (official === null && catalog) mode.value = 'catalog'
-    else if (official === null && catalog === null) mode.value = 'custom'
+    if (official === null && catalog && catalog.templates.length > 0) mode.value = 'catalog'
+    else if (official === null && (catalog?.templates?.length ?? 0) === 0)
+      mode.value = 'custom'
   },
   { immediate: true }
 )
@@ -418,13 +419,14 @@ const catalogOptionalDiagnostics = computed(() =>
 function catalogSettingPlaceholder(setting: {
   generated: boolean
   sensitive: boolean
+  required: boolean
   inputPlaceholder: boolean
   editable: boolean
   defaultValue: string | null
 }): string {
   if (!setting.editable) return 'Set automatically from the selected domain mode'
   if (setting.generated) return 'Generated automatically when blank'
-  if (setting.inputPlaceholder) return 'Blank unless configured'
+  if (setting.inputPlaceholder) return setting.required ? 'Required' : 'Blank unless configured'
   if (setting.defaultValue) return `Default: ${setting.defaultValue}`
   if (setting.sensitive) return 'Uses the recipe default when blank'
   return 'Optional'
@@ -682,7 +684,7 @@ const activeErrors = computed(() =>
     <form v-else style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
       <UiSegmented v-if="templateData || appCatalogData" role="group" aria-label="Create from">
         <UiSegment :pressed="mode === 'template'" @click="mode = 'template'">From template</UiSegment>
-        <UiSegment v-if="appCatalogData || appCatalogPending || appCatalogError" :pressed="mode === 'catalog'" @click="mode = 'catalog'">App catalog</UiSegment>
+        <UiSegment v-if="appCatalogError || (appCatalogData?.templates?.length ?? 0) > 0" :pressed="mode === 'catalog'" @click="mode = 'catalog'">App catalog</UiSegment>
         <UiSegment :pressed="mode === 'custom'" @click="mode = 'custom'">Custom image</UiSegment>
       </UiSegmented>
       <section class="card csf-sec">
@@ -843,8 +845,11 @@ const activeErrors = computed(() =>
           <p v-if="catalogDetailPending" class="csf-hint">Loading template settings…</p>
           <p v-else-if="catalogDetailError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ catalogDetailError }}</p>
           <template v-else-if="selectedCatalogTemplate">
-            <UiBanner tone="info" icon="info" role="status">
+            <UiBanner v-if="selectedCatalogTemplate.verification === 'not-run'" tone="info" icon="info" role="status">
               Compatibility is a static analysis of the catalog template. It has not been runtime-verified yet; unsupported templates are visible but cannot be created.
+            </UiBanner>
+            <UiBanner v-else tone="info" icon="check" role="status">
+              Boot-verified: the pinned image was started, probed and restarted successfully in a real container environment. Unsupported templates are visible but cannot be created.
             </UiBanner>
             <div class="nc-kv" style="margin-top: 10px">
               <div><span class="muted">Image</span><span class="mono" style="word-break: break-all">{{ selectedCatalogTemplate.recipe?.image ?? '—' }}</span></div>
@@ -941,7 +946,7 @@ const activeErrors = computed(() =>
                       <UiBadge v-if="setting.sensitive" tone="warn">secret</UiBadge>
                       <UiBadge v-if="setting.generated" tone="info">generated</UiBadge>
                       <UiBadge v-if="!setting.editable" tone="neu">automatic</UiBadge>
-                      <UiBadge v-if="setting.inputPlaceholder" tone="neu">blank default</UiBadge>
+                      <UiBadge v-if="setting.inputPlaceholder" :tone="setting.required ? 'warn' : 'neu'">{{ setting.required ? 'required' : 'blank default' }}</UiBadge>
                     </span>
                     <input
                       v-model="ddraft.settings[setting.key]"
