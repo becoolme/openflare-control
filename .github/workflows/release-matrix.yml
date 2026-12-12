@@ -105,6 +105,174 @@ jobs:
           OF_BUILD_REGISTRY_INTEGRATION: '1'
         run: pnpm --filter openflare-plane exec vitest run src/buildRegistry.integration.test.ts
 
+  # Real image build pipeline e2e (docs/image-build-pipeline.md §18, #495):
+  # the full clean-host stack with the containers + standalone overlays and
+  # the `builds` profile (first-party registry + build-runner). The script
+  # uploads a small Dockerfile app, builds and pushes it with the real
+  # runner, verifies the digest-pinned deployment serves, then exercises
+  # the oversized-upload, failed-build and canceled-build refusals (each
+  # with its documented error code, previous deployment kept) and a
+  # no-rebuild rollback. Stays out of daily CI like the other real matrices.
+  e2e-build-pipeline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PLANE_ADMIN_TOKEN: bp-e2e-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: bp-e2e-signing-secret-0123456789ab
+      PLANE_SECRETS_KEY: bp-e2e-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: bp-e2e-console-password
+      POSTGRES_PASSWORD: bp-e2e-postgres-password
+      REDIS_PASSWORD: bp-e2e-redis-password
+      OF_CACHE_PURGE_TOKEN: bp-e2e-purge-token-0123456789abcdef
+      OF_TRAFFIC_ANALYTICS_TOKEN: bp-e2e-traffic-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: bp-e2e-backup-token-0123456789abcdef00
+      OF_R2_ACCESS_KEY: bp-e2e-r2-access-key
+      OF_R2_SECRET_KEY: bp-e2e-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: bp-e2e-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: bp-e2e-r2-binding-secret-01
+      OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-bp-config
+      OF_CELL_ID: aio-bp-e2e
+      # Same order the installer/updater use: base, containers and standalone
+      # overlays, then the source-build and lane overlays.
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.standalone-containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.build-pipeline.yml
+      ACTIONS_CACHE_SERVICE_V2: 'true'
+      COMPOSE_PROFILES: containers,builds
+      OPENFLARE_ENABLE_CONTAINERS: '1'
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
+      OF_CONTAINER_RUNTIME: runsc
+      OF_STANDALONE_RUNTIME: runsc
+      OPENFLARE_CONTAINER_AGENT_IMAGE: openflare-container-agent:local
+      OF_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
+      # First-party registry for this lane: a private-CA cert for the test
+      # hostname, minted in the secrets step below. The host port stays the
+      # loopback default; the cell reaches it through the /etc/hosts entry
+      # the secrets step adds, dockerd through its certs.d CA.
+      PLANE_IMAGE_BUILDS: '1'
+      PLANE_BUILD_REGISTRY_HOST: registry.openflare.test:5000
+      PLANE_BUILD_REGISTRY_HOSTNAME: registry.openflare.test
+      BUILD_PIPELINE_REGISTRY_HOST: registry.openflare.test:5000
+      PLANE_BUILD_RUNNER_TOKEN_FILE: /run/secrets/build_runner_token
+      PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE: /run/secrets/build_registry_credential_secret
+      GVISOR_RELEASE: latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract.outputs.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
+      - name: Write lane secrets, registry TLS material and host registry trust
+        run: |
+          set -euo pipefail
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets" \
+            "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
+            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' 'bp-e2e-build-runner-token-0123456789abcdef' > "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+          printf '%s' 'bp-e2e-registry-credential-secret-0123456789' > "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+          # Private CA + server certificate for the lane registry hostname,
+          # covering TLS termination at the shim, the plane's manifest
+          # resolution (overlay NODE_EXTRA_CA_CERTS), the build daemon's
+          # push (overlay BUILD_RUNNER_REGISTRY_CA_FILE) and dockerd's
+          # cell-side pull (certs.d below).
+          work=$(mktemp -d)
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$work/ca.key" -out "$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt" \
+            -days 2 -subj "/CN=openflare-build-pipeline-e2e-ca" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign"
+          openssl req -newkey rsa:2048 -nodes \
+            -keyout "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" \
+            -out "$work/server.csr" -subj "/CN=registry.openflare.test"
+          printf '%s\n' 'subjectAltName=DNS:registry.openflare.test' > "$work/san.ext"
+          openssl x509 -req -in "$work/server.csr" \
+            -CA "$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt" -CAkey "$work/ca.key" \
+            -out "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert" \
+            -days 2 -extfile "$work/san.ext"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+          rm -rf "$work"
+          sudo chown -R 1000:1000 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
+            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          chmod 0700 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
+            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          {
+            echo "OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+            echo "OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+            echo "OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+            echo "OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
+            echo "OPENFLARE_BUILD_PIPELINE_CA_SOURCE=$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt"
+            echo "OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_CONFIG_ROOT/build-runner-workspace"
+            echo "OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          } >> "$GITHUB_ENV"
+          # The cell runs in the host network namespace: resolve the lane
+          # registry hostname to the shim's published loopback port and
+          # teach dockerd to trust the lane CA before the gVisor step
+          # restarts it.
+          echo '127.0.0.1 registry.openflare.test' | sudo tee -a /etc/hosts >/dev/null
+          sudo mkdir -p /etc/docker/certs.d/registry.openflare.test:5000
+          sudo cp "$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt" \
+            /etc/docker/certs.d/registry.openflare.test:5000/ca.crt
+      - name: Install gVisor (runsc) and register it with dockerd
+        run: |
+          set -euo pipefail
+          base="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/$(uname -m)"
+          work=$(mktemp -d)
+          for f in gvisor.tar.bz2 gvisor.tar.bz2.sha512; do
+            curl -fsSL --retry 3 -o "$work/$f" "$base/$f"
+          done
+          (cd "$work" && sha512sum -c gvisor.tar.bz2.sha512)
+          sudo tar -xjf "$work/gvisor.tar.bz2" -C /usr/local/bin
+          sudo /usr/local/bin/runsc install -- --network=host
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}' | tee /dev/stderr | grep -q '"runsc"'
+          docker info --format '{{json .Runtimes}}' | grep -q -- '--network=host'
+      - name: Resolve the Docker socket group for the supervisors
+        run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
+      - name: Fetch the pinned workerd binary
+        run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - name: Pull third-party images (with retries)
+        run: |
+          set -euo pipefail
+          pull_with_retries() {
+            for attempt in 1 2 3 4 5; do
+              docker pull "$1" && return 0
+              echo "pull of $1 attempt $attempt failed; retrying" >&2
+              sleep $((attempt * 20))
+            done
+            return 1
+          }
+          pull_with_retries "$OF_CONTAINER_INTERCEPTOR_IMAGE"
+          # The app fixture's base image (keep in sync with
+          # scripts/e2e-build-pipeline.mjs) and the BuildKit daemon image
+          # pinned by the runner.
+          pull_with_retries node:22-alpine
+          pull_with_retries "$(grep -o 'moby/buildkit:[^'"'"']*' apps/build-runner/lib/buildkit.mjs | head -n 1)"
+          docker compose pull build-registry-upstream
+      - run: docker compose up -d --build
+      - name: Real build pipeline e2e
+        run: node scripts/e2e-build-pipeline.mjs
+      - if: always()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker ps -a
+      - if: always()
+        run: docker compose down -v
+
   # All-in-one compose e2e: the whole stack (control plane + cell) really
   # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
   # and an ingress invoke through the real workerd image.

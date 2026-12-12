@@ -1,0 +1,35 @@
+# Release-matrix-only overlay for the real image build pipeline lane
+# (scripts/e2e-build-pipeline.mjs, issue #495). Layered after the dev
+# source-build overlay by the release-matrix `e2e-build-pipeline` job:
+#
+#   docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:
+#   docker-compose.all-in-one.standalone-containers.yml:
+#   docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:
+#   .github/docker-compose.build-pipeline.yml
+#
+# with COMPOSE_PROFILES=containers,builds. It only carries test-lane
+# wiring that must never ship in a stock install:
+#
+#   * the plane trusts the lane's minted registry CA for manifest
+#     resolution (NODE_EXTRA_CA_CERTS), and refuses oversized test
+#     uploads at a 1 MiB cap (the plane's own config minimum) so the
+#     oversized-upload case stays small;
+#   * the build-runner mounts the same CA file at the identical host path
+#     and pins it into the BuildKit daemon via
+#     BUILD_RUNNER_REGISTRY_CA_FILE, so the daemon can push to the
+#     lane's private-CA registry.
+#
+# OPENFLARE_BUILD_PIPELINE_CA_SOURCE is the absolute host path of the CA
+# file the workflow mints under OPENFLARE_CONFIG_ROOT.
+services:
+  plane:
+    environment:
+      NODE_EXTRA_CA_CERTS: /run/build-pipeline-ca/ca.crt
+      PLANE_CONTAINER_UPLOAD_MAX_BYTES: '1048576'
+    volumes:
+      - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:/run/build-pipeline-ca/ca.crt:ro'
+  build-runner:
+    environment:
+      BUILD_RUNNER_REGISTRY_CA_FILE: '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}'
+    volumes:
+      - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:ro'
