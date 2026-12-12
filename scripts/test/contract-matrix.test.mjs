@@ -375,7 +375,7 @@ test('container raw/template/upload/github branches and CIDR pipeline use execut
   const branches = matrix.cases.filter(
     (c) => c.operationKey === operationKey && c.unionBranch !== undefined
   )
-  assert.deepEqual([...new Set(branches.map((c) => c.unionBranch))].sort(), [0, 1, 2, 3])
+  assert.deepEqual([...new Set(branches.map((c) => c.unionBranch))].sort(), [0, 1, 2, 3, 4])
   assert.ok(branches.length > 100, 'every branch must retain field-level parser cases')
   const cidr = matrix.cases.find(
     (c) =>
