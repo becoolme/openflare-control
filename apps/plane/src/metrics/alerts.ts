@@ -3,7 +3,9 @@
  * each maintenance round. Firing/resolved state lives in Postgres
  * (`plane_metric_alerts`) so a restart neither re-notifies nor forgets.
  */
+import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
+import { sanitizeJsonForPg, stripNul } from 'openflare-control'
 import type { MetricsStore } from './store.js'
 import type { Series } from './types.js'
 
@@ -64,6 +66,46 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
 
 const stateKey = (rule: string, subject: string) => `${rule}\u0000${subject}`
 
+export const ALERT_SUBJECT_MAX_BYTES = 2048
+export const ALERT_TEAM_ID_MAX_BYTES = 256
+
+function truncateUtf8(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value
+  let out = ''
+  let bytes = 0
+  for (const char of value) {
+    const width = Buffer.byteLength(char, 'utf8')
+    if (bytes + width > maxBytes) break
+    out += char
+    bytes += width
+  }
+  return out
+}
+
+function alertText(value: string, maxBytes: number): string {
+  const stripped = stripNul(value)
+  if (stripped === value && Buffer.byteLength(stripped, 'utf8') <= maxBytes) return stripped
+  const suffix = `~${createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16)}`
+  return truncateUtf8(stripped, maxBytes - Buffer.byteLength(suffix, 'utf8')) + suffix
+}
+
+function alertDetail(detail: Record<string, unknown>): Record<string, unknown> {
+  const sanitized = sanitizeJsonForPg(detail)
+  if (sanitized.ok) return sanitized.value as Record<string, unknown>
+  return { detailOmitted: `not persistable as JSON (${sanitized.reason})` }
+}
+
+function persistentAlertFields<
+  T extends { subject: string; teamId: string | null; detail: Record<string, unknown> },
+>(value: T): T {
+  return {
+    ...value,
+    subject: alertText(value.subject, ALERT_SUBJECT_MAX_BYTES),
+    teamId: value.teamId === null ? null : alertText(value.teamId, ALERT_TEAM_ID_MAX_BYTES),
+    detail: alertDetail(value.detail),
+  }
+}
+
 function numberFrom(raw: string | undefined, min: number, max: number, fallback: number): number {
   if (raw === undefined || raw.trim() === '') return fallback
   const value = Number(raw)
@@ -110,20 +152,33 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
       const { rows } = await pool.query(
         `select rule, subject, team_id, state, started_at, detail from plane_metric_alerts`
       )
-      const out = new Map<string, AlertEvent>()
+      const out = new Map<string, { event: AlertEvent; keyCanonical: boolean }>()
       for (const r of rows) {
-        out.set(stateKey(r.rule, r.subject), {
+        const stored = {
           rule: r.rule as AnyRuleId,
           subject: r.subject as string,
           teamId: (r.team_id as string | null) ?? null,
           state: r.state as AlertEvent['state'],
           startedAt: new Date(r.started_at as Date).getTime(),
           detail: (r.detail ?? {}) as Record<string, unknown>,
-        })
+        }
+        const event = persistentAlertFields(stored)
+        const key = stateKey(event.rule, event.subject)
+        const keyCanonical = event.subject === stored.subject
+        const prev = out.get(key)
+        if (
+          !prev ||
+          (keyCanonical && !prev.keyCanonical) ||
+          (keyCanonical === prev.keyCanonical &&
+            event.state === 'firing' &&
+            prev.event.state !== 'firing')
+        )
+          out.set(key, { event, keyCanonical })
       }
-      return out
+      return new Map([...out].map(([key, value]) => [key, value.event]))
     },
-    async save(e) {
+    async save(raw) {
+      const e = persistentAlertFields(raw)
       const resolved = e.state === 'resolved'
       await pool.query(
         `insert into plane_metric_alerts
@@ -378,13 +433,29 @@ export async function evaluateAlerts(
     ...(await cellRule(store, cells, now, cfg)),
     ...containerRule(store, now, cfg),
     ...extra.candidates,
-  ]
+  ].map(persistentAlertFields)
   const previous = await state.load()
   const changed: AlertEvent[] = []
-  const emit = async (event: AlertEvent) => {
-    await state.save(event)
-    await notify(event)
+  const emit = async (raw: AlertEvent) => {
+    const event = persistentAlertFields(raw)
+    try {
+      await state.save(event)
+    } catch (error) {
+      console.error(
+        `[openflare-plane] metric alert state save failed for ${event.rule} ${event.subject}; continuing round:`,
+        error instanceof Error ? error.message : error
+      )
+      return
+    }
     changed.push(event)
+    try {
+      await notify(event)
+    } catch (error) {
+      console.error(
+        `[openflare-plane] metric alert notification failed for ${event.rule} ${event.subject}; continuing round:`,
+        error instanceof Error ? error.message : error
+      )
+    }
   }
 
   const seen = new Set<string>()
