@@ -34,6 +34,22 @@ test('workspace creates private per-job repo/artifact/home directories and clean
 test('workspace rejects malformed deployment ids instead of using them as paths', async () => {
   const manager = new WorkspaceManager({ rootDir: join(tmpdir(), 'ofgit-workspace-invalid') })
   await assert.rejects(() => manager.create('../escape'), /invalid deployment id/)
+  await assert.rejects(() => manager.create('dep_0123456789abcdef012'), /invalid deployment id/)
+  await assert.rejects(() => manager.create('dep_0123456789abcdef01234'), /invalid deployment id/)
+})
+
+test('workspace accepts the container dep_ deployment id shape the build runner sends', async () => {
+  // The image build-runner shares this manager and passes plane container
+  // deployment ids (`dep_` + 20 hex); rejecting them left every real build
+  // dead with RUNNER_INTERNAL_ERROR before execution.
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-workspaces-dep-'))
+  await rm(root, { recursive: true, force: true })
+  const manager = new WorkspaceManager({ rootDir: root })
+  const workspace = await manager.create('dep_0123456789abcdef0123')
+  assert.equal(workspace.rootDir.startsWith(`${root}/dep_0123456789abcdef0123-`), true)
+  await manager.cleanupStale()
+  await assert.rejects(() => stat(workspace.rootDir))
+  await rm(root, { recursive: true, force: true })
 })
 
 test('workspace root fails closed when it is a symlink', async () => {

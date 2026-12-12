@@ -74,7 +74,10 @@ export const BUILD_LIMIT_BOUNDS = Object.freeze({
 
 const CONTEXT_SHA256 = /^[0-9a-f]{64}$/
 const BUILD_ID = /^bld_[0-9a-f]{24}$/
-const PLANE_ID = /^[a-z0-9]{26}$/
+// The plane mints container deployment ids as `dep_` + 20 hex chars
+// (standaloneContainers `newDeploymentId`); a claim carrying any other
+// shape is not a deployment this runner may execute against.
+const DEPLOYMENT_ID = /^dep_[0-9a-f]{20}$/
 const RUNNER_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const PRINTABLE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
@@ -455,7 +458,7 @@ export function validateBuildClaim(input, expectedRunnerId) {
   if (typeof buildId !== 'string' || !BUILD_ID.test(buildId)) throw invalid()
   if (typeof runnerId !== 'string' || !RUNNER_ID.test(runnerId)) throw invalid()
   if (runnerId !== expectedRunnerId) throw invalid('claimed image build is owned by another runner')
-  if (typeof deploymentId !== 'string' || !PLANE_ID.test(deploymentId)) throw invalid()
+  if (typeof deploymentId !== 'string' || !DEPLOYMENT_ID.test(deploymentId)) throw invalid()
   if (typeof teamId !== 'string' || !PRINTABLE_ID.test(teamId)) throw invalid()
   if (typeof cellId !== 'string' || !PRINTABLE_ID.test(cellId)) throw invalid()
   if (typeof containerName !== 'string' || !CONTAINER_NAME.test(containerName)) throw invalid()
