@@ -2984,6 +2984,35 @@ create unique index if not exists plane_container_migration_steps_idempotency
 create index if not exists plane_container_migration_steps_migration
   on plane_container_migration_steps(migration_id, step_key, attempt desc);
 
+-- Per-migration volume state. Quiescing records the final backup identity
+-- here; later restore steps add their own evidence to the same row. Backup
+-- history itself stays in plane_volume_backups, so this row is a pointer to
+-- the current migration generation, not a replacement for that history.
+create table if not exists plane_container_migration_volumes (
+  migration_id text not null references plane_container_migrations(migration_id) on delete cascade,
+  volume_id text not null,
+  volume_name text not null check (length(volume_name) between 1 and 128),
+  mount_path text not null check (length(mount_path) between 1 and 1024),
+  backup_id text,
+  backup_op_id text,
+  backup_status text check (
+    backup_status is null
+    or backup_status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')
+  ),
+  backup_object_key text,
+  backup_bytes bigint check (backup_bytes is null or backup_bytes >= 0),
+  backup_sha256 text check (backup_sha256 is null or backup_sha256 ~ '^[0-9a-f]{64}$'),
+  -- True only when this migration protected the backup. An operator-requested
+  -- protection keeps its own provenance and is never cleared by migration
+  -- cleanup.
+  backup_protected_by_migration boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (migration_id, volume_id)
+);
+create index if not exists plane_container_migration_volumes_backup
+  on plane_container_migration_volumes(backup_id) where backup_id is not null;
+
 create table if not exists plane_container_migration_events (
   event_id bigserial primary key,
   migration_id text not null references plane_container_migrations(migration_id) on delete cascade,
@@ -3917,7 +3946,7 @@ create table if not exists plane_volume_backups (
   volume_name text not null default '',
   container_name text not null default '',
   op_id text,
-  kind text not null check (kind in ('manual','scheduled','pre-deploy','host-change')),
+  kind text not null check (kind in ('manual','scheduled','pre-deploy','host-change','migration')),
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
@@ -3952,7 +3981,7 @@ begin
     select 1 from pg_constraint
      where conname = 'plane_volume_backups_kind_check'
        and connamespace = current_schema()::regnamespace
-       and pg_get_constraintdef(oid) not like '%host-change%'
+       and pg_get_constraintdef(oid) not like '%migration%'
   ) then
     alter table plane_volume_backups drop constraint plane_volume_backups_kind_check;
   end if;
@@ -3962,7 +3991,7 @@ begin
        and connamespace = current_schema()::regnamespace
   ) then
     alter table plane_volume_backups add constraint plane_volume_backups_kind_check
-      check (kind in ('manual','scheduled','pre-deploy','host-change'));
+      check (kind in ('manual','scheduled','pre-deploy','host-change','migration'));
   end if;
 end $$;
 create index if not exists plane_volume_backups_protected

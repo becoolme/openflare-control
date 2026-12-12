@@ -185,7 +185,7 @@ function pendingResult(
  * were superseded by a different payload, and fail the attempt when the
  * cell terminally rejected/expired/partially applied it.
  */
-async function ensureCellPublication(
+export async function ensureCellPublication(
   deps: ContainerMigrationTargetExecutorDeps,
   migration: ContainerMigrationRecord,
   cellId: string,
@@ -292,10 +292,12 @@ async function movePlacementInTransaction(
     [migration.containerId]
   )
   const container = containerRows[0] as Row | undefined
+  // The source was stopped by quiescing and stays stopped until this
+  // placement transaction makes the target authoritative.
   if (
     !container ||
     container.deleted_at != null ||
-    String(container.status ?? 'ACTIVE') !== 'ACTIVE'
+    !['ACTIVE', 'STOPPED'].includes(String(container.status ?? 'ACTIVE'))
   )
     throw new PlacementFailure(
       'MIGRATION_CONTAINER_INACTIVE',
@@ -450,10 +452,10 @@ async function movePlacementInTransaction(
       false
     )
 
-  await client.query('update plane_containers set cluster_id=$2 where container_id=$1', [
-    migration.containerId,
-    migration.targetCellId,
-  ])
+  await client.query(
+    `update plane_containers set cluster_id=$2, status='ACTIVE' where container_id=$1`,
+    [migration.containerId, migration.targetCellId]
+  )
   const armed = await client.query(
     `update plane_container_migrations
         set source_retain_until=now() + ($2::bigint * interval '1 millisecond'),
@@ -769,6 +771,16 @@ async function executeRollback(
     targetShadow = 'removed'
   }
 
+  // Quiescing stops the source and keeps it stopped through data move and
+  // target deploy. Compensation must flip the canonical status back before
+  // the source publication, or the cell would keep it stopped forever.
+  if (origin !== 'planned') {
+    await deps.pool.query(
+      `update plane_containers set status='ACTIVE', updated_at=now()
+        where container_id=$1 and status='STOPPED'`,
+      [migration.containerId]
+    )
+  }
   const ensuredSource = await ensureCellPublication(
     deps,
     migration,
@@ -788,11 +800,13 @@ async function executeRollback(
     migration.containerId,
     migration.teamId
   )
-  if (!entry) {
+  if (!entry || entry.stopped === true) {
     if (sourcePublication.ackStatus === 'APPLIED') {
       return failedResult(
         'MIGRATION_ROLLBACK_SOURCE_MISSING',
-        'the applied source publication does not carry the container',
+        entry
+          ? 'the applied source publication still stops the container'
+          : 'the applied source publication does not carry the container',
         { publicationRevision: sourcePublication.revision },
         {
           publicationCellId: migration.sourceCellId,

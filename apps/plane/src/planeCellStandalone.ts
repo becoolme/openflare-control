@@ -115,7 +115,7 @@ export async function planeCellStandaloneState(
        left join plane_container_deployments d
          on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
       where mig.target_cell_id=$1 and mig.state = any($2::text[])
-        and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
+        and c.cluster_id <> $1 and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
       order by c.container_id`,
     [clusterId, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
   )

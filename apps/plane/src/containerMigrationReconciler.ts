@@ -1,11 +1,10 @@
 /**
  * Periodic scanner for the migration states that have real plane
- * executors: target deploy/verify plus placement cutover and pre-cutover
- * rollback compensation. Earlier saga states (`planned`, `quiescing`,
- * `moving-data`, `awaiting-cutover`) intentionally are not scanned here:
- * quiesce/data-move depend on runtime capabilities that are not yet
- * available (`awaiting-cutover` advances only through the operator
- * confirm-cutover API), and a no-op executor must never fake them.
+ * executors: source quiesce, target deploy/verify, placement cutover and
+ * pre-cutover rollback compensation. `planned` waits for target preparation
+ * that is not implemented yet, `moving-data` waits for cell-executed staged
+ * restore, and `awaiting-cutover` advances only through the operator
+ * confirm-cutover API. A no-op executor must never fake any of them.
  */
 import type { Pool } from 'pg'
 import {
@@ -22,9 +21,10 @@ export interface ContainerMigrationReconcileReport {
 }
 
 export type ContainerMigrationReconciledState =
-  'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+  'quiescing' | 'deploying' | 'verifying' | 'cutover' | 'rolling-back'
 
 export const CONTAINER_MIGRATION_RECONCILED_STATES: readonly ContainerMigrationReconciledState[] = [
+  'quiescing',
   'deploying',
   'verifying',
   'cutover',
@@ -36,7 +36,7 @@ export interface ContainerMigrationReconcilerDeps {
   migrationStore: ContainerMigrationStore
   executors: Pick<
     ContainerMigrationStepExecutors,
-    'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+    'quiescing' | 'deploying' | 'verifying' | 'cutover' | 'rolling-back'
   >
   /** States to scan; defaults to every state with a real executor. */
   states?: readonly ContainerMigrationReconciledState[]
