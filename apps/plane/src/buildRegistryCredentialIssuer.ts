@@ -14,9 +14,11 @@
  *
  * Rotation is a revision bump: when the configured registry host or the shared
  * secret no longer matches the stored row, the row is rewritten with
- * `revision + 1` and a freshly derived password. Callers that own a cell
- * publication (build completion) publish in the same transaction, so the
- * changed `credentialRevision` reaches cells with the new render fingerprint.
+ * `revision + 1` and a freshly derived password. Only build completion rotates,
+ * and it republishes every cell whose active container spec names the
+ * credential, so the changed `credentialRevision` reaches those cells with the
+ * new render fingerprint. Claims and build-log redaction read the stored
+ * revision without writing: a request that does not publish must never rotate.
  */
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
@@ -52,6 +54,17 @@ export interface BuildRegistryPullCredential {
   rotated: boolean
   /** True when this call inserted the team's first hidden credential. */
   created: boolean
+}
+
+/** Read-only view of the hidden credential for claim and redaction paths. */
+export interface BuildRegistryReadCredential {
+  /** Null until a completion creates the team's first hidden row. */
+  credentialRef: string | null
+  registry: string
+  username: string
+  password: string
+  repositoryPrefix: string
+  revision: number
 }
 
 const newCredentialRef = () => 'rc_' + randomBytes(12).toString('hex')
@@ -254,16 +267,51 @@ export async function ensureBuildRegistryPullCredential(
   }
 }
 
+/**
+ * Read the team's hidden credential revision without writing anything.
+ *
+ * Claim-time push credentials and build-log redaction use this path: they must
+ * be able to derive a password for the revision the team's existing
+ * deployments reference, but they do not own a cell publication and therefore
+ * must not rotate. Deriving from the stored revision under the current shared
+ * secret is enough for both the registry shim and the redactor, even when the
+ * stored ciphertext is stale. A team with no row yet reads the first revision;
+ * the completion that activates its first build creates the row.
+ */
+export async function readBuildRegistryPullCredential(
+  pool: Pool,
+  settings: BuildRegistrySettings,
+  teamId: string
+): Promise<BuildRegistryReadCredential> {
+  const { rows } = await pool.query(
+    `select credential_ref, revision
+       from plane_registry_credentials
+      where team_id=$1 and kind=$2`,
+    [teamId, BUILD_REGISTRY_PULL_CREDENTIAL_KIND]
+  )
+  const row = rows[0] as { credential_ref: string; revision: string | number } | undefined
+  const revision = row ? Number(row.revision) : 1
+  const pull = derived(settings, 'pull', teamId, revision)
+  return {
+    credentialRef: row ? String(row.credential_ref) : null,
+    registry: settings.registry,
+    username: pull.username,
+    password: pull.password,
+    repositoryPrefix: `${teamId}/`,
+    revision,
+  }
+}
+
 /** Claim-time push credential issuer. A build claim fails closed when this
  * provider cannot mint a credential, so it deliberately does not fall back to
- * an ambient registry login. */
+ * an ambient registry login. It never rotates the hidden row: the completing
+ * build owns the rotation and the republish of every cell that references it. */
 export function createBuildRegistryPushCredentialProvider(
   pool: Pool,
-  secrets: SecretsCipher,
   settings: BuildRegistrySettings
 ): ImageBuildPushCredentialProvider {
   return async (input) => {
-    const pull = await ensureBuildRegistryPullCredential(pool, secrets, settings, input.teamId)
+    const pull = await readBuildRegistryPullCredential(pool, settings, input.teamId)
     const push = derived(settings, 'push', input.teamId, pull.revision)
     return {
       registry: settings.registry,
@@ -273,18 +321,41 @@ export function createBuildRegistryPushCredentialProvider(
   }
 }
 
-/** Completion-time read credential issuer used for manifest verification. */
+/** Completion-time read credential issuer used for manifest verification.
+ * Completion rotates first, so this only reads the stored revision. */
 export function createBuildRegistryReadCredentialProvider(
   pool: Pool,
-  secrets: SecretsCipher,
   settings: BuildRegistrySettings
 ) {
   return async (input: { teamId: string }) => {
-    const pull = await ensureBuildRegistryPullCredential(pool, secrets, settings, input.teamId)
+    const pull = await readBuildRegistryPullCredential(pool, settings, input.teamId)
     return {
       registry: pull.registry,
       username: pull.username,
       password: pull.password,
     }
   }
+}
+
+/**
+ * Cells whose live container points at the credential. Rotation must publish
+ * every one of them, not only the cell that completed the build: cells with an
+ * older deployment would otherwise keep rendering the previous password.
+ */
+export async function listBuildRegistryCredentialCells(
+  pool: Pool,
+  teamId: string,
+  credentialRef: string
+): Promise<string[]> {
+  const { rows } = await pool.query(
+    `select distinct c.cluster_id as cell_id
+       from plane_containers c
+       join plane_container_deployments d
+         on d.deployment_id=c.active_deployment_id
+      where c.team_id=$1 and c.deleted_at is null
+        and d.spec->>'imageCredentialRef'=$2
+      order by c.cluster_id`,
+    [teamId, credentialRef]
+  )
+  return rows.map((row) => String(row.cell_id))
 }
