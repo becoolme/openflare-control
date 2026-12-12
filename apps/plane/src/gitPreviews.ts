@@ -838,6 +838,9 @@ async function createAppPreviewResources(
         ? baseSpec.volumes.map((volume) => ({ ...volume, sizeGb: volumeSizeGb }))
         : [],
     restartPolicy: baseSpec.restartPolicy,
+    ...(baseSpec.stopTimeoutSecs !== undefined
+      ? { stopTimeoutSecs: baseSpec.stopTimeoutSecs }
+      : {}),
     ...(baseSpec.readonlyRootfs ? { readonlyRootfs: true } : {}),
   }
   try {

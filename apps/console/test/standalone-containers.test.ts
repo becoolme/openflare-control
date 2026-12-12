@@ -152,6 +152,7 @@ describe('standalone container payloads', () => {
       instance: { vcpuMicros: 1_000_000, memoryMib: 1024, diskMb: 4000 },
       replicas: 1,
       restartPolicy: 'always',
+      stopTimeoutSecs: null,
       readonlyRootfs: true,
       env: [{ name: 'MODE', value: 'prod' }],
       secrets: [{ name: 'KEY', value: 's3cret', asFile: true }],
@@ -186,6 +187,7 @@ describe('standalone container payloads', () => {
       instance: { vcpuMicros: 300_000, memoryMib: 300, diskMb: 1000 },
       replicas: 2,
       restartPolicy: 'onFailure',
+      stopTimeoutSecs: 120,
       readonlyRootfs: false,
       healthCheck: {
         kind: 'tcp',
@@ -209,7 +211,28 @@ describe('standalone container payloads', () => {
       startPeriodSecs: 0,
     })
     expect(body.restartPolicy).toBe('onFailure')
+    expect(body.stopTimeoutSecs).toBe(120)
     expect(body.readonlyRootfs).toBe(false)
+  })
+
+  it('validates the stop timeout override', () => {
+    const d = emptyCreateDraft()
+    d.name = 'api'
+    d.image = 'x'
+    for (const bad of [0, -1, 3601, 1.5]) {
+      d.stopTimeoutSecs = bad
+      expect(createErrors(d)).toContain(
+        'Stop timeout must be between 1 and 3600 seconds, or blank for the cell default.'
+      )
+    }
+    d.stopTimeoutSecs = 60
+    expect(createErrors(d)).not.toContain(
+      'Stop timeout must be between 1 and 3600 seconds, or blank for the cell default.'
+    )
+    d.stopTimeoutSecs = null
+    expect(createErrors(d)).not.toContain(
+      'Stop timeout must be between 1 and 3600 seconds, or blank for the cell default.'
+    )
   })
 
   it('maps instances to presets', () => {
