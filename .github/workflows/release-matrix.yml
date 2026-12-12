@@ -169,6 +169,10 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
+      - name: Resolve the Docker socket group for the supervisors
+        # Resolved before any step that can fail, so the compose logs and
+        # teardown steps can still interpolate the compose files.
+        run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - name: Write lane secrets, registry TLS material and host registry trust
         run: |
           set -euo pipefail
@@ -204,9 +208,11 @@ jobs:
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" \
             "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
           rm -rf "$work"
-          sudo chown -R 1000:1000 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
-            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          # Restrict the mode while the runner still owns the directories;
+          # after the chown to the build runner's uid only root can chmod.
           chmod 0700 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
+            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          sudo chown -R 1000:1000 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
             "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
           {
             echo "OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
@@ -239,8 +245,6 @@ jobs:
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | tee /dev/stderr | grep -q '"runsc"'
           docker info --format '{{json .Runtimes}}' | grep -q -- '--network=host'
-      - name: Resolve the Docker socket group for the supervisors
-        run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v4
