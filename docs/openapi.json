@@ -19054,17 +19054,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "teams:read"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "teams:read"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false,
         "x-mcp": true
       }
@@ -19123,17 +19117,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "teams:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "teams:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false,
         "x-mcp": true
       },
@@ -19190,17 +19178,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "teams:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "teams:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false,
         "x-mcp": true
       }
@@ -19259,17 +19241,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "teams:read"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "teams:read"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false,
         "x-mcp": true
       }

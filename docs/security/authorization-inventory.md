@@ -372,6 +372,11 @@ permissions, backups, and log redaction are part of the isolation boundary.
      handler also calls `requireMasterToken` (`admin/context.ts`), so the
      invariant that a key can never mint a credential holds even if the
      matrix changes.
+   - `secrets-store`: the team-level secrets store
+     (`/cells/:c/teams/:t/secrets-store*`). Its values are injected into that
+     team's Workers, so a `teams:write` key could otherwise overwrite or
+     delete deployed application secrets. Each handler also calls
+     `requireMasterToken`.
 
    Master-only segments are checked before any special-case classification
    (containers, ops, registry credentials), so no nested route can reopen
@@ -391,6 +396,7 @@ permissions, backups, and log redaction are part of the isolation boundary.
 | 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                                                                       |
 | 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below).                                               |
 | 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days. |
+| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                            | `secrets-store` is a master-only segment, re-checked in each handler.                                                           |
 
 ## Cell meter ownership
 
