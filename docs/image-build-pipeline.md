@@ -336,6 +336,10 @@ the only client.**
 - On hosts with `runsc`, the BuildKit container uses `runsc`; otherwise it uses
   the host runtime with rootless user namespaces. A build that cannot run
   rootless fails closed instead of falling back to a root daemon.
+- A `runsc` runtime used for builds must be registered with `--allow-suid`.
+  gVisor ignores setuid bits by default, so without it rootlesskit cannot run
+  `newuidmap`/`newgidmap` and the BuildKit daemon exits at startup. The flag
+  only honors setuid bits inside the sandbox; it grants nothing on the host.
 - All capabilities are dropped except `SETUID`/`SETGID`. Those two are part of
   the container engine's default capability set and are required by the
   sandbox mechanism itself: without them the setuid `newuidmap`/`newgidmap`
