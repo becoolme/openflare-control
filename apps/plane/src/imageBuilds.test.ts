@@ -196,8 +196,8 @@ describe('image build runner configuration', () => {
     )
   })
 
-  it('records the cache policy as off until the per-owner worker exists', () => {
-    expect(DEFAULT_IMAGE_BUILD_CACHE_POLICY).toEqual({ mode: 'off' })
+  it('records the per-project cache policy on new jobs', () => {
+    expect(DEFAULT_IMAGE_BUILD_CACHE_POLICY).toEqual({ mode: 'per-project' })
     expect(normalizeImageBuildCachePolicy(undefined)).toEqual({ mode: 'off' })
     expect(normalizeImageBuildCachePolicy(null)).toEqual({ mode: 'off' })
     expect(normalizeImageBuildCachePolicy('per-project')).toEqual({ mode: 'off' })
