@@ -24,6 +24,7 @@ const INDEX_MEDIA_TYPES = new Set([
 ])
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
+const MAX_INDEX_DEPTH = 2
 const ATTACHMENT_TYPE = 'vnd.docker.reference.type'
 const ATTESTATION_TYPE = 'attestation-manifest'
 
@@ -197,9 +198,10 @@ export class RegistryClient {
   /**
    * @param {RegistryImageRequest} input
    * @param {string} reference
+   * @param {number} [depth]
    * @returns {Promise<{ manifest: Record<string, unknown>, manifestDigest: string | null }>}
    */
-  async readManifest(input, reference) {
+  async readManifest(input, reference, depth = 0) {
     const response = await this.authorizedFetch(
       this.manifestUrl(input, reference),
       { method: 'GET', headers: { accept: MANIFEST_ACCEPT } },
@@ -224,12 +226,15 @@ export class RegistryClient {
 
     const mediaType = typeof parsed.mediaType === 'string' ? parsed.mediaType : ''
     if (INDEX_MEDIA_TYPES.has(mediaType) || Array.isArray(parsed.manifests)) {
+      if (depth >= MAX_INDEX_DEPTH) {
+        throw scanError('the pushed image index nests deeper than the scan limit')
+      }
       const descriptors = Array.isArray(parsed.manifests) ? parsed.manifests.filter(isRecord) : []
       const child = chooseIndexChild(descriptors)
       if (child === null || typeof child.digest !== 'string' || !DIGEST.test(child.digest)) {
         throw scanError('the pushed image index has no readable image manifest')
       }
-      return this.readManifest(input, child.digest)
+      return this.readManifest(input, child.digest, depth + 1)
     }
     return {
       manifest: parsed,

@@ -231,6 +231,36 @@ test('deletes the candidate tag, falling back to the digest when the tag delete 
   )
 })
 
+test('a nested image index stops at the scan depth limit', async () => {
+  const client = new RegistryClient({
+    async fetchImpl(url) {
+      if (url.includes('/manifests/')) {
+        const childDigest = `sha256:${'e'.repeat(64)}`
+        return response(
+          200,
+          JSON.stringify({
+            schemaVersion: 2,
+            mediaType: 'application/vnd.oci.image.index.v1+json',
+            manifests: [{ digest: childDigest, platform: { os: 'linux', architecture: 'amd64' } }],
+          })
+        )
+      }
+      throw new Error(`unexpected URL ${url}`)
+    },
+  })
+  await assert.rejects(
+    () =>
+      client.readImageConfiguration({
+        registry: 'registry.example.test',
+        repository: 'team-a/api',
+        reference: 'build-6',
+        username: 'builder',
+        password: 'push-password',
+      }),
+    (error) => error instanceof RunnerError && error.code === 'BUILD_SECRET_SCAN_FAILED'
+  )
+})
+
 test('registry status and malformed documents fail with a redacted scan error', async () => {
   const denied = new RegistryClient({
     async fetchImpl() {
