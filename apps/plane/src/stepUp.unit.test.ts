@@ -117,7 +117,7 @@ describe('step-up action catalog', () => {
     expect(missing).toEqual([])
   })
 
-  it('maps the listed sensitive reads (backup download, audit log) to action ids', () => {
+  it('maps the listed sensitive reads to action ids', () => {
     for (const route of STEP_UP_SENSITIVE_READS) {
       expect(registered.has(route), route).toBe(true)
       const action = stepUpActionForRoute(...split(route))
@@ -125,6 +125,16 @@ describe('step-up action catalog', () => {
       expect(action?.mutation).toBe(false)
       expect(action?.category).toBe('sensitive_reads')
     }
+    expect(stepUpActionForRoute('GET', '/api/v1/cells/:cellId/certificates')).toMatchObject({
+      id: 'certificates.private_key.read',
+      risk: 'critical',
+      recommended: 'grace',
+    })
+    expect(stepUpActionForRoute('GET', '/api/v1/cells/:cellId/render-inputs')).toMatchObject({
+      id: 'cells.render_inputs.read',
+      risk: 'critical',
+      recommended: 'grace',
+    })
     // Starting a mediated container exec is the same sensitive read as
     // reading its output.
     expect(
