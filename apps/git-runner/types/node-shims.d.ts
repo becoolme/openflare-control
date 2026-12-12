@@ -45,6 +45,7 @@ declare module 'node:fs/promises' {
     uid: number
     mode: number
     size: number
+    blocks: number
   }>
   export function mkdir(
     path: string,

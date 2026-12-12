@@ -11,7 +11,13 @@ import {
   dockerNetworkCreateArguments,
   dockerRunArguments,
 } from '../lib/dockerBuild.mjs'
-import { testConfig, testInstallationToken, testJob, testToken } from './helpers.mjs'
+import {
+  testConfig,
+  testDeploymentId,
+  testInstallationToken,
+  testJob,
+  testToken,
+} from './helpers.mjs'
 
 const resources = testConfig().build
 
@@ -30,12 +36,22 @@ function specFixture(overrides = {}) {
 test('build script runs binding commands only inside the container and ends at the artifact boundary', () => {
   const script = buildScriptForJob(testJob())
   assert.match(script, /^set -eu\n/)
+  assert.match(script, /^ulimit -H -f 2097152 /m)
+  assert.match(script, /^ulimit -S -f 2097152 /m)
   assert.match(script, /cd '\/work\/repo\/apps\/worker'/)
   assert.match(script, /pnpm install --frozen-lockfile/)
   assert.match(script, /pnpm build/)
   assert.match(script, /of build --format openflare-artifact --output \/out\/artifact \./)
   assert.equal(script.includes(testToken), false)
   assert.equal(script.includes(testInstallationToken), false)
+})
+
+test('build script applies the per-file hard limit derived from the workspace budget', () => {
+  const script = buildScriptForJob(testJob(), { fileSizeLimitBytes: 512 * 1024 * 1024 })
+  assert.match(script, /^ulimit -H -f 524288 /m)
+  assert.match(script, /^ulimit -S -f 524288 /m)
+  const tiny = buildScriptForJob(testJob(), { fileSizeLimitBytes: 1 })
+  assert.match(tiny, /^ulimit -H -f 1 /m, 'the block limit never becomes zero')
 })
 
 test('docker run construction enforces isolation, network, resource, log, and mount constraints', () => {
@@ -181,7 +197,11 @@ test('untrusted job values reach docker only as discrete argv entries, never as 
 test('executor hands both bind-mount sources to the build uid before docker run', async () => {
   /** @type {string[]} */
   const order = []
-  const runner = fakeDockerRunner({ onRun: () => order.push('run') })
+  const runner = fakeDockerRunner({
+    onRun: () => {
+      order.push('run')
+    },
+  })
   const executor = new DockerBuildExecutor({
     processRunner: runner,
     image: 'openflare-git-builder:test',
@@ -230,6 +250,129 @@ test('a workspace that cannot be handed to the build uid fails before any contai
   assert.equal(runner.calls.length, 0)
 })
 
+test('executor refuses to start a container for a workspace already over its byte budget', async () => {
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    measureWorkspace: async () => ({
+      bytes: resources.workspaceLimitBytes + 1,
+      entries: 10,
+      exceeded: 'bytes',
+    }),
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => error instanceof Error && /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED'
+  )
+  assert.equal(runner.calls.length, 0, 'no container or network is created')
+})
+
+test('executor refuses to start a container whose workspace has too many entries', async () => {
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    measureWorkspace: async () => ({ bytes: 1024, entries: 20_000, exceeded: 'entries' }),
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED' &&
+      /entry budget/.test(error.message)
+  )
+  assert.equal(runner.calls.length, 0)
+})
+
+test('executor kills a running build once the workspace crosses the byte budget', async () => {
+  let measured = 0
+  const runner = fakeDockerRunner({
+    onRun: () => new Promise((resolve) => setTimeout(resolve, 40)),
+    runResult: { code: 137, signal: 'SIGKILL' },
+  })
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 1,
+    measureWorkspace: async () => {
+      measured += 1
+      return measured === 1
+        ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
+        : { bytes: resources.workspaceLimitBytes + 1, entries: 10, exceeded: 'bytes' }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => error instanceof Error && /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED'
+  )
+  const kill = runner.calls.find((call) => call.args[0] === 'kill')
+  assert.ok(kill, 'the untrusted container is killed on breach')
+  assert.equal(kill.args[1], `ofgb-${testDeploymentId}`)
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'network', 'run', 'kill', 'rm', 'network'],
+    'cleanup still runs after the breach'
+  )
+})
+
+test('executor rejects a finished build that exceeded its budget between samples', async () => {
+  let measured = 0
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 60_000,
+    measureWorkspace: async () => {
+      measured += 1
+      return measured === 1
+        ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
+        : { bytes: 1024, entries: 20_000, exceeded: 'entries' }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED' &&
+      /entry budget/.test(error.message)
+  )
+  assert.equal(
+    runner.calls.some((call) => call.args[0] === 'kill'),
+    false,
+    'a container that already exited is not killed again'
+  )
+})
+
+test('executor fails closed when workspace usage cannot be measured', async () => {
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    measureWorkspace: async () => {
+      throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /could not be measured/.test(error.message)
+  )
+  assert.equal(runner.calls.length, 0)
+})
+
 test('boundary assertion rejects credential env and forbidden trusted-host mounts', () => {
   const spec = specFixture()
   spec.env.GITHUB_TOKEN = testInstallationToken
@@ -250,7 +393,7 @@ test('bridge egress is explicit opt-in while the default network remains interna
   assert.equal(dockerNetworkCreateArguments(spec).includes('--internal'), false)
 })
 
-/** @param {{ runResult?: object, networkResult?: object, onRun?: () => void }} [behavior] */
+/** @param {{ runResult?: object, networkResult?: object, onRun?: () => void | Promise<void>, killResult?: object }} [behavior] */
 function fakeDockerRunner(behavior = {}) {
   /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
   const calls = []
@@ -272,8 +415,11 @@ function fakeDockerRunner(behavior = {}) {
         return { ...success, ...(behavior.networkResult ?? {}) }
       }
       if (args[0] === 'run') {
-        behavior.onRun?.()
+        await behavior.onRun?.()
         return { ...success, ...(behavior.runResult ?? {}) }
+      }
+      if (args[0] === 'kill') {
+        return { ...success, ...(behavior.killResult ?? {}) }
       }
       if (args[0] === 'rm') {
         return { ...success, code: 1, stderr: 'Error: No such container: ofgb-test' }
@@ -283,8 +429,8 @@ function fakeDockerRunner(behavior = {}) {
   }
 }
 
-/** @param {ReturnType<typeof fakeDockerRunner>} processRunner @param {Redactor} [redactor] */
-function executorWith(processRunner, redactor = new Redactor()) {
+/** @param {ReturnType<typeof fakeDockerRunner>} processRunner @param {Redactor} [redactor] @param {Record<string, unknown>} [extra] */
+function executorWith(processRunner, redactor = new Redactor(), extra = {}) {
   return new DockerBuildExecutor({
     processRunner,
     image: 'openflare-git-builder:test',
@@ -292,6 +438,7 @@ function executorWith(processRunner, redactor = new Redactor()) {
     redactor,
     hostEnv: { PATH: '/usr/bin', PLANE_ADMIN_TOKEN: 'must-not-inherit' },
     chown: async () => {},
+    ...extra,
   })
 }
 
