@@ -591,6 +591,12 @@
       "reason": "requires a real isolated Postgres database because deployment/build log linkage and container scoping are SQL join and constraint semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/imageBuildGc.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because the build image GC and terminal build-row retention SQL are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/imageBuilds.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

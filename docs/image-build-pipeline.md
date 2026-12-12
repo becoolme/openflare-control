@@ -540,8 +540,12 @@ contract, but external deployments are not part of the `builds` profile.
   `of1.<purpose>.<teamId>.<revision>` with purpose `pull` or `push` — and the
   password is
   `base64url(HMAC-SHA256(secret, "openflare-build-registry/v1\0<purpose>\0<teamId>\0<revision>"))`.
-  Rotating a credential is a revision bump; the old pair stops verifying
-  immediately. A `pull` credential may only pull; a `push` credential may
+  Rotating a credential is a revision bump. The old pair stops verifying when
+  the shared secret changes; under the same secret the shim still accepts
+  older revisions, so existing deployments keep pulling until they are
+  republished with the new revision. Build completion owns the rotation and
+  republishes every cell whose active container spec names the credential.
+  A `pull` credential may only pull; a `push` credential may
   pull, push and delete, each only under its own `<teamId>/` prefix. The
   catalog endpoint is never granted. The plane mints through
   `buildRegistryCredential` in `apps/plane/src/buildRegistryCredentials.ts`, so
@@ -968,7 +972,12 @@ per-app cache only as an explicit experiment, never as the default.
     deployments (default 10, bounded);
   - every digest referenced by a queued, building or pushing job.
 - Older tags are deleted from the registry by tag, in bounded batches. The
-  registry's own blob GC then removes unreferenced layers.
+  registry's own blob GC then removes unreferenced layers. The plane records
+  each deleted digest in `plane_collected_build_images`
+  (`apps/plane/src/imageBuildGc.ts`); the rollback planner reads that ledger
+  so a collected digest plans as `image-gone` and the rollback route answers
+  `OF_DEPLOYMENT_IMAGE_GONE`. A later successful build of the same digest
+  clears the ledger row at activation.
 - The plane never deletes a repository or tag outside its configured namespace,
   and never deletes the active deployment's digest even if it is older than the
   keep window.
@@ -1256,7 +1265,9 @@ actually deploy.
 - Registry implementation and auth shim: **resolved** — Distribution 3.0.0
   (digest-pinned) behind the first-party auth shim (§7.1). Plane-side
   credential minting and the narrow private-host allowlist for manifest
-  resolution are implemented; image GC remains a follow-up.
+  resolution are implemented; image GC (§12.2) and build-row retention
+  (§12.3) are implemented in `imageBuildGc.ts` and run in the retention
+  sweep when the registry settings are present.
 - Private base images: out of scope until build-time registry auth inside
   BuildKit is designed.
 - Multi-architecture images: a build currently targets the builder host

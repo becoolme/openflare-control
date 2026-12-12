@@ -890,6 +890,36 @@ export class BuildCacheSlotManager {
   }
 
   /**
+   * Quarantine the cache state used by one build. A leaked image layer may
+   * already be in this state, so it must never be attached again. The worker
+   * is stopped first (deleting a mounted state root is undefined behaviour)
+   * and then exactly this storage id is removed through the scoped one-id
+   * deletion path. Older states for the same owner are not touched.
+   *
+   * @param {BuildCacheSlotHandle} handle
+   * @returns {Promise<void>}
+   */
+  async quarantineStorageState(handle) {
+    const storageId = validateBuildCacheStorageId(handle.storageId)
+    const ownerKey = buildCacheOwnerKey(handle.owner)
+    const slot = this.slots.get(ownerKey)
+    if (slot) {
+      this.cancelIdleTimer(slot)
+      const layout = await this.layout()
+      await this.stopWorkerForReset(slot, {
+        owner: handle.owner,
+        ownerKey,
+        storageId,
+        cacheRoot: this.cacheRoot,
+        stateDir: join(layout.stateDir, storageId),
+        metadataPath: join(layout.metaDir, `${storageId}.json`),
+        workDir: handle.workDir,
+      })
+    }
+    await this.withStorageLock(storageId, () => this.removeStorageState(storageId))
+  }
+
+  /**
    * Stop a running worker before its state is reset. Unlike the best-effort
    * idle stop this is fail-closed: deleting a state directory while its
    * BuildKit process still has it mounted would not be a cold cache, it

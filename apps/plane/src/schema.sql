@@ -2591,7 +2591,13 @@ create table if not exists plane_image_builds (
   team_id text not null references plane_teams(team_id) on delete cascade,
   cell_id text not null,
   container_id text not null references plane_containers(container_id) on delete cascade,
-  deployment_id text not null references plane_container_deployments(deployment_id) on delete cascade,
+  -- Nullable since build-row retention (§12.3): deployment-history pruning
+  -- may remove the deployment row while the terminal build row is retained
+  -- until PLANE_BUILD_RETENTION_DAYS passes. The FK is ON DELETE SET NULL
+  -- (migrated below for existing databases); a non-terminal build always
+  -- has its BUILDING deployment, which history pruning never removes.
+  deployment_id text constraint plane_image_builds_deployment_fk
+    references plane_container_deployments(deployment_id) on delete set null,
   strategy text not null check (strategy ~ '^[a-z][a-z0-9-]{0,63}$'),
   strategy_version text not null check (length(strategy_version) between 1 and 128),
   -- Requested strategy preference (`auto` until the runner resolves it) and
@@ -2810,6 +2816,50 @@ end
 $$;
 create unique index if not exists plane_container_deployments_build_id_unique
   on plane_container_deployments(build_id) where build_id is not null;
+-- Converge existing databases on the SET NULL deployment FK above: the
+-- original inline constraint was auto-named, so drop that exact name before
+-- adding the named one. Terminal build rows then survive deployment-history
+-- pruning until build-row retention removes them (§12.3).
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_deployment_id_fkey'
+  ) then
+    alter table plane_image_builds drop constraint plane_image_builds_deployment_id_fkey;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_deployment_fk'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_deployment_fk
+      foreign key (deployment_id) references plane_container_deployments(deployment_id)
+      on delete set null;
+  end if;
+end
+$$;
+alter table plane_image_builds alter column deployment_id drop not null;
+create index if not exists plane_image_builds_retention
+  on plane_image_builds(finished_at)
+  where status in ('SUCCEEDED','FAILED','CANCELED','SUPERSEDED');
+
+-- Build-image GC ledger (§12.2): one row per digest whose registry tag the
+-- periodic GC deleted. Rollback refuses a collected digest with
+-- OF_DEPLOYMENT_IMAGE_GONE instead of silently re-pulling a missing image.
+-- build_id is a plain identifier, not a foreign key: the build row may be
+-- pruned by retention long before rollback stops consulting this ledger.
+-- A later successful build of the same digest clears the row at activation.
+create table if not exists plane_collected_build_images (
+  registry text not null check (length(registry) between 1 and 253),
+  repository text not null check (length(repository) between 1 and 255),
+  digest text not null check (digest ~ '^sha256:[0-9a-f]{64}$'),
+  tag text not null check (length(tag) between 1 and 128),
+  team_id text not null,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  build_id text,
+  collected_at timestamptz not null default now(),
+  primary key (registry, repository, digest)
+);
+create index if not exists plane_collected_build_images_container
+  on plane_collected_build_images(container_id, digest);
 
 -- Redacted build-stage captures. The byte cap is the same bounded capture
 -- shape as Worker git stage logs; retention deletes rows with their build.

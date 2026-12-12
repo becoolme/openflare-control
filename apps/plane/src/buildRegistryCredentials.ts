@@ -8,8 +8,9 @@
  *
  * - username: `of1.<purpose>.<teamId>.<revision>` with purpose `pull` or
  *   `push`. The username carries every input the derivation needs, and a
- *   credential rotation is a revision bump (the old username/password pair
- *   stops verifying immediately).
+ *   credential rotation is a revision bump. An old username/password pair
+ *   stops verifying when the shared secret changes; under the same secret the
+ *   shim can still derive every older revision.
  * - password: base64url(HMAC-SHA256(credentialSecret,
  *   "openflare-build-registry/v1\0<purpose>\0<teamId>\0<revision>")).
  *

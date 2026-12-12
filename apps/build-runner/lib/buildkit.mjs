@@ -12,6 +12,14 @@ import {
 } from 'openflare-runner-core'
 import { claimCacheEnabled, deriveCacheIdentityForClaim } from './cacheIdentity.mjs'
 import { buildCacheSlotContainerName, measureBuildCacheStateSize } from './cacheSlots.mjs'
+import { RegistryClient } from './registryClient.mjs'
+import {
+  findImageSecretLeaks,
+  redactedLeakReport,
+  SECRET_LEAK_ERROR_CODE,
+  SECRET_LEAK_MESSAGE,
+  SECRET_SCAN_ERROR_CODE,
+} from './secretLeak.mjs'
 import {
   buildEgressRuleset,
   buildNetworkCreateArguments,
@@ -813,6 +821,7 @@ export class BuildKitExecutor {
    *   registryCaFile?: string | null,
    *   resolveHost?: (hostname: string) => Promise<string[]>,
    *   redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean },
+   *   registryClient?: import('./registryClient.mjs').RegistryClientPort,
    *   clock?: () => number,
    *   cacheSlots?: import('./cacheSlots.mjs').BuildCacheSlotManager | null,
    *   runnerCacheKey?: Uint8Array | null,
@@ -828,6 +837,7 @@ export class BuildKitExecutor {
     this.runtime = options.runtime
     this.hostEnv = options.hostEnv
     this.redactor = options.redactor
+    this.registryClient = options.registryClient ?? new RegistryClient()
     this.clock = options.clock ?? (() => Date.now())
     this.cacheSlots = options.cacheSlots ?? null
     this.runnerCacheKey = options.runnerCacheKey ?? null
@@ -918,6 +928,115 @@ export class BuildKitExecutor {
     if (this.cacheSlots === null || this.runnerCacheKey === null) return null
     if (!claimCacheEnabled(claim)) return null
     return deriveCacheIdentityForClaim(claim, this.runnerCacheKey, this.image)
+  }
+
+  /**
+   * Scan the just-pushed candidate image for a claimed secret before its
+   * digest can be reported (docs/build-cache.md §6.3). A match deletes the
+   * candidate tag, quarantines the owner's current cache state through the
+   * scoped one-id deletion path and fails with a report that names only the
+   * fixed metadata location and encoding. The matched value never enters an
+   * error, log or audit payload.
+   *
+   * @param {{
+   *   claim: BuildClaim,
+   *   digest: string,
+   *   slotHandle: import('./cacheSlots.mjs').BuildCacheSlotHandle | null,
+   *   signal: AbortSignal,
+   * }} input
+   * @returns {Promise<void>}
+   */
+  async enforceSecretLeakGuard(input) {
+    const secretValues = input.claim.buildEnvironment
+      .filter((variable) => variable.secret)
+      .map((variable) => variable.value)
+    if (secretValues.length === 0) return
+
+    let imageConfig
+    try {
+      const inspected = await this.registryClient.readImageConfiguration({
+        registry: input.claim.push.registry,
+        repository: input.claim.push.repository,
+        reference: input.claim.push.tag,
+        username: input.claim.push.username,
+        password: input.claim.push.password,
+        signal: input.signal,
+      })
+      imageConfig = inspected.imageConfig
+    } catch (cause) {
+      if (input.signal.aborted) {
+        throw new RunnerError('BUILD_ABORTED', 'build aborted before the secret scan completed', {
+          step: 'push',
+        })
+      }
+      if (cause instanceof RunnerError && cause.code === SECRET_SCAN_ERROR_CODE) {
+        throw new RunnerError(SECRET_SCAN_ERROR_CODE, cause.message, { cause, step: 'push' })
+      }
+      throw new RunnerError(
+        SECRET_SCAN_ERROR_CODE,
+        'the pushed image metadata could not be read for the secret-leak scan',
+        { cause, step: 'push' }
+      )
+    }
+
+    const scan = findImageSecretLeaks({
+      imageConfig,
+      buildArgs: input.claim.buildArgs,
+      secretValues,
+    })
+    if (!scan.leaked) return
+
+    let candidateTagDeleted = false
+    try {
+      candidateTagDeleted =
+        (await this.registryClient.deleteCandidateTag({
+          registry: input.claim.push.registry,
+          repository: input.claim.push.repository,
+          tag: input.claim.push.tag,
+          digest: input.digest,
+          username: input.claim.push.username,
+          password: input.claim.push.password,
+          signal: input.signal,
+        })) !== null
+    } catch (error) {
+      this.logger.warn(
+        `build ${input.claim.buildId} could not delete the leaked candidate tag: ${this.describeError(error)}`
+      )
+    }
+    let cacheQuarantined = true
+    if (input.slotHandle !== null && this.cacheSlots !== null) {
+      try {
+        await this.cacheSlots.quarantineStorageState(input.slotHandle)
+      } catch (error) {
+        cacheQuarantined = false
+        this.logger.warn(
+          `build ${input.claim.buildId} could not quarantine its cache state: ${this.describeError(error)}`
+        )
+      }
+    }
+    const report = redactedLeakReport(scan)
+    this.logger.warn(
+      `build ${input.claim.buildId} failed ${SECRET_LEAK_ERROR_CODE}: fields=${report.fields.join(',') || 'none'} ` +
+        `encodings=${report.encodings.join(',') || 'none'} candidateTagDeleted=${candidateTagDeleted}`
+    )
+    throw new RunnerError(SECRET_LEAK_ERROR_CODE, SECRET_LEAK_MESSAGE, {
+      step: 'push',
+      metadata: {
+        secretLeak: {
+          ...report,
+          candidateTagDeleted,
+          cacheQuarantined,
+        },
+      },
+    })
+  }
+
+  /** @param {unknown} error @returns {string} */
+  describeError(error) {
+    return (
+      this.redactor?.redact(error instanceof Error ? error.message : 'unknown error') ??
+      'unknown error'
+    )
   }
 
   /** @param {number} deadline */
@@ -1851,6 +1970,12 @@ export class BuildKitExecutor {
 
       const metadataText = await readFile(metadataFile, 'utf8')
       const digest = parseBuildMetadataDigest(metadataText, imageName)
+      await this.enforceSecretLeakGuard({
+        claim,
+        digest,
+        slotHandle,
+        signal,
+      })
       if (slotHandle !== null && this.cacheSlots !== null) {
         // Cache bookkeeping is deliberately best-effort: the image digest is
         // already proven, while a local accounting write must not turn a

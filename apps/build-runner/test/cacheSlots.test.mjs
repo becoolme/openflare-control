@@ -522,3 +522,41 @@ test('slot container names hash the owner and storage id instead of embedding th
   assert.notEqual(name, buildCacheSlotContainerName(owner({ containerId: 'ctr_2' }), storageId))
   assert.notEqual(name, buildCacheSlotContainerName(owner(), 'd'.repeat(64)))
 })
+
+test('quarantine stops the owner worker and removes exactly the build storage id', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-quarantine-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const slots = manager({ cacheRoot })
+    const worker = fakeWorker()
+    const storageId = 'c'.repeat(64)
+    const otherStorageId = 'd'.repeat(64)
+    const layout = await ensureBuildCacheLayout(cacheRoot)
+    await mkdir(join(layout.stateDir, otherStorageId), { recursive: true })
+    await writeFile(join(layout.stateDir, otherStorageId, 'keep.txt'), 'other-owner-state')
+
+    const handle = await slots.acquire(acquireInput(worker, { storageId }))
+    assert.equal(worker.starts.length, 1)
+    assert.equal((await stat(join(layout.stateDir, storageId, 'worker-marker'))).isFile(), true)
+    assert.notEqual(
+      await readBuildCacheMetadataFile(join(layout.metaDir, `${storageId}.json`)),
+      null
+    )
+
+    await slots.quarantineStorageState(handle)
+    assert.equal(worker.stops.length, 1)
+    assert.deepEqual(worker.stops[0].storageId, storageId)
+    await assert.rejects(() => stat(join(layout.stateDir, storageId)))
+    assert.equal(await readBuildCacheMetadataFile(join(layout.metaDir, `${storageId}.json`)), null)
+    // The scoped deletion path does not touch another storage id.
+    assert.equal(
+      await readFile(join(layout.stateDir, otherStorageId, 'keep.txt'), 'utf8'),
+      'other-owner-state'
+    )
+
+    await handle.release()
+    await slots.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -42,6 +42,11 @@ const makeReport = (overrides: Partial<RetentionReport> = {}): RetentionReport =
   auditEventsDeleted: 0,
   trafficMinuteDeleted: 0,
   trafficDayDeleted: 0,
+  buildImagesDeleted: 0,
+  buildImagesAlreadyGone: 0,
+  buildImageDeleteFailures: 0,
+  imageBuildsDeleted: 0,
+  buildStageLogsDeleted: 0,
   ...overrides,
 })
 
@@ -67,6 +72,8 @@ describe('retention config', () => {
       gitDeploymentRetentionDays: 30,
       gitWebhookRetentionDays: 30,
       gitWebhookIgnoredRetentionDays: 7,
+      buildImageKeep: 10,
+      buildRetentionDays: 30,
       sweepMs: 3_600_000,
       budgetMs: 30_000,
       auditRetentionDays: 365,
@@ -114,6 +121,8 @@ describe('retention config', () => {
         PLANE_GIT_DEPLOYMENT_RETENTION_DAYS: '5',
         PLANE_GIT_WEBHOOK_RETENTION_DAYS: '6',
         PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS: '1',
+        PLANE_BUILD_IMAGE_KEEP: '3',
+        PLANE_BUILD_RETENTION_DAYS: '45',
         PLANE_RETENTION_SWEEP_MS: '0',
         PLANE_RETENTION_BUDGET_MS: '0',
         PLANE_AUDIT_RETENTION_DAYS: '90',
@@ -132,6 +141,8 @@ describe('retention config', () => {
       gitDeploymentRetentionDays: 5,
       gitWebhookRetentionDays: 6,
       gitWebhookIgnoredRetentionDays: 1,
+      buildImageKeep: 3,
+      buildRetentionDays: 45,
       sweepMs: 0,
       budgetMs: 0,
       auditRetentionDays: 90,
@@ -147,6 +158,9 @@ describe('retention config', () => {
     expect(() => retentionFromEnv({ PLANE_GIT_DEPLOYMENT_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_GIT_WEBHOOK_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS: '3651' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_BUILD_IMAGE_KEEP: '1001' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_BUILD_RETENTION_DAYS: '3651' })).toThrow()
+    expect(retentionFromEnv({ PLANE_BUILD_IMAGE_KEEP: '0' }).buildImageKeep).toBe(0)
     expect(() => retentionFromEnv({ PLANE_PUBLICATION_KEEP: '10001' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_AUDIT_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_TRAFFIC_MINUTE_HOURS: '721' })).toThrow()

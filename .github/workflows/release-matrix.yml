@@ -87,9 +87,10 @@ jobs:
 
   # Real first-party registry matrix: the digest-pinned Distribution
   # registry from the builds profile behind the production auth shim.
-  # Proves same-team push/pull, cross-team refusal and the storage quota
-  # against real registry storage. Needs a Docker daemon, so it stays out
-  # of daily CI like the build-network matrix above.
+  # Proves same-team push/pull, cross-team refusal, the storage quota and
+  # build-image GC tag deletion (older tags removed, recent tags kept,
+  # §12.2) against real registry storage. Needs a Docker daemon, so it
+  # stays out of daily CI like the build-network matrix above.
   e2e-build-registry:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

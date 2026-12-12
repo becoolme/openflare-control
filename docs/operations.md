@@ -520,9 +520,12 @@ bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 reference and its `sha256:<64 hex>` digest. The plane accepts only the
 `<teamId>/<containerName>` repository and the exact `build-<buildId>` tag, then
 resolves that tag with the team's hidden read credential through the injected
-manifest verifier. The same secret rotates that credential by bumping its
-`revision`; activation republishes the cell revision so the new fingerprint is
-rendered. A missing manifest, an authentication
+manifest verifier. Changing the shared secret rotates that credential by
+bumping its `revision` before verification, and completion republishes every
+cell whose active container spec names the credential; activation then
+republishes the build's own cell so the new fingerprint is rendered. Claims and
+stage-log redaction only read the stored revision and never rotate it. A
+missing manifest, an authentication
 failure or a digest mismatch terminally fails the build without changing the
 active deployment or publishing a revision. Successful completion writes the
 digest-pinned spec, frozen environment metadata, deployment/container
@@ -700,6 +703,8 @@ validates them):
 | `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE`                                    | file with the shared registry credential secret (at least 32 characters), mode `0600`; team registry passwords are HMACs derived from it (see the pipeline §7.3 contract)                                                                                                                                                              |
 | `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE` / `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE` | PEM certificate (covering `PLANE_BUILD_REGISTRY_HOST`, trusted by cells) and key files, mode `0600`. Without both files the shim refuses to start unless `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` (local development only; doctor warns)                                                                                                 |
 | `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                                                                                                  |
+| `PLANE_BUILD_IMAGE_KEEP`                                                               | build-image GC keep window per container (§12.2), default `10`, at most `1000`; `0` keeps only the active and non-terminal digests. Older tags are deleted on the retention sweep and rollback to a collected digest answers `OF_DEPLOYMENT_IMAGE_GONE`                                                                                |
+| `PLANE_BUILD_RETENTION_DAYS`                                                           | terminal build-row retention (§12.3), default `30`; `0` keeps build rows forever. Stage logs are deleted with their build row                                                                                                                                                                                                          |
 | `BUILD_RUNNER_REGISTRY_CA_FILE`                                                        | absolute host+container path of a PEM CA bundle when the registry certificate is signed by a private CA; compose bind-mounts it read-only into the runner and the runner pins it into the BuildKit daemon. Empty keeps the system CA bundle                                                                                            |
 | `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                                                                                              |
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |

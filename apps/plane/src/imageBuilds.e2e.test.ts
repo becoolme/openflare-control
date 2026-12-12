@@ -1062,6 +1062,17 @@ maybe('internal image-build runner queue e2e', () => {
     expect(
       verifyBuildRegistryPassword(credentialSecret, job.push.username, job.push.password)?.purpose
     ).toBe('push')
+    // The claim reads or derives revision 1 but leaves persistence to the
+    // completion that also activates and publishes the deployment.
+    expect(
+      (
+        await pool.query(
+          `select count(*)::int as count from plane_registry_credentials
+            where team_id=$1 and kind=$2`,
+          [team, BUILD_REGISTRY_PULL_CREDENTIAL_KIND]
+        )
+      ).rows[0].count
+    ).toBe(0)
 
     for (const state of ['BUILDING', 'PUSHING']) {
       const transition = await runnerCall(
@@ -1144,37 +1155,131 @@ maybe('internal image-build runner queue e2e', () => {
     expect((await call(registryApp, 'PATCH', path, { password: 'nope' })).status).toBe(404)
     expect((await call(registryApp, 'DELETE', path)).status).toBe(404)
 
-    // A secret change rotates the revision. The second completion republishes
-    // the cell, so the stored hidden row and the render input move together.
-    await pool.query('update plane_registry_credentials set password=$2 where credential_ref=$1', [
-      row.credential_ref,
-      secrets.encrypt('stale-password-' + '0'.repeat(24)),
+    // A second cell already renders a deployment that names the same hidden
+    // credential. A rotation must reach this cell even though the build
+    // completes on the first one.
+    const secondCell = `bld-second-${suffix}`
+    expect((await call(app, 'POST', '/api/v1/cells', { cellId: secondCell })).status).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [secondCell]
+    )
+    const secondCellContainerId = `ctr_${randomBytes(10).toString('hex')}`
+    const secondCellDeploymentId = `dep_${randomBytes(10).toString('hex')}`
+    const activeSpec = await pool.query(
+      `select d.spec
+         from plane_containers c
+         join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+        where c.container_id=$1`,
+      [fixture.created.container.containerId]
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, status)
+       select $1,$2,$3,environment_id,$4,'ACTIVE'
+         from plane_containers where container_id=$5`,
+      [
+        secondCellContainerId,
+        team,
+        secondCell,
+        `${name}-second-cell`,
+        fixture.created.container.containerId,
+      ]
+    )
+    await pool.query(
+      `insert into plane_container_deployments
+         (deployment_id, container_id, spec, cause, freeze_state, status)
+       values ($1,$2,$3::jsonb,'build','frozen','ACTIVE')`,
+      [
+        secondCellDeploymentId,
+        secondCellContainerId,
+        JSON.stringify({ ...activeSpec.rows[0].spec, imageCredentialRef: row.credential_ref }),
+      ]
+    )
+    await pool.query('update plane_containers set active_deployment_id=$2 where container_id=$1', [
+      secondCellContainerId,
+      secondCellDeploymentId,
     ])
+    createdContainers.push(secondCellContainerId)
+    expect(
+      (await call(app, 'POST', `/api/v1/cells/${secondCell}/publish`, { cause: 'TEST_SETUP' }))
+        .status
+    ).toBe(201)
+    const secondCellBefore = (
+      await pool.query(
+        `select count(*)::int as count, coalesce(max(revision),0)::int as max_revision
+           from plane_publications where cell_id=$1`,
+        [secondCell]
+      )
+    ).rows[0] as { count: number; max_revision: number }
+
+    // The operator changes the shared secret between the two builds. Claims
+    // and log redaction must not rotate: neither path publishes, so a rotation
+    // there would leave every existing deployment with a password the shim no
+    // longer accepts.
+    const rotatedCredentialSecret = `${credentialSecret}-rotated`
+    const rotationApp = makeApp(true, {
+      pushProvider: false,
+      buildRegistry: { registry: REGISTRY, credentialSecret: rotatedCredentialSecret },
+    })
     const second = await enqueueBuildForContainer(name)
-    const secondClaim = await claim(registryApp)
+    const secondClaim = await claim(rotationApp)
     expect(secondClaim.status).toBe(200)
     const secondJob = secondClaim.body.data.job
     expect(secondJob.buildId).toBe(second.build.buildId)
-    const expectedPush2 = buildRegistryCredential(credentialSecret, {
+    // The claim derives from the stored revision (1), not a rotated one.
+    const expectedPush2 = buildRegistryCredential(rotatedCredentialSecret, {
       purpose: 'push',
       teamId: team,
-      revision: 2,
+      revision: 1,
     })
     expect(secondJob.push).toMatchObject({
       username: expectedPush2.username,
       password: expectedPush2.password,
     })
+    const afterClaim = await pool.query(
+      'select revision, password from plane_registry_credentials where credential_ref=$1',
+      [row.credential_ref]
+    )
+    expect(afterClaim.rows[0].revision).toBe('1')
+    expect(String(afterClaim.rows[0].password)).toBe(String(row.password))
+
+    // The redaction path re-derives the same revision and still masks the
+    // credential the claim handed out.
+    const redactionLog = await runnerCall(
+      'PUT',
+      `/api/internal/image-builds/jobs/${secondJob.buildId}/logs/prepare`,
+      {
+        runnerId: 'runner-one',
+        attempt: secondJob.attempt,
+        stdout: `registry login ${secondJob.push.username} ${secondJob.push.password}`,
+        stderr: '',
+        truncated: false,
+      },
+      rotationApp
+    )
+    expect(redactionLog.status).toBe(200)
+    const storedLog = await pool.query(
+      'select stdout from plane_build_stage_logs where build_id=$1 and attempt=$2 and stage=$3',
+      [secondJob.buildId, secondJob.attempt, 'prepare']
+    )
+    expect(storedLog.rows[0].stdout).not.toContain(secondJob.push.password)
+    expect(storedLog.rows[0].stdout).toContain('[redacted]')
+    const afterRedaction = await pool.query(
+      'select revision from plane_registry_credentials where credential_ref=$1',
+      [row.credential_ref]
+    )
+    expect(afterRedaction.rows[0].revision).toBe('1')
     for (const state of ['BUILDING', 'PUSHING']) {
       const transition = await runnerCall(
         'POST',
         `/api/internal/image-builds/jobs/${secondJob.buildId}/state`,
         { runnerId: 'runner-one', attempt: secondJob.attempt, state },
-        registryApp
+        rotationApp
       )
       expect(transition.status).toBe(200)
     }
     const beforeRotation = await publicationStats()
-    const secondCompleted = await complete(secondJob, name, {}, registryApp)
+    const secondCompleted = await complete(secondJob, name, {}, rotationApp)
     expect(secondCompleted.status).toBe(200)
     const afterRotation = await publicationStats()
     expect(afterRotation.max_revision).toBeGreaterThan(beforeRotation.max_revision)
@@ -1184,8 +1289,11 @@ maybe('internal image-build runner queue e2e', () => {
     )
     expect(rotatedRow.rows[0].revision).toBe('2')
     expect(secrets.decrypt(String(rotatedRow.rows[0].password))).toBe(
-      buildRegistryCredential(credentialSecret, { purpose: 'pull', teamId: team, revision: 2 })
-        .password
+      buildRegistryCredential(rotatedCredentialSecret, {
+        purpose: 'pull',
+        teamId: team,
+        revision: 2,
+      }).password
     )
     const rotatedDeployment = await pool.query(
       'select spec from plane_container_deployments where deployment_id=$1',
@@ -1201,18 +1309,44 @@ maybe('internal image-build runner queue e2e', () => {
     const rotatedRender = await collectRenderInputs(pool, cell, secrets)
     expect(rotatedRender.containerRegistry?.[row.credential_ref]).toMatchObject({
       credentialRevision: 2,
-      username: buildRegistryCredential(credentialSecret, {
+      username: buildRegistryCredential(rotatedCredentialSecret, {
         purpose: 'pull',
         teamId: team,
         revision: 2,
       }).username,
     })
 
+    // The other cell that renders the credential received its own new
+    // publication, carrying the new revision in its render inputs.
+    const secondCellAfter = (
+      await pool.query(
+        `select count(*)::int as count, coalesce(max(revision),0)::int as max_revision
+           from plane_publications where cell_id=$1`,
+        [secondCell]
+      )
+    ).rows[0] as { count: number; max_revision: number }
+    expect(secondCellAfter.count).toBe(secondCellBefore.count + 1)
+    expect(secondCellAfter.max_revision).toBeGreaterThan(secondCellBefore.max_revision)
+    const secondCellCause = await pool.query(
+      'select cause from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [secondCell]
+    )
+    expect(secondCellCause.rows[0].cause).toBe('CONTAINER_BUILD_REGISTRY_CREDENTIAL_ROTATED')
+    const secondCellRender = await collectRenderInputs(pool, secondCell, secrets)
+    expect(secondCellRender.containerRegistry?.[row.credential_ref]).toMatchObject({
+      credentialRevision: 2,
+      password: buildRegistryCredential(rotatedCredentialSecret, {
+        purpose: 'pull',
+        teamId: team,
+        revision: 2,
+      }).password,
+    })
+
     // The revision is bound to the shared secret: the same old username/password
     // pair stops verifying as soon as the shim's secret changes.
     expect(
       verifyBuildRegistryPassword(
-        `${credentialSecret}-rotated`,
+        rotatedCredentialSecret,
         String(row.username),
         expectedPull.password
       )

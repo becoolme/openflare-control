@@ -25,6 +25,7 @@ import {
 import {
   ensureBuildRegistryPullCredential,
   ensureBuildRegistryPullCredentialInTransaction,
+  listBuildRegistryCredentialCells,
 } from './buildRegistryCredentialIssuer.js'
 import {
   attemptView,
@@ -43,6 +44,7 @@ import {
   type TerminalCollector,
 } from './imageBuilds.js'
 import { enqueueAppPreviewBuildCommitStatus } from './gitCommitStatuses.js'
+import { clearCollectedBuildImage } from './imageBuildGc.js'
 import { emitImageBuildTerminals } from './metrics/imageBuilds.js'
 import { publishCell, publishCellInTransaction } from './publish.js'
 import { runPlaneCellClientTransaction } from './store.js'
@@ -527,6 +529,14 @@ async function activateImageBuild(
         throw new OfControlError(409, 'Container no longer exists', 'OF_CONTAINER_NOT_FOUND')
       }
       await pruneDeploymentHistory(client, coordinates.containerId)
+      // This activation proves the registry serves the digest again: a
+      // collection recorded for an earlier identical build no longer
+      // describes it, so rollbacks to this digest are valid once more.
+      await clearCollectedBuildImage(client, {
+        registry: reference.registry,
+        repository: reference.repository,
+        digest: input.digest,
+      })
       const buildRows = await client.query(
         `update plane_image_builds
             set status='SUCCEEDED', digest=$2, image_ref=$3,
@@ -616,6 +626,32 @@ async function activateImageBuild(
   return result
 }
 
+/**
+ * Publish every cell that renders the rotated hidden credential. The build's
+ * own cell is included even before its deployment acquires the reference, so
+ * the new revision is visible there immediately.
+ */
+async function publishRotatedBuildRegistryCredential(
+  deps: AdminDeps,
+  coordinates: { teamId: string; cellId: string; containerId: string },
+  credentialRef: string
+): Promise<void> {
+  if (!deps.signing) return
+  const cells = new Set(
+    await listBuildRegistryCredentialCells(deps.pool, coordinates.teamId, credentialRef)
+  )
+  cells.add(coordinates.cellId)
+  for (const cellId of [...cells].sort()) {
+    await publishCell(deps.store, {
+      cellId,
+      signing: deps.signing,
+      cause: 'CONTAINER_BUILD_REGISTRY_CREDENTIAL_ROTATED',
+      workerId: cellId === coordinates.cellId ? coordinates.containerId : null,
+      requestTeamId: coordinates.teamId,
+    })
+  }
+}
+
 /** Complete one fenced build attempt. Malformed completion coordinates are
  * rejected without mutating the build. A registry-side verification failure is
  * terminal for the build but still leaves the previous active deployment and
@@ -643,7 +679,8 @@ export async function completeImageBuild(
   // Rotate the hidden read credential before manifest verification. A secret
   // or host change must republish even if this completion later fails: the
   // previous credential stopped verifying the moment the shared secret
-  // changed, and already active deployments still reference it.
+  // changed, and already active deployments on other cells still reference
+  // it. Every one of those cells must receive the new revision.
   if (deps.imageBuilds?.buildRegistry) {
     const rotation = await ensureBuildRegistryPullCredential(
       deps.pool,
@@ -651,14 +688,8 @@ export async function completeImageBuild(
       deps.imageBuilds.buildRegistry,
       coordinates.teamId
     )
-    if (rotation.rotated && deps.signing) {
-      await publishCell(deps.store, {
-        cellId: coordinates.cellId,
-        signing: deps.signing,
-        cause: 'CONTAINER_BUILD_REGISTRY_CREDENTIAL_ROTATED',
-        workerId: coordinates.containerId,
-        requestTeamId: coordinates.teamId,
-      })
+    if (rotation.rotated) {
+      await publishRotatedBuildRegistryCredential(deps, coordinates, rotation.credentialRef)
     }
   }
 
