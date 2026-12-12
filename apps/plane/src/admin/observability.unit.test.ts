@@ -98,6 +98,7 @@ describe('observability member API key team scope', () => {
     try {
       body = JSON.parse(text)
     } catch {
+      // ignore: non-JSON error bodies are asserted through `text`
       body = null
     }
     return { status: res.status, body, text }
