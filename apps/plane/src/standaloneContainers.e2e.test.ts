@@ -1588,6 +1588,113 @@ maybe('standalone containers e2e', () => {
     expect(active.rowCount).toBe(0)
   })
 
+  it('carries a per-container stop timeout and keeps port exposure deployment-free', async () => {
+    await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
+      cell,
+      JSON.stringify({
+        standaloneContainers: true,
+        containerTcpPorts: true,
+        containerStopTimeout: true,
+        standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20400, 20410] },
+      }),
+    ])
+    const slowBody = (name: string, extra: Record<string, unknown> = {}) => ({
+      name,
+      image: 'mysql:8.4',
+      instance: 'basic',
+      ports: [{ name: 'mysql', containerPort: 3306, protocol: 'tcp' }],
+      healthCheck: { kind: 'tcp', portName: 'mysql' },
+      volumes: [{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }],
+      ...extra,
+    })
+    const ctrOf = async (name: string) => {
+      const tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
+      return tenant.standaloneContainers.find((x: any) => x.name === name)
+    }
+
+    // Intake bounds: the timeout is a whole number of seconds within 1..3600.
+    for (const bad of [0, 3601, 1.5, '120'])
+      expect(
+        (await call('POST', base, slowBody('slowdb-bad', { stopTimeoutSecs: bad }))).status,
+        String(bad)
+      ).toBe(400)
+
+    const created = await call('POST', base, slowBody('slowdb', { stopTimeoutSecs: 120 }))
+    expect(created.status).toBe(201)
+    expect(created.body.data.container.spec.stopTimeoutSecs).toBe(120)
+    const deploymentId = created.body.data.container.activeDeploymentId
+    expect(deploymentId).toBeTruthy()
+    expect(await ctrOf('slowdb')).toMatchObject({ deploymentId, stopTimeoutSecs: 120 })
+
+    // Exposing a public port is not a deployment: the deployment identity
+    // (and with it the published spec fingerprint) is unchanged, so a cell
+    // that applies exposures in place has no reason to recreate the
+    // instance — least of all one still in its first boot.
+    const exposed = await call('POST', `${base}/slowdb/public-ports`, {
+      portName: 'mysql',
+      allowCidrs: ['198.51.100.7/32'],
+    })
+    expect(exposed.status).toBe(201)
+    const afterExpose = await call('GET', `${base}/slowdb`)
+    expect(afterExpose.body.data.container.activeDeploymentId).toBe(deploymentId)
+    const deployments = (await call('GET', `${base}/slowdb/deployments`)).body.data.deployments
+    expect(deployments).toHaveLength(1)
+    expect(deployments[0].cause).toBe('CREATE')
+    expect(await ctrOf('slowdb')).toMatchObject({
+      deploymentId,
+      stopTimeoutSecs: 120,
+      publicTcp: [{ portName: 'mysql', hostPort: 20400, allowCidrs: ['198.51.100.7/32'] }],
+    })
+
+    // Unexposing is deployment-free too.
+    expect((await call('DELETE', `${base}/slowdb/public-ports/mysql`)).status).toBe(200)
+    expect((await call('GET', `${base}/slowdb`)).body.data.container.activeDeploymentId).toBe(
+      deploymentId
+    )
+    expect((await call('GET', `${base}/slowdb/deployments`)).body.data.deployments).toHaveLength(1)
+    expect(await ctrOf('slowdb')).toMatchObject({ deploymentId, stopTimeoutSecs: 120 })
+    expect((await ctrOf('slowdb')).publicTcp).toBeUndefined()
+
+    // PATCH sets a new timeout as a real deployment; null clears it back to
+    // the cell default (the field disappears from the spec entirely).
+    const patched = await call('PATCH', `${base}/slowdb`, { stopTimeoutSecs: 45 })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.container.spec.stopTimeoutSecs).toBe(45)
+    expect(patched.body.data.container.activeDeploymentId).not.toBe(deploymentId)
+    const cleared = await call('PATCH', `${base}/slowdb`, { stopTimeoutSecs: null })
+    expect(cleared.status).toBe(200)
+    expect(cleared.body.data.container.spec).not.toHaveProperty('stopTimeoutSecs')
+    expect((await call('GET', `${base}/slowdb/deployments`)).body.data.deployments).toHaveLength(3)
+
+    // A cell without the containerStopTimeout capability keeps the stored
+    // value in the API but never receives the wire field (its default grace
+    // applies); the publication must not fail for a tuning field.
+    await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
+      cell,
+      JSON.stringify({
+        standaloneContainers: true,
+        containerTcpPorts: true,
+        standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20400, 20410] },
+      }),
+    ])
+    const plain = await call('POST', base, slowBody('slowdb2', { stopTimeoutSecs: 90 }))
+    expect(plain.status).toBe(201)
+    expect(plain.body.data.container.spec.stopTimeoutSecs).toBe(90)
+    // Capability changes apply on the next publication (as for every bit).
+    expect(
+      (await call('PUT', `${base}/slowdb2/vars/MYSQL_DATABASE`, { value: 'app' })).status
+    ).toBe(200)
+    expect(await ctrOf('slowdb2')).not.toHaveProperty('stopTimeoutSecs')
+
+    expect((await call('DELETE', `${base}/slowdb`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/slowdb2`)).status).toBe(200)
+    const active = await pool.query(
+      `select 1 from plane_container_public_ports where cluster_id=$1 and released_at is null`,
+      [cell]
+    )
+    expect(active.rowCount).toBe(0)
+  })
+
   it('creates database containers from templates', async () => {
     const tplBase = `/api/v1/cells/${cell}/teams/${team}/container-templates`
     const catalog = await call('GET', tplBase)

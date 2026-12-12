@@ -83,6 +83,7 @@ describe('capability bits', () => {
       containerVolumeBackup: false,
       containerExec: false,
       containerStoppedState: false,
+      containerStopTimeout: false,
     })
     expect(normalizeOfCellCapabilities(null)).toBeNull()
     expect(normalizeOfCellCapabilities([])).toBeNull()

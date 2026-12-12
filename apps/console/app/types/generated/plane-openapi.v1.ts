@@ -703,6 +703,7 @@ export type ContainerGitHubCreateInput = {
     readOnly?: boolean
   }>
   restartPolicy?: 'always' | 'onFailure'
+  stopTimeoutSecs?: number | null
   readonlyRootfs?: boolean
   secrets?: Array<{
     name: string
@@ -782,6 +783,7 @@ export type ContainerInput = {
     readOnly?: boolean
   }>
   restartPolicy?: 'always' | 'onFailure'
+  stopTimeoutSecs?: number | null
   readonlyRootfs?: boolean
   secrets?: Array<{
     name: string
@@ -895,6 +897,7 @@ export type ContainerPatch = {
     startPeriodSecs?: number
   } | null
   restartPolicy?: 'always' | 'onFailure'
+  stopTimeoutSecs?: number | null
   readonlyRootfs?: boolean
 }
 
@@ -978,6 +981,7 @@ export type ContainerSourceInput = {
     readOnly?: boolean
   }>
   restartPolicy?: 'always' | 'onFailure'
+  stopTimeoutSecs?: number | null
   readonlyRootfs?: boolean
   secrets?: Array<{
     name: string

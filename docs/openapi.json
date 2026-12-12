@@ -12761,6 +12761,18 @@
                           "onFailure"
                         ]
                       },
+                      "stopTimeoutSecs": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 3600
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "readonlyRootfs": {
                         "type": "boolean"
                       }
@@ -37736,6 +37748,18 @@
               "onFailure"
             ]
           },
+          "stopTimeoutSecs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "readonlyRootfs": {
             "type": "boolean"
           },
@@ -38162,6 +38186,18 @@
             "enum": [
               "always",
               "onFailure"
+            ]
+          },
+          "stopTimeoutSecs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "readonlyRootfs": {
@@ -38731,6 +38767,18 @@
               "onFailure"
             ]
           },
+          "stopTimeoutSecs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "readonlyRootfs": {
             "type": "boolean"
           }
@@ -39176,6 +39224,18 @@
             "enum": [
               "always",
               "onFailure"
+            ]
+          },
+          "stopTimeoutSecs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "readonlyRootfs": {

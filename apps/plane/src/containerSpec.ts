@@ -84,6 +84,14 @@ export interface ContainerSpec {
   healthCheck?: ContainerHealthCheckSpec
   volumes: ContainerVolumeSpec[]
   restartPolicy: 'always' | 'onFailure'
+  /**
+   * Grace period in seconds between the stop signal and SIGKILL when an
+   * instance is retired (rollout, scale-down, delete). The signal itself is
+   * the image's own stop signal. Absent means the cell runner's default
+   * grace applies. Stateful images still shutting down or finishing first
+   * boot need more than the historical 10s.
+   */
+  stopTimeoutSecs?: number
   readonlyRootfs?: boolean
 }
 
@@ -178,6 +186,16 @@ const specFields = {
   healthCheck: healthCheck.nullable().optional(),
   volumes: z.array(volume).max(OF_MAX_CONTAINER_VOLUMES).optional(),
   restartPolicy: z.enum(['always', 'onFailure']).optional(),
+  stopTimeoutSecs: z
+    .number()
+    .int()
+    .min(1)
+    .max(3600)
+    .nullable()
+    .optional()
+    .describe(
+      'Grace in seconds between the stop signal and SIGKILL when the container is replaced or removed; null or omitted uses the cell default. The stop signal is the image stop signal.'
+    ),
   readonlyRootfs: z.boolean().optional(),
 }
 
@@ -214,6 +232,7 @@ export const patchContainerInput = z
     replicas: specFields.replicas,
     healthCheck: specFields.healthCheck,
     restartPolicy: specFields.restartPolicy,
+    stopTimeoutSecs: specFields.stopTimeoutSecs,
     readonlyRootfs: specFields.readonlyRootfs,
   })
   .strict()
@@ -287,6 +306,13 @@ export function assertContainerSpec(spec: SpecDraft, secretNames: Iterable<strin
   }
   if (spec.volumes.length > 0 && spec.replicas !== 1)
     invalid('replicas must be 1 when volumes are attached')
+  if (
+    spec.stopTimeoutSecs !== undefined &&
+    (!Number.isInteger(spec.stopTimeoutSecs) ||
+      spec.stopTimeoutSecs < 1 ||
+      spec.stopTimeoutSecs > 3600)
+  )
+    invalid('stopTimeoutSecs must be between 1 and 3600')
   if (!validContainerInstanceSize(spec.instance)) invalid('instance')
 }
 
@@ -316,6 +342,7 @@ export function specFromCreate(body: CreateContainerInput, resolvedImage: string
       sizeGb: v.sizeGb,
     })),
     restartPolicy: body.restartPolicy ?? 'always',
+    stopTimeoutSecs: body.stopTimeoutSecs ?? undefined,
     readonlyRootfs: body.readonlyRootfs === true ? true : undefined,
   })
 }
@@ -352,6 +379,7 @@ export function specFromPatch(
   if (patch.healthCheck !== undefined)
     next.healthCheck = patch.healthCheck ? withHealthDefaults(patch.healthCheck) : undefined
   if (patch.restartPolicy !== undefined) next.restartPolicy = patch.restartPolicy
+  if (patch.stopTimeoutSecs !== undefined) next.stopTimeoutSecs = patch.stopTimeoutSecs ?? undefined
   if (patch.readonlyRootfs !== undefined)
     next.readonlyRootfs = patch.readonlyRootfs ? true : undefined
   return canonical(next)
@@ -390,6 +418,7 @@ export function publicSpec(spec: ContainerSpec) {
     ...(spec.healthCheck ? { healthCheck: spec.healthCheck } : {}),
     volumes: spec.volumes,
     restartPolicy: spec.restartPolicy,
+    ...(spec.stopTimeoutSecs !== undefined ? { stopTimeoutSecs: spec.stopTimeoutSecs } : {}),
     readonlyRootfs: spec.readonlyRootfs === true,
   }
 }

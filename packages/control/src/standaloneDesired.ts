@@ -319,6 +319,8 @@ export function serializeStandaloneContainer(
     })
   if (c.restartPolicy !== 'always' && c.restartPolicy !== 'onFailure')
     throw invalid('restartPolicy')
+  if (c.stopTimeoutSecs !== undefined && !boundedInt(c.stopTimeoutSecs, 1, 3600))
+    throw invalid('stopTimeoutSecs')
   if (c.readonlyRootfs !== undefined && typeof c.readonlyRootfs !== 'boolean')
     throw invalid('readonlyRootfs')
   if (c.stopped !== undefined && typeof c.stopped !== 'boolean') throw invalid('stopped')
@@ -349,6 +351,7 @@ export function serializeStandaloneContainer(
     ...(healthCheck ? { healthCheck } : {}),
     ...(volumes.length ? { volumes } : {}),
     restartPolicy: c.restartPolicy,
+    ...(c.stopTimeoutSecs !== undefined ? { stopTimeoutSecs: c.stopTimeoutSecs } : {}),
     ...(c.readonlyRootfs ? { readonlyRootfs: true } : {}),
     ...(c.stopped ? { stopped: true } : {}),
   }
@@ -436,6 +439,12 @@ export function standaloneStateNeedsTcpPorts(state: OfStandaloneState | undefine
  * an older cell rejects the unknown `stopped` field). */
 export function standaloneStateNeedsStoppedState(state: OfStandaloneState | undefined): boolean {
   return !!state && state.containers.some((c) => c.stopped === true)
+}
+
+/** True when any desired container carries a per-container stop timeout
+ * (`containerStopTimeout`; an older cell rejects the unknown field). */
+export function standaloneStateNeedsStopTimeout(state: OfStandaloneState | undefined): boolean {
+  return !!state && state.containers.some((c) => c.stopTimeoutSecs !== undefined)
 }
 
 /** True when the desired content needs the cell's `standaloneContainers`

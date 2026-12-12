@@ -44,6 +44,10 @@ function setPort(i: number, raw: string) {
   const n = Number(raw)
   spec.value.ports[i]!.containerPort = raw.trim() === '' || !Number.isFinite(n) ? null : n
 }
+function setStopTimeout(raw: string) {
+  const n = Number(raw)
+  spec.value.stopTimeoutSecs = raw.trim() === '' || !Number.isFinite(n) ? null : n
+}
 // Registry credentials of the owning team. A failed load (older plane, no
 // read grant) falls back to typing the ref.
 const credentials = ref<RegistryCredential[] | null>(null)
@@ -253,6 +257,23 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             <option value="always">Always</option>
             <option value="onFailure">On failure</option>
           </UiSelect>
+        </label>
+        <label class="csf-f"
+          >Stop timeout (s)
+          <input
+            :value="spec.stopTimeoutSecs ?? ''"
+            class="inp mono"
+            type="number"
+            min="1"
+            max="3600"
+            placeholder="Cell default"
+            aria-label="Stop timeout seconds"
+            @input="setStopTimeout(($event.target as HTMLInputElement).value)"
+          />
+          <span class="csf-hint"
+            >Grace between the image stop signal and SIGKILL when the container is replaced or
+            removed. Blank uses the cell default; raise it for slow-shutting-down databases.</span
+          >
         </label>
       </div>
       <label class="csf-check">

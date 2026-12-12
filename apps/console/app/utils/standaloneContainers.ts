@@ -111,6 +111,8 @@ export interface StandaloneContainer {
   readyReplicas?: number | null
   healthCheck?: ContainerHealthCheck | null
   restartPolicy: RestartPolicy
+  /** Stop grace in seconds override; null/absent = the cell default applies. */
+  stopTimeoutSecs?: number | null
   readonlyRootfs?: boolean
   status: string
   hostnames?: string[]
@@ -317,6 +319,7 @@ export function normalizeStandaloneContainer(raw: Record<string, unknown>): Stan
     healthCheck: pick<ContainerHealthCheck>('healthCheck') ?? null,
     volumes: pick('volumes') ?? [],
     restartPolicy: pick<RestartPolicy>('restartPolicy') ?? 'always',
+    stopTimeoutSecs: pick<number>('stopTimeoutSecs') ?? null,
     readonlyRootfs: pick<boolean>('readonlyRootfs'),
     hostnames: rawHosts.map(hostnameText),
     domains: rawHosts.map((h) => (typeof h === 'string' ? { hostname: h, portName: '' } : h)),
@@ -411,6 +414,8 @@ export interface ContainerSpecDraft {
     startPeriodSecs: number
   }
   restartPolicy: RestartPolicy
+  /** Stop grace override in seconds; null = the cell default applies. */
+  stopTimeoutSecs: number | null
   readonlyRootfs: boolean
 }
 
@@ -444,6 +449,7 @@ export function emptySpecDraft(): ContainerSpecDraft {
       startPeriodSecs: 10,
     },
     restartPolicy: 'always',
+    stopTimeoutSecs: null,
     readonlyRootfs: true,
   }
 }
@@ -485,6 +491,7 @@ export function specDraftFrom(c: StandaloneContainer): ContainerSpecDraft {
         }
       : base.healthCheck,
     restartPolicy: c.restartPolicy,
+    stopTimeoutSecs: c.stopTimeoutSecs ?? null,
     readonlyRootfs: c.readonlyRootfs === true,
   }
 }
@@ -514,6 +521,11 @@ export function specErrors(d: ContainerSpecDraft, volumeCount: number): string[]
   if (tcp.length > 4) errors.push('At most 4 TCP ports.')
   if (!Number.isInteger(d.replicas) || d.replicas < 1 || d.replicas > 8)
     errors.push('Replicas must be between 1 and 8.')
+  if (
+    d.stopTimeoutSecs !== null &&
+    (!Number.isInteger(d.stopTimeoutSecs) || d.stopTimeoutSecs < 1 || d.stopTimeoutSecs > 3600)
+  )
+    errors.push('Stop timeout must be between 1 and 3600 seconds, or blank for the cell default.')
   if (volumeCount > 0 && d.replicas !== 1)
     errors.push('A container with volumes runs exactly one replica.')
   if (d.instancePreset !== 'custom' && !INSTANCE_PRESETS.some((p) => p.id === d.instancePreset))
@@ -647,6 +659,8 @@ export function specPayload(d: ContainerSpecDraft, current?: ContainerInstanceTy
         }
       : {}),
     restartPolicy: d.restartPolicy,
+    // Always sent: null clears an override on PATCH and means "cell default" on create.
+    stopTimeoutSecs: d.stopTimeoutSecs,
     readonlyRootfs: d.readonlyRootfs,
   }
 }
