@@ -63,6 +63,23 @@ function durableObjectRef(binding: BindingLike): { owner: string; className: str
   }
 }
 
+/**
+ * A size source that cannot be read degrades to em dashes in the Console,
+ * but a broken query must stay visible to operators rather than silently
+ * blanking the column forever. Each catch logs with `console.warn` directly
+ * so the catch audit sees the failure reported.
+ */
+function sizeSourceFailure(source: string, scope: BindingSizeScope, error: unknown) {
+  return [
+    `[openflare-plane] binding sizes: ${source} lookup failed`,
+    {
+      cell: scope.cell,
+      worker: scope.workerId,
+      error: error instanceof Error ? error.message : String(error),
+    },
+  ] as const
+}
+
 async function loadCellSnapshot(db: SizeQueryable, cell: string): Promise<CellSnapshot | null> {
   const result = await db.query(
     'select payload, sampled_at from plane_cell_resources where cell_id=$1',
@@ -98,7 +115,9 @@ export async function resolveBindingSizes(
   let snapshot: CellSnapshot | null = null
   try {
     snapshot = await loadCellSnapshot(db, scope.cell)
-  } catch {
+  } catch (error) {
+    // The snapshot only feeds D1/DO/workflow sizes; R2 rows still resolve.
+    console.warn(...sizeSourceFailure('cell resource snapshot', scope, error))
     snapshot = null
   }
 
@@ -136,8 +155,9 @@ async function resolveD1Sizes(
       if (bytes === null) continue
       out.set(binding.name, { bytes, sampledAtMs: snapshot.sampledAtMs })
     }
-  } catch {
-    /* D1 observations are optional; keep the other rows. */
+  } catch (error) {
+    // D1 observations are optional; keep the other rows.
+    console.warn(...sizeSourceFailure('D1', scope, error))
   }
 }
 
@@ -183,8 +203,9 @@ async function resolveDurableObjectSizes(
         sampledAtMs: isRecord(set) ? (sampleOf(set.sampledAtMs) ?? snapshot.sampledAtMs) : null,
       })
     }
-  } catch {
-    /* Keep the other rows when the DO observation cannot be read. */
+  } catch (error) {
+    // Keep the other rows when the DO observation cannot be read.
+    console.warn(...sizeSourceFailure('Durable Object', scope, error))
   }
 }
 
@@ -226,8 +247,9 @@ async function resolveWorkflowSizes(
         sampledAtMs: isRecord(set) ? (sampleOf(set.sampledAtMs) ?? snapshot.sampledAtMs) : null,
       })
     }
-  } catch {
-    /* Keep the other rows when workflow declarations cannot be read. */
+  } catch (error) {
+    // Keep the other rows when workflow declarations cannot be read.
+    console.warn(...sizeSourceFailure('workflow', scope, error))
   }
 }
 
@@ -264,7 +286,8 @@ async function resolveR2Sizes(
       if (!stats) continue
       out.set(binding.name, { bytes: stats.sizeBytes, sampledAtMs: stats.sampledAtMs })
     }
-  } catch {
-    /* Keep the other rows when R2 observations cannot be read. */
+  } catch (error) {
+    // Keep the other rows when R2 observations cannot be read.
+    console.warn(...sizeSourceFailure('R2', scope, error))
   }
 }

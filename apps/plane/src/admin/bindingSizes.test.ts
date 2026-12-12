@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { resolveBindingSizes, type SizeQueryable } from './bindingSizes.js'
 
 const CELL = 'cell-1'
@@ -171,6 +171,7 @@ describe('resolveBindingSizes', () => {
   })
 
   it('degrades one failed lookup without blanking the other kinds', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const sizes = await resolveBindingSizes(
       fakeDb({
         d1: () => {
@@ -189,6 +190,11 @@ describe('resolveBindingSizes', () => {
     )
 
     expect(sizes).toEqual({ DOB: { bytes: 2048, sampledAtMs: DO_MS } })
+    expect(warn).toHaveBeenCalledWith(
+      '[openflare-plane] binding sizes: D1 lookup failed',
+      expect.objectContaining({ cell: CELL, worker: OWNER, error: 'D1 catalog unavailable' })
+    )
+    warn.mockRestore()
   })
 
   it('returns nothing without a binding to look up', async () => {
