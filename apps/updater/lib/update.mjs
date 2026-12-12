@@ -445,13 +445,25 @@ async function readComposeModelWith(compose, composeEnv) {
  *  service. Services absent from the up set (disabled optional profiles)
  *  are naturally absent from the gate. Long-running services converge by
  *  running (+ healthy when a healthcheck exists); one-shot init services by
- *  clean exit. */
+ *  clean exit.
+ *
+ *  The control stage names postgres alongside plane even though postgres is
+ *  a third-party image outside the release train: the plane applies its
+ *  schema at boot, so postgres must be started (fresh/disaster-recovery
+ *  installs) and gated before the plane — naming it explicitly is what lets
+ *  every stage run with `--no-deps` (see executeRolloutStages) without
+ *  losing that ordering. Postgres stays in the runtime set as well, so a
+ *  postgres that dies between the control and runtime stages still fails
+ *  the runtime gate. */
 function rolloutStagePlan(services, composeModel) {
   const oneShotServices = oneShotServicesFromComposeModel(composeModel, services)
   const noRestartServices = noRestartServicesFromComposeModel(composeModel, services)
   const runtimeServices = services.filter((service) => service !== 'plane' && service !== 'console')
+  const controlServices = services.includes('plane')
+    ? ['postgres', 'plane'].filter((service) => services.includes(service))
+    : []
   const stages = [
-    { name: 'control', upServices: services.includes('plane') ? ['plane'] : [] },
+    { name: 'control', upServices: controlServices },
     { name: 'runtime', upServices: runtimeServices },
     { name: 'console', upServices: services.includes('console') ? ['console'] : [] },
   ]
@@ -559,11 +571,43 @@ async function executeRolloutStages({
   const stages = rolloutStagePlan(services, composeModel)
   const verifiedServices = []
   const oneShotServices = [...new Set(stages.flatMap((stage) => stage.oneShotServices))]
+  const noRestartServices = [...new Set(stages.flatMap((stage) => stage.noRestartServices))]
   for (const stage of stages) {
     await onStage?.(stage)
     const label = rollback ? `rollback ${stage.name}` : stage.name
     await log(stageMessage(rollback, stage.name, 'start'))
-    await compose(['up', '-d', ...stage.upServices], {
+    // Runtime services depend on a healthy plane (cell-init renders through
+    // it; cell-router, backup-runner, git-runner and build-runner wait on
+    // it), but plane belongs to the control stage, not this one. Re-check
+    // it through the updater's own polling gate before touching the runtime
+    // chain: a plane that is transiently restarting (pending, never a
+    // failure verdict) is waited out for the full verify window instead of
+    // aborting the stage. This replaces the dependency check `--no-deps`
+    // removes below, without compose's one-shot snapshot of dependency
+    // health (issue #805: a transiently unhealthy plane aborted the whole
+    // runtime `up`, leaving a half-recreated chain and a rollback).
+    if (stage.name === 'runtime' && services.includes('plane')) {
+      await waitForServiceConvergence({
+        compose,
+        composeEnv,
+        services: ['plane'],
+        oneShotServices: [],
+        noRestartServices: [],
+        label,
+        step: rollback ? 'rollback' : stage.name,
+        verifyTimeoutMs,
+        pollIntervalMs,
+      })
+    }
+    // --no-deps on every staged up, matching the edge-mode and scale-to-zero
+    // restarts: the stage's up set is explicit and complete, so compose must
+    // never expand it through depends_on to containers outside the stage.
+    // Expansion is what pulled console (via traefik) and the plane health
+    // gate into the runtime stage in issue #805. Dependencies *within* the
+    // named set still order the starts — one-shot init services complete
+    // before their dependents run — and health is enforced by the polling
+    // convergence gate below, not by compose's dependency snapshot.
+    await compose(['up', '-d', '--no-deps', ...stage.upServices], {
       env: composeEnv,
       timeoutMs: COMPOSE_UP_TIMEOUT_MS,
     })
@@ -581,7 +625,27 @@ async function executeRolloutStages({
     await log(stageMessage(rollback, stage.name, 'success'))
     verifiedServices.push(...stage.waitServices)
   }
-  return { verifiedServices: [...new Set(verifiedServices)], oneShotServices }
+  // Final all-services gate: a service verified in an early stage (plane,
+  // postgres) that dies while a later stage recreates its neighbours must
+  // still fail the rollout. With --no-deps nothing re-checks out-of-stage
+  // dependencies during the later `up` calls, so this poll is the only
+  // remaining verdict over the whole train — and it tolerates the same
+  // transient restarting states as every stage gate.
+  const allVerifiedServices = [...new Set(verifiedServices)]
+  if (allVerifiedServices.length) {
+    await waitForServiceConvergence({
+      compose,
+      composeEnv,
+      services: allVerifiedServices,
+      oneShotServices,
+      noRestartServices,
+      label: rollback ? 'rollback final' : 'final',
+      step: rollback ? 'rollback' : 'verify',
+      verifyTimeoutMs,
+      pollIntervalMs,
+    })
+  }
+  return { verifiedServices: allVerifiedServices, oneShotServices }
 }
 
 /** Stop and remove the containers of retired services, scoped strictly to

@@ -6,7 +6,7 @@
  * slow lock holders can tie up every connection and stall unrelated requests.
  * These settings make callers fail fast with a retryable error instead.
  */
-import type { PoolConfig } from 'pg'
+import type { Pool, PoolConfig } from 'pg'
 
 /** Matches the `pg` default, so an unconfigured plane keeps its pool size. */
 export const DEFAULT_DB_POOL_MAX = 10
@@ -67,6 +67,34 @@ export function dbPoolConfigFromEnv(env: NodeJS.ProcessEnv = process.env): DbPoo
       DEFAULT_ADVISORY_LOCK_TIMEOUT_MS
     ),
   }
+}
+
+/** Attach the pool-level `error` handler pg-pool requires.
+ *
+ *  pg-pool emits `error` on the pool itself when an IDLE client fails (for
+ *  example the database connection drops while every client is idle, as
+ *  happens when Postgres is recreated or network endpoints churn during an
+ *  upgrade). An `error` event with no listener is thrown by Node and kills
+ *  the process, so a transient database restart used to crash-loop the
+ *  plane (issue #805). With a listener the errored client is discarded by
+ *  the pool and fresh connections are opened on demand; the failure is
+ *  reported through `onError` and the next query surfaces its own error if
+ *  the database is still down. The reporter is guarded: reporting must
+ *  never crash the plane through the error path itself. */
+export function attachPoolErrorHandler(
+  pool: Pick<Pool, 'on'>,
+  onError: (error: Error) => void
+): void {
+  pool.on('error', (error: Error) => {
+    try {
+      onError(error)
+    } catch (reportError) {
+      console.error(
+        '[openflare-plane] postgres pool error reporter failed:',
+        reportError instanceof Error ? reportError.message : String(reportError)
+      )
+    }
+  })
 }
 
 /** `pg` Pool options for a config. Zero server-side timeouts are omitted so
