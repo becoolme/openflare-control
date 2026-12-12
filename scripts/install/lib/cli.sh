@@ -103,9 +103,10 @@ Commands:
   config keys                     list the keys config set accepts
   backup [--output DIR]           enqueue the existing backup-runner job and
                                   copy its verified artifact to DIR (default: .)
-  restore --prepare ARCHIVE [--sha256 HEX] [--trust-adjacent-sidecar] [--identity FILE] [--plan-out FILE]
+  restore --prepare ARCHIVE --sha256 HEX [--identity FILE] [--plan-out FILE]
                                   verify, decrypt into staging and validate an
                                   archive; writes a restore plan, changes nothing
+                                  (HEX must be the console/API artifactSha256)
   restore --confirm --plan FILE [--identity FILE]
                                   apply a prepared system restore (destructive;
                                   requires a release checkout for scripts/restore.sh)
@@ -953,26 +954,23 @@ ofctl_cmd_backup() {
 ofctl_restore_expected_sha_or_die() {
   local archive=$1 override=${2:-} skip=${3:-0} trust_sidecar=${4:-0}
   local sidecar="$archive.sha256" expected=''
-  if [[ -n $override ]]; then
-    expected=$override
-  elif [[ -f $sidecar ]]; then
-    # The adjacent sidecar travels with the archive (offsite S3 copies share
-    # its credentials and prefix), so it is not an independent trust source:
-    # whoever replaces the archive can replace the sidecar to match. Accept
-    # it only on the operator's explicit --trust-adjacent-sidecar, and then
-    # only as a corruption check; --skip-verify does not authorize it.
-    ((trust_sidecar == 1)) || \
-      die_input 'E_RESTORE_CHECKSUM' \
-        "refusing to trust the adjacent checksum sidecar $sidecar as the restore integrity gate; a sidecar stored next to the archive can be replaced together with the archive, so matching it proves only that the two files agree. Pass --sha256 HEX (the artifactSha256 the backup job recorded, obtained independently of the archive storage), or use --trust-adjacent-sidecar only if that digest is genuinely unavailable and a corruption-only check is accepted"
-    expected=$(sed -n '1p' "$sidecar" | awk '{print $1}')
-  elif ((skip == 1)); then
-    log_warn 'no checksum sidecar and --skip-verify was given: the archive integrity is unproven'
-    printf '%s' ''
-    return 0
-  else
+  if ((skip == 1)); then
     die_input 'E_RESTORE_CHECKSUM' \
-      "no checksum for $archive; pass --sha256 HEX (the artifactSha256 the backup job recorded, obtained independently of the archive storage), or use --skip-verify after checking the archive by other means"
+      '--skip-verify cannot prepare a root restore; pass --sha256 HEX (the independent artifactSha256 the backup job recorded)'
   fi
+  if ((trust_sidecar == 1)); then
+    die_input 'E_RESTORE_CHECKSUM' \
+      '--trust-adjacent-sidecar is limited to restore.sh --verify-only corruption inspection and cannot prepare a root restore; pass --sha256 HEX (the independent artifactSha256 the backup job recorded)'
+  fi
+  if [[ -z $override ]]; then
+    if [[ -f $sidecar ]]; then
+      die_input 'E_RESTORE_CHECKSUM' \
+        "archive-adjacent $sidecar is corruption detection only, not restore authorization; pass --sha256 HEX (the artifactSha256 the backup job recorded)"
+    fi
+    die_input 'E_RESTORE_CHECKSUM' \
+      "no independent checksum for $archive; pass --sha256 HEX (the artifactSha256 the backup job recorded)"
+  fi
+  expected=$override
   expected=$(printf '%s' "$expected" | tr 'A-F' 'a-f')
   printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$' || \
     die_input 'E_RESTORE_CHECKSUM' "expected sha256 is not a 64-character hex digest: $expected"
@@ -1087,22 +1085,16 @@ ofctl_restore_prepare() {
 
   ofctl_restore_require_empty_config_root_or_die
 
-  # Where the expected digest came from decides what "verified" may claim:
-  # an independently supplied --sha256 is a trust gate; an adjacent sidecar
-  # (explicitly trusted) is only a corruption check; --skip-verify is neither.
-  local expected actual checksum_source='none'
-  if [[ -n $override_sha ]]; then
-    checksum_source='sha256-flag'
-  elif [[ -f "$archive.sha256" ]]; then
-    checksum_source='adjacent-sidecar'
-  fi
+  # A plan is preparation for a root restore, so the digest must be the
+  # independently supplied plane record. Sidecar agreement and verification
+  # bypasses are limited to restore.sh --verify-only inspection.
+  local expected actual checksum_source='sha256-flag'
   expected=$(ofctl_restore_expected_sha_or_die "$archive" "$override_sha" "$skip" "$trust_sidecar") || exit $?
   actual=$(ofctl_sha256_file "$archive") || exit $?
-  if [[ -n $expected && $actual != "$expected" ]]; then
+  if [[ $actual != "$expected" ]]; then
     die_input 'E_RESTORE_CHECKSUM' \
       "archive checksum mismatch: expected $expected, got $actual. The archive is truncated, corrupted or not the backup you think it is"
   fi
-  expected=$actual
 
   local encrypted=0 identity_abs=''
   if ofctl_restore_archive_is_age_encrypted "$archive"; then
@@ -1127,8 +1119,8 @@ ofctl_restore_prepare() {
     chmod 600 "$plain"
     ofctl_restore_decrypt_or_die "$archive" "$plain" "$identity"
   fi
-  tar -xzf "$plain" -C "$stage/extract" || \
-    die_input 'E_RESTORE_ARCHIVE' 'archive extraction failed: not a valid OpenFlare backup archive'
+  restore_archive_extract "$plain" "$stage/extract" || \
+    die_input 'E_RESTORE_ARCHIVE' 'archive extraction failed: not a valid or safe OpenFlare backup archive'
   ofctl_restore_validate_payload_or_die "$stage/extract"
 
   local manifest_body job_id kind started database plan archive_bytes
@@ -1147,21 +1139,7 @@ ofctl_restore_prepare() {
     die_input 'E_RESTORE_PLAN' "plan file already exists: $plan (remove it or pass --plan-out with another path)"
   fi
 
-  local integrity_note
-  case $checksum_source in
-    sha256-flag)
-      integrity_note='archive verified against the independently supplied --sha256'
-      ;;
-    adjacent-sidecar)
-      integrity_note='archive sha256 matches the adjacent sidecar only — corruption check passed, authenticity NOT established (no independent --sha256; the sidecar travels with the archive and can be replaced together with it)'
-      ;;
-    *)
-      integrity_note='archive integrity was not independently verified (--skip-verify)'
-      ;;
-  esac
-  if [[ $checksum_source == 'adjacent-sidecar' ]]; then
-    log_warn 'adjacent checksum sidecar trusted only as a corruption check (--trust-adjacent-sidecar): authenticity is NOT established'
-  fi
+  local integrity_note='archive verified against the independently supplied artifactSha256'
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: $integrity_note ($actual), payload validated; would write plan $plan"
     log_info "dry-run: apply later with: ofctl restore --confirm --plan $plan"
@@ -1242,7 +1220,11 @@ ofctl_restore_confirm() {
   # is still re-verified against the archive bytes below and by restore.sh.
   checksum_source=$(ofctl_restore_plan_field "$body" checksumSource) || checksum_source=''
   case $checksum_source in
-    ''|sha256-flag|adjacent-sidecar|none) ;;
+    ''|sha256-flag) ;;
+    adjacent-sidecar|none)
+      die_input 'E_RESTORE_PLAN' \
+        "restore plan checksum source '$checksum_source' is not independent restore authorization; prepare again with --sha256 HEX (the console/API artifactSha256)"
+      ;;
     *) die_input 'E_RESTORE_PLAN' "restore plan has an invalid checksum source: $checksum_source" ;;
   esac
   encrypted=$(printf '%s' "$body" | sed -n \
@@ -1288,14 +1270,8 @@ ofctl_restore_confirm() {
   if [[ $encrypted == true ]]; then
     args+=(--identity "$identity")
   fi
-  # The plan digest is passed to restore.sh as --sha256 so the restored bytes
-  # are re-verified, but that must not upgrade a sidecar-only prepare into an
-  # independent verification in this output.
-  if [[ $checksum_source == 'adjacent-sidecar' ]]; then
-    log_warn 'this plan was prepared against the adjacent checksum sidecar only (--trust-adjacent-sidecar): corruption check passed at prepare time, authenticity NOT established'
-  elif [[ $checksum_source == 'none' ]]; then
-    log_warn 'this plan was prepared with --skip-verify: the archive integrity was not independently verified'
-  fi
+  # The plan digest is passed to restore.sh as --sha256 so the exact bytes
+  # validated at prepare time are verified again immediately before restore.
   log_info "applying restore from $archive"
   ofctl_restore_exec_or_die "$script" "${args[@]}"
 }

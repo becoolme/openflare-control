@@ -18145,6 +18145,21 @@
             "values": ["always", "onFailure"]
           },
           "values": ["always", "onFailure"]
+        },
+        {
+          "path": "stopTimeoutSecs",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 3600,
+            "maximumInclusive": true
+          }
         }
       ],
       "queryFields": [],
@@ -24912,6 +24927,21 @@
                 "values": ["always", "onFailure"]
               },
               {
+                "path": "stopTimeoutSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 3600,
+                  "maximumInclusive": true
+                }
+              },
+              {
                 "path": "readonlyRootfs",
                 "type": "boolean",
                 "optional": true,
@@ -25509,6 +25539,21 @@
                 "values": ["always", "onFailure"]
               },
               {
+                "path": "stopTimeoutSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 3600,
+                  "maximumInclusive": true
+                }
+              },
+              {
                 "path": "readonlyRootfs",
                 "type": "boolean",
                 "optional": true,
@@ -25981,6 +26026,21 @@
                   "values": ["always", "onFailure"]
                 },
                 "values": ["always", "onFailure"]
+              },
+              {
+                "path": "stopTimeoutSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 3600,
+                  "maximumInclusive": true
+                }
               },
               {
                 "path": "readonlyRootfs",
@@ -28150,6 +28210,21 @@
                   "values": ["always", "onFailure"]
                 },
                 "values": ["always", "onFailure"]
+              },
+              {
+                "path": "stopTimeoutSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 3600,
+                  "maximumInclusive": true
+                }
               },
               {
                 "path": "readonlyRootfs",

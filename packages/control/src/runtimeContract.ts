@@ -143,7 +143,17 @@ export interface OfPendingRuntimeCapability {
  * reporting one of these (remove the entry and use the bit) and when the
  * control plane adds another one without recording it here.
  */
-export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapability[] = []
+export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapability[] = [
+  {
+    // The pinned runtime does not report `containerStopTimeout` yet: the
+    // per-container `stopTimeoutSecs` wire field lands with the runtime
+    // stop-grace work tracked by becoolme/openflare#583. Remove this entry
+    // (and gate on the bit) when a pin bump first reports it; until then the
+    // plane omits the field and the cell default grace applies.
+    name: 'containerStopTimeout',
+    issue: 'becoolme/openflare#583',
+  },
+]
 
 /**
  * Runtime ACK capabilities that are real but not plain booleans in

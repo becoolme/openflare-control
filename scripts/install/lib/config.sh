@@ -1275,8 +1275,9 @@ render_env_content() {
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
   # Public age recipients only; empty means backups are written unencrypted
   # (the runner and console both warn). The identity never lives on this host.
-  # Single-quoted: ssh recipients contain a space, and restore.sh sources
-  # this file with bash (compose and dotenv_get both strip the quotes).
+  # Single-quoted: ssh recipients contain a space. restore.sh hands this file
+  # to compose through --env-file (never a shell source); compose and
+  # dotenv_get both strip the quotes.
   content+="OPENFLARE_BACKUP_AGE_RECIPIENTS='${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}'"$'\n'
   # Sigstore verification policy is durable operator intent: an installation
   # created with the unsigned-evidence hatch or air-gap verifier overrides

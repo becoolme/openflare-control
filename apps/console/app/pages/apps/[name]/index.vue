@@ -91,6 +91,7 @@ onBeforeUnmount(() => {
           <div v-if="c.template"><span class="muted">Template</span><span class="mono">{{ c.template.id }} {{ c.template.major }}</span></div>
           <div><span class="muted">Project</span><NuxtLink v-if="c.projectName" :to="`/projects/${encodeURIComponent(c.projectName)}?team=${encodeURIComponent(c.teamId)}${c.environmentName ? `&env=${encodeURIComponent(c.environmentName)}` : ''}`" class="mono">{{ c.projectName }} / {{ c.environmentName ?? '—' }}</NuxtLink><span v-else class="dim">—</span></div>
           <div><span class="muted">Restart policy</span><span class="mono">{{ c.restartPolicy }}</span></div>
+          <div><span class="muted">Stop timeout</span><span class="mono">{{ c.stopTimeoutSecs != null ? `${c.stopTimeoutSecs}s` : 'cell default' }}</span></div>
           <div><span class="muted">Read-only rootfs</span><span>{{ c.readonlyRootfs ? 'on' : 'off' }}</span></div>
           <div><span class="muted">Health check</span><span class="mono">{{ c.healthCheck ? `${c.healthCheck.kind} ${c.healthCheck.portName}${c.healthCheck.kind === 'http' ? c.healthCheck.path ?? '/' : ''}` : 'none' }}</span></div>
           <div><span class="muted">Volumes</span><NuxtLink :to="standalonePath(c, '/volumes')" class="mono">{{ (c.volumes ?? []).map((v) => `${v.name} → ${v.mountPath}`).join(', ') || 'none' }}</NuxtLink></div>

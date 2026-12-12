@@ -340,11 +340,17 @@ self-service environment editing requires an explicit role design before any
 route is added to the member allow-list.
 
 Cell render inputs necessarily carry decrypted secret material for every
-tenant on that cell. The management route is master-only and the runtime pull
-requires the per-cell token; therefore a cell controller/runtime host is part
-of the trusted computing base for all tenants placed on that cell. Tenant
-placement, runtime sandboxing (`runsc` by default), render-input file
-permissions, backups, and log redaction are part of the isolation boundary.
+tenant on that cell. The management route is master-only and, for an
+interactive console session, is the critical `cells.render_inputs.read`
+sensitive-read step-up action (Recommended `grace`); the runtime pull requires
+the per-cell token. The cell-scoped imported certificate route likewise returns
+decrypted TLS private keys to the trusted materializer; it is master-only and,
+for an interactive console session, protected as the critical
+`certificates.private_key.read` sensitive-read step-up action (Recommended
+`grace`). Therefore a cell controller/runtime host is part of the trusted
+computing base for all tenants placed on that cell. Tenant placement, runtime
+sandboxing (`runsc` by default), render-input file permissions, backups, and
+log redaction are part of the isolation boundary.
 
 ## API key scope resolution
 

@@ -1277,6 +1277,13 @@ Implementation must update all of the following in the same change as the code:
   leave the previous deployment running.
 - Build steps cannot reach the metadata endpoint or the plane network.
 - Registry GC keeps the active and recent digests and removes older tags.
+- Every framework fixture without a Dockerfile is uploaded, built with the
+  generated strategy and required to answer HTTP through the cell ingress
+  (#548).
+- At least one fixture per template family is created from a GitHub source
+  through a fixture GitHub App and git double, so the real plane App client,
+  git-runner checkout and pack, and image build handoff are exercised without a
+  live GitHub App (#548).
 
 ### Contract and documentation
 
