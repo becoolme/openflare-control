@@ -23,6 +23,7 @@ import {
 } from '../imageBuilds.js'
 import { jsonbTextByteLength } from '../jsonbText.js'
 import { completeImageBuild } from '../imageBuildCompletion.js'
+import { auditHint } from '../audit.js'
 import { Redactor, sanitizeJson } from '../redaction.js'
 import { type AdminDeps, parse, readJson } from './context.js'
 
@@ -361,6 +362,12 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
       },
       { metrics: deps.metrics, notificationSecrets: secretValues }
     )
+    // The fail route is audited for every terminal report. Name the
+    // deliberate leak rejection in it so operators can alert on the guard
+    // without the event ever carrying a matched value.
+    if (body.errorCode === 'BUILD_SECRET_LEAK') {
+      auditHint(c, { details: { errorCode: body.errorCode } })
+    }
     return c.json({ data: { job } })
   })
 }
