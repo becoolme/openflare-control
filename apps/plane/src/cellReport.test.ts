@@ -400,3 +400,78 @@ describe('D1 query shape report contract', () => {
     expect(cellReportSchema.safeParse(invalid).success).toBe(false)
   })
 })
+
+describe('alert-facing cell report text validation', () => {
+  const alertTextReport = (): CellReport =>
+    report({
+      host: {
+        node: 'node-a',
+        sampledAtMs: 1_000,
+        disks: [{ mount: '/', totalBytes: 1_000, freeBytes: 100 }],
+      },
+      containers: [
+        {
+          containerId: 'ctr-a',
+          teamId: 'tenant-a',
+          instance: 'i-0',
+          sampledAtMs: 1_000,
+        },
+      ],
+    })
+
+  it.each([
+    [
+      'host.node',
+      (raw: CellReport) => {
+        raw.host!.node = 'bad\u0000node'
+      },
+    ],
+    [
+      'host.disks.0.mount',
+      (raw: CellReport) => {
+        raw.host!.disks[0]!.mount = '/bad\u0000mount'
+      },
+    ],
+    [
+      'containers.0.containerId',
+      (raw: CellReport) => {
+        raw.containers![0]!.containerId = 'ctr\u0000a'
+      },
+    ],
+    [
+      'containers.0.teamId',
+      (raw: CellReport) => {
+        raw.containers![0]!.teamId = 'tenant\u0000a'
+      },
+    ],
+    [
+      'containers.0.instance',
+      (raw: CellReport) => {
+        raw.containers![0]!.instance = 'i\u00000'
+      },
+    ],
+  ])('rejects NUL in %s before ingest', (path, mutate) => {
+    const raw = alertTextReport()
+    mutate(raw)
+    const parsed = cellReportSchema.safeParse(raw)
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) expect(parsed.error.issues[0]?.path.join('.')).toBe(path)
+  })
+
+  it.each(['containerId', 'teamId', 'instance'] as const)(
+    'accepts %s at 256 characters and rejects 257',
+    (field) => {
+      const atLimit = alertTextReport()
+      atLimit.containers![0]![field] = 'x'.repeat(256)
+      expect(cellReportSchema.safeParse(atLimit).success).toBe(true)
+
+      const overLimit = alertTextReport()
+      overLimit.containers![0]![field] = 'x'.repeat(257)
+      const parsed = cellReportSchema.safeParse(overLimit)
+      expect(parsed.success).toBe(false)
+      if (!parsed.success) {
+        expect(parsed.error.issues[0]?.path.join('.')).toBe(`containers.0.${field}`)
+      }
+    }
+  )
+})

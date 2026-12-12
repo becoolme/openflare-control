@@ -305,6 +305,9 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'PUT /api/v1/backups/volumes/policies': 'backup.volume_policy.set',
   'DELETE /api/v1/backups/volumes/policies': 'backup.volume_policy.delete',
   'POST /api/v1/backups/volumes/:volumeId/run': 'backup.volume.run',
+  'POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore':
+    'backup.volume_restore.prepare',
+  'POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply': 'backup.volume_restore.apply',
   'GET /api/v1/backups/volumes/:volumeId/history': 'backup.volume.history',
   'GET /api/v1/identity': 'member.login',
   'PUT /api/v1/auth/step-up/policy': 'auth.policy.updated',

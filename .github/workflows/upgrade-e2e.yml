@@ -115,6 +115,11 @@ jobs:
           const baselines = requested.filter((tag) => tag !== candidate)
           if (baselines.length === 0) throw new Error('upgrade e2e needs at least one previous release')
           const include = baselines.map((baseline) => ({ baseline, candidate }))
+          // One git-deploy leg from the closest previous release (#812):
+          // the baseline installs with git deploy enabled and a root-owned
+          // App key, and the candidate plane must boot with 0 restarts and
+          // no rollback.
+          include.push({ baseline: baselines[0], candidate, gitDeploy: true })
           console.log(`candidate=${candidate}`)
           console.log(`matrix=${JSON.stringify({ include })}`)
           JS
@@ -138,19 +143,21 @@ jobs:
         # changed secret, a lost object or a reset audit log before the real
         # upgrade runs.
         run: node --test scripts/test/upgrade-survival.test.mjs
-      - name: Upgrade populated ${{ matrix.baseline }} to ${{ matrix.candidate }}
+      - name: Upgrade populated ${{ matrix.baseline }} to ${{ matrix.candidate }}${{ matrix.gitDeploy && ' (git deploy)' || '' }}
         env:
           UPGRADE_E2E_KEEP: ${{ inputs.keep && '1' || '0' }}
+          GIT_DEPLOY: ${{ matrix.gitDeploy && '1' || '' }}
         run: |
           mkdir -p upgrade-e2e-logs
           args=(--baseline "${{ matrix.baseline }}" --candidate "${{ matrix.candidate }}")
+          if [ -n "$GIT_DEPLOY" ]; then args+=(--git-deploy); fi
           if [ "${UPGRADE_E2E_KEEP:-0}" = "1" ]; then args+=(--keep); fi
           node scripts/e2e-upgrade.mjs "${args[@]}" 2>&1 \
-            | tee "upgrade-e2e-logs/${{ matrix.baseline }}-to-${{ matrix.candidate }}.log"
+            | tee "upgrade-e2e-logs/${{ matrix.baseline }}-to-${{ matrix.candidate }}${{ matrix.gitDeploy && '-gitdeploy' || '' }}.log"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: upgrade-e2e-${{ matrix.baseline }}-to-${{ matrix.candidate }}
+          name: upgrade-e2e-${{ matrix.baseline }}-to-${{ matrix.candidate }}${{ matrix.gitDeploy && '-gitdeploy' || '' }}
           path: upgrade-e2e-logs/
           if-no-files-found: warn
       - if: always()

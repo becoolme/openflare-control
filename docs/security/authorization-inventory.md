@@ -932,6 +932,28 @@ name only; the value never appears in audit details, logs, notifications or
 error messages. Pinned by `standaloneContainers.e2e.test.ts` and
 `stepUp.unit.test.ts`.
 
+## Staged container volume restores
+
+`POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore`,
+`GET /api/v1/backups/volumes/:volumeId/restores`,
+`GET /api/v1/backups/volumes/:volumeId/restores/:restoreId` and
+`POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply` use the
+`backups` resource segment: API keys need `backups:write` for prepare/apply and
+`backups:read` for status reads; worker tokens are not admitted. Prepare and
+apply are separate step-up actions (`backups.volume_restore.prepare`, high, and
+`backups.volume_restore.apply`, critical). Apply additionally requires
+`confirm: true` and the exact current `stageId`, so the acknowledgement is
+bound to the validated stage rather than to a bare boolean.
+
+The cell download-url endpoint is not an operator authorization surface. It is
+under the existing per-cell pull token, accepts only the authenticated cell
+that owns the still-pending prepare op, and returns one short-lived presigned
+GET for the exact backup object. The URL is never persisted in the op payload,
+restore row or audit details. Runtime execution remains fail-closed behind the
+`containerVolumeRestore` capability. Prepare is audit-recorded as
+`backup.volume_restore.prepare`, apply as `backup.volume_restore.apply`, and
+cell completion/failure/download-url issuance have cell-actor audit rows.
+
 ## Container cross-cell migrations
 
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations` (plan a

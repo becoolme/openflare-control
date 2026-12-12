@@ -16,6 +16,13 @@ import {
   setVolumeBackupProtected,
   type LoadedDestination,
 } from '../volumeBackups.js'
+import {
+  AGE_RECIPIENT_SHAPE,
+  loadRestorableVolumeBackup,
+  mapVolumeRestore,
+  mintVolumeRestoreApply,
+  mintVolumeRestorePrepare,
+} from '../volumeRestores.js'
 import { type AdminDeps, parse, readJson, readJsonOrEmpty, rows, type Row } from './context.js'
 
 export const volumeIdShape = z.string().regex(/^vol_[0-9a-z]{1,64}$/)
@@ -51,6 +58,28 @@ export const volumeBackupPolicyInput = z
 export const volumeBackupRunInput = z.object({ stopContainer: z.boolean().optional() }).strict()
 export const volumeBackupPolicyDeleteInput = z.object({ volumeIds }).strict()
 export const volumeBackupProtectionInput = z.object({ protected: z.boolean() }).strict()
+
+export const restoreIdShape = z.string().regex(/^vres_[0-9a-f]{1,64}$/)
+const restoreStageIdShape = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/)
+
+export const volumeRestorePrepareInput = z
+  .object({
+    targetCellId: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+      .optional(),
+    recipientPublicKey: z.string().regex(AGE_RECIPIENT_SHAPE),
+    applyMode: z.enum(['swap-existing', 'require-empty']).optional(),
+    preRestoreGraceDays: z.number().int().min(1).max(30).optional(),
+  })
+  .strict()
+
+/** Apply is destructive. Requiring both the boolean and the staged identity
+ * binds the click/acknowledgement to the exact validated stage being applied,
+ * rather than to whichever stage happens to be current when the request lands. */
+export const volumeRestoreApplyInput = z
+  .object({ confirm: z.literal(true), stageId: restoreStageIdShape })
+  .strict()
 
 export function mapBackupSettings(r: Row | undefined) {
   return {
@@ -382,6 +411,100 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
       backups.push({ ...mapVolumeBackup(r), downloadUrl })
     }
     return c.json({ data: { backups } })
+  })
+
+  // ---- staged restores ------------------------------------------------------
+
+  app.post('/api/v1/backups/volumes/:volumeId/backups/:backupId/restore', async (c) => {
+    const volumeId = parse(volumeIdShape, c.req.param('volumeId'))
+    const backupId = parse(backupIdShape, c.req.param('backupId'))
+    const body = parse(volumeRestorePrepareInput, await readJson(c))
+    const backup = await loadRestorableVolumeBackup(deps.pool, volumeId, backupId)
+    if (!backup) {
+      throw new OfControlError(404, 'Backup not found', 'OF_VOLUME_BACKUP_NOT_FOUND')
+    }
+    auditHint(c, {
+      teamId: String(backup.team_id),
+      resourceKind: 'volume',
+      resourceId: volumeId,
+    })
+    const restore = await mintVolumeRestorePrepare(deps.pool, backup, body)
+    auditHint(c, {
+      teamId: String(restore.team_id),
+      resourceKind: 'volume_restore',
+      resourceId: String(restore.id),
+      details: {
+        backupId,
+        targetCellId: restore.target_cell_id,
+        prepareOpId: restore.prepare_op_id,
+        validation: restore.validation,
+        applyMode: restore.apply_mode,
+      },
+    })
+    return c.json({ data: { restore: mapVolumeRestore(restore) } }, 202)
+  })
+
+  app.get('/api/v1/backups/volumes/:volumeId/restores', async (c) => {
+    const volumeId = parse(volumeIdShape, c.req.param('volumeId'))
+    const list = await rows(
+      deps,
+      `select * from plane_volume_restores where volume_id=$1
+        order by created_at desc, id desc limit 100`,
+      [volumeId]
+    )
+    if (list.length === 0) {
+      const [exists] = await rows(
+        deps,
+        'select 1 from plane_container_volumes where volume_id=$1',
+        [volumeId]
+      )
+      if (!exists) throw new OfControlError(404, 'Volume not found', 'OF_VOLUME_NOT_FOUND')
+    }
+    return c.json({ data: { restores: list.map(mapVolumeRestore) } })
+  })
+
+  app.get('/api/v1/backups/volumes/:volumeId/restores/:restoreId', async (c) => {
+    const volumeId = parse(volumeIdShape, c.req.param('volumeId'))
+    const restoreId = parse(restoreIdShape, c.req.param('restoreId'))
+    const [restore] = await rows(
+      deps,
+      'select * from plane_volume_restores where id=$1 and volume_id=$2',
+      [restoreId, volumeId]
+    )
+    if (!restore) {
+      throw new OfControlError(404, 'Volume restore not found', 'OF_VOLUME_RESTORE_NOT_FOUND')
+    }
+    return c.json({ data: { restore: mapVolumeRestore(restore) } })
+  })
+
+  app.post('/api/v1/backups/volumes/:volumeId/restores/:restoreId/apply', async (c) => {
+    const volumeId = parse(volumeIdShape, c.req.param('volumeId'))
+    const restoreId = parse(restoreIdShape, c.req.param('restoreId'))
+    const body = parse(volumeRestoreApplyInput, await readJson(c))
+    const [existing] = await rows(
+      deps,
+      'select team_id from plane_volume_restores where id=$1 and volume_id=$2',
+      [restoreId, volumeId]
+    )
+    if (!existing) {
+      throw new OfControlError(404, 'Volume restore not found', 'OF_VOLUME_RESTORE_NOT_FOUND')
+    }
+    const actor = c.get('auditActor')
+    const actorId = actor ? `${actor.kind}:${actor.id}` : 'system'
+    const restore = await mintVolumeRestoreApply(deps.pool, restoreId, actorId, body.stageId)
+    auditHint(c, {
+      teamId: String(restore.team_id),
+      resourceKind: 'volume_restore',
+      resourceId: restoreId,
+      details: {
+        volumeId,
+        backupId: restore.backup_id,
+        targetCellId: restore.target_cell_id,
+        applyOpId: restore.apply_op_id,
+        stageId: body.stageId,
+      },
+    })
+    return c.json({ data: { restore: mapVolumeRestore(restore) } }, 202)
   })
 
   /**
