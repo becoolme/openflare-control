@@ -329,10 +329,10 @@ test('the daemon argv is the exact hardened rootless boundary', () => {
     '--log-opt=max-size=2m',
     '--log-opt=max-file=1',
     '--stop-timeout=5',
-    '--tmpfs=/tmp:rw,nosuid,nodev,size=64m,mode=1777',
-    '--tmpfs=/run/user/1000:rw,nosuid,nodev,size=16m,mode=0700,uid=1000,gid=1000',
-    '--tmpfs=/home/user/.local/tmp:rw,nosuid,nodev,size=256m,mode=0700,uid=1000,gid=1000',
-    '--tmpfs=/home/user/.local/share/buildkit:rw,nosuid,nodev,size=10240m,mode=0700,uid=1000,gid=1000',
+    '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777',
+    '--tmpfs=/run/user/1000:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=1000,gid=1000',
+    '--tmpfs=/home/user/.local/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=1000,gid=1000',
+    '--tmpfs=/home/user/.local/share/buildkit:rw,exec,nosuid,nodev,size=10240m,mode=0700,uid=1000,gid=1000',
     DEFAULT_BUILDKIT_IMAGE,
   ])
   const serialized = args.join('\n')

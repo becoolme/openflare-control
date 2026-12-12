@@ -347,6 +347,11 @@ the only client.**
   gVisor's own filter, and AppArmor and the masked `/proc` paths are not
   relaxed. Under the host runtime the AppArmor and `/proc` relaxations are also
   required.
+- The cache-off BuildKit state tmpfs is mounted `exec`; every other daemon
+  tmpfs is `noexec`. The container engine mounts tmpfs `noexec` by default,
+  and without overlayfs (rootless under `runsc`) the native snapshotter runs
+  each build step from the state directory, so a `noexec` state mount fails
+  every `RUN` with `exec /bin/sh: permission denied`.
 - All capabilities are dropped except `SETUID`/`SETGID`. Those two are part of
   the container engine's default capability set and are required by the
   sandbox mechanism itself: without them the setuid `newuidmap`/`newgidmap`

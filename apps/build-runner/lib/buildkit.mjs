@@ -504,8 +504,15 @@ export function buildKitDaemonRunArguments(spec) {
     '--stop-timeout=5',
   ]
   for (const mount of spec.tmpfs) {
+    // Docker mounts --tmpfs noexec unless told otherwise, so the flag is
+    // always explicit. Only the cache-off state directory is executable:
+    // BuildKit unpacks image layers there, and when the daemon cannot mount
+    // overlayfs (rootless under runsc) the native snapshotter runs each RUN
+    // step straight from that directory, which a noexec mount refuses with
+    // `exec /bin/sh: permission denied`. Scratch tmpfs stays noexec.
+    const exec = mount.target === BUILDKIT_STATE_TARGET ? 'exec' : 'noexec'
     args.push(
-      `--tmpfs=${mount.target}:rw,nosuid,nodev,size=${mount.sizeMb}m,mode=${mount.mode}` +
+      `--tmpfs=${mount.target}:rw,${exec},nosuid,nodev,size=${mount.sizeMb}m,mode=${mount.mode}` +
         (mount.uid === undefined ? '' : `,uid=${mount.uid},gid=${mount.gid}`)
     )
   }
