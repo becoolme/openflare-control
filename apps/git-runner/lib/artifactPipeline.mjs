@@ -3,6 +3,7 @@ import { lstat, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   assertVerifySummaryMatchesManifest,
+  MAX_MANIFEST_BYTES,
   parseArtifactManifest,
   parseArtifactVerifySummary,
   safeArtifactPayloadPath,
@@ -479,8 +480,24 @@ export class GitArtifactPipeline {
     /** @type {unknown} */
     let decoded
     try {
-      const manifestBytes = await readFile(join(artifactDir, 'manifest.json'))
-      if (manifestBytes.byteLength > 1024 * 1024) {
+      const manifestPath = join(artifactDir, 'manifest.json')
+      const info = await lstat(manifestPath)
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new RunnerError('ARTIFACT_MANIFEST_INVALID', 'manifest.json is not a regular file', {
+          step: 'artifact',
+        })
+      }
+      if (info.size > MAX_MANIFEST_BYTES) {
+        throw new RunnerError(
+          'ARTIFACT_MANIFEST_INVALID',
+          'manifest.json exceeds the 1 MiB format limit',
+          {
+            step: 'artifact',
+          }
+        )
+      }
+      const manifestBytes = await readFile(manifestPath)
+      if (manifestBytes.byteLength > MAX_MANIFEST_BYTES) {
         throw new RunnerError(
           'ARTIFACT_MANIFEST_INVALID',
           'manifest.json exceeds the 1 MiB format limit',
