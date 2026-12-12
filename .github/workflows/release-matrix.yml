@@ -116,7 +116,7 @@ jobs:
   # no-rebuild rollback. Stays out of daily CI like the other real matrices.
   e2e-build-pipeline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       PLANE_ADMIN_TOKEN: bp-e2e-admin-token-0123456789abcdef
       PLANE_SIGNING_SECRET: bp-e2e-signing-secret-0123456789ab
@@ -138,7 +138,7 @@ jobs:
       # overlays, then the source-build and lane overlays.
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.standalone-containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.build-pipeline.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
-      COMPOSE_PROFILES: containers,builds
+      COMPOSE_PROFILES: containers,builds,gitdeploy
       OPENFLARE_ENABLE_CONTAINERS: '1'
       OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
       OF_CONTAINER_RUNTIME: runsc
@@ -155,6 +155,20 @@ jobs:
       BUILD_PIPELINE_REGISTRY_HOST: registry.openflare.test:5000
       PLANE_BUILD_RUNNER_TOKEN_FILE: /run/secrets/build_runner_token
       PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE: /run/secrets/build_registry_credential_secret
+      # Framework fixture lane (#548): a local GitHub App identity and the
+      # git-runner token let the real git-runner checkout the fixture GitHub
+      # double and hand the packed context to the image build queue.
+      OPENFLARE_GITHUB_APP_ID: '424242'
+      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_private_key
+      OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE: ${{ github.workspace }}/aio-bp-config/secrets/github_app_private_key
+      PLANE_GIT_RUNNER_TOKEN_FILE: /run/secrets/git_runner_token
+      OPENFLARE_GIT_RUNNER_TOKEN_SOURCE: ${{ github.workspace }}/aio-bp-config/secrets/git_runner_token
+      GIT_RUNNER_TOKEN_FILE: /run/secrets/git_runner_token
+      FIXTURE_GITHUB_APP_ID: '424242'
+      FIXTURE_GITHUB_INSTALLATION_ID: '98765'
+      FIXTURE_GITHUB_PRIVATE_KEY_FILE: ${{ github.workspace }}/aio-bp-config/fixture-github/app-private-key.pem
+      OPENFLARE_FIXTURE_GITHUB_TLS_CERT_SOURCE: ${{ github.workspace }}/aio-bp-config/fixture-github/tls.crt
+      OPENFLARE_FIXTURE_GITHUB_TLS_KEY_SOURCE: ${{ github.workspace }}/aio-bp-config/fixture-github/tls.key
       GVISOR_RELEASE: latest
     steps:
       - uses: actions/checkout@v7
@@ -179,14 +193,30 @@ jobs:
           set -euo pipefail
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets" \
             "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
-            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+            "$OPENFLARE_CONFIG_ROOT/build-runner-cache" \
+            "$OPENFLARE_CONFIG_ROOT/fixture-github"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           printf '%s' 'bp-e2e-build-runner-token-0123456789abcdef' > "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
           printf '%s' 'bp-e2e-registry-credential-secret-0123456789' > "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+          printf '%s' 'bp-e2e-git-runner-token-0123456789abcdef' > "$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+          # The fixture GitHub App only needs a syntactically valid RSA key:
+          # the plane signs its App JWT with it and the double verifies that
+          # the App client path runs, while the fixture service ignores the
+          # signature like the fetch doubles in the unit suite.
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+            -out "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
+          # The host-side e2e script also sends this key in the connect body.
+          # Keep a copy the runner user owns; the compose-secret file is
+          # chowned to the container uid below and would be unreadable here.
+          cp "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
+            "$OPENFLARE_CONFIG_ROOT/fixture-github/app-private-key.pem"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token" \
-            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
+            "$OPENFLARE_CONFIG_ROOT/fixture-github/app-private-key.pem"
           # Private CA + server certificate for the lane registry hostname,
           # covering TLS termination at the shim, the plane's manifest
           # resolution (overlay NODE_EXTRA_CA_CERTS), the build daemon's
@@ -206,15 +236,31 @@ jobs:
             -CA "$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt" -CAkey "$work/ca.key" \
             -out "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert" \
             -days 2 -extfile "$work/san.ext"
+          # The same CA signs the fixture GitHub double's certificate for the
+          # two hostnames the real clients use, so the git-runner's git clone
+          # and the plane's App REST client keep production URLs and TLS
+          # verification.
+          openssl req -newkey rsa:2048 -nodes \
+            -keyout "$OPENFLARE_CONFIG_ROOT/fixture-github/tls.key" \
+            -out "$work/github.csr" -subj "/CN=api.github.com"
+          printf '%s\n' 'subjectAltName=DNS:api.github.com,DNS:github.com' > "$work/github.ext"
+          openssl x509 -req -in "$work/github.csr" \
+            -CA "$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt" -CAkey "$work/ca.key" \
+            -out "$OPENFLARE_CONFIG_ROOT/fixture-github/tls.crt" \
+            -days 2 -extfile "$work/github.ext"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" \
-            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert" \
+            "$OPENFLARE_CONFIG_ROOT/fixture-github/tls.key" \
+            "$OPENFLARE_CONFIG_ROOT/fixture-github/tls.crt"
           # The plane, build-registry and build-runner containers run as
           # uid 1000 and read these 0600 files through compose secrets, the
           # same ownership the installer's chown_secret_for_plane applies.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token" \
             "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret" \
             "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" \
-            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+            "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token" \
+            "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
           rm -rf "$work"
           # Restrict the mode while the runner still owns the directories;
           # after the chown to the build runner's uid only root can chmod.
@@ -281,6 +327,8 @@ jobs:
       - run: docker compose up -d --build
       - name: Real build pipeline e2e
         run: node scripts/e2e-build-pipeline.mjs
+      - name: Framework fixtures build and boot through upload and GitHub sources
+        run: node scripts/e2e-build-fixtures.mjs
       - if: always()
         run: docker compose logs --no-color
       - if: always()
