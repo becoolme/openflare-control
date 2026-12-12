@@ -142,6 +142,7 @@ import {
   sameEnvDiff,
   type ContainerRollbackEnvDiff,
 } from '../containerRollbackPlanner.js'
+import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
 import {
   buildEnvSnapshot,
   currentEnvSnapshot,
@@ -922,6 +923,18 @@ async function rollbackPreviewOf(
     [container.container_id, deploymentId, container.cluster_id]
   )
   const imageDigest = target.image_digest == null ? null : s(target.image_digest)
+  // Build-image GC records every tag it deletes (§12.2). Consulting the
+  // ledger here keeps an already-collected digest from being planned as a
+  // registry re-pull; local restarts and rebuild-from-commit stay valid
+  // planner modes because they never touch the registry tag.
+  const specImage = (target.spec as ContainerSpec | null)?.image
+  const collectedRef = specImage
+    ? collectedBuildImageRef({ image: specImage, digest: imageDigest })
+    : null
+  const collectedRunner = 'pool' in db ? db.pool : db
+  const imageCollected = collectedRef
+    ? await isBuildImageCollected(collectedRunner, collectedRef)
+    : false
   const plan = planContainerRollback(
     {
       status: s(target.status ?? 'ACTIVE') as
@@ -938,6 +951,7 @@ async function rollbackPreviewOf(
       // runner still uses its local cache when the digest happens to be there.
       imageCached: false,
       registryDigestAvailable: imageDigest !== null,
+      imageCollected,
     }
   )
   return {
@@ -2957,6 +2971,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         if (!target)
           throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
         const preview = await rollbackPreviewOf(client, deps.secrets, row, target)
+        if (preview.reason === 'image-gone')
+          throw new OfControlError(409, preview.explanation, 'OF_DEPLOYMENT_IMAGE_GONE')
         if (!preview.rollbackable || !preview.mode || !preview.frozen)
           throw new OfControlError(
             409,

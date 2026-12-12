@@ -40,6 +40,8 @@ export interface ContainerRollbackFacts {
   imageCached: boolean
   /** The registry still serves the target digest. */
   registryDigestAvailable: boolean
+  /** Build-image GC already deleted this digest's registry tag (§12.2). */
+  imageCollected?: boolean
 }
 
 export type ContainerRollbackUnavailableReason =
@@ -48,6 +50,7 @@ export type ContainerRollbackUnavailableReason =
   | 'legacy-deployment'
   | 'missing-image-digest'
   | 'image-unavailable'
+  | 'image-gone'
   | 'no-rollback-source'
 
 export interface ContainerRollbackPlan {
@@ -109,7 +112,9 @@ export function planContainerRollback(
       reason: null,
       explanation: `The image digest ${imageDigest.slice(0, 19)}… is still in the local cache; redeploy the pinned digest without pulling.`,
     }
-  if (imageDigest && facts.registryDigestAvailable)
+  // A GC-collected digest (§12.2) is no longer served by the registry, so
+  // it must not take the re-pull branch even when availability was assumed.
+  if (imageDigest && facts.registryDigestAvailable && !facts.imageCollected)
     return {
       rollbackable: true,
       mode: 're-pull-digest',
@@ -130,6 +135,17 @@ export function planContainerRollback(
       mode: null,
       reason: 'missing-image-digest',
       explanation: 'The frozen deployment does not record the image digest that ran.',
+    }
+  // Reaching here means no local container, no cached image and no source
+  // commit to rebuild from. A digest the build-image GC collected (§12.2)
+  // gets its own reason so the API can answer OF_DEPLOYMENT_IMAGE_GONE
+  // instead of the generic unavailable error.
+  if (facts.imageCollected)
+    return {
+      rollbackable: false,
+      mode: null,
+      reason: 'image-gone',
+      explanation: `The image digest ${imageDigest.slice(0, 19)}… was collected by build-image garbage collection and is no longer in the registry; rebuild or redeploy a newer image instead.`,
     }
   return {
     rollbackable: false,

@@ -44,6 +44,7 @@ import {
   type TerminalCollector,
 } from './imageBuilds.js'
 import { enqueueAppPreviewBuildCommitStatus } from './gitCommitStatuses.js'
+import { clearCollectedBuildImage } from './imageBuildGc.js'
 import { emitImageBuildTerminals } from './metrics/imageBuilds.js'
 import { publishCell, publishCellInTransaction } from './publish.js'
 import { runPlaneCellClientTransaction } from './store.js'
@@ -528,6 +529,14 @@ async function activateImageBuild(
         throw new OfControlError(409, 'Container no longer exists', 'OF_CONTAINER_NOT_FOUND')
       }
       await pruneDeploymentHistory(client, coordinates.containerId)
+      // This activation proves the registry serves the digest again: a
+      // collection recorded for an earlier identical build no longer
+      // describes it, so rollbacks to this digest are valid once more.
+      await clearCollectedBuildImage(client, {
+        registry: reference.registry,
+        repository: reference.repository,
+        digest: input.digest,
+      })
       const buildRows = await client.query(
         `update plane_image_builds
             set status='SUCCEEDED', digest=$2, image_ref=$3,

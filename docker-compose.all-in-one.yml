@@ -153,6 +153,10 @@ services:
       # Shared with the build-registry shim: the plane derives the hidden team
       # read/push credentials from it. Unread while builds are disabled.
       PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE: ${PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE:-}
+      # Build-image GC and build-row retention windows (§12.2/§12.3); the
+      # plane defaults apply when unset.
+      PLANE_BUILD_IMAGE_KEEP: ${PLANE_BUILD_IMAGE_KEEP:-10}
+      PLANE_BUILD_RETENTION_DAYS: ${PLANE_BUILD_RETENTION_DAYS:-30}
       PLANE_GIT_CATALOG_URL: http://git-runner:8791/catalog
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'

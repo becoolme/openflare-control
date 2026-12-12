@@ -3164,6 +3164,10 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${C}/:name/rollback/:deploymentId/plan`]: {
     summary: 'Plan a container rollback and show the key-only environment diff',
+    description:
+      'A target whose image digest was collected by build-image garbage collection (§12.2) plans as ' +
+      '`rollbackable: false` with reason `image-gone` unless the container is still present locally or the ' +
+      'deployment froze a source commit to rebuild from.',
     response: z.looseObject({
       plan: ContainerRollbackPlan,
       envDiff: ContainerRollbackEnvDiff,
@@ -3171,6 +3175,10 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${C}/:name/rollback`]: {
     summary: 'Roll back a container after confirming the exact plan and key-only diff',
+    description:
+      '409 `OF_DEPLOYMENT_IMAGE_GONE` when the target deployment’s image digest was already collected by ' +
+      'build-image garbage collection and no local container or source commit can restore it; ' +
+      '409 `OF_ROLLBACK_UNAVAILABLE` for every other non-rollbackable target.',
     body: rollbackContainerInput,
     response: z.looseObject({
       container: Container,
