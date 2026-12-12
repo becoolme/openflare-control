@@ -163,6 +163,13 @@ describe('OpenAPI management spec', () => {
     expect(op('GET', '/api/v1/cells/:cellId/workers')).toMatchObject({
       'x-openflare-scope': ['workers:read'],
     })
+    for (const path of [
+      '/api/v1/cells/:cellId/teams/:teamId/app-catalog',
+      '/api/v1/cells/:cellId/teams/:teamId/app-catalog/:templateId',
+    ])
+      expect(op('GET', path), `GET ${path}`).toMatchObject({
+        'x-openflare-scope': ['containers:read', 'containers:write'],
+      })
     for (const method of ['GET', 'POST'])
       expect(op(method, '/api/v1/api-keys')).toMatchObject({
         'x-openflare-scope': [],

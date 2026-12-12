@@ -43,7 +43,7 @@ import { applySchema } from './applySchema.js'
 import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { importLegacyGitHubApp } from './githubAppImport.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
-import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
+import { attachPoolErrorHandler, dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
@@ -267,6 +267,15 @@ if (!Number.isSafeInteger(maxBundleBytes) || maxBundleBytes < 1) {
 // fail fast with a retryable error instead of queueing forever.
 const dbPoolConfig = dbPoolConfigFromEnv()
 const pool = new Pool(dbPoolOptions(requireEnvSecret('DATABASE_URL'), dbPoolConfig))
+// Idle pooled clients surface connection drops as a pool-level `error`
+// event; without a listener Node throws and the plane exits (issue #805).
+// Log it and let the pool open fresh connections — a still-down database
+// fails the next query with its own reportable error.
+attachPoolErrorHandler(pool, (error) => {
+  logPlaneEvent('error', 'postgres pool idle client error', {
+    details: { error: error instanceof Error ? error.message : String(error) },
+  })
+})
 // Schema is fully idempotent (`create table if not exists`), so the plane
 // applies it at boot instead of dying with relation errors on first
 // request. Operators running a least-privilege DB role opt out with

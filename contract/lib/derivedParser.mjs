@@ -66,6 +66,7 @@ function semanticValidValue(field) {
   if (field.path === 'volumes[].mountPath') return '/data'
   if (field.path === 'vars.*') return 'record-value'
   if (field.path === 'details.*') return 'record-value'
+  if (field.path === 'templateInput.autoDomain') return false
   if (field.path === 'instance') return 'lite'
   if (field.path === 'params[]') return 'contract-param'
   if (field.path === 'backend')

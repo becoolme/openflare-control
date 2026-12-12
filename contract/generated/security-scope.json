@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 188,
+  "scopedTeamRouteCount": 190,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -215,6 +215,22 @@
       "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/registry-credentials/{ref}",
       "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}",
+      "scopes": [
+        "cellId",
         "teamId"
       ]
     },
