@@ -314,6 +314,77 @@ export function parseDnsServers(input) {
 }
 
 /**
+ * Parse the claim's push registry (`host` or `host:port`) into the endpoint
+ * the daemon must reach to push. The claim shape is already validated, so
+ * this re-check is defence in depth: anything else fails closed.
+ *
+ * @param {string} registry
+ * @returns {{ hostname: string, port: number }}
+ */
+export function parseRegistryEndpoint(registry) {
+  const text = typeof registry === 'string' ? registry.trim().toLowerCase() : ''
+  const colon = text.lastIndexOf(':')
+  let hostname = text
+  let port = 443
+  if (colon > 0 && /^[0-9]+$/.test(text.slice(colon + 1))) {
+    hostname = text.slice(0, colon)
+    port = Number(text.slice(colon + 1))
+  }
+  if (
+    !/^[a-z0-9][a-z0-9.-]{0,251}$/.test(hostname) ||
+    !Number.isSafeInteger(port) ||
+    port < 1 ||
+    port > 65_535
+  ) {
+    policyFailure(`push registry endpoint is invalid: ${registry || '(empty)'}`)
+  }
+  return { hostname, port }
+}
+
+/**
+ * True for loopback addresses. A registry that resolves to loopback inside
+ * the daemon's network namespace is the daemon itself, never the registry,
+ * so the egress exception must refuse it rather than open a loopback hole.
+ *
+ * @param {string} address
+ * @returns {boolean}
+ */
+export function isLoopbackAddress(address) {
+  const parsed = parseIpAddress(address)
+  if (!parsed) return false
+  return parsed.version === 4 ? parsed.value >> 24n === 127n : parsed.value === 1n
+}
+
+/**
+ * Validate the narrow registry exception to the public-only policy: the
+ * resolved addresses of the claim's push registry host, on its port only.
+ * Metadata and loopback addresses are refused even though a DNS answer
+ * could otherwise smuggle them in.
+ *
+ * @param {{ address: string, port: number }[]} allowTcp
+ * @returns {{ address: string, port: number, version: 4 | 6 }[]}
+ */
+export function validateRegistryAllowTcp(allowTcp) {
+  return allowTcp.map((entry) => {
+    const parsed = parseIpAddress(entry?.address ?? '')
+    if (!parsed)
+      policyFailure(
+        `registry exception address is not an IP address: ${entry?.address ?? '(empty)'}`
+      )
+    if (!Number.isSafeInteger(entry.port) || entry.port < 1 || entry.port > 65_535) {
+      policyFailure(`registry exception port is invalid for ${entry.address}`)
+    }
+    if (isCloudMetadataAddress(entry.address)) {
+      policyFailure(`registry exception must not allow a cloud metadata address: ${entry.address}`)
+    }
+    if (isLoopbackAddress(entry.address)) {
+      policyFailure(`registry exception must not allow a loopback address: ${entry.address}`)
+    }
+    return { address: entry.address, port: entry.port, version: parsed.version }
+  })
+}
+
+/**
  * Validate operator-declared extra denied ranges (plane, cell and registry
  * networks).
  *
@@ -498,11 +569,13 @@ export function parseNetworkGatewayAddresses(stdout) {
  *   denyCidrs?: string[],
  *   resolvers?: string[],
  *   gatewayAddresses?: string[],
+ *   allowTcp?: { address: string, port: number }[],
  * }} [input]
  * @returns {string}
  */
 export function buildEgressRuleset(input = {}) {
   const resolvers = parseDnsServers(input.resolvers)
+  const registryAllow = validateRegistryAllowTcp(input.allowTcp ?? [])
   const extraDeny = parseDenyCidrs(input.denyCidrs)
   const gateways = (input.gatewayAddresses ?? []).map(hostCidr)
   const deny = [...BASE_DENY_CIDRS.v4, ...BASE_DENY_CIDRS.v6, ...extraDeny, ...gateways]
@@ -533,6 +606,18 @@ export function buildEgressRuleset(input = {}) {
   for (const resolver of resolversV6) {
     lines.push(`    udp dport 53 ip6 daddr ${resolver} accept`)
     lines.push(`    tcp dport 53 ip6 daddr ${resolver} accept`)
+  }
+  // The one narrow exception to the public-only policy: the daemon itself
+  // must reach the configured push registry (image-build-pipeline §5.3).
+  // Build steps share the daemon's namespace, so they can reach the same
+  // host:port — but without push credentials the registry answers only
+  // authentication errors, and metadata/plane destinations stay dropped.
+  for (const entry of registryAllow) {
+    lines.push(
+      entry.version === 4
+        ? `    tcp dport ${entry.port} ip daddr ${entry.address} accept`
+        : `    tcp dport ${entry.port} ip6 daddr ${entry.address} accept`
+    )
   }
   lines.push(
     `    ip daddr { ${CLOUD_METADATA_ADDRESSES.v4.join(', ')} } drop`,

@@ -18,7 +18,9 @@ import {
   parseBuildMetadataDigest,
   parseRootlessImageConfig,
   readEffectiveDockerfile,
+  REGISTRY_CA_TARGET,
   validateBuildKitImage,
+  validateRegistryCaFile,
   writeBuildSecretFiles,
 } from '../lib/buildkit.mjs'
 import { deriveCacheIdentityForClaim } from '../lib/cacheIdentity.mjs'
@@ -243,6 +245,9 @@ function executor(processes, options = {}) {
     runtime: null,
     hostEnv: { PATH: '/usr/bin:/bin', HOME: '/home/tester' },
     networkImage: 'openflare-build-runner:test',
+    // The fake registry name never resolves for real; every execution test
+    // pins it to one public address instead.
+    resolveHost: async () => ['203.0.113.10'],
     redactor,
     ...options,
   })
@@ -301,6 +306,72 @@ test('the daemon argv is the exact hardened rootless boundary', () => {
   ]) {
     assert.equal(serialized.includes(forbidden), false, `daemon argv contains ${forbidden}`)
   }
+})
+
+test('the daemon pins the registry host and mounts only the registry CA file read-only', () => {
+  const spec = createBuildKitDaemonSpec({
+    claim: buildClaim(),
+    image: DEFAULT_BUILDKIT_IMAGE,
+    runtime: null,
+    networkName: NETWORK,
+    dnsServers: ['1.1.1.1'],
+    registryEndpoint: { hostname: 'registry.example.test', port: 5000, addresses: ['172.31.42.9'] },
+    registryCaFile: '/run/secrets/build-registry-ca.pem',
+  })
+  const args = buildKitDaemonRunArguments(spec)
+  assert.ok(args.includes('--add-host=registry.example.test:172.31.42.9'))
+  assert.ok(args.includes(`--env=SSL_CERT_FILE=${REGISTRY_CA_TARGET}`))
+  assert.ok(
+    args.includes(
+      `--mount=type=bind,src=/run/secrets/build-registry-ca.pem,dst=${REGISTRY_CA_TARGET},readonly`
+    )
+  )
+  // The CA mount stays the only extra mount, and the invariant accepts it.
+  assert.equal(spec.mounts.length, 1)
+  assertBuildKitDaemonSpecIsolated(spec)
+
+  // A writable CA mount, a missing env pin, or any other mount target fails closed.
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...spec,
+        mounts: [
+          {
+            type: 'bind',
+            source: '/run/secrets/build-registry-ca.pem',
+            target: REGISTRY_CA_TARGET,
+          },
+        ],
+      }),
+    /host mounts/
+  )
+  assert.throws(() => assertBuildKitDaemonSpecIsolated({ ...spec, env: {} }), /host mounts/)
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...spec,
+        mounts: [
+          {
+            type: 'bind',
+            source: '/run/secrets/build-registry-ca.pem',
+            target: REGISTRY_CA_TARGET,
+            readOnly: true,
+          },
+          { type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock' },
+        ],
+      }),
+    /host mounts/
+  )
+  assert.throws(
+    () =>
+      assertBuildKitDaemonSpecIsolated({
+        ...spec,
+        addHosts: [{ hostname: 'bad host', address: '172.31.42.9' }],
+      }),
+    /add-host/
+  )
+  assert.throws(() => validateRegistryCaFile('relative/ca.pem'), /absolute path/)
+  assert.throws(() => validateRegistryCaFile('/run/secrets/a,b.pem'), /absolute path/)
 })
 
 test('runsc replaces the runc security relaxations but keeps the rest of the boundary', () => {
@@ -733,6 +804,81 @@ test('the build network installs and verifies the egress ruleset before any buil
       'inet',
       'openflare_build',
     ])
+  } finally {
+    await cleanup()
+  }
+})
+
+test('the installed ruleset allows only the resolved registry endpoint and unresolvable registries fail closed', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    // The default test resolver pins registry.example.test to 203.0.113.10
+    // on the claim's default port.
+    await executor(processes).execute(executeInput({ processes, workspace }))
+    const install = processes.calls.find(
+      (call) => call.command === 'docker' && call.args[0] === 'exec' && call.args.includes('-i')
+    )
+    assert.ok(install?.options.stdin?.includes('tcp dport 443 ip daddr 203.0.113.10 accept'))
+    const daemonRun = processes.calls.find(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.some((arg) => arg.startsWith('--add-host='))
+    )
+    assert.ok(daemonRun?.args.includes('--add-host=registry.example.test:203.0.113.10'))
+  } finally {
+    await cleanup()
+  }
+
+  // Resolution failure and a loopback answer both fail closed before any
+  // daemon, network or buildctl command runs.
+  for (const resolveHost of [
+    async () => {
+      throw new Error('ENOTFOUND')
+    },
+    async () => ['127.0.0.1'],
+    async () => ['169.254.169.254'],
+    async () => [],
+  ]) {
+    const fixture2 = await fixture()
+    const failing = fakeProcesses()
+    try {
+      await assert.rejects(
+        () =>
+          executor(failing, { resolveHost }).execute(
+            executeInput({ processes: failing, workspace: fixture2.workspace })
+          ),
+        (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+      )
+      assert.equal(
+        failing.calls.some((call) => call.args[0] === 'run' || call.command === 'buildctl'),
+        false,
+        'no daemon or build may start on an unproven registry endpoint'
+      )
+    } finally {
+      await fixture2.cleanup()
+    }
+  }
+})
+
+test('buildctl receives the registry CA pin because it fetches the push token', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    await executor(processes, { registryCaFile: '/run/secrets/build-registry-ca.pem' }).execute(
+      executeInput({ processes, workspace })
+    )
+    const buildctlCalls = processes.calls.filter((call) => call.command === 'buildctl')
+    assert.ok(buildctlCalls.length > 0)
+    for (const call of buildctlCalls) {
+      assert.equal(call.options.env?.SSL_CERT_FILE, '/run/secrets/build-registry-ca.pem')
+    }
+    // Docker CLI calls (daemon pull against public registries) stay on the
+    // system bundle.
+    for (const call of processes.calls.filter((call) => call.command === 'docker')) {
+      assert.equal(call.options.env?.SSL_CERT_FILE, undefined)
+    }
   } finally {
     await cleanup()
   }

@@ -136,6 +136,40 @@ test('build-network configuration accepts public resolvers and explicit deny ran
   assert.equal(config.networkImage, 'openflare-build-runner:test')
 })
 
+test('registry CA configuration defaults off and requires an existing absolute file', async () => {
+  assert.equal(loadConfig({ BUILD_RUNNER_TOKEN: TOKEN }).registryCaFile, null)
+  assert.equal(
+    loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_RUNNER_REGISTRY_CA_FILE: '' }).registryCaFile,
+    null
+  )
+  const dir = await mkdtemp(join(tmpdir(), 'build-runner-ca-'))
+  try {
+    const file = join(dir, 'ca.pem')
+    await writeFile(file, '-----BEGIN CERTIFICATE-----\n', { mode: 0o600 })
+    assert.equal(
+      loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_RUNNER_REGISTRY_CA_FILE: file }).registryCaFile,
+      file
+    )
+    assert.throws(
+      () =>
+        loadConfig({
+          BUILD_RUNNER_TOKEN: TOKEN,
+          BUILD_RUNNER_REGISTRY_CA_FILE: join(dir, 'missing.pem'),
+        }),
+      /does not name an existing file/
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+  for (const value of ['relative/ca.pem', '/tmp/has,comma.pem']) {
+    assert.throws(
+      () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_RUNNER_REGISTRY_CA_FILE: value }),
+      /absolute path without commas/,
+      value
+    )
+  }
+})
+
 test('build-network configuration fails closed on private resolvers and bad ranges', () => {
   const base = { BUILD_RUNNER_TOKEN: TOKEN }
   assert.throws(
