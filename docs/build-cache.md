@@ -487,17 +487,19 @@ works. The same test covers `169.254.170.2`, `100.100.100.200`,
 
 ### 8.1 Configuration
 
-| Setting                            | Default       | Meaning                                             |
-| ---------------------------------- | ------------- | --------------------------------------------------- |
-| `BUILD_CACHE_MODE`                 | `per-project` | `off` or `per-project`; no shared mode.             |
-| `BUILD_CACHE_MAX_PERCENT`          | `20`          | Share of the cache filesystem used as the hard cap. |
-| `BUILD_CACHE_MAX_BYTES`            | `0`           | Absolute override; `0` uses the percentage.         |
-| `BUILD_CACHE_MIN_BYTES`            | `2 GiB`       | Floor when the percentage is small.                 |
-| `BUILD_CACHE_TTL_HOURS`            | `168`         | Idle state older than this is eviction-eligible.    |
-| `BUILD_CACHE_TARGET_PERCENT`       | `90`          | Evict down to this share of the cap (hysteresis).   |
-| `BUILD_CACHE_PER_OWNER_MAX_BYTES`  | `0`           | Optional per-owner ceiling; `0` means global only.  |
-| `BUILD_CACHE_EVICTION_INTERVAL_MS` | `900000`      | Periodic eviction pass; also runs after builds.     |
-| `BUILD_CACHE_WORKER_IDLE_MS`       | `600000`      | Stop an idle worker without deleting its state.     |
+| Setting                                | Default       | Meaning                                             |
+| -------------------------------------- | ------------- | --------------------------------------------------- |
+| `BUILD_CACHE_MODE`                     | `per-project` | `off` or `per-project`; no shared mode.             |
+| `BUILD_CACHE_MAX_PERCENT`              | `20`          | Share of the cache filesystem used as the hard cap. |
+| `BUILD_CACHE_MAX_BYTES`                | `0`           | Absolute override; `0` uses the percentage.         |
+| `BUILD_CACHE_MIN_BYTES`                | `2 GiB`       | Floor when the percentage is small.                 |
+| `BUILD_CACHE_TTL_HOURS`                | `168`         | Idle state older than this is eviction-eligible.    |
+| `BUILD_CACHE_TARGET_PERCENT`           | `90`          | Evict down to this share of the cap (hysteresis).   |
+| `BUILD_CACHE_PER_OWNER_MAX_BYTES`      | `0`           | Optional per-owner ceiling; `0` means global only.  |
+| `BUILD_CACHE_EVICTION_INTERVAL_MS`     | `900000`      | Periodic eviction pass; also runs after builds.     |
+| `BUILD_CACHE_WORKER_IDLE_MS`           | `600000`      | Stop an idle worker without deleting its state.     |
+| `BUILD_CACHE_METRICS_PORT`             | `9496`        | Loopback Prometheus endpoint port (§9.2); `0` off.  |
+| `BUILD_CACHE_METRICS_MAX_OWNER_LABELS` | `100`         | Owner label sets exported before `other`.           |
 
 The effective hard cap is computed once at startup from the filesystem that
 contains the cache root:
@@ -641,8 +643,16 @@ text format:
 | `openflare_build_cache_protected_entries`   | gauge   | none                                                             |
 
 Cardinality is bounded: at most a configured number of owner label sets are
-exported; additional owners are aggregated into an `other` bucket. Labels are
-identifiers only and are never user-controlled names or secret material.
+exported (`BUILD_CACHE_METRICS_MAX_OWNER_LABELS`, default 100); additional
+owners are aggregated into an `other` bucket whose bytes are the sum of the
+overflow. The largest owners keep their identifiers. Labels are identifiers
+only and are never user-controlled names or secret material. The endpoint
+binds `127.0.0.1` only (`BUILD_CACHE_METRICS_PORT`, default 9496; `0`
+disables it) and serves `GET /metrics` in Prometheus text format. A build
+counts as `hit` when its cache state was attached from a previous build,
+`cold` when it started a fresh state, and `skipped` when it ran without a
+cache identity; `reason="over_capacity"` counts eviction passes that ended
+with the protected set alone above the cap.
 
 Hit ratio is derived as
 `rate(steps_total{result="hit"}) / (rate(steps_total{result="hit"}) + rate(steps_total{result="miss"}))`.
@@ -822,7 +832,13 @@ This design is split so each step is reviewable and leaves the platform safe:
 5. **Egress policy.** Network namespace rules, public DNS, metadata and
    control-plane denials, and the fake-service integration tests.
 6. **Eviction and metrics.** Periodic eviction, metrics endpoint, cardinality
-   bounds and the release-matrix tests.
+   bounds and the release-matrix tests. Implemented: the loopback
+   Prometheus endpoint with the §9.2 series and the `other` cardinality
+   bucket, plus the §13.3 cases in the release-matrix build-pipeline and
+   build-network lanes (hit-ratio rebuilds, one-file change, build-arg cold
+   start, secret-sentinel history/layer scan, eviction host snapshot). The
+   changed-platform cold start is proven at the policy level (the scope key
+   includes the platform) because phase 1 builds a single platform.
 
 Remaining work after this document is therefore the implementation slices
 above. The acceptance criteria stay open until the release matrix in §13.3

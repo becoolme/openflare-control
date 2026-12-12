@@ -370,12 +370,16 @@ export interface ImageBuildCachePolicy {
 }
 
 /**
- * Step 2 of the build-cache sequence (§15) records the policy on the job but
- * keeps it `off` until validated cache attach lands (§15 step 4); the
- * recording shape and the claim field are what later steps build on. The
- * per-owner worker slots themselves exist in the runner (step 3).
+ * Cache policy recorded on every enqueued job row. The per-owner worker,
+ * validated cache attach and eviction all exist in the runner (§15 steps
+ * 3-6), so new jobs record `per-project`. Actual cache use is still gated
+ * twice before a layer is reused: the claim forces `off` for a container
+ * without a complete owner tuple, and a runner whose own
+ * `BUILD_CACHE_MODE` is `off` runs the build uncached regardless. Recording
+ * `per-project` here is inert until an operator enables cache mode on the
+ * runner that claims the job.
  */
-export const DEFAULT_IMAGE_BUILD_CACHE_POLICY: ImageBuildCachePolicy = { mode: 'off' }
+export const DEFAULT_IMAGE_BUILD_CACHE_POLICY: ImageBuildCachePolicy = { mode: 'per-project' }
 
 /**
  * Hard bound on the queued-owner snapshot returned with a claim (§8.4). The
@@ -457,7 +461,7 @@ export function normalizeProtectedOwners(
  */
 export function normalizeImageBuildCachePolicy(value: unknown): ImageBuildCachePolicy {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { ...DEFAULT_IMAGE_BUILD_CACHE_POLICY }
+    return { mode: 'off' }
   }
   const mode = (value as { mode?: unknown }).mode
   return { mode: mode === 'per-project' ? 'per-project' : 'off' }

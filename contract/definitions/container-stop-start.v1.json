@@ -3,6 +3,20 @@
   "id": "container-stop-start",
   "version": 1,
   "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": ["stopTimeoutSecs"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema patchContainerInput in apps/plane/src/containerSpec.ts (shared specFields). apps/plane/src/containerSpec.unit.test.ts covers intake bounds and set/clear semantics; apps/plane/src/standaloneContainers.e2e.test.ts covers create/PATCH round-trip, null clearing back to the cell default, and the containerStopTimeout capability gate omitting the wire field; packages/control/test/standaloneDesired.test.ts covers the stopTimeoutSecs wire field.",
+      "io": "body"
+    }
+  ],
   "responseCoverage": [
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",

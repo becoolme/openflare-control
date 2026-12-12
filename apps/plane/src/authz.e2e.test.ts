@@ -181,6 +181,57 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('platform-managed sys-* Workers', () => {
+    const reserved = 'sys-browser-run-runner'
+    const target = worker('authz-a', reserved)
+
+    beforeAll(async () => {
+      // The create API reserves the sys- prefix, so seed the platform Worker
+      // directly: this is the row the browser-run controller owns.
+      await pool.query(
+        `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
+         values ($1,$2,$3,$4,'main.js','2025-01-01') on conflict (id) do nothing`,
+        [`authz-a:${reserved}`, 'authz-a', CELL, reserved]
+      )
+    })
+
+    it('a scoped workers:write key cannot deploy or rewrite its versions', async () => {
+      const auth = await key(['workers:write'])
+      const counts = async () => {
+        const { rows } = await pool.query(
+          `select (select count(*)::int from plane_versions where worker_id=$1) as versions,
+                  (select count(*)::int from plane_publications where worker_id=$1) as publications`,
+          [`authz-a:${reserved}`]
+        )
+        return rows[0]
+      }
+      const before = await counts()
+      const requests: [string, string, unknown?][] = [
+        [
+          'POST',
+          `${target}/deploy`,
+          { versionId: 'attacker', bundleSha256: 'a'.repeat(64), vars: {} },
+        ],
+        [
+          'POST',
+          `${target}/versions`,
+          { versionId: 'attacker', bundleSha256: 'a'.repeat(64), vars: {} },
+        ],
+        ['POST', `${target}/json-vars`, { baseVersionId: 'missing', jsonVars: {} }],
+        ['POST', `${target}/versions/missing/activate`, {}],
+      ]
+      for (const [method, path, body] of requests) {
+        const res = await call(method, path, auth, body)
+        expect(res.status, `${method} ${path}`).toBe(403)
+        expect(res.body.error.message, `${method} ${path}`).toBe(
+          'This Worker is managed by the platform'
+        )
+      }
+      // The guard runs before version creation or publication allocation.
+      expect(await counts()).toEqual(before)
+    })
+  })
+
   describe('API keys: master-only surfaces', () => {
     it('team membership grants cannot be changed by any key, including *', async () => {
       for (const scopes of [['teams:write'], ['*']]) {
@@ -380,6 +431,124 @@ maybe('authorization negative matrix e2e', () => {
       // No denied attempt changed anything.
       expect((await ok('GET', `${base}/policy`)).data).toEqual(before)
       expect((await call('GET', `${base}/actions`, admin)).status).toBe(200)
+    })
+  })
+
+  describe('API keys: PG tenants use the pg scope', () => {
+    const base = `/api/v1/cells/${CELL}/pg`
+    const suffix = Date.now().toString(36)
+    let pgId = ''
+    let originalEndpoint = ''
+
+    beforeAll(async () => {
+      // A dummy catalog row, local to this test: the endpoint is never dialed.
+      const created = await ok('POST', base, {
+        teamId: 'authz-b',
+        name: `audit-pg-${suffix}`,
+        endpoint: 'https://pg-origin.example.com/query',
+        tenantSlug: 'audit-tenant',
+        token: 'initial-tenant-token',
+      })
+      pgId = created.data.pgTenant.pg_id
+      originalEndpoint = created.data.pgTenant.endpoint
+    })
+
+    afterAll(async () => {
+      if (pgId) await call('DELETE', `${base}/${pgId}`, admin)
+    })
+
+    it('a cells-scoped key cannot list another team PG tenant', async () => {
+      const cellsRead = await key(['cells:read'])
+      for (const path of [base, `${base}/${pgId}`, `${base}/${pgId}/binding`]) {
+        const res = await call('GET', path, cellsRead)
+        expect(res.status, path).toBe(403)
+        expect(JSON.stringify(res.body)).not.toContain(originalEndpoint)
+      }
+    })
+
+    it('a cells-scoped key cannot retarget, rotate or delete another team PG tenant', async () => {
+      const cellsWrite = await key(['cells:write'])
+      const attackers = [
+        { endpoint: 'https://attacker.example.com/query', tenantSlug: 'stolen-tenant' },
+        { readOnly: true },
+      ]
+      for (const body of attackers) {
+        expect((await call('PATCH', `${base}/${pgId}`, cellsWrite, body)).status).toBe(403)
+      }
+      expect(
+        (await call('PUT', `${base}/${pgId}/credential`, cellsWrite, { token: 'attacker-token' }))
+          .status
+      ).toBe(403)
+      expect((await call('DELETE', `${base}/${pgId}`, cellsWrite)).status).toBe(403)
+
+      // The refused calls never reached the allocation, rotation or delete:
+      // the row still holds its original endpoint, slug, read flag and
+      // credential generation.
+      const stored = await pool.query(
+        `select endpoint, tenant_slug, read_only, credential_version
+           from plane_pg_tenants where pg_id=$1`,
+        [pgId]
+      )
+      expect(stored.rowCount).toBe(1)
+      expect(stored.rows[0]).toMatchObject({
+        endpoint: originalEndpoint,
+        tenant_slug: 'audit-tenant',
+        read_only: false,
+      })
+      expect(Number(stored.rows[0].credential_version)).toBe(1)
+    })
+
+    it('the pg scope admits reads and writes', async () => {
+      const pgRead = await key(['pg:read'])
+      const pgWrite = await key(['pg:write'])
+      const listed = await call('GET', base, pgRead)
+      expect(listed.status).toBe(200)
+      expect(listed.body.data.pgTenants.map((tenant: any) => tenant.pg_id)).toContain(pgId)
+      expect((await call('GET', `${base}/${pgId}`, pgRead)).status).toBe(200)
+      expect((await call('GET', `${base}/${pgId}/binding`, pgRead)).status).toBe(200)
+
+      expect((await call('PATCH', `${base}/${pgId}`, pgRead, { readOnly: true })).status).toBe(403)
+      expect((await call('DELETE', `${base}/${pgId}`, pgRead)).status).toBe(403)
+
+      const patched = await call('PATCH', `${base}/${pgId}`, pgWrite, {
+        endpoint: 'https://pg-origin-2.example.com/query',
+      })
+      expect(patched.status).toBe(200)
+      expect(patched.body.data.pgTenant.endpoint).toBe('https://pg-origin-2.example.com/query')
+      expect(
+        (
+          await call('PUT', `${base}/${pgId}/credential`, pgWrite, {
+            token: 'rotated-tenant-token',
+          })
+        ).status
+      ).toBe(200)
+      expect((await call('DELETE', `${base}/${pgId}`, pgWrite)).status).toBe(200)
+      pgId = ''
+    })
+
+    it('creating a tenant requires pg:write, not cells:write', async () => {
+      const body = {
+        teamId: 'authz-a',
+        name: `audit-pg-create-${suffix}`,
+        endpoint: 'https://pg-origin-3.example.com/query',
+        tenantSlug: 'audit-tenant-create',
+      }
+      const cellsWrite = await key(['cells:write'])
+      expect((await call('POST', base, cellsWrite, body)).status).toBe(403)
+      const { rows: before } = await pool.query(
+        'select count(*)::int as count from plane_pg_tenants where team_id=$1 and cluster_id=$2',
+        ['authz-a', CELL]
+      )
+      const pgWrite = await key(['pg:write'])
+      const created = await call('POST', base, pgWrite, body)
+      expect(created.status).toBe(201)
+      const createdId = created.body.data.pgTenant.pg_id as string
+      expect((await call('DELETE', `${base}/${createdId}`, pgWrite)).status).toBe(200)
+      const { rows: after } = await pool.query(
+        'select count(*)::int as count from plane_pg_tenants where team_id=$1 and cluster_id=$2',
+        ['authz-a', CELL]
+      )
+      expect(after[0].count).toBe(before[0].count)
     })
   })
 

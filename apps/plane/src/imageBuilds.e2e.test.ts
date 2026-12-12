@@ -696,7 +696,7 @@ maybe('internal image-build runner queue e2e', () => {
         username: PUSH_USER,
         password: PUSH_PASSWORD,
       },
-      cachePolicy: { mode: 'off' },
+      cachePolicy: { mode: 'per-project' },
       protectedOwners: expect.any(Array),
       attempt: 1,
     })
@@ -3509,7 +3509,7 @@ maybe('internal image-build runner queue e2e', () => {
       projectId: firstOwner.projectId,
       environmentId: firstOwner.environmentId,
       containerId: firstOwner.containerId,
-      cachePolicy: { mode: 'off' },
+      cachePolicy: { mode: 'per-project' },
     })
 
     // The cache policy is recorded on the job row, not invented at claim time.
@@ -3517,7 +3517,7 @@ maybe('internal image-build runner queue e2e', () => {
       'select cache_policy from plane_image_builds where build_id=$1',
       [job.buildId]
     )
-    expect(stored.rows[0].cache_policy).toEqual({ mode: 'off' })
+    expect(stored.rows[0].cache_policy).toEqual({ mode: 'per-project' })
 
     // Both the claimed owner and the still-queued second owner are protected.
     // Entries are identifier tuples only: no build-arg values, no push

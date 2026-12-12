@@ -1,4 +1,6 @@
+import { BuildCacheMetrics } from 'openflare-build-cache'
 import { Redactor, WorkspaceManager, conciseText } from 'openflare-runner-core'
+import { startBuildCacheMetricsServer } from './lib/cacheMetricsServer.mjs'
 import { loadConfig } from './lib/config.mjs'
 import { BuildContextExtractor } from './lib/context.mjs'
 import { BuildKitExecutor } from './lib/buildkit.mjs'
@@ -32,6 +34,12 @@ try {
   // complete owner tuple before the executor uses a slot. Initialization
   // runs the startup sweep (abandoned work dirs, expired leases only) and
   // loads or creates the runner cache key before any build is claimed.
+  // §9.2 counters exist in both cache modes: cache-off builds still count
+  // as `skipped` solves, and the gauges stay at zero without cache state.
+  const cacheMetrics = new BuildCacheMetrics({
+    maxOwnerLabelSets: config.cacheMetricsMaxOwnerLabels,
+  })
+
   /** @type {BuildCacheSlotManager | null} */
   let cacheSlots = null
   /** @type {BuildCacheEvictionManager | null} */
@@ -57,6 +65,7 @@ try {
       config: config.cacheConfig,
       slots: cacheSlots,
       logger,
+      metrics: cacheMetrics,
     })
   }
 
@@ -65,6 +74,7 @@ try {
     cacheSlots,
     runnerCacheKey,
     cacheAdmission: cacheEviction,
+    cacheMetrics,
     logger,
     networkImage: config.networkImage,
     dnsServers: config.dnsServers,
@@ -110,11 +120,34 @@ try {
 
   process.on('SIGTERM', () => service.stop())
   process.on('SIGINT', () => service.stop())
+
+  // Loopback-only §9.2 endpoint. A bind failure (for example a busy port on
+  // a host-mode runner) must not block builds: the endpoint is
+  // observability, so it logs and the runner continues without it.
+  /** @type {Awaited<ReturnType<typeof startBuildCacheMetricsServer> | null>} */
+  let cacheMetricsServer = null
+  if (config.cacheMetricsPort > 0) {
+    try {
+      cacheMetricsServer = await startBuildCacheMetricsServer({
+        metrics: cacheMetrics,
+        port: config.cacheMetricsPort,
+      })
+      logger.info(
+        `build cache metrics listening on ${cacheMetricsServer.host}:${cacheMetricsServer.port}`
+      )
+    } catch (error) {
+      logger.warn(
+        `build cache metrics endpoint could not start (non-fatal): ${conciseText(error instanceof Error ? error.message : error, 300)}`
+      )
+    }
+  }
+
   logger.info(`build-runner ${config.runnerId} polling ${config.planeUrl}`)
   try {
     await service.run()
   } finally {
     cacheEviction?.stop()
+    if (cacheMetricsServer !== null) await cacheMetricsServer.close().catch(() => {})
   }
   // Stop idle cache workers on shutdown; their state stays for next start.
   await cacheSlots?.close()

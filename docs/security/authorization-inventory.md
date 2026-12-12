@@ -349,11 +349,17 @@ self-service environment editing requires an explicit role design before any
 route is added to the member allow-list.
 
 Cell render inputs necessarily carry decrypted secret material for every
-tenant on that cell. The management route is master-only and the runtime pull
-requires the per-cell token; therefore a cell controller/runtime host is part
-of the trusted computing base for all tenants placed on that cell. Tenant
-placement, runtime sandboxing (`runsc` by default), render-input file
-permissions, backups, and log redaction are part of the isolation boundary.
+tenant on that cell. The management route is master-only and, for an
+interactive console session, is the critical `cells.render_inputs.read`
+sensitive-read step-up action (Recommended `grace`); the runtime pull requires
+the per-cell token. The cell-scoped imported certificate route likewise returns
+decrypted TLS private keys to the trusted materializer; it is master-only and,
+for an interactive console session, protected as the critical
+`certificates.private_key.read` sensitive-read step-up action (Recommended
+`grace`). Therefore a cell controller/runtime host is part of the trusted
+computing base for all tenants placed on that cell. Tenant placement, runtime
+sandboxing (`runsc` by default), render-input file permissions, backups, and
+log redaction are part of the isolation boundary.
 
 ## API key scope resolution
 
@@ -398,14 +404,15 @@ permissions, backups, and log redaction are part of the isolation boundary.
 
 ## Holes closed by this inventory
 
-| #   | Hole                                                                                                                                                                                                     | Fix                                                                                                                             |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account. | Scope is derived from the matched route template; parameter positions are opaque.                                               |
-| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                   | `members` is a master-only segment.                                                                                             |
-| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                                                                       |
-| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below).                                               |
-| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days. |
-| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                            | `secrets-store` is a master-only segment, re-checked in each handler.                                                           |
+| #   | Hole                                                                                                                                                                                                                                                             | Fix                                                                                                                             |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account.                                                         | Scope is derived from the matched route template; parameter positions are opaque.                                               |
+| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                                                                           | `members` is a master-only segment.                                                                                             |
+| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                                                                                       | `render-inputs` is a master-only segment.                                                                                       |
+| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                                                                         | Entries are checked against the append-only worker placement history (see below).                                               |
+| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.                                                          | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days. |
+| 6   | A `teams:read`/`teams:write` key could list, overwrite or delete team secrets-store values that the team's Workers consume, enabling cross-tenant secret injection or denial.                                                                                    | `secrets-store` is a master-only segment, re-checked in each handler.                                                           |
+| 7   | `pg` was absent from the API-key resource list, so PG tenant management inherited the broad `cells` path scope: a `cells:read` key could list every team's PG endpoint and slug, and a `cells:write` key could retarget a tenant, rotate its token or delete it. | `pg` is an API-key resource, so reads need `pg:read` and mutations need `pg:write`, the same split as `hyperdrive`.             |
 
 ## Cell meter ownership
 
@@ -560,6 +567,25 @@ keys and a read key on `PUT`/`DELETE` get 403; a read key reaches the handler
 on `GET`) and `appGitSources.e2e.test.ts` (connect/read/replace/disconnect
 round-trip, ownership and repository refusals, secret collision, flag-off
 behavior, audit events and unchanged app configuration).
+
+## Worker GitHub source bindings
+
+`POST /api/v1/cells/:cellId/workers` accepts an optional `git` import, and
+`PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding`
+connects or replaces the source of an existing Worker. Both paths apply the
+same installation ownership rule as the app source routes: a team may bind an
+installation it already binds, and otherwise only an installation no other
+team binds, so a team cannot claim an installation another team already uses.
+A foreign claim is `403 OF_GIT_INSTALLATION_NOT_OWNED` before GitHub is asked
+about the repository and before the write commits; a failed import rolls back
+the Worker creation and leaves no binding or job behind. The check runs under
+the `plane-git-installation:<id>` advisory lock so two teams cannot both win a
+first claim. Disconnecting with `status: "DISABLED"` remains available while
+the installation is suspended.
+
+Pinned by `gitDeployments.e2e.test.ts` (a cross-team import rolls back the new
+Worker, binding and job, and a cross-team binding is refused without a GitHub
+probe).
 
 ## Standalone app manual redeploy
 

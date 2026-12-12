@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { stat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { BuildCacheMetrics } from 'openflare-build-cache'
 import {
   BuildCacheEvictionManager,
   DEFAULT_BUILD_CACHE_LEASE_GRACE_MS,
@@ -137,7 +138,7 @@ function managerConfig(overrides = {}) {
 /**
  * @param {string} cacheRoot
  * @param {Record<string, unknown>} [overrides]
- * @param {{ slots?: object, clock?: ManualClock, logger?: { info(m: string): void, warn(m: string): void, error(m: string): void } }} [options]
+ * @param {{ slots?: object, clock?: ManualClock, logger?: { info(m: string): void, warn(m: string): void, error(m: string): void }, metrics?: BuildCacheMetrics | null }} [options]
  */
 function manager(cacheRoot, overrides = {}, options = {}) {
   /** @type {string[]} */
@@ -148,6 +149,7 @@ function manager(cacheRoot, overrides = {}, options = {}) {
       cacheRoot,
       config: managerConfig(overrides),
       slots: options.slots ?? null,
+      metrics: options.metrics ?? null,
       clock: options.clock ?? new ManualClock(),
       leaseGraceMs: 0,
       logger: options.logger ?? {
@@ -470,4 +472,44 @@ test('the lease grace keeps a stale requeued lease protected', () => {
     ),
     false
   )
+})
+
+test('eviction records §9.2 counters and a snapshot without corrupt-owner labels', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-metrics-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const expired = storageId('a')
+    const leased = storageId('b')
+    const corrupt = storageId('c')
+    await writeState(cacheRoot, { storageId: expired, lastUsedAt: START - 2 * DAY })
+    await writeState(cacheRoot, {
+      storageId: leased,
+      lastUsedAt: START - HOUR,
+      lease: { buildId: 'bld_0123456789abcdef01234567', expiresAt: START + HOUR },
+    })
+    await writeState(cacheRoot, { storageId: corrupt, metadata: false })
+
+    const metrics = new BuildCacheMetrics()
+    const { manager: eviction } = manager(cacheRoot, {}, { metrics })
+    const result = await eviction.run('manual')
+    assert.deepEqual(result.plan.evictions.map((entry) => entry.reason).sort(), ['corrupt', 'ttl'])
+
+    const text = metrics.render()
+    assert.match(text, /openflare_build_cache_evictions_total\{reason="ttl"\} 1/)
+    assert.match(text, /openflare_build_cache_evictions_total\{reason="corrupt"\} 1/)
+    const ttlBytes = /openflare_build_cache_evicted_bytes_total\{reason="ttl"\} (\d+)/.exec(text)
+    assert.ok(ttlBytes && Number(ttlBytes[1]) > 0, 'ttl eviction freed no bytes')
+    // The leased state survives with its owner labels; the corrupt state's
+    // placeholder owner (which embeds a storage id) never becomes a label.
+    assert.match(
+      text,
+      /openflare_build_cache_size_bytes\{team_id="team-a",project_id="prj_1",container_id="ctr_1"\} \d+/
+    )
+    assert.equal(text.includes('corrupt-'), false)
+    assert.equal(text.includes(corrupt), false)
+    assert.match(text, /openflare_build_cache_entries 1/)
+    assert.match(text, /openflare_build_cache_protected_entries 1/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

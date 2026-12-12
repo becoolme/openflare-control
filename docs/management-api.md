@@ -346,7 +346,7 @@ edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 any API key, member or worker token. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
-`r2`, `queues`, `hyperdrive`, `workflows`, `durable-objects`, `domains`,
+`r2`, `queues`, `hyperdrive`, `pg`, `workflows`, `durable-objects`, `domains`,
 `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
 `containers`, `browser-run` and `notifications`, or `*` for full resource
 access. The scope each operation needs is published per operation in the
@@ -940,6 +940,15 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 
 Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
 
+`PUT /r2/buckets/{name}/public-access` turns on read-only HTTP serving and
+assigns the automatic platform-managed hostname `<bucket>.<default worker
+domain>`. `POST/DELETE /r2/buckets/{name}/domains` attach or remove a custom
+hostname. Only the automatic name is `VERIFIED` without a DNS proof: an
+operator-supplied name is claimed `PENDING/CUSTOM` and the response carries a
+`verification` object with the `_openflare.<host>` TXT record. It starts serving
+only after `POST /r2/buckets/{name}/domains/{hostname}/verify` finds that
+record.
+
 New catalog KV namespaces and R2 buckets return `shared_storage: true`. Use
 the logical `namespace_id` or `bucket_name` in a Worker binding. Each new
 version pins the matching physical address used by cell operations in the
@@ -1036,7 +1045,10 @@ Credential rotation increments `credential_version` and is
 reflected only in cell render-inputs, never in desired state or admin reads.
 
 PG tenant rows are cell/team-scoped catalog entries for the of-native HTTP
-Postgres binding. `endpoint` and `tenantSlug` are non-secret connection
+Postgres binding. The resource has its own API-key scope, mirroring
+Hyperdrive: reads need `pg:read` and mutations (create, PATCH, credential
+rotation, delete) need `pg:write`, while `cells:*` does not reach the PG
+catalog. `endpoint` and `tenantSlug` are non-secret connection
 metadata; the token is write-only, encrypted at rest, never returned by admin
 reads, and delivered only through the provider-only `pg` map in cell
 render-inputs. Creation is not idempotent for the same reason as Hyperdrive:

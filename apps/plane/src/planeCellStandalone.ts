@@ -317,6 +317,13 @@ export async function planeCellStandaloneState(
         return volumeId ? [{ volumeId, mountPath: v.mountPath, readOnly: v.readOnly }] : []
       }),
       restartPolicy: spec.restartPolicy,
+      // A per-container stop timeout is a tuning knob, not a correctness
+      // requirement: cells that do not report `containerStopTimeout` reject
+      // the unknown field, so the plane omits it there and the cell default
+      // grace applies instead of failing the whole publication.
+      ...(spec.stopTimeoutSecs !== undefined && caps?.containerStopTimeout === true
+        ? { stopTimeoutSecs: spec.stopTimeoutSecs }
+        : {}),
       ...(spec.readonlyRootfs ? { readonlyRootfs: true } : {}),
       ...(entry.stopped ? { stopped: true } : {}),
     })

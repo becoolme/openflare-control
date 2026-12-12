@@ -26,7 +26,13 @@ import {
   isValidGitHubRepositoryName,
   isValidRootDirectory,
 } from '../gitDeploymentModel.js'
-import { type AdminDeps, type Row, isUniqueViolation, rows, s } from './context.js'
+import {
+  assertGitHubInstallationOwnedByTeam,
+  loadActiveGitHubInstallation as loadActiveGitHubInstallationRow,
+  type GitHubInstallationRow,
+  type InstallationQueryable,
+} from '../gitInstallationOwnership.js'
+import { type AdminDeps, type Row, isUniqueViolation, s } from './context.js'
 
 const installationId = z.string().regex(/^[0-9]{1,39}$/)
 const branch = z.string().refine(isValidGitBranch)
@@ -90,33 +96,25 @@ export function repositoryOf(repository: string): { owner: string; name: string 
   return { owner, name }
 }
 
+/** The pooled or transaction-scoped database a binding helper runs on. */
+function installationQueryable(db: AdminDeps | PoolClient): InstallationQueryable {
+  return 'pool' in db ? db.pool : db
+}
+
 /**
  * Installations are installation-wide credentials, so an arbitrary numeric id
- * is not team authorization. A team may keep using an installation it already
- * binds; the first team to bind an installation claims it, and another team is
- * then refused. The advisory lock makes that first claim atomic.
+ * is not team authorization. The shared ownership module is the single rule
+ * every binding path applies; see {@link assertGitHubInstallationOwnedByTeam}.
  */
 export async function assertGitHubInstallationOwned(
   db: AdminDeps | PoolClient,
   team: string,
-  installation: Row
+  installation: { installation_id?: unknown }
 ): Promise<void> {
-  const [otherTeam] = await rows(
-    db,
-    `select team_id from plane_git_repositories where installation_id=$1 and team_id<>$2 limit 1`,
-    [s(installation.installation_id), team]
-  )
-  if (!otherTeam) return
-  const [ownTeam] = await rows(
-    db,
-    `select 1 from plane_git_repositories where installation_id=$1 and team_id=$2 limit 1`,
-    [s(installation.installation_id), team]
-  )
-  if (ownTeam) return
-  throw new OfControlError(
-    403,
-    'GitHub installation is not owned by this team',
-    'OF_GIT_INSTALLATION_NOT_OWNED'
+  await assertGitHubInstallationOwnedByTeam(
+    installationQueryable(db),
+    team,
+    s(installation.installation_id)
   )
 }
 
@@ -124,32 +122,14 @@ export async function loadActiveGitHubInstallation(
   db: AdminDeps | PoolClient,
   id: string,
   lock = false
-): Promise<Row> {
-  const [installation] = await rows(
-    db,
-    `select installation_id, account_login, status, app_id, private_key_secret_ref
-       from plane_github_installations
-      where installation_id=$1${lock ? '\n      for update' : ''}`,
-    [id]
-  )
-  if (!installation) {
-    throw new OfControlError(
-      404,
-      'GitHub installation not found',
-      'OF_GITHUB_INSTALLATION_NOT_FOUND'
-    )
-  }
-  if (s(installation.status) !== 'ACTIVE') {
-    throw new OfControlError(
-      409,
-      'GitHub installation is not active',
-      'OF_GITHUB_INSTALLATION_INACTIVE'
-    )
-  }
-  return installation
+): Promise<GitHubInstallationRow> {
+  return loadActiveGitHubInstallationRow(installationQueryable(db), id, lock)
 }
 
-export function assertRepositoryInInstallationAccount(owner: string, installation: Row): void {
+export function assertRepositoryInInstallationAccount(
+  owner: string,
+  installation: { account_login?: unknown }
+): void {
   if (owner.toLowerCase() !== s(installation.account_login).toLowerCase()) {
     throw new OfControlError(
       403,

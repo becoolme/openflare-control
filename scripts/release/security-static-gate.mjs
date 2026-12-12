@@ -28,6 +28,37 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 const requiredTokens = [
   {
+    file: 'scripts/restore.sh',
+    why: 'root restore requires an independent artifact digest, safe staged extraction, and the release compose template instead of archive-supplied orchestration',
+    tokens: [
+      'root restore requires --sha256 HEX',
+      '--skip-verify is accepted only with --verify-only',
+      'restore_archive_extract',
+      'ignoring archived state/docker-compose.yml',
+      'COMPOSE_FILE="${REPO_ROOT}/docker-compose.all-in-one.yml"',
+    ],
+  },
+  {
+    file: 'scripts/install/lib/restorearchive.sh',
+    why: 'backup archives extract as ordinary files/directories inside the backup contract without archive ownership, permission, link or traversal control',
+    tokens: [
+      '--no-same-owner',
+      '--no-same-permissions',
+      'member path traversal',
+      'not a regular file or directory',
+      'restore_archive_validate_members',
+    ],
+  },
+  {
+    file: 'scripts/install/lib/cli.sh',
+    why: 'ofctl restore cannot turn an archive-adjacent checksum or verification bypass into restore authorization',
+    tokens: [
+      'corruption detection only, not restore authorization',
+      '--skip-verify cannot prepare a root restore',
+      'restore_archive_extract',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/index.ts',
     why: 'the management API authenticates every non-PKCE route before dispatch',
     tokens: [
@@ -62,13 +93,17 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/workerGuards.ts',
-    why: 'preview Workers are plane-owned and refused by the general Worker routes',
-    tokens: ['export function assertNotPreviewWorker', 'OF_PREVIEW_MANAGED'],
+    why: 'platform-managed and preview Workers are plane-owned and refused by the general Worker routes',
+    tokens: [
+      'export function assertNotSystemWorker',
+      'export function assertNotPreviewWorker',
+      'OF_PREVIEW_MANAGED',
+    ],
   },
   {
     file: 'apps/plane/src/admin/workers.ts',
-    why: 'Worker version and settings routes refuse preview Workers',
-    tokens: ['assertNotPreviewWorker(name)'],
+    why: 'every Worker deploy and version route refuses platform-managed and preview Workers',
+    tokens: [{ token: 'assertNotSystemWorker(name)', min: 5 }],
   },
   {
     file: 'apps/plane/src/admin/workerLifecycleRoutes.ts',
