@@ -43,14 +43,11 @@ export function artifactName(kind, jobId, now = new Date(), { encrypted = false 
 }
 
 /**
- * Integrity sidecar written next to every artifact: `<artifact>.sha256` in
- * `sha256sum` format, so `sha256sum -c` works from the backup dir. It is a
- * corruption check only: the sidecar is stored and uploaded alongside the
- * artifact (offsite copies share the destination credentials and prefix), so
- * scripts/restore.sh does not accept it as an independent trust gate by
- * default — a restore needs the plane-recorded artifactSha256 (--sha256),
- * or an explicit --trust-adjacent-sidecar opt-in — and refuses any mismatch
- * before decrypting.
+ * Corruption-detection sidecar written next to every artifact:
+ * `<artifact>.sha256` in `sha256sum` format, so `sha256sum -c` works from the
+ * backup dir. It is stored and uploaded alongside the artifact, so it shares
+ * the artifact's trust domain; restore authorization is the independently
+ * recorded console/API artifactSha256 instead.
  */
 export const checksumSidecarName = (file) => `${file}.sha256`
 export const checksumSidecarContent = (file, sha256) => `${sha256}  ${file}\n`
@@ -90,9 +87,10 @@ export const backupSources = (config) => {
   ]
 }
 
-/** `tar -czf <output> -C <parent> --transform s,^<base>,<name>, <base>` per
- * existing source. Missing sources are skipped, matching the old copy loop's
- * "empty or absent is not a failure" behaviour. */
+/** `tar -czf <output> -C <parent> <base>` per existing source, with exact
+ * path-prefix transforms when the archive name differs. Missing sources are
+ * skipped, matching the old copy loop's "empty or absent is not a failure"
+ * behaviour. */
 export function tarSourceArgs(sources, output = '-') {
   const args = ['-czf', output]
   for (const source of sources) {
