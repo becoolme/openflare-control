@@ -75,27 +75,31 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 
 ```bash
 # 加密备份：提供离线 identity（或设置 OPENFLARE_BACKUP_AGE_IDENTITY）和 console/API 独立记录的 artifactSha256
-sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./openflare-backup.agekey --sha256 <artifactSha256>
+sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
+  --sha256 <artifactSha256> --identity ./openflare-backup.agekey
 # 旧的明文备份：照常恢复，脚本会给出 WARNING
 sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz --sha256 <artifactSha256>
 ```
 
 **完整性校验**：backup-runner 为每个归档在旁边写一个 `sha256sum` 格式的 `<归档名>.sha256`（同时上传到每个 S3 目的地，随保留策略一起裁剪），console/API 的 `artifactSha256` 是同一个值。restore.sh 在 root/docker 检查、解密和解包**之前**先校验 sha256：
 
-- 可信期望值来自 `--sha256 HEX`（从 console/API 复制的 `artifactSha256`，必须独立于归档的存储获取）；只取摘要，不比对文件名（重命名/下载后的文件仍可校验）
-- 归档旁的 `<归档>.sha256` **默认不被信任**：它和归档存放在同一位置（异地副本与归档共用同一组 S3 凭据和前缀），能同时改写归档的攻击者可以把旁文件改成一致的新摘要。只有运维显式传入 `--trust-adjacent-sidecar` 时才接受它，且脚本会打印醒目的 WARNING——这只是防截断、位腐烂和拿错文件的**一致性校验**，不构成真实性验证
-- 不匹配一律拒绝，`--skip-verify` 也不能绕过；`--skip-verify` 只适用于没有任何校验值的旧归档，也不授权信任旁文件
-- 没有任何校验值时默认拒绝；只有在引入校验前产生的旧归档才应使用 `--skip-verify`（或 `OPENFLARE_RESTORE_SKIP_VERIFY=1`），脚本会打印醒目的 WARNING
-- `--verify-only` 只做校验后退出（不需要 root/docker），可用于定期抽查异地副本；抽查的信任结论同样应基于 `--sha256`，仅做损坏检测时可显式加 `--trust-adjacent-sidecar`
+- 真正执行 root 恢复时必须显式传入 `--sha256 HEX`（从 console/API 独立复制的 `artifactSha256`）；归档旁的 `<归档>.sha256` 与归档处于同一信任域（异地副本也与归档共用同一组 S3 凭据和前缀），只用于腐坏检测，不能授权恢复
+- 不匹配一律拒绝；`--verify-only` 可以使用显式 `--sha256` 抽查副本，也可以在运维明确接受“仅腐坏检测”时加 `--trust-adjacent-sidecar` 使用同目录 sidecar
+- `--skip-verify`（或 `OPENFLARE_RESTORE_SKIP_VERIFY=1`）只允许 `--verify-only` 检查引入校验前产生的旧归档；它永远不能进入解密、解包或恢复路径，也不授权信任 sidecar
+- `--verify-only` 只做校验后退出（不需要 root/docker），可用于定期抽查异地副本
 
 ```bash
-sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./key.agekey --sha256 <artifactSha256>
+sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
+  --sha256 <artifactSha256> --identity ./key.agekey
 ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --verify-only --sha256 <artifactSha256>
-# 仅当 artifactSha256 确实不可得、且接受一致性校验时（脚本会告警）：
-sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./key.agekey --trust-adjacent-sidecar
+./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --verify-only --trust-adjacent-sidecar   # 仅腐坏检测（不认证归档来源）
 ```
 
-对抗篡改依赖 age 加密（AEAD）、从 console/API 独立获取的 `artifactSha256`，以及在灾备前把 `artifactSha256` 离线保存；与归档同处一地的 `.sha256` 旁文件不能单独承担这个角色。
+校验值和归档存放在同一位置，因此 sidecar 防的是截断、位腐烂和拿错文件，而不是能同时改写两者的攻击者；恢复授权依赖从 console/API 独立获取的 `artifactSha256`（灾备前应离线保存），机密性依赖 age 加密（AEAD）。
+
+解包前 restore.sh 还会用不写入文件系统的解析器检查完整 tar 成员表：只允许 `manifest.json`、`plane.pgdump`、`bundles/`、`assets/`、`state/` 下的普通文件和目录，拒绝绝对路径、`..`、symlink、hard link、设备节点和 FIFO。解包使用 `--no-same-owner` 与 `--no-same-permissions`，随后重新推导安装器要求的 secret ownership/mode，而不是信任归档里的 uid/gid。该检查需要主机上有 `python3`。
+
+恢复流程不会执行归档里的 `state/docker-compose.yml`；该文件即使存在也会被忽略并从暂存区删除。Compose 输入始终来自运行 restore.sh 的完整 release checkout 中的 `docker-compose.all-in-one.yml`（以及 `.env` 选择的 containers/standalone overlay），归档只提供状态与秘密材料。
 
 restore.sh 按文件头（`age-encryption.org/v1`）而不是文件名判断是否加密；解密优先用主机上的 `age`，没有则用一次性的 `alpine` 容器（identity 只读挂载）。口令保护的 identity 需要交互输入，请在主机上安装 `age`；容器回退需要能拉取镜像并 `apk add age`，离线 / 隔离环境的灾备机请预先装好 `age`。解密产物只写进 0700 的临时目录（遵循 `TMPDIR`，大实例请指向有足够空间的磁盘目录）。
 

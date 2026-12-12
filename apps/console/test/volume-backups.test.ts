@@ -18,6 +18,7 @@ import VolumesPage from '~/pages/apps/[name]/volumes.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
+import UiIconButton from '~/components/ui/IconButton.vue'
 import { useAction } from '~/composables/useAction'
 import {
   backupFailure,
@@ -282,7 +283,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const mountIt = (c: Parameters<typeof mount>[0]) =>
   mount(c, {
-    global: { components: { UiBanner, UiButton, UiIcon }, stubs: { teleport: true } },
+    global: { components: { UiBanner, UiButton, UiIcon, UiIconButton }, stubs: { teleport: true } },
   })
 
 const listing = (
@@ -538,7 +539,7 @@ describe('backups page tabs', () => {
   const page = () =>
     mount(BackupsPage, {
       global: {
-        components: { UiBanner, UiButton, UiIcon },
+        components: { UiBanner, UiButton, UiIcon, UiIconButton },
         stubs: {
           teleport: true,
           VolumeBackups: defineComponent({ setup: () => () => h('div', { 'data-apps-tab': '' }) }),
@@ -557,6 +558,43 @@ describe('backups page tabs', () => {
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
     expect(w.text()).not.toContain('Offsite destinations')
     expect(w.text()).toContain('Back up now')
+  })
+
+  it('shows and copies the independent artifact sha256 needed by restore', async () => {
+    const sha256 = 'ab'.repeat(32)
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') {
+        return {
+          backups: [
+            {
+              id: 'backup-1',
+              kind: 'manual',
+              status: 'done',
+              requestedAt: null,
+              finishedAt: null,
+              artifactFile: 'backup.tar.gz.age',
+              artifactBytes: 1024,
+              artifactSha256: sha256,
+              encrypted: true,
+              uploads: [],
+              error: null,
+            },
+          ],
+        }
+      }
+      return { destinations: [] }
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const w = page()
+    await flushPromises()
+    expect(w.text()).toContain(`sha256 ${sha256.slice(0, 12)}`)
+    await w.get('[aria-label="Copy artifact sha256"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(sha256)
   })
 
   it('polls backups only while a job is active', async () => {

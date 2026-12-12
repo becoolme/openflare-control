@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 definePageMeta({
   nav: 'Backups',
   crumbs: () => [{ label: 'backups' }],
 })
 
 const { t } = useI18n()
+const { copy } = useCopy()
 
 interface BackupJob {
   id: string
@@ -167,6 +169,10 @@ async function triggerBackup() {
   else triggerError.value = action.error.value
 }
 
+function copyArtifactSha(job: BackupJob) {
+  if (job.artifactSha256) void copy(job.artifactSha256)
+}
+
 function downloadUrl(job: BackupJob) {
   return `/api/v1/backups/${encodeURIComponent(job.id)}/download`
 }
@@ -195,7 +201,8 @@ async function download(job: BackupJob) {
             Control-plane restore points: the postgres database, worker bundle/asset stores, and the
             installer state (secrets and configuration). Scheduled with retention pruning; an
             automatic snapshot also precedes every console-driven update. Restore with
-            <span class="mono" style="color: var(--t2)">scripts/restore.sh</span>.
+            <span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span>
+            and the artifact digest below.
           </template>
           <template v-else-if="tab === 'destinations'">
             S3-compatible buckets that hold offsite copies. System backups upload to every enabled
@@ -408,6 +415,20 @@ async function download(job: BackupJob) {
                 :title="job.encrypted ? 'age-encrypted archive' : 'plaintext archive'"
               >
                 {{ job.encrypted ? 'encrypted' : 'not encrypted' }}
+              </div>
+              <div
+                v-if="job.artifactSha256"
+                class="sm mono"
+                style="display: flex; align-items: center; gap: 3px"
+                :title="`restore sha256: ${job.artifactSha256}`"
+              >
+                <span>sha256 {{ job.artifactSha256.slice(0, 12) }}…</span>
+                <UiIconButton
+                  icon="copy"
+                  :size="11"
+                  label="Copy artifact sha256"
+                  @click="copyArtifactSha(job)"
+                />
               </div>
             </td>
             <td class="sm bk-err-cell">
