@@ -570,6 +570,59 @@ maybe('standalone containers e2e', () => {
     }
   })
 
+  it('refuses rollback to a GC-collected image with OF_DEPLOYMENT_IMAGE_GONE', async () => {
+    const created = await call('POST', base, createBody('gcrollback'))
+    expect(created.status).toBe(201)
+    const containerId = created.body.data.container.containerId as string
+    const firstDeploymentId = created.body.data.deployment.deploymentId as string
+    const patched = await call('PATCH', `${base}/gcrollback`, {
+      image: `ghcr.io/acme/api@${DIGEST2}`,
+    })
+    expect(patched.status).toBe(200)
+    const secondDeploymentId = patched.body.data.deployment.deploymentId as string
+    // Simulate the build-image GC ledger row for the first deployment's
+    // digest (§12.2): the tag was deleted, so a registry re-pull cannot work.
+    await pool.query(
+      `insert into plane_collected_build_images
+         (registry, repository, digest, tag, team_id, container_id, build_id)
+       values ('ghcr.io','acme/api',$1,'build-bld_gcrollback00000000',$2,$3,null)
+       on conflict (registry, repository, digest) do update
+         set container_id = excluded.container_id, collected_at = now()`,
+      [DIGEST, team, containerId]
+    )
+    try {
+      const planned = await call('GET', `${base}/gcrollback/rollback/${firstDeploymentId}/plan`)
+      expect(planned.status).toBe(200)
+      expect(planned.body.data.plan).toMatchObject({
+        rollbackable: false,
+        mode: null,
+        reason: 'image-gone',
+      })
+
+      const refused = await call('POST', `${base}/gcrollback/rollback`, {
+        deploymentId: firstDeploymentId,
+        confirmation: {
+          activeDeploymentId: planned.body.data.plan.activeDeploymentId,
+          mode: 're-pull-digest',
+          envDiff: planned.body.data.envDiff,
+        },
+      })
+      expect(refused.status).toBe(409)
+      expect(refused.body.error?.code ?? refused.body.code).toBe('OF_DEPLOYMENT_IMAGE_GONE')
+
+      // The newer, uncollected deployment remains rollback-able.
+      const kept = await call('GET', `${base}/gcrollback/rollback/${secondDeploymentId}/plan`)
+      expect(kept.status).toBe(200)
+      expect(kept.body.data.plan).toMatchObject({ rollbackable: true, mode: 're-pull-digest' })
+    } finally {
+      await pool.query(
+        'delete from plane_collected_build_images where registry=$1 and repository=$2 and digest=$3',
+        ['ghcr.io', 'acme/api', DIGEST]
+      )
+      await call('DELETE', `${base}/gcrollback`)
+    }
+  })
+
   it('verifies a custom domain and routes it', async () => {
     await pool.query(
       `update plane_hostnames set verification_token='txt-ok' where hostname='shop.customer.test'`

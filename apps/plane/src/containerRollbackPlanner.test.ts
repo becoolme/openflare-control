@@ -41,6 +41,35 @@ describe('container rollback planner', () => {
     expect(plan.explanation).toContain('0123456789ab')
   })
 
+  it('reports a GC-collected digest as image-gone instead of a registry re-pull', () => {
+    const plan = planContainerRollback(target, {
+      ...facts,
+      registryDigestAvailable: true,
+      imageCollected: true,
+    })
+    expect(plan).toMatchObject({ rollbackable: false, mode: null, reason: 'image-gone' })
+    expect(plan.explanation).toContain('collected')
+  })
+
+  it('still restarts in place or rebuilds when the digest was collected', () => {
+    // A present container and a rebuildable source commit never touch the
+    // deleted registry tag, so collection must not block those modes.
+    expect(
+      planContainerRollback(target, {
+        containerPresent: true,
+        imageCached: false,
+        registryDigestAvailable: false,
+        imageCollected: true,
+      })
+    ).toMatchObject({ rollbackable: true, mode: 'in-place' })
+    expect(
+      planContainerRollback(
+        { ...target, sourceCommit: '0123456789abcdef0123456789abcdef01234567' },
+        { ...facts, registryDigestAvailable: true, imageCollected: true }
+      )
+    ).toMatchObject({ rollbackable: true, mode: 'rebuild-from-commit' })
+  })
+
   it('reports an impossible rollback when no mode can restore the image', () => {
     const plan = planContainerRollback(target, facts)
     expect(plan).toMatchObject({ rollbackable: false, mode: null, reason: 'image-unavailable' })
