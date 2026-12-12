@@ -8,6 +8,7 @@ import {
   assertBuildKitDaemonSpecIsolated,
   BuildKitExecutor,
   buildctlBuildArguments,
+  buildctlFailureReason,
   buildKitContainerName,
   buildKitDaemonRunArguments,
   createBuildKitDaemonSpec,
@@ -1287,6 +1288,46 @@ test('a build failure is BUILD_FAILED and a push failure is BUILD_PUSH_FAILED', 
     )
   } finally {
     await second.cleanup()
+  }
+})
+
+test('a buildctl failure is summarised by its trailing error, not its first progress steps', async () => {
+  const progress = Array.from(
+    { length: 30 },
+    (_, index) => `#${index + 1} [internal] load metadata for docker.io/library/node:22-alpine`
+  ).join('\n')
+  const reason =
+    'error: failed to push registry.test:5443/team/app:v1: unexpected status 401 Unauthorized'
+  assert.equal(buildctlFailureReason(`${progress}\n${reason}\n`), `${reason}\n`)
+  assert.equal(
+    buildctlFailureReason(`${progress}\n#31 ERROR: failed to copy: EOF\n------\n > exporting:\n`),
+    '#31 ERROR: failed to copy: EOF\n------\n > exporting:\n'
+  )
+  const noErrorLine = buildctlFailureReason(`${progress}\nconnection reset by peer`)
+  assert.ok(noErrorLine.endsWith('connection reset by peer'))
+  assert.ok(noErrorLine.length <= 400)
+
+  const { workspace, cleanup } = await fixture()
+  let buildctlCalls = 0
+  const processes = fakeProcesses(async (command) => {
+    if (command === 'buildctl') {
+      buildctlCalls += 1
+      if (buildctlCalls === 2) {
+        return processResult({ code: 1, stderr: `${progress}\n${reason}\n` })
+      }
+    }
+    return undefined
+  })
+  try {
+    await assert.rejects(
+      () => executor(processes).execute(executeInput({ processes, workspace })),
+      (error) =>
+        isRunnerError(error, 'BUILD_PUSH_FAILED') &&
+        error.message.includes('unexpected status 401 Unauthorized') &&
+        !error.message.includes('[internal] load metadata')
+    )
+  } finally {
+    await cleanup()
   }
 })
 

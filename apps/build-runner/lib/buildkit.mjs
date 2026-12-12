@@ -529,6 +529,30 @@ export function buildKitDaemonRunArguments(spec) {
   return args
 }
 
+const BUILDCTL_ERROR_LINE = /^(?:#\d+\s+)?error\b/i
+const BUILDCTL_TAIL_CHARS = 400
+
+/**
+ * buildctl prints its step progress first and the reason for a failure last,
+ * on a trailing `error:` line (or a step's `#N ERROR:` line). A summary cut
+ * from the start of the output would only ever show the first progress
+ * steps, so keep everything from the last error line on, or the output's
+ * tail when there is none.
+ *
+ * @param {string} output redacted buildctl output
+ * @returns {string}
+ */
+export function buildctlFailureReason(output) {
+  const lines = output.split(/\r?\n/)
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (BUILDCTL_ERROR_LINE.test(lines[index].trim())) {
+      return lines.slice(index).join('\n')
+    }
+  }
+  const text = output.trim()
+  return text.length <= BUILDCTL_TAIL_CHARS ? text : text.slice(-BUILDCTL_TAIL_CHARS)
+}
+
 /**
  * Parse and validate the image config. A digest alone does not prove the
  * image is the rootless BuildKit variant, so startup fails closed unless the
@@ -1382,7 +1406,10 @@ export class BuildKitExecutor {
 
   /** @param {ProcessResult} result @param {string} operation */
   failureDetail(result, operation) {
-    const detail = conciseText(this.redactor?.redact(result.stderr || result.stdout) ?? '', 400)
+    const detail = conciseText(
+      buildctlFailureReason(this.redactor?.redact(result.stderr || result.stdout) ?? ''),
+      400
+    )
     return `${operation} exited with code ${result.code ?? 'unknown'}${detail ? `: ${detail}` : ''}`
   }
 
