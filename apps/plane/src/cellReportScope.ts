@@ -216,9 +216,10 @@ export async function scopeCellReport(
   let scoped: CellReport = { ...report, pods }
   if (report.containers) {
     const containerTeams = new Map(containers.map((row) => [row.container_id, row.team_id]))
-    const kept = report.containers.filter(
-      (container) => containerTeams.get(container.containerId) === container.teamId
-    )
+    const kept = report.containers.flatMap((container) => {
+      const teamId = containerTeams.get(container.containerId)
+      return teamId === undefined ? [] : [{ ...container, teamId }]
+    })
     dropped.containers += report.containers.length - kept.length
     scoped = { ...scoped, containers: kept }
   }
