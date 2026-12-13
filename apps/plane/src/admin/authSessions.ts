@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { Context, Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -206,9 +207,12 @@ function sameFingerprint(a: unknown, b: string | null): boolean {
   return timingSafeEqual(Buffer.from(a), Buffer.from(b))
 }
 
-/** Revoke every live session of one principal; returns how many ended. */
+/** Revoke every live session of one principal; returns how many ended.
+ * Accepts a transaction client so callers that must end the sessions
+ * atomically with sibling writes (the admin member-MFA reset) commit or
+ * roll back as one. */
 export async function revokePrincipalSessions(
-  deps: AdminDeps,
+  deps: AdminDeps | PoolClient,
   kind: SessionPrincipalKind,
   login: string,
   exceptHash?: string
