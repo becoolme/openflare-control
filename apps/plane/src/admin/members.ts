@@ -384,9 +384,18 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       [c.req.param('login'), sha256(credential)]
     )
     if (!account) throw new OfControlError(404, 'Active member not found')
+    // Rotation is the compromise response: everything minted under the old
+    // credential must end with it. Console sessions already die here; the
+    // member's ofp_ API keys were created with no credential fingerprint to
+    // rebind, so they are revoked the way member deletion revokes them.
+    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
+      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+      [account.login]
+    )
     // A rotated credential ends every console session it opened.
     const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
-    if (revoked) auditHint(c, { details: { sessionsRevoked: revoked } })
+    if (revoked || memberApiKeysRevoked)
+      auditHint(c, { details: { sessionsRevoked: revoked, memberApiKeysRevoked } })
     return c.json({ data: { login: account.login, credential } })
   })
   app.delete(base + '/:login', async (c) => {

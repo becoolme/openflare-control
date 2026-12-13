@@ -468,6 +468,39 @@ maybe('member api keys e2e', () => {
     expect(refused.body.error.code).toBe('OF_SECOND_FACTOR_REQUIRED')
   })
 
+  it('rotation revokes keys minted under the old credential (#1022)', async () => {
+    const member = await createMember('rotate')
+    const signed = await signIn(member.login, member.credential)
+    const expiresAt = new Date(Date.now() + 2 * 86_400_000).toISOString()
+    const key = await createKey(signed.token, {
+      label: 'pre-rotation',
+      expiresAt,
+      password: member.credential,
+    })
+    expect((await call('GET', '/api/v1/identity', bearer(key.body.data.key.token))).status).toBe(
+      200
+    )
+
+    const rotated = await master('POST', `/api/v1/members/${member.login}/rotate`)
+
+    // The key minted under the pre-rotation credential is dead, and the
+    // rotation audit carries the revocation count.
+    expect((await call('GET', '/api/v1/identity', bearer(key.body.data.key.token))).status).toBe(
+      401
+    )
+
+    // The rotated credential signs in and mints a working replacement.
+    const reSigned = await signIn(member.login, rotated.data.credential)
+    const replacement = await createKey(reSigned.token, {
+      label: 'post-rotation',
+      expiresAt,
+      password: rotated.data.credential,
+    })
+    expect(
+      (await call('GET', '/api/v1/identity', bearer(replacement.body.data.key.token))).status
+    ).toBe(200)
+  })
+
   it('supports self and master revocation, member revocation cascade, expiry and policy caps', async () => {
     const member = await createMember('lifecycle')
     const signed = await signIn(member.login, member.credential)
