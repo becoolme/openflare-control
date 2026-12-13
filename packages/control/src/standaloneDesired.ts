@@ -36,7 +36,7 @@ export const OF_MAX_PUBLIC_TCP_ALLOW_CIDRS = 32
 export const CONTAINER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 export const CONTAINER_PORT_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$/
 export const CONTAINER_ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
-const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run/secrets']
+const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run']
 
 export interface NetworkDesired {
   readonly networkId: string

@@ -127,6 +127,10 @@ describe('standalone containers in compute.desired', () => {
     ['tag image', { image: 'ghcr.io/acme/api:latest' }],
     ['replicas with volumes', { replicas: 2 }],
     ['mount under /proc', { volumes: [{ volumeId: 'v', mountPath: '/proc/x', readOnly: false }] }],
+    // A volume mounted at or under /run shadows the secret files the runtime
+    // places under /run/secrets, so the prefix is forbidden wholesale.
+    ['mount at /run', { volumes: [{ volumeId: 'v', mountPath: '/run', readOnly: false }] }],
+    ['mount under /run', { volumes: [{ volumeId: 'v', mountPath: '/run/data', readOnly: false }] }],
     ['unnormalized mount', { volumes: [{ volumeId: 'v', mountPath: '/a/../b', readOnly: false }] }],
     ['unknown network', { networkId: 'env_other' }],
     ['asFile on value', { env: [{ name: 'A', value: 'x', asFile: true }] }],
