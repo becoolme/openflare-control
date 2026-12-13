@@ -554,17 +554,22 @@ async function settleExecution(
     const publicationRevision =
       result.publicationRevision ?? prepared.resumption?.publicationRevision ?? null
     // A periodic reconciler may observe the same unfinished external evidence
-    // many times. Only the transition into PENDING or changed progress is an
-    // event; otherwise polling would append an unbounded event stream even
-    // though neither the step nor the migration changed.
-    const unchanged =
-      prepared.resumption?.status === 'PENDING' &&
-      canonicalContainerMigrationJson(prepared.resumption.output) ===
-        canonicalContainerMigrationJson(output) &&
-      prepared.resumption.cellOpId === cellOpId &&
-      prepared.resumption.publicationCellId === publicationCellId &&
-      prepared.resumption.publicationRevision === publicationRevision
-    if (!unchanged) {
+    // many times — and a workload whose readiness flaps changes the reported
+    // output on every sweep. Progress is always folded into the step row,
+    // but the append-only event stream is reserved for the transition into
+    // PENDING and for structural evidence (a new cell op or publication):
+    // output churn is not history, and PENDING never increments the attempt
+    // count, so without this bound one flapping container grows the shared
+    // event table without limit (#1000).
+    const transition = prepared.resumption?.status !== 'PENDING'
+    const structural =
+      prepared.resumption?.cellOpId !== cellOpId ||
+      prepared.resumption?.publicationCellId !== publicationCellId ||
+      prepared.resumption?.publicationRevision !== publicationRevision
+    const outputChanged =
+      canonicalContainerMigrationJson(prepared.resumption?.output) !==
+      canonicalContainerMigrationJson(output)
+    if (transition || structural || outputChanged) {
       await tx.updateStepAttempt(prepared.stepKey, prepared.attempt, {
         status: 'PENDING',
         output,
@@ -574,6 +579,8 @@ async function settleExecution(
         publicationRevision,
         finished: false,
       })
+    }
+    if (transition || structural) {
       await tx.appendMigrationEvent(migration, {
         kind: 'step',
         stepKey: prepared.stepKey,

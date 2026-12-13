@@ -347,6 +347,57 @@ describe('container migration driver', () => {
     expect(store.steps).toHaveLength(1)
   })
 
+  it('folds flapping PENDING progress into the step row without appending events', async () => {
+    // #1000: a workload whose readiness alternates changes the reported
+    // output on every reconcile sweep. The latest progress must remain
+    // visible in the step row, but the append-only event stream is bounded
+    // to the transition into PENDING plus structural evidence changes.
+    const store = new MemoryStore(migrationFixture())
+    let calls = 0
+    const executors: ContainerMigrationStepExecutors = {
+      planned: () => {
+        calls += 1
+        return {
+          status: 'PENDING',
+          output: { readyReplicas: calls % 2, desiredReplicas: 1 },
+        }
+      },
+    }
+    const drives = 6
+    for (let i = 0; i < drives; i++) {
+      const result = await driveContainerMigrationOnce(store, 'mig_test', executors)
+      expect(result.kind).toBe('pending')
+    }
+    const pendingEvents = store.events.filter(
+      (entry) => entry.event.kind === 'step' && entry.event.status === 'PENDING'
+    )
+    expect(pendingEvents).toHaveLength(1)
+    expect(store.steps).toHaveLength(1)
+    expect(store.steps[0]?.output).toEqual({ readyReplicas: 0, desiredReplicas: 1 })
+  })
+
+  it('records a PENDING event when structural evidence changes even if output is stable', async () => {
+    const store = new MemoryStore(migrationFixture())
+    let calls = 0
+    const executors: ContainerMigrationStepExecutors = {
+      planned: () => {
+        calls += 1
+        return {
+          status: 'PENDING',
+          output: { waiting: true },
+          ...(calls >= 2 ? { cellOpId: 'op-1' } : {}),
+        }
+      },
+    }
+    await driveContainerMigrationOnce(store, 'mig_test', executors)
+    await driveContainerMigrationOnce(store, 'mig_test', executors)
+    await driveContainerMigrationOnce(store, 'mig_test', executors)
+    const pendingEvents = store.events.filter(
+      (entry) => entry.event.kind === 'step' && entry.event.status === 'PENDING'
+    )
+    expect(pendingEvents).toHaveLength(2)
+  })
+
   it('writes step and state audit events for one committed transition', async () => {
     const store = new MemoryStore(migrationFixture())
     const outcome = await driveContainerMigrationOnce(
