@@ -46,7 +46,7 @@ import {
   isWorkflowTarget,
   lockWorkerEnvAndKeysBeforeCell,
 } from './workerVersions.js'
-import { assertNotPreviewWorker, assertNotSystemWorker } from './workerGuards.js'
+import { assertNotSystemWorker } from './workerGuards.js'
 
 export const createWorkerInput = z
   .object({
@@ -427,7 +427,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
 
   app.patch('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    assertNotPreviewWorker(name)
+    assertNotSystemWorker(name)
     const id = workerId(team, name)
     const body = parse(patchWorkerInput, await readJson(c))
     if (body.compatibilityDate !== undefined) assertWorkerCompatibility(body.compatibilityDate, [])
@@ -475,8 +475,8 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {
-    assertNotSystemWorker(c.req.param('name'))
     const { cellId: cell, teamId: team, name } = c.req.param()
+    assertNotSystemWorker(name)
     const id = workerId(team, name)
     const mutation = await mutateCellAndPublish(
       deps,

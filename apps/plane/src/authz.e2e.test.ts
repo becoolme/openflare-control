@@ -230,6 +230,34 @@ maybe('authorization negative matrix e2e', () => {
       // The guard runs before version creation or publication allocation.
       expect(await counts()).toEqual(before)
     })
+
+    it('a scoped workers:write key cannot patch its status or metadata', async () => {
+      const auth = await key(['workers:write'])
+      const state = async () => {
+        const { rows } = await pool.query(
+          `select entrypoint, compatibility_date, status,
+                  (select count(*)::int from plane_publications where worker_id=$1) as publications
+             from plane_workers where id=$1`,
+          [`authz-a:${reserved}`]
+        )
+        return rows[0]
+      }
+      const before = await state()
+      for (const patch of [
+        { status: 'SUSPENDED' },
+        { status: 'DELETED' },
+        { entrypoint: 'attacker.js' },
+        { compatibilityDate: '2024-01-01' },
+      ]) {
+        const res = await call('PATCH', target, auth, patch)
+        expect(res.status, `PATCH ${JSON.stringify(patch)}`).toBe(403)
+        expect(res.body.error.message, `PATCH ${JSON.stringify(patch)}`).toBe(
+          'This Worker is managed by the platform'
+        )
+      }
+      // The guard runs before the row mutation or publication allocation.
+      expect(await state()).toEqual(before)
+    })
   })
 
   describe('API keys: master-only surfaces', () => {
