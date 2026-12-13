@@ -347,16 +347,16 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         try {
           await deps.assetStore.deleteManifest(id, row.digest)
         } catch {
-          // Best-effort only — with the row gone, retention can't see a
-          // leaked file either; a failed delete leaves it on disk.
+          // ignore: best-effort only — with the row gone, retention can't see
+          // a leaked file either; a failed delete leaves it on disk.
         }
       }
       for (const row of assetRows.objects) {
         try {
           await deps.assetStore.deleteObject(id, row.digest)
         } catch {
-          // Best-effort only — with the row gone, retention can't see a
-          // leaked file either; a failed delete leaves it on disk.
+          // ignore: best-effort only — with the row gone, retention can't see
+          // a leaked file either; a failed delete leaves it on disk.
         }
       }
     }

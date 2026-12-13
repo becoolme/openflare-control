@@ -121,7 +121,7 @@
     },
     {
       "file": "admin/services/pg.ts",
-      "line": 39,
+      "line": 41,
       "column": 5,
       "hash": "fd266fd0a09b6c45",
       "enclosing": "validEndpoint",
@@ -130,30 +130,12 @@
     },
     {
       "file": "admin/standaloneContainers.ts",
-      "line": 684,
+      "line": 896,
       "column": 5,
       "hash": "7fa34d6c8a4e3b62",
       "enclosing": "frozenSnapshotOf",
       "occurrence": 1,
       "fingerprint": "admin/standaloneContainers.ts:7fa34d6c8a4e3b62:1"
-    },
-    {
-      "file": "admin/teams.ts",
-      "line": 256,
-      "column": 11,
-      "hash": "0aac0bf59fdfb8bc",
-      "enclosing": "<anonymous>",
-      "occurrence": 1,
-      "fingerprint": "admin/teams.ts:0aac0bf59fdfb8bc:1"
-    },
-    {
-      "file": "admin/teams.ts",
-      "line": 264,
-      "column": 11,
-      "hash": "0aac0bf59fdfb8bc",
-      "enclosing": "<anonymous>",
-      "occurrence": 2,
-      "fingerprint": "admin/teams.ts:0aac0bf59fdfb8bc:2"
     },
     {
       "file": "assetStore.ts",
@@ -229,7 +211,7 @@
     },
     {
       "file": "audit.ts",
-      "line": 401,
+      "line": 419,
       "column": 9,
       "hash": "eddd4f184e9dc91c",
       "enclosing": "<anonymous>",
@@ -238,7 +220,7 @@
     },
     {
       "file": "audit.ts",
-      "line": 573,
+      "line": 599,
       "column": 7,
       "hash": "9bd258c6412e89f6",
       "enclosing": "<anonymous>",
@@ -247,7 +229,7 @@
     },
     {
       "file": "audit.ts",
-      "line": 581,
+      "line": 607,
       "column": 9,
       "hash": "0aac0bf59fdfb8bc",
       "enclosing": "<anonymous>",
@@ -301,7 +283,7 @@
     },
     {
       "file": "composeImport.ts",
-      "line": 1734,
+      "line": 1754,
       "column": 7,
       "hash": "34424e023bbd4da7",
       "enclosing": "foldCompose",
@@ -328,7 +310,7 @@
     },
     {
       "file": "contractMatrix/migrationReplay.e2e.test.ts",
-      "line": 123,
+      "line": 147,
       "column": 11,
       "hash": "1b44f5df93b02dff",
       "enclosing": "replayOne",
@@ -382,7 +364,7 @@
     },
     {
       "file": "gitDeployRunner.e2e.test.ts",
-      "line": 91,
+      "line": 87,
       "column": 7,
       "hash": "7fa34d6c8a4e3b62",
       "enclosing": "get",
@@ -391,7 +373,7 @@
     },
     {
       "file": "gitDeployRunner.e2e.test.ts",
-      "line": 99,
+      "line": 95,
       "column": 7,
       "hash": "fd266fd0a09b6c45",
       "enclosing": "has",
@@ -400,7 +382,7 @@
     },
     {
       "file": "gitDeployRunner.e2e.test.ts",
-      "line": 391,
+      "line": 389,
       "column": 15,
       "hash": "a49e775bfa27de1e",
       "enclosing": "run",
@@ -409,7 +391,7 @@
     },
     {
       "file": "gitDeployRunner.e2e.test.ts",
-      "line": 465,
+      "line": 463,
       "column": 11,
       "hash": "e2e69b8b69c65783",
       "enclosing": "run",
@@ -427,7 +409,7 @@
     },
     {
       "file": "gitPreviews.ts",
-      "line": 458,
+      "line": 1009,
       "column": 5,
       "hash": "9a758f035db8f343",
       "enclosing": "createPreviewWorker",
@@ -445,19 +427,19 @@
     },
     {
       "file": "gitProviders/compare.ts",
-      "line": 111,
+      "line": 125,
       "column": 5,
       "hash": "7fa34d6c8a4e3b62",
-      "enclosing": "requestJson",
+      "enclosing": "requestJsonWithStatus",
       "occurrence": 1,
       "fingerprint": "gitProviders/compare.ts:7fa34d6c8a4e3b62:1"
     },
     {
       "file": "gitProviders/compare.ts",
-      "line": 221,
+      "line": 251,
       "column": 5,
       "hash": "7fa34d6c8a4e3b62",
-      "enclosing": "githubInstallationToken",
+      "enclosing": "fetchGitHubInstallationToken",
       "occurrence": 2,
       "fingerprint": "gitProviders/compare.ts:7fa34d6c8a4e3b62:2"
     },
@@ -472,7 +454,7 @@
     },
     {
       "file": "gitPushChangedFiles.ts",
-      "line": 86,
+      "line": 80,
       "column": 7,
       "hash": "7fa34d6c8a4e3b62",
       "enclosing": "comparePushFiles",
@@ -481,7 +463,7 @@
     },
     {
       "file": "gitPushChangedFiles.ts",
-      "line": 118,
+      "line": 112,
       "column": 5,
       "hash": "7fa34d6c8a4e3b62",
       "enclosing": "comparePushFiles",
@@ -553,7 +535,7 @@
     },
     {
       "file": "internal/cellRoutes.ts",
-      "line": 469,
+      "line": 394,
       "column": 11,
       "hash": "bf29573c5995f5dc",
       "enclosing": "<anonymous>",
@@ -571,7 +553,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 193,
+      "line": 196,
       "column": 5,
       "hash": "fd266fd0a09b6c45",
       "enclosing": "validRedirectUri",
@@ -580,7 +562,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 211,
+      "line": 214,
       "column": 5,
       "hash": "fd266fd0a09b6c45",
       "enclosing": "validResource",
@@ -589,7 +571,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 325,
+      "line": 328,
       "column": 5,
       "hash": "fd266fd0a09b6c45",
       "enclosing": "validClientMetadataDocumentUrl",
@@ -598,7 +580,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 416,
+      "line": 419,
       "column": 7,
       "hash": "6d88053f1b463d26",
       "enclosing": "<anonymous>",
@@ -607,7 +589,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 481,
+      "line": 484,
       "column": 5,
       "hash": "7fa34d6c8a4e3b62",
       "enclosing": "cimdClient",
@@ -616,7 +598,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 539,
+      "line": 542,
       "column": 5,
       "hash": "33e7e58399f406a8",
       "enclosing": "authorizationPage",
@@ -625,7 +607,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 618,
+      "line": 621,
       "column": 7,
       "hash": "0aac0bf59fdfb8bc",
       "enclosing": "parseClientAuthentication",
@@ -634,7 +616,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 936,
+      "line": 981,
       "column": 7,
       "hash": "e67e2586139abe5a",
       "enclosing": "<anonymous>",
@@ -643,7 +625,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 1014,
+      "line": 1059,
       "column": 9,
       "hash": "f1dc118f8bd20a9f",
       "enclosing": "authorize",
@@ -652,7 +634,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 1212,
+      "line": 1257,
       "column": 7,
       "hash": "d5014d8b8c8fc8e7",
       "enclosing": "<anonymous>",
@@ -661,7 +643,7 @@
     },
     {
       "file": "mcp/oauth.ts",
-      "line": 1466,
+      "line": 1511,
       "column": 7,
       "hash": "ec6ad187433a35c0",
       "enclosing": "<anonymous>",
@@ -1012,7 +994,7 @@
     },
     {
       "file": "stepUpEnforce.e2e.test.ts",
-      "line": 75,
+      "line": 76,
       "column": 7,
       "hash": "9d324337836ff4b7",
       "enclosing": "call",
@@ -1057,7 +1039,7 @@
     },
     {
       "file": "tlsVerification.ts",
-      "line": 224,
+      "line": 226,
       "column": 7,
       "hash": "2789bd44197cd885",
       "enclosing": "withTlsHostnameLock",
@@ -1066,7 +1048,7 @@
     },
     {
       "file": "tlsVerification.ts",
-      "line": 313,
+      "line": 315,
       "column": 9,
       "hash": "b2a520036e0cdbc0",
       "enclosing": "<anonymous>",
@@ -1084,7 +1066,7 @@
     },
     {
       "file": "volumeBackups.ts",
-      "line": 481,
+      "line": 491,
       "column": 7,
       "hash": "fd266fd0a09b6c45",
       "enclosing": "releaseUpload",
@@ -1093,7 +1075,7 @@
     },
     {
       "file": "volumeBackups.ts",
-      "line": 647,
+      "line": 665,
       "column": 11,
       "hash": "bf29573c5995f5dc",
       "enclosing": "pruneVolumeBackups",
