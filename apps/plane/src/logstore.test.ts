@@ -231,6 +231,41 @@ describe('push parsing and tail hub', () => {
     expect(parsed.records[0]!.meta?.headers).toEqual({ 'user-agent': 'ua' })
   })
 
+  it('redacts referer query values before pushed metadata is stored', () => {
+    const parsed = parsePushRecords(
+      [
+        {
+          workerId: 'team-a:api',
+          seq: 1,
+          tsMs: now,
+          message: 'x',
+          meta: {
+            headers: {
+              referer: 'https://account.example/reset?token=secret-reset-token&next=%2Fdashboard',
+              'user-agent': 'ua',
+            },
+          },
+        },
+      ],
+      () => 'team-a'
+    )
+    expect(parsed.malformed).toEqual([])
+
+    const f = fixture()
+    try {
+      const written = f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      expect(written).toHaveLength(1)
+      const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]
+      const headers = row?.meta?.headers as Record<string, unknown>
+      expect(headers['user-agent']).toBe('ua')
+      expect(String(headers.referer)).not.toContain('secret-reset-token')
+      expect(String(headers.referer)).toContain('token=%5BREDACTED%5D')
+      expect(String(headers.referer)).toContain('next=%5BREDACTED%5D')
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('fans out matching live records and keeps fast-drain TTL', () => {
     let current = now
     const hub = new TailHub({ now: () => current, fastDrainTtlMs: 1000 })
