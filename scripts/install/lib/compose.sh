@@ -298,17 +298,25 @@ compose_fetch_release_image_digests_or_die() {
   # in the pipe before it reaches the disk, and the exact size is checked
   # before the evidence is trusted. The subshell keeps pipefail local.
   local digests_file="$INSTALLER_TMPDIR/release-image-digests.txt" dl_rc=0 dl_size=0
-  : >"$digests_file"
+  # Download into a scratch file and move it over the evidence path only on
+  # success: a failed fetch must not clobber evidence an earlier stage
+  # already verified, and a partial file must never be mistaken for one.
+  local dl_tmp="$digests_file.dl.$$"
+  rm -f -- "$dl_tmp" 2>/dev/null || true
   ( set -o pipefail; curl -fsSL --connect-timeout 5 --max-time 20 \
-      "${INSTALLER_CURL_CA_ARGS[@]}" "$url" 2>"$err" | head -c 65537 >>"$digests_file" ) || dl_rc=$?
-  dl_size=$(stat -c %s "$digests_file" 2>/dev/null || stat -f %z "$digests_file" 2>/dev/null || echo 0)
+      "${INSTALLER_CURL_CA_ARGS[@]}" "$url" 2>"$err" | head -c 65537 >>"$dl_tmp" ) || dl_rc=$?
+  dl_size=$(stat -c %s "$dl_tmp" 2>/dev/null || stat -f %z "$dl_tmp" 2>/dev/null || echo 0)
   if (( dl_size > 65536 )); then
+    rm -f -- "$dl_tmp" 2>/dev/null || true
     die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence exceeded the 64 KiB installer bound for $OPENFLARE_VERSION ($url); refusing to pull unverifiable release images"
   fi
   if (( dl_rc != 0 )); then
+    rm -f -- "$dl_tmp" 2>/dev/null || true
     print_file_tail_sanitized "$err" 40 >&2
     die_unavailable 'E_IMAGE_DIGEST' "unable to download the release image digest evidence for $OPENFLARE_VERSION ($url); refusing to pull unverifiable release images"
   fi
+  mv -f -- "$dl_tmp" "$digests_file" 2>/dev/null || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to publish release image digest evidence: $digests_file"
   sigstore_verify_release_digest_evidence_or_die "$skip_commit_binding"
   compose_validate_release_image_digest_asset_or_die "$INSTALLER_TMPDIR/release-image-digests.txt"
 }
