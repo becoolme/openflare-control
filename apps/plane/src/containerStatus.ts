@@ -13,7 +13,10 @@
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
 import { type AdminDeps, type Row, rows } from './admin/context.js'
-import { CONTAINER_MIGRATION_TARGET_SHADOW_STATES } from './containerMigrationShadow.js'
+import {
+  CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
+  CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+} from './containerMigrationShadow.js'
 
 type Db = AdminDeps | PoolClient
 
@@ -118,11 +121,23 @@ export async function storeContainerStatus(
                 or exists (
                   select 1 from plane_container_migrations mig
                    where mig.container_id=c.container_id
-                     and mig.target_cell_id=$1
-                     and mig.state = any($3::text[])
+                     and (
+                       (mig.target_cell_id=$1 and mig.state = any($3::text[]))
+                       or (
+                         mig.source_cell_id=$1 and mig.state = any($4::text[])
+                         and mig.source_cleanup_state='retained'
+                         and mig.source_retain_until is not null
+                         and mig.source_retain_until > now()
+                       )
+                     )
                 )
               )`,
-          [cellId, ids, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
+          [
+            cellId,
+            ids,
+            [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES],
+            [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES],
+          ]
         )
       : []
     const team = new Map(owned.map((r) => [String(r.container_id), String(r.team_id)]))

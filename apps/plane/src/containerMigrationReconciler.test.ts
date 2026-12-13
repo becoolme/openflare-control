@@ -13,13 +13,20 @@ import type {
 const migrationStore = {} as ContainerMigrationStore
 const executors: Pick<
   ContainerMigrationStepExecutors,
-  'quiescing' | 'moving-data' | 'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+  | 'quiescing'
+  | 'moving-data'
+  | 'deploying'
+  | 'verifying'
+  | 'awaiting-cutover'
+  | 'cutover'
+  | 'rolling-back'
 > = {}
 
 function poolReturning(migrationIds: string[]): Pool {
   return {
     query: async (sql: string, params: unknown[]) => {
       expect(sql).toContain('state = any($1::text[])')
+      expect(sql).toContain("cutover_mode = 'automatic'")
       expect(params).toEqual([[...CONTAINER_MIGRATION_RECONCILED_STATES], 2])
       return { rows: migrationIds.map((id) => ({ migration_id: id })) }
     },
@@ -34,7 +41,7 @@ const pendingOutcome = (state: 'deploying' | 'verifying'): ContainerMigrationDri
 })
 
 describe('container migration reconciler', () => {
-  it('drives the bounded deploying/verifying scan sequentially', async () => {
+  it('drives the bounded executor-state scan sequentially', async () => {
     const calls: string[] = []
     const drive: typeof import('./containerMigrationDriver.js').driveContainerMigrationOnce =
       async (store, migrationId) => {
@@ -73,12 +80,13 @@ describe('container migration reconciler', () => {
     expect(report.outcomes).toEqual([pendingOutcome('verifying')])
   })
 
-  it('scans quiesce, data move, deploy/verify, cutover and rolling-back by default', () => {
+  it('scans quiesce, data move, deploy/verify, automatic awaiting-cutover, cutover and rolling-back by default', () => {
     expect(CONTAINER_MIGRATION_RECONCILED_STATES).toEqual([
       'quiescing',
       'moving-data',
       'deploying',
       'verifying',
+      'awaiting-cutover',
       'cutover',
       'rolling-back',
     ])

@@ -6,6 +6,7 @@ import { hyperdriveCredentialRef } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
 import { parseTcpOrigin, type HyperdriveTcpOrigin } from './hyperdriveOrigin.js'
 import {
+  CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
   CONTAINER_MIGRATION_TARGET_REGISTRY_STATES,
   CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
 } from './containerMigrationShadow.js'
@@ -167,22 +168,34 @@ export async function collectRenderInputs(
     })
     tenant.secrets[`ctrsec:${row.container_id}:${row.key}`] = secrets.decrypt(row.value)
   }
-  // Only shadows the desired-state projection still renders (active,
-  // undeleted containers) receive values, matching planeCellStandalone.
-  // Migration target shadows never read mutable secret rows. Once the shadow
-  // first deploys, values come only from the migration's sealed frozen env
-  // snapshot; rolling back or finishing the migration removes this future
-  // distribution scope. Key references deliberately remain the stable
+  // Only shadows the desired-state projection still renders (active or
+  // migration-stopped, undeleted containers) receive values, matching
+  // planeCellStandalone. Migration shadows never read mutable secret rows:
+  // both the runnable target shadow and the retained stopped source shadow
+  // use only the migration's sealed frozen env snapshot. Rolling back,
+  // finishing the target shadow or expiring source retention removes that
+  // future distribution scope. Key references deliberately remain the stable
   // `ctrsec:<container>:<KEY>` form signed into the shadow's desired state.
   const migrationSecrets = await pool.query(
     `select mig.team_id, mig.container_id, snap.ciphertext
        from plane_container_migrations mig
        join plane_containers c on c.container_id=mig.container_id
        left join plane_container_env_snapshots snap on snap.snapshot_id=mig.env_snapshot_id
-      where mig.target_cell_id=$1 and mig.state = any($2::text[])
-        and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
+      where c.cluster_id <> $1 and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
+        and (
+          (mig.target_cell_id=$1 and mig.state = any($2::text[]))
+          or (
+            mig.source_cell_id=$1 and mig.state = any($3::text[])
+            and mig.source_cleanup_state='retained'
+            and mig.source_retain_until is not null and mig.source_retain_until > now()
+          )
+        )
       order by mig.team_id, mig.container_id`,
-    [cellId, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
+    [
+      cellId,
+      [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES],
+      [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES],
+    ]
   )
   for (const row of migrationSecrets.rows as {
     team_id: string
@@ -190,7 +203,7 @@ export async function collectRenderInputs(
     ciphertext: string | null
   }[]) {
     if (typeof row.ciphertext !== 'string' || row.ciphertext.length === 0)
-      throw new Error('migration target shadow is missing its sealed environment snapshot')
+      throw new Error('migration shadow is missing its sealed environment snapshot')
     const snapshot = decryptEnvSnapshot(secrets, row.ciphertext)
     const tenant = (tenants[row.team_id] ??= {
       vars: Object.create(null),
@@ -383,15 +396,26 @@ export async function collectRenderInputs(
          join plane_containers c on c.container_id=mig.container_id
          join plane_container_deployments d
            on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
-        where mig.target_cell_id=$1 and mig.state = any($2::text[])
-          and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
+        where c.cluster_id <> $1 and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
+          and (
+            (mig.target_cell_id=$1 and mig.state = any($2::text[]))
+            or (
+              mig.source_cell_id=$1 and mig.state = any($3::text[])
+              and mig.source_cleanup_state='retained'
+              and mig.source_retain_until is not null and mig.source_retain_until > now()
+            )
+          )
      )
      select distinct r.credential_ref, r.team_id, r.registry, r.username, r.password,
             r.repository_prefix, r.revision
        from refs join plane_registry_credentials r
          on r.credential_ref=refs.ref and r.team_id=refs.team_id
       order by r.credential_ref`,
-    [cellId, [...CONTAINER_MIGRATION_TARGET_REGISTRY_STATES]]
+    [
+      cellId,
+      [...CONTAINER_MIGRATION_TARGET_REGISTRY_STATES],
+      [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES],
+    ]
   )
   const containerRegistry: Record<string, ContainerRegistryInput> = Object.create(null)
   for (const row of registryRows.rows)

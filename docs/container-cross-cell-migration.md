@@ -7,12 +7,14 @@ cell to another.
 
 Implementation status: the persisted state machine, management API, the
 `quiescing` source step, the `moving-data` staged-restore step, and the
-`deploying`/`verifying` target executors are implemented, as are the
-plane-side `cutover` placement transaction (container, live volumes,
-public-TCP release and target allocation, source retention arming) and the
-pre-cutover `rolling-back` compensation. Public ports are allocated at
-cutover rather than reserved at plan time; allocations that differ from the
-source port are recorded in the cutover step output. Quiescing stops the
+`deploying`/`verifying` target executors are implemented, as are operator
+or configured automatic confirmation, the plane-side `cutover` placement
+transaction (container, live volumes, public-TCP release and target
+allocation, source retention arming), stopped source-shadow retention and
+retention-expiry projection cleanup, and the pre-cutover `rolling-back`
+compensation. Public ports are allocated at cutover rather than reserved at
+plan time; allocations that differ from the source port are recorded in the
+cutover step output. Quiescing stops the
 source desired state, waits for an APPLIED source publication and
 runner-confirmed stopped status, then mints one protected `migration` backup
 per frozen volume through the pre-deploy backup channel and records each
@@ -27,9 +29,8 @@ renders `stopped: true` on `StandaloneContainerDesired` (capability
 instances while retaining volumes and reporting `stopped` in status, and the
 plane exposes stop/start for standalone containers. Still missing are
 target preparation before `planned` completes (including the ephemeral
-migration age keypair and image pre-pull), the runtime-side execution of the
-staged restore protocol, and the stopped source-shadow retention. See the
-runbook in `docs/operations.md`.
+migration age keypair and image pre-pull) and the runtime-side execution of
+the staged restore protocol. See the runbook in `docs/operations.md`.
 
 The migration is intentionally a **move with downtime**, not live replication. A container
 volume has one authoritative writer. The source is quiesced before the final backup, the

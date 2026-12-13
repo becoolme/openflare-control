@@ -294,6 +294,8 @@ maybe('container migration management API e2e', () => {
       sourceCleanupState: 'pending',
       retryCount: 0,
       confirmationDigest: null,
+      cutoverMode: 'manual',
+      sourceRetentionHours: 24,
     })
     expect(migration.publicTcpPlan).toMatchObject({
       ports: [{ portName: 'db', allowCidrs: ['203.0.113.0/24'] }],
@@ -337,6 +339,11 @@ maybe('container migration management API e2e', () => {
       { targetCellId: target },
       { targetCellId: 'Bad_Cell!', callerKey: 'x' },
       { targetCellId: target, callerKey: 'x', privileged: true },
+      { targetCellId: target, callerKey: 'x', cutoverMode: 'sometimes' },
+      { targetCellId: target, callerKey: 'x', sourceRetentionHours: 0 },
+      { targetCellId: target, callerKey: 'x', sourceRetentionHours: 169 },
+      { targetCellId: target, callerKey: 'x', sourceRetentionHours: 1.5 },
+      { targetCellId: target, callerKey: 'x', acknowledgeEndpointChange: true },
       { targetCellId: source, callerKey: 'x' },
     ]) {
       const res = await call('POST', `${fixture.path}/migrations`, body)
@@ -481,6 +488,71 @@ maybe('container migration management API e2e', () => {
     await pool.query('delete from plane_workers where id=$1', [worker])
     const accepted = await createMigration(fixture, target, 't-consumer')
     expect(accepted.status).toBe(201)
+  })
+
+  it('stores automatic cutover configuration and binds caller-key resume to the same inputs', async () => {
+    const fixture = await makeContainer()
+    const body = {
+      targetCellId: target,
+      callerKey: 'auto-resume',
+      cutoverMode: 'automatic',
+      sourceRetentionHours: 2,
+    }
+    const created = await call('POST', `${fixture.path}/migrations`, body)
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    expect(created.body.data.migration).toMatchObject({
+      cutoverMode: 'automatic',
+      sourceRetentionHours: 2,
+    })
+    expect(created.body.data.migration.confirmationDigest).toBe(
+      created.body.data.migration.endpointDiffDigest
+    )
+
+    const resumed = await call('POST', `${fixture.path}/migrations`, body)
+    expect(resumed.status).toBe(200)
+    expect(resumed.body.data).toMatchObject({
+      resumed: true,
+      migration: { migrationId: created.body.data.migration.migrationId },
+    })
+    for (const override of [
+      { cutoverMode: 'manual' },
+      { sourceRetentionHours: 3 },
+      { targetCellId: otherTarget },
+    ]) {
+      const conflict = await call('POST', `${fixture.path}/migrations`, { ...body, ...override })
+      expect(conflict.status, JSON.stringify(override)).toBe(409)
+      expect(conflict.body.error.code).toBe('OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT')
+    }
+  })
+
+  it('requires endpoint acknowledgement before planning automatic cutover across a changed public address', async () => {
+    const fixture = await makeContainer({ tcp: true, publicPort: true })
+    const body = {
+      targetCellId: target,
+      callerKey: 'auto-endpoint',
+      cutoverMode: 'automatic' as const,
+    }
+    const refused = await call('POST', `${fixture.path}/migrations`, body)
+    expect(refused.status).toBe(400)
+    expect(refused.body.error.code).toBe('OF_CONFIRMATION_REQUIRED')
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+
+    const accepted = await call('POST', `${fixture.path}/migrations`, {
+      ...body,
+      acknowledgeEndpointChange: true,
+    })
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
+    expect(accepted.body.data.migration).toMatchObject({
+      cutoverMode: 'automatic',
+      sourceRetentionHours: 24,
+    })
+    expect(accepted.body.data.migration.confirmationDigest).toBe(
+      accepted.body.data.migration.endpointDiffDigest
+    )
   })
 
   it('requests rollback once, scopes reads to the container, and rejects repeats', async () => {

@@ -203,8 +203,16 @@ maybe('container migration target deploy/verify e2e', () => {
     }
   }
 
-  async function publishDeployingShadow(migrationId: string) {
+  async function publishDeployingShadow(migrationId: string, containerId: string) {
     await advanceTo(migrationId, 'deploying')
+    // Reaching deploying means quiescing has already stopped the canonical
+    // source row. The migration-aware target projection must still render
+    // the frozen shadow; `stopped` is lifecycle state, not deletion or loss
+    // of migration ownership.
+    await pool.query('update plane_containers set status=$2 where container_id=$1', [
+      containerId,
+      'STOPPED',
+    ])
     const first = await drive(migrationId)
     expect(first).toMatchObject({ kind: 'pending', stepKey: 'deploying' })
     return latestPublication(target)
@@ -215,7 +223,7 @@ maybe('container migration target deploy/verify e2e', () => {
     deploymentId: string
     migrationId: string
   }) {
-    const publication = await publishDeployingShadow(fixture.migrationId)
+    const publication = await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     await ackPublication(target, publication)
     expect(await drive(fixture.migrationId)).toMatchObject({
       kind: 'pending',
@@ -255,6 +263,7 @@ maybe('container migration target deploy/verify e2e', () => {
             standaloneContainers: true,
             containerTcpPorts: true,
             containerExec: true,
+            containerStoppedState: true,
           }),
         ]
       )
@@ -301,7 +310,7 @@ maybe('container migration target deploy/verify e2e', () => {
       'update plane_container_migrations set env_secret_meta=null where migration_id=$1',
       [fixture.migrationId]
     )
-    const publication = await publishDeployingShadow(fixture.migrationId)
+    const publication = await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     const backfilledMeta = await pool.query(
       'select env_secret_meta from plane_container_migrations where migration_id=$1',
       [fixture.migrationId]
@@ -442,7 +451,7 @@ maybe('container migration target deploy/verify e2e', () => {
 
   it('stops distributing frozen shadow secrets once the container is deleted', async () => {
     const fixture = await createFixture(`del${suffix}`)
-    await publishDeployingShadow(fixture.migrationId)
+    await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     const ref = `ctrsec:${fixture.containerId}:DB_PASSWORD`
     const before = await call('GET', `/api/internal/clusters/${target}/of/render-inputs`)
     expect(before.body.tenants[team].secrets[ref]).toBe(secretValue)
@@ -457,7 +466,7 @@ maybe('container migration target deploy/verify e2e', () => {
 
   it('does not treat a stale applied shadow as current desired state', async () => {
     const fixture = await createFixture(`stale${suffix}`)
-    const publication = await publishDeployingShadow(fixture.migrationId)
+    const publication = await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     await ackPublication(target, publication)
 
     // Publication ACK rows are terminal: an older APPLIED row is not rewritten
