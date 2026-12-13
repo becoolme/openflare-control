@@ -111,6 +111,55 @@ test('node topology wires the same vectorize store into provider, purge executor
   assert.match(controller, /\[storage_purge\.vectorize\]\ndir = "\/vectorize-data\/store"/)
 })
 
+test('write_once_file creates secrets with restrictive permissions at creation time', () => {
+  // Regression harness for the permissive-window race: the tmp file name is
+  // predictable (.tmp.<pid>), so the secret must never exist in a file that
+  // the inherited umask leaves world-readable, not even for the microsecond
+  // before a post-write chmod. Proving that means disabling chmod entirely —
+  // if the implementation still relied on the post-write fix-up, the file
+  // would remain 0644 under an ambient umask 022 and the test catches it.
+  const fnMatch = script.match(/write_once_file\(\) \{[^]*?\n\}/)
+  assert.ok(fnMatch, 'write_once_file definition not found in install-node.sh')
+  const probe = spawnSync(
+    'bash',
+    [
+      '-c',
+      [
+        'umask 022',
+        'chmod() { :; }', // neutralize the post-write fix-up
+        'chown() { :; }',
+        fnMatch[0],
+        'write_once_file "$1" "cell-token-secret"',
+        // GNU stat (Linux CI) first, BSD stat (macOS) as the fallback.
+        'stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"',
+        'cat "$1"',
+      ].join('\n'),
+      'probe',
+      join(root, 'scripts/test/.tmp-write-once-probe'),
+    ],
+    { encoding: 'utf8' }
+  )
+  try {
+    assert.equal(probe.status, 0, probe.stderr)
+    const [mode, content] = probe.stdout.trim().split('\n')
+    assert.equal(mode, '600', 'secret file must be 0600 at creation, before any post-write chmod')
+    assert.equal(content, 'cell-token-secret')
+  } finally {
+    spawnSync('rm', ['-f', join(root, 'scripts/test/.tmp-write-once-probe')])
+  }
+})
+
+test('the secrets directory is locked down before any secret file is written', () => {
+  const layout = script.indexOf('mkdir -p "${CONFIG_ROOT}/run/secrets"')
+  const lockdown = script.indexOf('chmod 700 "${CONFIG_ROOT}/run/secrets"')
+  const firstWrite = script.indexOf('write_once_file "${CONFIG_ROOT}/run/secrets/cell-token"')
+  assert.ok(layout !== -1 && lockdown !== -1 && firstWrite !== -1, 'layout lines missing')
+  assert.ok(
+    layout < lockdown && lockdown < firstWrite,
+    'chmod 700 on run/secrets must sit between the mkdir and the first secret write'
+  )
+})
+
 test('both node scripts are bash-clean', () => {
   for (const s of ['scripts/install-node.sh', 'scripts/enroll-node.sh']) {
     const result = spawnSync('bash', ['-n', join(root, s)], { encoding: 'utf8' })

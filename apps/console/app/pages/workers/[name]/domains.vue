@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /** Domains tab: worker hostname management (managed + custom hostnames). */
+import { paramText } from '~/utils/routeParam'
 import { hasObviousHostnameInputError } from '~/utils/hostnames'
 import type { DomainConnectOffer } from '~/utils/hostnames'
 
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

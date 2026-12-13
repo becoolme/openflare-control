@@ -10,6 +10,7 @@ import {
   chownTree,
 } from 'openflare-runner-core'
 import { isAbsolute } from 'node:path'
+import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
 import {
   DEFAULT_WORKSPACE_LIMIT_BYTES,
   measureWorkspaceUsage,
@@ -159,7 +160,7 @@ export function createDockerBuildSpec(options, request) {
     !resources ||
     (resources.networkEgress !== 'internal' && resources.networkEgress !== 'bridge') ||
     !/^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$/.test(resources.cpus) ||
-    !/^[1-9][0-9]*[bkmg]$/i.test(resources.memory) ||
+    dockerMemoryBytesWithinCeiling(resources.memory) === null ||
     !Number.isSafeInteger(resources.pidsLimit) ||
     resources.pidsLimit < 1 ||
     !Number.isSafeInteger(resources.timeoutMs) ||

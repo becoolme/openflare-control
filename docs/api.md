@@ -85,8 +85,13 @@ Response: `{"data":{"revision":42,"ackStatus":"APPLIED","ackedAt":"..."}}`.
 }
 ```
 
-Only tenants with a serving OF worker on this cell appear. Values leave the
-plane only over the authenticated channel; they are never part of `desired`.
+Only tenants with a serving OF worker on this cell appear, and standalone
+container secrets render only for containers inside the cell's serving
+projection (`ACTIVE`/`STOPPED` containers whose active deployment is live) —
+a container that is building, in error, or whose deployment is gone is not
+served here, so its decrypted secrets are not distributed either. Values
+leave the plane only over the authenticated channel; they are never part of
+`desired`.
 
 ## `GET /bundles/{sha256}`
 

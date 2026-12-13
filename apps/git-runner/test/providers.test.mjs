@@ -237,6 +237,8 @@ test('cloner uses a provider source remote with auth only in the fetch environme
       assert.equal(call.env.GIT_CONFIG_KEY_0, 'http.https://git.example.test/.extraheader')
       assert.equal(call.env.GIT_CONFIG_KEY_1, 'http.followRedirects')
       assert.equal(call.env.GIT_CONFIG_VALUE_1, 'false')
+      assert.equal(call.env.GIT_CONFIG_KEY_2, 'http.curloptResolve')
+      assert.equal(call.env.GIT_CONFIG_VALUE_2, 'git.example.test:443:93.184.216.34')
     } else {
       assert.equal(call.env.GIT_CONFIG_KEY_0, 'http.followRedirects')
       assert.equal(call.env.GIT_CONFIG_VALUE_0, 'false')

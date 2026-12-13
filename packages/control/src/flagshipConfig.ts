@@ -93,7 +93,7 @@ function validateRule(rule: unknown, variants: Record<string, unknown>): void {
   if (!isObj(rule)) fail('rule')
   // `serve_variation` is required and must name a variant.
   const serve = rule.serve_variation
-  if (typeof serve !== 'string' || !(serve in variants)) fail('rule.serveVariation')
+  if (typeof serve !== 'string' || !Object.hasOwn(variants, serve)) fail('rule.serveVariation')
   if (rule.rollout !== undefined) {
     const rollout = rule.rollout
     if (!isObj(rollout)) fail('rollout')
@@ -174,7 +174,10 @@ export function validateFlagshipConfig(appId: string, config: unknown): string {
       if (!ok) fail('flag.variantType')
     }
     const defaultVariant = flag.defaultVariant
-    if (typeof defaultVariant !== 'string' || !(defaultVariant in variants)) {
+    // Own-property test on purpose: `in` walks the prototype chain, so
+    // `toString`/`constructor` would pass as variant names even when the
+    // author never defined them.
+    if (typeof defaultVariant !== 'string' || !Object.hasOwn(variants, defaultVariant)) {
       fail('flag.defaultVariant')
     }
     if (flag.rules !== undefined) {

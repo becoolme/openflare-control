@@ -195,6 +195,9 @@ maybe('cell report e2e', () => {
     })
     expect(queue.status).toBe(201)
     queueId = queue.body.data.queue.queue_id
+    // The cell has acked with its inventory; null capabilities fail closed
+    // (#911), so the queue-consumer and D1 versions need the reported bits.
+    await store.recordCellCapabilities(cell, { cron: true, assets: true, queue: true, d1: true })
     const bundleA = new TextEncoder().encode('report-a')
     const bundleB = new TextEncoder().encode('report-b')
     const digestA = createHash('sha256').update(bundleA).digest('hex')

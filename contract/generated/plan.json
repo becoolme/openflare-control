@@ -3,6 +3,62 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "analytics-engine-datasets",
+      "version": 1,
+      "owner": "analytics-engine",
+      "operations": [
+        {
+          "id": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "source": "admin/services/analytics.ts#registerAnalyticsService",
+          "input": [],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/analyticsQuery.e2e.test.ts"
+          ],
+          "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "io": "query",
+          "fields": [
+            "teamId"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The route parses teamId with the shared team id schema; the e2e suite covers a valid team, an unknown team (404) and a missing teamId (400)."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "fields": [
+            "datasets[].dataset",
+            "datasets[].workers"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/analyticsQuery.e2e.test.ts seeds active, inactive and other-team worker versions and asserts the exact list."
+        }
+      ],
+      "file": "analytics-engine-datasets.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "app-catalog",
       "version": 1,
       "owner": "containers",
@@ -9686,6 +9742,21 @@
     }
   ],
   "operations": [
+    {
+      "id": "analytics.datasets.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/datasets",
+      "source": "admin/services/analytics.ts#registerAnalyticsService",
+      "input": [],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/analyticsQuery.e2e.test.ts"
+      ],
+      "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+    },
     {
       "id": "app-catalog.list",
       "method": "GET",
@@ -72409,7 +72480,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72485,7 +72557,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72560,7 +72633,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72633,7 +72707,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72706,7 +72781,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72782,7 +72858,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -124947,7 +125024,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -125393,7 +125471,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -125836,7 +125915,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -126277,7 +126357,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -128669,7 +128750,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128746,7 +128828,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128822,7 +128905,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128896,7 +128980,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128970,7 +129055,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -129047,7 +129133,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -141040,7 +141127,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -141686,7 +141774,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -142201,7 +142290,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -142850,7 +142940,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -143496,7 +143587,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -144011,7 +144103,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -144656,7 +144749,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -145302,7 +145396,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -145817,7 +145912,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -146454,7 +146550,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -147100,7 +147197,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -147615,7 +147713,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -148265,7 +148364,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -148911,7 +149011,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -149426,7 +149527,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -150067,7 +150169,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -150713,7 +150816,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -151228,7 +151332,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -151874,7 +151979,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -152520,7 +152626,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -153035,7 +153142,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -153676,7 +153784,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -154322,7 +154431,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -154837,7 +154947,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -155478,7 +155589,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -156124,7 +156236,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -156639,7 +156752,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -161678,7 +161792,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161780,7 +161895,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161881,7 +161997,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161980,7 +162097,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -162079,7 +162197,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -162181,7 +162300,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184399,7 +184519,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184517,7 +184638,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184634,7 +184756,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184749,7 +184872,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184864,7 +184988,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184982,7 +185107,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -207765,7 +207891,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -207892,7 +208019,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208018,7 +208146,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208142,7 +208271,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208266,7 +208396,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208393,7 +208524,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -348017,6 +348149,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "44995a9146da9881450b8b8379f0a2a00ddb6d8ab63f1bb3bacdf19d69de6332",
-  "planDigest": "5feeb9e2f4af9ff73c39e2faf9a382ccfeae0377a15e0bb870c6811e124df006"
+  "definitionsDigest": "4ba663453893f613ada5288e9061bdc6289c78d85ac19bcd06848a64c493d4d3",
+  "planDigest": "74d1cfd4fbbd664719f7e80a6431b771b9cb4b62639cc71c8645bf90f3f0608e"
 }
