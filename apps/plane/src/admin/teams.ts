@@ -1,3 +1,4 @@
+import { lockTeamWorkerQuota } from '../teamQuotas.js'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
@@ -225,22 +226,6 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
 
   app.delete('/api/v1/teams/:teamId', async (c) => {
     const id = c.req.param('teamId')
-    const [count] = await rows(
-      deps,
-      'select count(*)::int as n from plane_workers where team_id=$1',
-      [id]
-    )
-    if (Number(count!.n) > 0) {
-      throw new OfControlError(409, 'Team still has workers', 'OF_TEAM_NOT_EMPTY')
-    }
-    const [containers] = await rows(
-      deps,
-      'select count(*)::int as n from plane_containers where team_id=$1 and deleted_at is null',
-      [id]
-    )
-    if (Number(containers!.n) > 0) {
-      throw new OfControlError(409, 'Team still has containers', 'OF_TEAM_NOT_EMPTY')
-    }
     // Asset rows are team-scoped across cells; their fs payloads are removed
     // through the store after commit so an abort can't orphan row state.
     const assetRows = deps.assetStore
@@ -256,6 +241,33 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Serialize against resource creation before deciding the team is
+      // empty: worker creation holds this team's quota advisory lock while it
+      // inserts, and container creation holds the project lock, so a creation
+      // either commits before these locks are taken (and is recounted below)
+      // or blocks until the deletion commits (and then fails its own
+      // team-existence re-check). Counting outside the transaction — as this
+      // route once did — let a worker created mid-deletion survive the
+      // cascade with a dangling team reference.
+      await lockTeamWorkerQuota(client, id)
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `projects:${id}`,
+      ])
+      const [count] = (
+        await client.query('select count(*)::int as n from plane_workers where team_id=$1', [id])
+      ).rows as { n: number }[]
+      if (Number(count!.n) > 0) {
+        throw new OfControlError(409, 'Team still has workers', 'OF_TEAM_NOT_EMPTY')
+      }
+      const [containers] = (
+        await client.query(
+          'select count(*)::int as n from plane_containers where team_id=$1 and deleted_at is null',
+          [id]
+        )
+      ).rows as { n: number }[]
+      if (Number(containers!.n) > 0) {
+        throw new OfControlError(409, 'Team still has containers', 'OF_TEAM_NOT_EMPTY')
+      }
       // Team-scoped resources carry no cascade FK — leaving them behind
       // reattaches the dead team's catalog (and quota accounting) when the
       // team id is reused. Ops referencing those resources resurrect the

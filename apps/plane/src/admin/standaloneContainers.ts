@@ -1158,6 +1158,14 @@ async function insertContainerForBuild(
   create: CreateContainerWithBuild
 ): Promise<void> {
   await assertTcpPortsSupported(client, cell, create.spec)
+  // Callers hold the team's project advisory lock; team deletion takes the
+  // same lock before emptying the catalog, so re-checking team existence here
+  // keeps a container created while its team was being deleted from dangling
+  // on the dead reference.
+  const teamAlive = await client.query('select 1 from plane_teams where team_id=$1', [team])
+  if ((teamAlive.rowCount ?? 0) === 0) {
+    throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+  }
   const [worker] = await rows(
     client,
     `select 1 from plane_workers where id=$1 and cluster_id=$2 and status<>'DELETED'`,
