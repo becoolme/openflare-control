@@ -163,11 +163,13 @@ restore authorization; `restore.sh --verify-only` may use it only with the
 explicit `--trust-adjacent-sidecar` inspection flag. Archive member validation
 before extraction uses the host `python3` tar parser. Apply
 needs the release checkout's `scripts/restore.sh` (found under
-`OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
-override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
-have no surviving installation, it is the one command that does not load the
-installation or enforce release alignment; it does refuse a non-empty config
-root exactly like the existing procedure.
+`OPENFLARE_INSTALL_DIR`, default `/opt/openflare`, or override it with
+`OPENFLARE_RESTORE_SCRIPT`). It is never resolved from the current working
+directory: a planted `$PWD/scripts/restore.sh` must not be able to run as root
+on a fresh recovery host. Because a disaster restore may have no surviving
+installation, it is the one command that does not load the installation or
+enforce release alignment; it does refuse a non-empty config root exactly like
+the existing procedure.
 
 Every other mutating command takes the installer lock and honours the updater
 exclusion check. `--dry-run` prints the same refusals and the planned Compose
