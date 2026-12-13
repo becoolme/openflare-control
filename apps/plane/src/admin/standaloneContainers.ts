@@ -262,6 +262,7 @@ export const exposePublicPortInput = z
   .object({
     portName: z.string().min(1).max(64),
     allowCidrs: allowCidrsInput,
+    showUnverifiedConnection: z.boolean().optional(),
     /** Required when the allow-list admits every address (0.0.0.0/0, ::/0). */
     confirmOpenToInternet: z.boolean().optional(),
   })
@@ -359,6 +360,7 @@ export type ContainerCreateInput = z.infer<typeof containerCreateInput>
 export const updatePublicPortInput = z
   .object({
     allowCidrs: allowCidrsInput,
+    showUnverifiedConnection: z.boolean().optional(),
     confirmOpenToInternet: z.boolean().optional(),
   })
   .strict()
@@ -611,7 +613,7 @@ async function publicPortsOf(db: Db, containerIds: string[]): Promise<Map<string
   if (containerIds.length === 0) return out
   const list = await rows(
     db,
-    `select container_id, port_name, host_port, allow_cidrs, created_by, created_at, updated_at
+    `select container_id, port_name, host_port, allow_cidrs, show_unverified_connection, created_by, created_at, updated_at
        from plane_container_public_ports
       where container_id = any($1::text[]) and released_at is null
       order by port_name`,
@@ -641,6 +643,7 @@ function mapPublicPort(
     portName,
     hostPort,
     address: pool?.address ?? null,
+    showUnverifiedConnection: r.show_unverified_connection === true,
     allowCidrs: (r.allow_cidrs as string[]) ?? [],
     openToInternet: ((r.allow_cidrs as string[]) ?? []).some(cidrIsAnyAddress),
     status: active ? ('ACTIVE' as const) : ('SUSPENDED' as const),
@@ -714,6 +717,7 @@ function mapContainer(
         : {
             id: s(r.template_id),
             major: s(r.template_major),
+            unverifiedConnectionPort: unverifiedConnectionPort(s(r.template_id)),
             passwordEnv: containerTemplate(s(r.template_id))?.passwordSecret ?? null,
             ...(migration ? { migration } : {}),
             connection: spec
@@ -730,6 +734,23 @@ function mapContainer(
   }
 }
 
+function unverifiedConnectionPort(id: string) {
+  const template = containerTemplate(id)
+  return template?.outputs.url.unverifiedPublic ? template.port.name : null
+}
+
+function assertHintSupported(row: Row, portName: string, enabled?: boolean) {
+  if (
+    enabled &&
+    (row.template_id == null || unverifiedConnectionPort(s(row.template_id)) !== portName)
+  )
+    throw new OfControlError(
+      400,
+      'This port does not support unverified connection hints',
+      'OF_UNSUPPORTED_CONNECTION_HINT'
+    )
+}
+
 function templateConnectionOf(
   templateId: string,
   name: string,
@@ -737,13 +758,17 @@ function templateConnectionOf(
   ports: ReturnType<typeof mapPublicPort>[],
   password?: string
 ) {
-  const exposed = ports.find((p) => p.status === 'ACTIVE' && p.address !== null)
+  const portName = containerTemplate(templateId)?.port.name
+  const exposed = ports.find(
+    (p) => p.portName === portName && p.status === 'ACTIVE' && p.address !== null
+  )
   return templateConnection(
     templateId,
     name,
     spec,
     exposed ? { address: exposed.address!, hostPort: exposed.hostPort } : null,
-    password
+    password,
+    exposed?.showUnverifiedConnection
   )
 }
 
@@ -4008,6 +4033,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           400,
           `Invalid request: portName '${body.portName}' must name a tcp port`
         )
+      assertHintSupported(row, body.portName, body.showUnverifiedConnection)
       if (await activePublicPort(client, id, body.portName))
         throw new OfControlError(
           409,
@@ -4058,9 +4084,18 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const [inserted] = await rows(
         client,
         `insert into plane_container_public_ports
-           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by)
-         values ($1,$2,$3,$4,$5,$6,$7) returning *`,
-        [cell, team, id, body.portName, hostPort, JSON.stringify(body.allowCidrs), actorOf(c)]
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by, show_unverified_connection)
+         values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
+        [
+          cell,
+          team,
+          id,
+          body.portName,
+          hostPort,
+          JSON.stringify(body.allowCidrs),
+          actorOf(c),
+          body.showUnverifiedConnection ?? false,
+        ]
       )
       const openToInternet = body.allowCidrs.some(cidrIsAnyAddress)
       await writeAudit(client, c, {
@@ -4073,6 +4108,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           portName: body.portName,
           hostPort,
           allowCidrs: body.allowCidrs,
+          showUnverifiedConnection: body.showUnverifiedConnection ?? false,
           ...(openToInternet ? { openToInternet: true } : {}),
         },
       })
@@ -4094,11 +4130,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           `Port '${portName}' is not exposed`,
           'OF_PUBLIC_PORT_NOT_FOUND'
         )
+      assertHintSupported(row, portName, body.showUnverifiedConnection)
       const [updated] = await rows(
         client,
-        `update plane_container_public_ports set allow_cidrs=$2, updated_at=now()
+        `update plane_container_public_ports set allow_cidrs=$2, show_unverified_connection=coalesce($3,show_unverified_connection), updated_at=now()
           where id=$1 returning *`,
-        [current.id, JSON.stringify(body.allowCidrs)]
+        [current.id, JSON.stringify(body.allowCidrs), body.showUnverifiedConnection ?? null]
       )
       const openToInternet = body.allowCidrs.some(cidrIsAnyAddress)
       await writeAudit(client, c, {
@@ -4112,6 +4149,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           hostPort: Number(current.host_port),
           previousAllowCidrs: current.allow_cidrs,
           allowCidrs: body.allowCidrs,
+          showUnverifiedConnection: updated!.show_unverified_connection,
           ...(openToInternet ? { openToInternet: true } : {}),
         },
       })

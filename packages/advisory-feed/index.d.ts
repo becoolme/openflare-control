@@ -102,3 +102,14 @@ export function evaluateAdvisories(
 export function normalizeAdvisoryDigests(
   input?: readonly string[] | string | Record<string, string> | null
 ): string[]
+
+export interface ValidatedHttpsRedirectOptions {
+  maxRedirects?: number
+}
+
+export function fetchWithValidatedHttpsRedirects(
+  fetchImpl: typeof fetch,
+  feedUrl: string,
+  init?: RequestInit,
+  options?: ValidatedHttpsRedirectOptions
+): Promise<Response>

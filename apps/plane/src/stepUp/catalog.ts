@@ -425,6 +425,30 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       // takes the pre-upgrade backup and asks the updater to start.
       ['POST /api/v1/system/update/start'],
     ],
+    [
+      'installation.update_channel.set',
+      'high',
+      'Change the installation update channel',
+      // Same console proxy pattern: the hook runs before the updater changes
+      // the persisted channel that steers later installation updates.
+      ['POST /api/v1/system/update/channel'],
+    ],
+    [
+      'installation.edge_mode.set',
+      'high',
+      'Switch the installation edge DNS mode',
+      // The hook runs before the updater flips the wildcard DNS record and
+      // recreates the edge chain.
+      ['POST /api/v1/system/update/edge-mode'],
+    ],
+    [
+      'installation.scale_zero.set',
+      'medium',
+      'Enable or disable tenant scale-to-zero',
+      // The hook runs before the updater rewrites the installation policy and
+      // recreates the runtime chain.
+      ['POST /api/v1/system/update/scale-zero'],
+    ],
     ['backups.restore', 'critical', 'Restore a backup', []],
     ['backups.delete', 'high', 'Delete a backup', ['DELETE /api/v1/backups/:id']],
     [

@@ -3386,6 +3386,7 @@ export class PlaneOpenApiClient {
     body: {
       portName: string
       allowCidrs: Array<string>
+      showUnverifiedConnection?: boolean
       confirmOpenToInternet?: boolean
     }
   }): Promise<{
@@ -3416,6 +3417,7 @@ export class PlaneOpenApiClient {
     }
     body: {
       allowCidrs: Array<string>
+      showUnverifiedConnection?: boolean
       confirmOpenToInternet?: boolean
     }
   }): Promise<{

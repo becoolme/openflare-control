@@ -9,6 +9,7 @@ import {
   advisoryPayloadDigest,
   canonicalJson,
   evaluateAdvisories,
+  fetchWithValidatedHttpsRedirects,
   parseAndVerifyAdvisoryFeed,
   parseSemver,
   semverSatisfies,
@@ -292,4 +293,69 @@ test('evaluates version ranges and ANDs digest selectors', () => {
     ['digest-only']
   )
   assert.deepEqual(evaluateAdvisories(feed, { version: '0.11.2', digests: [] }), [])
+})
+
+test('follows credential-free https redirects only after validating each target', async () => {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, redirect: init.redirect })
+    if (calls.length === 1) {
+      return new Response(null, { status: 302, headers: { location: '/final.json' } })
+    }
+    return new Response('{"ok":true}', { status: 200 })
+  }
+  const response = await fetchWithValidatedHttpsRedirects(
+    fetchImpl,
+    'https://advisories.example.test/feed.json'
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(calls, [
+    { url: 'https://advisories.example.test/feed.json', redirect: 'manual' },
+    { url: 'https://advisories.example.test/final.json', redirect: 'manual' },
+  ])
+})
+
+test('does not issue a redirect request before rejecting a non-https target', async () => {
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'http://169.254.169.254/latest/meta-data' },
+    })
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(fetchImpl, 'https://advisories.example.test/feed.json'),
+    /non-https/
+  )
+  assert.deepEqual(calls, ['https://advisories.example.test/feed.json'])
+})
+
+test('rejects embedded credentials in a redirect target before issuing its request', async () => {
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'https://user:pass@advisories.example.test/feed.json' },
+    })
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(fetchImpl, 'https://advisories.example.test/feed.json'),
+    /credentials/
+  )
+  assert.deepEqual(calls, ['https://advisories.example.test/feed.json'])
+})
+
+test('bounds redirect chains', async () => {
+  let calls = 0
+  const fetchImpl = async () => {
+    calls += 1
+    return new Response(null, { status: 302, headers: { location: '/next' } })
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(fetchImpl, 'https://advisories.example.test/feed.json'),
+    /redirect limit/
+  )
+  assert.equal(calls, 6)
 })

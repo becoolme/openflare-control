@@ -12,6 +12,7 @@ import {
   AdvisoryFeedError,
   advisoryPayloadDigest,
   evaluateAdvisories,
+  fetchWithValidatedHttpsRedirects,
   normalizeAdvisoryDigests,
   parseAndVerifyAdvisoryFeed,
 } from 'openflare-advisory-feed'
@@ -157,19 +158,11 @@ export class AdvisoryFeedStore {
   }
 
   async fetchEnvelope() {
-    const response = await this.fetchImpl(this.config.feedUrl, {
+    const response = await fetchWithValidatedHttpsRedirects(this.fetchImpl, this.config.feedUrl, {
       headers: { accept: 'application/json', 'user-agent': 'openflare-updater-advisories/1' },
-      redirect: 'follow',
       signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     })
     if (!response.ok) throw new Error(`advisory feed fetch failed: HTTP ${response.status}`)
-    if (response.url) {
-      const finalUrl = new URL(response.url)
-      if (finalUrl.protocol !== 'https:') {
-        await response.body?.cancel?.().catch?.(() => undefined)
-        throw new Error('advisory feed redirected to a non-https URL')
-      }
-    }
     const body = await readBoundedResponseBody(response, FEED_MAX_BYTES, 'advisory feed')
     return body.toString('utf8')
   }
