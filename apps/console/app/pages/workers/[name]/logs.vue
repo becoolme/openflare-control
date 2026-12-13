@@ -3,6 +3,7 @@
  *  the cell logs API (cron and traffic links deep-link into its filters).
  *  "Open in Observability" opens the same worker in the explorer, with the
  *  Events/Invocations views and the invocation drawer. */
+import { paramText } from '~/utils/routeParam'
 import {
   formatLogTime as fmtTs,
   logLevelTone as levelTone,
@@ -17,7 +18,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'workers', to: '/workers' },
     {
-      label: decodeURIComponent(String(r.params.name ?? '')),
+      label: paramText(r.params.name),
       to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'logs' },
