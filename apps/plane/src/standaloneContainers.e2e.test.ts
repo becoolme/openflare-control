@@ -25,6 +25,11 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { collectRenderInputs } from './renderInputs.js'
 import { testMetricsStore } from './metrics/testing.js'
+import {
+  CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW,
+  MAX_CUSTOM_DOMAINS_PER_CONTAINER,
+  MAX_CUSTOM_DOMAINS_PER_TEAM,
+} from './containerSpec.js'
 import type { TlsProbeResult } from './tlsProbe.js'
 import { auditContainerTls } from './containerTlsAudit.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
@@ -274,6 +279,37 @@ maybe('standalone containers e2e', () => {
     expect(ctr.routes.map((r: any) => r.hostname)).toEqual(['shop.apps.example.test'])
     const inputs = await collectRenderInputs(pool, cell, cipher)
     expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
+  })
+
+  it('renders container secrets only for containers inside the serving projection', async () => {
+    const res = await call(
+      'POST',
+      base,
+      createBody('secproj', { secrets: [{ name: 'PROJ_KEY', value: 'proj-secret-value' }] })
+    )
+    expect(res.status).toBe(201)
+    const containerId = res.body.data.container.containerId
+    const ref = `ctrsec:${containerId}:PROJ_KEY`
+    const secretsFor = async () =>
+      (await collectRenderInputs(pool, cell, cipher)).tenants[team]?.secrets ?? {}
+
+    // Positive control: ACTIVE container with an ACTIVE deployment renders.
+    expect((await secretsFor())[ref]).toBe('proj-secret-value')
+
+    // A container in ERROR is not served by the cell; its decrypted secret
+    // must not be distributed either.
+    await pool.query(`update plane_containers set status='ERROR' where container_id=$1`, [
+      containerId,
+    ])
+    expect((await secretsFor())[ref]).toBeUndefined()
+
+    // Restored to ACTIVE but with the active deployment broken off, the
+    // container is still outside the projection.
+    await pool.query(
+      `update plane_containers set status='ACTIVE', active_deployment_id=null where container_id=$1`,
+      [containerId]
+    )
+    expect((await secretsFor())[ref]).toBeUndefined()
   })
 
   it('stops and starts a container, keeping volumes and the same deployment', async () => {
@@ -627,6 +663,83 @@ maybe('standalone containers e2e', () => {
     }
   })
 
+  it('rechecks credential scope on rollback and retained-image patches (#915)', async () => {
+    // Its own team and cell: render-inputs projects credentials for the
+    // whole cell, and the shared cell's inventory is counted exactly by the
+    // render-inputs test, so this fixture must not add to it.
+    const team2 = `credroll-team-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: team2, name: team2 })).status).toBe(201)
+    const cell2 = `credroll-cell-${suffix}`
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
+      [cell2]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell2, createHash('sha256').update(TOKEN).digest('hex')]
+    )
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [cell2]
+    )
+    const base2 = `/api/v1/cells/${cell2}/teams/${team2}/containers`
+    // A credential scoped exactly to the image's repository.
+    const cred = await call('POST', `/api/v1/teams/${team2}/registry-credentials`, {
+      name: 'narrow-me',
+      registry: 'ghcr.io',
+      username: 'bot',
+      password: 'pat-narrow',
+      repositoryPrefix: 'acme/',
+    })
+    expect(cred.status).toBe(201)
+    const ref = cred.body.data.credentialRef as string
+
+    const created = await call('POST', base2, {
+      ...createBody('credroll'),
+      image: 'ghcr.io/acme/api:1.2.3',
+      imageCredentialRef: ref,
+    })
+    expect(created.status).toBe(201)
+    const firstDeploymentId = created.body.data.deployment.deploymentId as string
+
+    // Move the active deployment forward so the first one is a rollback target.
+    const patched = await call('PATCH', `${base2}/credroll`, {
+      image: `ghcr.io/acme/api@${DIGEST2}`,
+    })
+    expect(patched.status).toBe(200)
+
+    // The credential owner narrows the scope after admission: the image is
+    // now outside what the credential grants.
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/sub/' where credential_ref=$1`,
+      [ref]
+    )
+
+    // A retained-image patch re-signs the same spec — it must now fail.
+    const retained = await call('PATCH', `${base2}/credroll`, {
+      env: [{ name: 'STILL', value: 'here' }],
+    })
+    expect(retained.status).toBe(422)
+    expect(retained.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // Rollback to the credentialed deployment must fail the same way.
+    const rolled = await rollbackWithConfirmation(`${base2}/credroll`, firstDeploymentId)
+    expect(rolled.status).toBe(422)
+    expect(rolled.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // Widening back restores both paths — the check is against the live
+    // credential, not a snapshot.
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/' where credential_ref=$1`,
+      [ref]
+    )
+    const restored = await call('PATCH', `${base2}/credroll`, {
+      env: [{ name: 'STILL', value: 'here' }],
+    })
+    expect(restored.status).toBe(200)
+  })
+
   it('verifies a custom domain and routes it', async () => {
     await pool.query(
       `update plane_hostnames set verification_token='txt-ok' where hostname='shop.customer.test'`
@@ -646,6 +759,55 @@ maybe('standalone containers e2e', () => {
       portName: 'nope',
     })
     expect(taken.status).toBe(400)
+  })
+
+  it('lets a challenger container pre-empt an unverified squatting domain claim', async () => {
+    const host = `ctr-preempt-${suffix}.test`
+    const squatter = await call(
+      'POST',
+      base,
+      createBody('squatter', { domains: [{ hostname: host, portName: 'http' }] })
+    )
+    expect(squatter.status).toBe(201)
+    expect(
+      squatter.body.data.container.hostnames.find((h: any) => h.hostname === host)?.status
+    ).toBe('PENDING')
+
+    // A second team creates a plain container and attaches the squatted
+    // name: not refused — it receives its own proof challenge.
+    const otherTeam = `ctr-pre-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherTeam, name: otherTeam })).status
+    ).toBe(201)
+    const otherBase = `/api/v1/cells/${cell}/teams/${otherTeam}/containers`
+    const challenger = await call('POST', otherBase, createBody('challenger'))
+    expect(challenger.status).toBe(201)
+    const attach = await call('POST', `${otherBase}/challenger/domains`, {
+      hostname: host,
+      portName: 'http',
+    })
+    expect(attach.status).toBe(201)
+    expect(attach.body.data.status).toBe('PENDING')
+    const token = attach.body.data.verification?.value as string
+    expect(typeof token).toBe('string')
+
+    // Proving the TXT record transfers the name to the challenger outright.
+    dnsTxt.set(`_openflare.${host}`, [[token]])
+    const verify = await call('POST', `${otherBase}/challenger/domains/${host}/verify`)
+    expect(verify.status).toBe(200)
+    const rows = await pool.query(
+      'select container_id, status from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(rows.rows).toHaveLength(1)
+    expect(rows.rows[0].container_id).toBe(challenger.body.data.container.containerId)
+    expect(rows.rows[0].status).toBe('VERIFIED')
+    // The squatter's stale claim token verifies nothing any more.
+    expect((await call('POST', `${base}/squatter/domains/${host}/verify`)).status).toBe(409)
+
+    await call('DELETE', `${otherBase}/challenger`)
+    await call('DELETE', `${base}/squatter`)
+    await call('DELETE', `/api/v1/teams/${otherTeam}`)
   })
 
   it('returns a signed Domain Connect apply URL for a container custom domain', async () => {
@@ -699,6 +861,121 @@ maybe('standalone containers e2e', () => {
         )
       ).status
     ).toBe(404)
+  })
+
+  it('caps custom domains per container on the incremental bind route at the create-time cap', async () => {
+    const name = `cap-${suffix}`
+    const domains = Array.from({ length: MAX_CUSTOM_DOMAINS_PER_CONTAINER }, (_, i) => ({
+      hostname: `cap-${i}-${suffix}.customer.test`,
+      portName: 'http',
+    }))
+    expect((await call('POST', base, createBody(name, { domains }))).status).toBe(201)
+
+    const extra = await call('POST', `${base}/${name}/domains`, {
+      hostname: `cap-extra-${suffix}.customer.test`,
+      portName: 'http',
+    })
+    expect(extra.status).toBe(409)
+    expect(extra.body.error?.code ?? extra.body.code).toBe('OF_CUSTOM_DOMAIN_LIMIT')
+    const listed = await call('GET', `${base}/${name}/domains`)
+    expect(listed.body.data.domains).toHaveLength(MAX_CUSTOM_DOMAINS_PER_CONTAINER)
+
+    // Re-claiming a hostname the container already owns allocates nothing,
+    // so it stays allowed at the cap.
+    const again = await call('POST', `${base}/${name}/domains`, {
+      hostname: domains[0]!.hostname,
+      portName: 'http',
+    })
+    expect(again.status).toBe(201)
+    expect((await call('GET', `${base}/${name}/domains`)).body.data.domains).toHaveLength(
+      MAX_CUSTOM_DOMAINS_PER_CONTAINER
+    )
+  })
+
+  it('caps custom domains per team on both the bind route and container create', async () => {
+    const teamId = `cap-team-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId, name: teamId })).status).toBe(201)
+    const teamBase = `/api/v1/cells/${cell}/teams/${teamId}/containers`
+    const name = `teamcap-${suffix}`
+    expect((await call('POST', teamBase, createBody(name))).status).toBe(201)
+    const [container] = (
+      await pool.query('select container_id from plane_containers where team_id=$1 and name=$2', [
+        teamId,
+        name,
+      ])
+    ).rows
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, container_id, container_port, status, kind, team_id)
+       select 'cap-seed-' || g || '-' || $3,
+              'cap-seed-' || g || '-' || $3 || '.customer.test',
+              $1, 'http', 'PENDING', 'CUSTOM', $2
+         from generate_series(1, $4) as g`,
+      [container.container_id, teamId, suffix, MAX_CUSTOM_DOMAINS_PER_TEAM]
+    )
+
+    const blocked = await call('POST', `${teamBase}/${name}/domains`, {
+      hostname: `teamcap-extra-${suffix}.customer.test`,
+      portName: 'http',
+    })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error?.code ?? blocked.body.code).toBe('OF_CUSTOM_DOMAIN_LIMIT')
+
+    // An empty container of the same team is still refused: the team budget
+    // counts every container's custom domains, not just this one's.
+    const sibling = `teamcapb-${suffix}`
+    expect((await call('POST', teamBase, createBody(sibling))).status).toBe(201)
+    const siblingBlocked = await call('POST', `${teamBase}/${sibling}/domains`, {
+      hostname: `teamcapb-extra-${suffix}.customer.test`,
+      portName: 'http',
+    })
+    expect(siblingBlocked.status).toBe(409)
+    expect(siblingBlocked.body.error?.code ?? siblingBlocked.body.code).toBe(
+      'OF_CUSTOM_DOMAIN_LIMIT'
+    )
+    expect(siblingBlocked.body.error?.message ?? siblingBlocked.body.message).toContain(
+      String(MAX_CUSTOM_DOMAINS_PER_TEAM)
+    )
+    const [stored] = (
+      await pool.query(
+        `select count(*)::int as n from plane_hostnames h
+           join plane_containers c on c.container_id=h.container_id
+          where c.team_id=$1 and h.kind='CUSTOM'`,
+        [teamId]
+      )
+    ).rows
+    expect(stored.n).toBe(MAX_CUSTOM_DOMAINS_PER_TEAM)
+
+    // The create path enforces the same budget and leaves no container behind.
+    const second = `teamcap2-${suffix}`
+    const created = await call(
+      'POST',
+      teamBase,
+      createBody(second, {
+        domains: [{ hostname: `teamcap2-${suffix}.customer.test`, portName: 'http' }],
+      })
+    )
+    expect(created.status).toBe(409)
+    expect(created.body.error?.code ?? created.body.code).toBe('OF_CUSTOM_DOMAIN_LIMIT')
+    expect((await call('GET', `${teamBase}/${second}`)).status).toBe(404)
+  })
+
+  it('rate-limits incremental custom domain binds per team', async () => {
+    const teamId = `rl-team-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId, name: teamId })).status).toBe(201)
+    const teamBase = `/api/v1/cells/${cell}/teams/${teamId}/containers`
+    const name = `rl-${suffix}`
+    expect((await call('POST', teamBase, createBody(name))).status).toBe(201)
+
+    let last: Awaited<ReturnType<typeof call>> | undefined
+    for (let i = 0; i <= CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW; i++) {
+      last = await call('POST', `${teamBase}/${name}/domains`, {
+        hostname: `rl-${i}-${suffix}.customer.test`,
+        portName: 'http',
+      })
+      if (i < CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW) expect(last.status).toBe(201)
+    }
+    expect(last!.status).toBe(429)
+    expect(last!.body.error?.code ?? last!.body.code).toBe('OF_CUSTOM_DOMAIN_RATE_LIMITED')
   })
 
   it('completes a deploy when the custom domain TLS check fails and records the audit', async () => {
@@ -1478,7 +1755,19 @@ maybe('standalone containers e2e', () => {
         'acknowledge this by sending confirmOpenToInternet: true in the request body'
     )
 
+    expect(
+      (await call('POST', `${base}/pg/public-ports`, { ...expose, showUnverifiedConnection: true }))
+        .status
+    ).toBe(400)
     const ok = await call('POST', `${base}/pg/public-ports`, expose)
+    expect(
+      (
+        await call('PATCH', `${base}/pg/public-ports/pg`, {
+          allowCidrs: expose.allowCidrs,
+          showUnverifiedConnection: true,
+        })
+      ).status
+    ).toBe(400)
     expect(ok.status).toBe(201)
     expect(ok.body.data.publicPort).toMatchObject({
       portName: 'pg',
@@ -1700,6 +1989,14 @@ maybe('standalone containers e2e', () => {
   })
 
   it('creates database containers from templates', async () => {
+    await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
+      cell,
+      JSON.stringify({
+        standaloneContainers: true,
+        containerTcpPorts: true,
+        standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20100, 20110] },
+      }),
+    ])
     const tplBase = `/api/v1/cells/${cell}/teams/${team}/container-templates`
     const catalog = await call('GET', tplBase)
     expect(catalog.status).toBe(200)
@@ -1746,6 +2043,7 @@ maybe('standalone containers e2e', () => {
     expect(ctr.template).toEqual({
       id: 'postgres',
       major: '18',
+      unverifiedConnectionPort: 'pg',
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
@@ -1786,20 +2084,25 @@ maybe('standalone containers e2e', () => {
       409
     )
 
-    // Public access surfaces in the masked connection info.
-    await pool.query(
-      `update plane_cells set capabilities=jsonb_set(capabilities,
-         '{standaloneContainersPublicTcp,portRange}', '[20100,20110]') where cell_id=$1`,
-      [cell]
-    )
     const exposed = await call('POST', `${base}/tpl-db/public-ports`, {
       portName: 'pg',
       allowCidrs: ['198.51.100.0/24'],
     })
     expect(exposed.status).toBe(201)
-    expect(
-      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection.public
-    ).toBe('postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer')
+    const connection = async () =>
+      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection
+    expect((await connection()).public).toBeNull()
+    const editPort = (showUnverifiedConnection?: boolean) =>
+      call('PATCH', `${base}/tpl-db/public-ports/pg`, {
+        allowCidrs: ['198.51.100.0/24'],
+        showUnverifiedConnection,
+      })
+    expect((await editPort(true)).status).toBe(200)
+    expect((await editPort()).status).toBe(200)
+    const publicUrl = 'postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer'
+    expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
+    expect((await editPort(false)).status).toBe(200)
+    expect((await connection()).public).toBeNull()
 
     const redis = await call('POST', base, {
       name: 'tpl-cache',
@@ -1830,6 +2133,36 @@ maybe('standalone containers e2e', () => {
       "mysql -h tpl-mysql.internal -P 3306 -u root -p'***' shop"
     )
     expect(JSON.stringify(mysql.body.data.container)).not.toContain(mysqlPw)
+    // Public TCP carries no verified TLS identity, so an exposed MySQL port
+    // must not produce a public URL or CLI that hands out the root password.
+    const mysqlExposed = await call('POST', `${base}/tpl-mysql/public-ports`, {
+      portName: 'mysql',
+      showUnverifiedConnection: true,
+      allowCidrs: ['198.51.100.0/24'],
+    })
+    expect(mysqlExposed.status).toBe(201)
+    const enabled = (await call('GET', `${base}/tpl-mysql`)).body.data.container
+    expect(enabled.template.unverifiedConnectionPort).toBe('mysql')
+    expect(enabled.publicPorts[0].showUnverifiedConnection).toBe(true)
+    expect(enabled.template.connection.public).toContain('mysql://root:***@203.0.113.10:')
+    expect(
+      (
+        await call('PATCH', `${base}/tpl-mysql/public-ports/mysql`, {
+          allowCidrs: ['198.51.100.0/24'],
+          showUnverifiedConnection: false,
+        })
+      ).status
+    ).toBe(200)
+    const mysqlPublic = await call('GET', `${base}/tpl-mysql`)
+    expect(mysqlPublic.body.data.container.template.connection).toEqual({
+      internal: `mysql://root:***@tpl-mysql.internal:3306/shop`,
+      public: null,
+      cli: "mysql -h tpl-mysql.internal -P 3306 -u root -p'***' shop",
+    })
+    expect(JSON.stringify(mysqlPublic.body.data.container.template.connection)).not.toContain(
+      '203.0.113.10'
+    )
+    expect(JSON.stringify(mysqlPublic.body.data.container)).not.toContain(mysqlPw)
     // Dotted majors pin the line; minor tags inside it pass the guard.
     expect((await call('PATCH', `${base}/tpl-mysql`, { image: 'mysql:8.4.5' })).status).toBe(200)
     expect((await call('PATCH', `${base}/tpl-mysql`, { image: 'mysql:9.0' })).status).toBe(409)
@@ -1879,6 +2212,30 @@ maybe('standalone containers e2e', () => {
       template: { id: 'redis', major: '8' },
     })
     expect(refused.status).toBeGreaterThanOrEqual(400)
+
+    // Cleartext-TLS database templates never render a public connection:
+    // exposing their TCP port must leave connection.public null and keep the
+    // public address out of every rendered hint (#969, #995, #1009).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20300,20310]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    for (const n of ['tpl-cache', 'tpl-mariadb', 'tpl-mongo']) {
+      const exposed = await call('POST', `${base}/${n}/public-ports`, {
+        portName: n === 'tpl-cache' ? 'redis' : n === 'tpl-mariadb' ? 'mysql' : 'mongo',
+        allowCidrs: ['198.51.100.0/24'],
+      })
+      expect(exposed.status, n).toBe(201)
+      const view = (await call('GET', `${base}/${n}`)).body.data.container
+      expect(view.template.connection.public, n).toBeNull()
+      expect(JSON.stringify(view.template.connection), n).not.toContain('203.0.113.10')
+    }
+    // Restore the capabilities this test inherits in suite order (the
+    // stop-timeout test leaves tcp ports and the 20400-20410 pool enabled).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20400,20410]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
 
     for (const n of ['tpl-db', 'tpl-cache', 'tpl-mysql', 'tpl-mariadb', 'tpl-mongo'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)

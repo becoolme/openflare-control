@@ -41,15 +41,25 @@ maybe('console browser e2e (real chromium clicks)', () => {
   const paletteWorker = `bp-${suffix}`
   const kvTitle = `bk-${suffix}`
   const d1Name = `bd-${suffix}`
+  /** In-process TXT records for hostname verification (no real DNS). */
+  const txt = new Map<string, string[][]>()
 
   beforeAll(async () => {
     catalog = await gitCatalogFixture()
-    harness = await bootHarness(catalog.config)
+    harness = await bootHarness(catalog.config, {
+      resolveHostnameTxt: async (name) => txt.get(name) ?? [],
+    })
     browser = await chromium.launch()
     // seed cell + team through the real API (same path the hello script uses)
     expect((await api(harness.consolePort, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(
       201
     )
+    // The cell has acked with its inventory: null capabilities fail closed
+    // (#911), so templates and versions with resource bindings need bits.
+    await harness.pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+      cell,
+      JSON.stringify({ cron: true, assets: true, kv: true, d1: true, r2: true, queue: true }),
+    ])
     expect(
       (await api(harness.consolePort, 'POST', '/api/v1/teams', { teamId: team, name: 'BE2E' }))
         .status
@@ -897,6 +907,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
   it('keeps visible logs on a failed poll and drains the backlog on reconnect', async () => {
     const worker = 'reconnect-' + suffix
     const workerId = team + ':' + worker
+    // Recent timestamps: the log store drops records outside its retention
+    // window at write time, so epoch-relative values would never land.
+    const t0 = Date.now() - 60_000
     await api(harness.consolePort, 'POST', '/api/v1/cells/' + cell + '/workers', {
       teamId: team,
       name: worker,
@@ -907,7 +920,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         Array.from({ length: end - start + 1 }, (_, i) => ({
           workerId,
           seq: start + i,
-          tsMs: start + i,
+          tsMs: t0 + start + i,
           message: 'reconnect-' + (start + i),
         }))
       )
@@ -1163,7 +1176,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
         [teamId + ':' + worker, worker, teamId, cell]
       )
       harness.seedLogs(cell, [
-        { workerId: teamId + ':' + worker, seq: 1, tsMs: 1, message: 'activity for ' + teamId },
+        {
+          workerId: teamId + ':' + worker,
+          seq: 1,
+          tsMs: Date.now(),
+          message: 'activity for ' + teamId,
+        },
       ])
     }
     const admin = await openPage('/settings')
@@ -1360,8 +1378,13 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect((await request(base + '/deployment-state')).status).toBe(200)
       const logs = cellPath + '/logs?workerId=' + encodeURIComponent(team + ':' + worker)
       harness.seedLogs(cell, [
-        { workerId: team + ':' + worker, seq: 1, tsMs: 1, message: 'release ready' },
-        { workerId: team + ':' + workerName, seq: 1, tsMs: 1, message: 'another worker' },
+        { workerId: team + ':' + worker, seq: 1, tsMs: Date.now(), message: 'release ready' },
+        {
+          workerId: team + ':' + workerName,
+          seq: 1,
+          tsMs: Date.now(),
+          message: 'another worker',
+        },
       ])
       const logged = await request(logs)
       expect(logged.status).toBe(200)
@@ -2372,8 +2395,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
   }, 60_000)
 
   it('worker settings: hostnames render the canonical URL, kind/status and inline errors', async () => {
-    // seed through the API: w1 owns a custom name, w2 is the page under test.
-    // creation auto-attaches each worker's MANAGED hostname (harness domain).
+    // seed through the API: w1 owns a verified custom name, w2 is the page
+    // under test. creation auto-attaches each worker's MANAGED hostname
+    // (harness domain).
     const w1 = `bha-${suffix}`
     const w2 = `bhb-${suffix}`
     const takenHost = `taken-${suffix}.example.com`
@@ -2388,16 +2412,18 @@ maybe('console browser e2e (real chromium clicks)', () => {
         ).status
       ).toBe(201)
     }
+    const w1Hostnames = `/api/v1/cells/${cell}/teams/${team}/workers/${w1}/hostnames`
+    const claimed = await api(harness.consolePort, 'POST', w1Hostnames, { hostname: takenHost })
+    expect(claimed.status).toBe(201)
+    // only verified occupancy refuses another worker; a pending claim would
+    // hand w2 its own TXT challenge instead of the inline conflict
+    const challenge = (
+      claimed.body.data as never as { verification: { name: string; value: string } }
+    ).verification
+    txt.set(challenge.name, [[challenge.value]])
     expect(
-      (
-        await api(
-          harness.consolePort,
-          'POST',
-          `/api/v1/cells/${cell}/teams/${team}/workers/${w1}/hostnames`,
-          { hostname: takenHost }
-        )
-      ).status
-    ).toBe(201)
+      (await api(harness.consolePort, 'POST', `${w1Hostnames}/${takenHost}/verify`)).status
+    ).toBe(200)
 
     const page = await openPage(`/workers/${w2}/domains?team=${team}`)
     // canonical managed row: https link, copy button, MANAGED + VERIFIED badges

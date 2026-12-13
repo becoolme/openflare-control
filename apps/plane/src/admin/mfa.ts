@@ -1068,6 +1068,25 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     const check = await checkCode(c, session, body, 'regenerate')
     if (!check.ok) return check.response
     const codes = await withTransaction(deps, async (db) => {
+      // Serialize against last-factor removal, admin reset and the other
+      // factor mutations: they all take this lock, so once it is held the
+      // factor set the pre-transaction checks saw cannot have changed
+      // underneath. The rechecks matter exactly then — removal deletes the
+      // recovery codes this regeneration would otherwise resurrect (and a
+      // later re-enrollment would keep, because issueRecoveryCodesIfNone
+      // preserves unused codes) and revokes the other sessions, this one
+      // included.
+      await lockSecondFactors(db, principal.kind, principal.login)
+      if (!(await hasSecondFactor(db, principal.kind, principal.login)))
+        throw new OfControlError(404, 'No second factor is enrolled', 'OF_MFA_NOT_ENROLLED')
+      const live = await db.query(
+        `select 1 from plane_console_sessions
+          where id_hash=$1 and revoked_at is null
+            and expires_at > now() and idle_expires_at > now()`,
+        [session.idHash]
+      )
+      if (!live.rowCount)
+        throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
       const issued = await issueRecoveryCodes(deps, db, principal)
       await recordAudit(
         c,
@@ -1563,15 +1582,29 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     if (!member) throw new OfControlError(404, 'Member not found')
     // As on removal by the member: the credential works again, so grants
     // made from it while the factor existed are revoked with the factor.
-    const { cleared, mcpGrantsRevoked } = await withTransaction(deps, async (db) => ({
-      cleared: await clearSecondFactors(db, 'member', login),
-      mcpGrantsRevoked: await revokeMemberCredentialGrants(db, login),
-    }))
-    const sessionsRevoked = await revokePrincipalSessions(deps, 'member', login)
-    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
-      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
-      [login]
-    )
+    // Factor clearing, session revocation and key revocation must commit
+    // atomically: committing the clear alone would instantly upgrade the
+    // member's pending sessions to non-pending (authorizeSession recomputes
+    // has_factor=false) for the whole window before the revocations land —
+    // the exact gap a reset is meant to close. Inside one transaction the
+    // pending sessions stay restricted until every revocation is durable,
+    // and any failure rolls the factor deletion back with them.
+    const { cleared, mcpGrantsRevoked, sessionsRevoked, memberApiKeysRevoked } =
+      await withTransaction(deps, async (db) => {
+        const cleared = await clearSecondFactors(db, 'member', login)
+        const mcpGrantsRevoked = await revokeMemberCredentialGrants(db, login)
+        const sessionsRevoked = await revokePrincipalSessions(db, 'member', login)
+        const { rowCount } = await db.query(
+          'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+          [login]
+        )
+        return {
+          cleared,
+          mcpGrantsRevoked,
+          sessionsRevoked,
+          memberApiKeysRevoked: rowCount ?? 0,
+        }
+      })
     await recordAudit(c, {
       action: 'auth.mfa.reset',
       resourceKind: 'member',
@@ -1582,7 +1615,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
         recoveryCodes: cleared.recoveryCodes,
         sessionsRevoked,
         mcpGrantsRevoked,
-        memberApiKeysRevoked: memberApiKeysRevoked ?? 0,
+        memberApiKeysRevoked,
       },
     })
     if (cleared.totp || cleared.passkeys > 0)
@@ -1600,7 +1633,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
         passkeysRemoved: cleared.passkeys,
         recoveryCodesDeleted: cleared.recoveryCodes,
         sessionsRevoked,
-        memberApiKeysRevoked: memberApiKeysRevoked ?? 0,
+        memberApiKeysRevoked,
       },
     })
   })

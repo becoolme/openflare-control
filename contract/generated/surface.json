@@ -156,6 +156,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cli-auth/pending"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/edge/tokens/{tokenHash}"
     },
     {
@@ -281,6 +285,10 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/datasets"
     },
     {
       "method": "GET",
@@ -1505,6 +1513,18 @@
     {
       "method": "POST",
       "path": "/api/v1/system/advisories/{id}/dismiss"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/update/channel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/update/edge-mode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/update/scale-zero"
     },
     {
       "method": "POST",
@@ -9084,6 +9104,13 @@
           "defaulted": false
         },
         {
+          "path": "containers[].publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "containers[].publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -9192,6 +9219,13 @@
           "path": "containers[].template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -9451,6 +9485,13 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -9559,6 +9600,13 @@
           "path": "container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -12345,6 +12393,13 @@
           "path": "publicPorts[].portName",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -19079,7 +19134,8 @@
           "constraints": {
             "maxLength": 1024,
             "stringFormat": "regex",
-            "pattern": "^\\/[\\x21-\\x7e]*$"
+            "pattern": "^\\/[\\x21-\\x7e]*$",
+            "check:custom": true
           }
         },
         {
@@ -19509,6 +19565,13 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -19617,6 +19680,13 @@
           "path": "container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -19925,6 +19995,13 @@
           "optional": true,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         }
       ],
       "queryFields": [],
@@ -19993,6 +20070,13 @@
           "path": "publicPort.portName",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -25513,6 +25597,13 @@
           "defaulted": false
         },
         {
+          "path": "services[].container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "services[].container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -25621,6 +25712,13 @@
           "path": "services[].container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -26339,7 +26437,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -26985,7 +27084,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -27500,7 +27600,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -28903,6 +29004,13 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -29011,6 +29119,13 @@
           "path": "container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -29903,7 +30018,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -30812,6 +30928,13 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -30920,6 +31043,13 @@
           "path": "container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -34424,6 +34554,13 @@
             "minLength": 1,
             "maxLength": 64
           }
+        },
+        {
+          "path": "showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         }
       ],
       "queryFields": [],
@@ -34492,6 +34629,13 @@
           "path": "publicPort.portName",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -34856,6 +35000,13 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -34964,6 +35115,13 @@
           "path": "container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -35545,6 +35703,13 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -35653,6 +35818,13 @@
           "path": "container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -35923,6 +36095,13 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].showUnverifiedConnection",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.publicPorts[].status",
           "type": "enum",
           "optional": false,
@@ -36031,6 +36210,13 @@
           "path": "container.template.passwordEnv",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.unverifiedConnectionPort",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },

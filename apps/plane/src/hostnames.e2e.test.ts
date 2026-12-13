@@ -179,14 +179,26 @@ maybe('hostname API correctness', () => {
       }),
     ])
 
-    expect(results.map((r) => r.status).sort()).toEqual([201, 409])
-    const created = results.find((r) => r.status === 201)
-    expect(created?.body.data.hostname).toBe(canonical)
-    expect(results.find((r) => r.status === 409)?.body.error.code).toBe('OF_HOSTNAME_TAKEN')
+    // Both races resolve without error: one worker holds the pending claim
+    // row, the other receives its own preemption challenge for the same
+    // name. Losing the race is no longer a refusal — an unverified claim
+    // must not squat the name against a proof-holding challenger.
+    expect(results.map((r) => r.status).sort()).toEqual([201, 201])
+    for (const result of results) {
+      expect(result.body.data.hostname).toBe(canonical)
+      expect(result.body.data.status).toBe('PENDING')
+    }
+    const tokens = results.map((r) => r.body.data.verification.value)
+    expect(tokens[0]).not.toBe(tokens[1])
     const rows = await pool.query('select hostname from plane_hostnames where hostname=$1', [
       canonical,
     ])
     expect(rows.rows).toHaveLength(1)
+    const challenges = await pool.query(
+      'select count(*)::int as n from plane_hostname_challenges where hostname=$1',
+      [canonical]
+    )
+    expect(challenges.rows[0].n).toBe(1)
   })
 
   it('requires a current worker-specific TXT record before routing a custom hostname', async () => {
@@ -238,6 +250,101 @@ maybe('hostname API correctness', () => {
     )
     expect(rows.rows).toHaveLength(1)
   })
+  it('lets a challenger pre-empt an unverified squatting claim with its own TXT proof', async () => {
+    const squatter = `sq${suffix}`
+    const owner = `ow${suffix}`
+    await createWorker(teamA, squatter)
+    await createWorker(teamB, owner)
+    const host = `preempt-${suffix}.example.net`
+    const pathA = `${base}/teams/${teamA}/workers/${squatter}/hostnames`
+    const pathB = `${base}/teams/${teamB}/workers/${owner}/hostnames`
+    // The squatter parks the name: pending claim, renewal would otherwise
+    // keep it forever without ever proving DNS control.
+    const squat = await call('POST', pathA, { hostname: host })
+    expect(squat.status).toBe(201)
+    expect(squat.body.data.status).toBe('PENDING')
+    // The challenger is not refused: it receives its own challenge for the
+    // squatted name, and re-attaching keeps that challenge stable.
+    const claim = await call('POST', pathB, { hostname: host })
+    expect(claim.status).toBe(201)
+    expect(claim.body.data.status).toBe('PENDING')
+    const challengeToken = claim.body.data.verification.value as string
+    expect(challengeToken).not.toBe(squat.body.data.verification.value)
+    expect((await call('POST', pathB, { hostname: host })).body.data.verification.value).toBe(
+      challengeToken
+    )
+    // The challenger proves DNS control and wins the name outright.
+    dns.set(claim.body.data.verification.name, [[challengeToken]])
+    const verify = await call('POST', `${pathB}/${host}/verify`)
+    expect(verify.status).toBe(200)
+    expect(verify.body.data.status).toBe('VERIFIED')
+    const rows = await pool.query(
+      'select worker_id, status, verified_at from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(rows.rows).toHaveLength(1)
+    expect(rows.rows[0].worker_id).toBe(`${teamB}:${owner}`)
+    expect(rows.rows[0].status).toBe('VERIFIED')
+    expect(rows.rows[0].verified_at).not.toBeNull()
+    // Every challenge for the name is consumed, and the squatter's stale
+    // token no longer verifies anything.
+    const leftover = await pool.query(
+      'select count(*)::int as n from plane_hostname_challenges where hostname=$1',
+      [host]
+    )
+    expect(leftover.rows[0].n).toBe(0)
+    expect((await call('POST', `${pathA}/${host}/verify`)).status).toBe(409)
+  })
+
+  it('still refuses a challenger when the occupancy is verified', async () => {
+    const holder = `hv${suffix}`
+    const latecomer = `lc${suffix}`
+    await createWorker(teamA, holder)
+    await createWorker(teamB, latecomer)
+    const host = `verified-${suffix}.example.net`
+    const pathA = `${base}/teams/${teamA}/workers/${holder}/hostnames`
+    const pathB = `${base}/teams/${teamB}/workers/${latecomer}/hostnames`
+    const claim = (await call('POST', pathA, { hostname: host })).body.data
+    dns.set(claim.verification.name, [[claim.verification.value]])
+    expect((await call('POST', `${pathA}/${host}/verify`)).status).toBe(200)
+    // Verified occupancy is legitimate: no preemption challenge is issued.
+    const blocked = await call('POST', pathB, { hostname: host })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('OF_HOSTNAME_TAKEN')
+    const challenges = await pool.query(
+      'select count(*)::int as n from plane_hostname_challenges where hostname=$1',
+      [host]
+    )
+    expect(challenges.rows[0].n).toBe(0)
+  })
+
+  it('lets the claim holder keep the name by verifying before the challenger', async () => {
+    const holder = `hw${suffix}`
+    const challenger = `cw${suffix}`
+    await createWorker(teamA, holder)
+    await createWorker(teamB, challenger)
+    const host = `race-${suffix}.example.net`
+    const pathA = `${base}/teams/${teamA}/workers/${holder}/hostnames`
+    const pathB = `${base}/teams/${teamB}/workers/${challenger}/hostnames`
+    // The holder squats, the challenger takes out its own proof, but the
+    // holder turns out to control the DNS too and proves first.
+    const squat = (await call('POST', pathA, { hostname: host })).body.data
+    const challenge = (await call('POST', pathB, { hostname: host })).body.data
+    dns.set(`_openflare.${host}`, [[squat.verification.value]])
+    expect((await call('POST', `${pathA}/${host}/verify`)).status).toBe(200)
+    // The race is decided: the challenger's proof — even if it appears in
+    // DNS now — verifies nothing against verified occupancy.
+    dns.set(`_openflare.${host}`, [[challenge.verification.value]])
+    expect((await call('POST', `${pathB}/${host}/verify`)).status).toBe(409)
+    const rows = await pool.query(
+      'select worker_id, status from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(rows.rows).toHaveLength(1)
+    expect(rows.rows[0].worker_id).toBe(`${teamA}:${holder}`)
+    expect(rows.rows[0].status).toBe('VERIFIED')
+  })
+
   it('toggles the managed route in signed snapshots, retaining ownership and custom routes', async () => {
     const name = 'route' + suffix
     const host = name + '.example.com'

@@ -157,6 +157,7 @@ export async function uploadPlaneAssetManifest(
       totalBytes: body.files.reduce((sum, file) => sum + file.size, 0),
       quotaBytes: PLANE_TEAM_ASSET_QUOTA,
       validateObjects,
+      persistManifest: () => store.putManifest(team, d, bytes),
     })
   } catch (error) {
     await store.deleteManifest(team, d)

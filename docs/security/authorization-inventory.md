@@ -302,13 +302,18 @@ MCP consent (`mcp.consent.approve`) among others.
   (`auth.mfa.enroll`) is always protected.
 - **Console updater proxy.** The in-panel update API is served by the console
   server, not by a plane route: `POST /api/update/start` snapshots the control
-  plane and then calls the privileged updater sidecar. Before either step the
-  console calls `POST /api/v1/system/update/start`, the catalog hook for
-  `installation.update.start`, with the caller's session. The middleware
-  applies the same grace window or single-use token check as any plane route
-  and the console relays `403 OF_STEP_UP_REQUIRED` to the page, so a stolen
-  admin session cannot start an upgrade or rollback without a fresh factor
-  confirmation. The hook is master-only and unavailable through MCP.
+  plane and then calls the privileged updater sidecar; the channel, edge-mode
+  and scale-zero mutations call the same sidecar. Before any mutation the
+  console calls the matching catalog hook (`POST
+/api/v1/system/update/start`, `/channel`, `/edge-mode` or `/scale-zero`) for
+  `installation.update.start`, `installation.update_channel.set`,
+  `installation.edge_mode.set` or `installation.scale_zero.set`, with the
+  caller's session. The middleware applies the same grace window or single-use
+  token check as any plane route and the console relays `403
+OF_STEP_UP_REQUIRED` to the page, so a stolen admin session cannot start an
+  upgrade or rollback, change the update channel, switch edge DNS mode or
+  toggle scale-to-zero without a fresh factor confirmation. The hooks are
+  master-only and unavailable through MCP.
 - **`requireEnrollment`** (`off`, `admin`, `everyone`). While it applies to
   a session whose principal has no factor, the session reaches only session
   housekeeping and enrollment routes (`GET /auth/session`, `/auth/sign-out`,

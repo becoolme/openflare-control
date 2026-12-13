@@ -1323,6 +1323,17 @@ function parseShortVolume(entry) {
   return { source, target, readOnly: mode.split(',').includes('ro') }
 }
 
+test('backup-runner defaults to requiring encryption and maps the explicit opt-out', () => {
+  // The runner refuses to write an artifact without an age recipient. Compose
+  // must therefore pass an empty recipient list through and default the
+  // plaintext override to 0, so an unconfigured stack fails closed instead of
+  // silently producing an artifact that carries PLANE_SECRETS_KEY.
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+  const env = source.services['backup-runner'].environment
+  assert.equal(env.BACKUP_AGE_RECIPIENTS, '${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}')
+  assert.equal(env.BACKUP_ALLOW_PLAINTEXT, '${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-0}')
+})
+
 test('plane mounts the backup-runner artifact volume at PLANE_BACKUP_DIR (read-only)', () => {
   // The console "download" link hits GET /api/v1/backups/:id/download on the
   // plane, which stats `${PLANE_BACKUP_DIR}/<artifact>`. The runner writes

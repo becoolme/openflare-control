@@ -4436,7 +4436,7 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
-        "x-mcp": true
+        "x-mcp": false
       }
     },
     "/api/v1/backups/volumes/{volumeId}/restores": {
@@ -5108,6 +5108,49 @@
         "summary": "Get cells",
         "tags": [
           "cells"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "cells:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "cells:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/cells/{cellId}/analytics/datasets": {
+      "get": {
+        "operationId": "get_cells_by_cellId_analytics_datasets",
+        "summary": "List datasets",
+        "tags": [
+          "cells",
+          "analytics"
         ],
         "parameters": [
           {
@@ -17147,6 +17190,9 @@
                       "maxLength": 64
                     }
                   },
+                  "showUnverifiedConnection": {
+                    "type": "boolean"
+                  },
                   "confirmOpenToInternet": {
                     "type": "boolean"
                   }
@@ -17383,6 +17429,9 @@
                       "minLength": 1,
                       "maxLength": 64
                     }
+                  },
+                  "showUnverifiedConnection": {
+                    "type": "boolean"
                   },
                   "confirmOpenToInternet": {
                     "type": "boolean"
@@ -31850,6 +31899,87 @@
         "x-mcp": true
       }
     },
+    "/api/v1/system/update/channel": {
+      "post": {
+        "operationId": "post_system_update_channel",
+        "summary": "Create channel",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/update/edge-mode": {
+      "post": {
+        "operationId": "post_system_update_edge_mode",
+        "summary": "Create edge mode",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/update/scale-zero": {
+      "post": {
+        "operationId": "post_system_update_scale_zero",
+        "summary": "Create scale zero",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": false
+      }
+    },
     "/api/v1/system/update/start": {
       "post": {
         "operationId": "post_system_update_start",
@@ -36904,6 +37034,12 @@
                   "major": {
                     "type": "string"
                   },
+                  "unverifiedConnectionPort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "passwordEnv": {
                     "type": [
                       "string",
@@ -40069,6 +40205,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "showUnverifiedConnection": {
+            "type": "boolean"
           },
           "openToInternet": {
             "type": "boolean"

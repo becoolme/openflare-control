@@ -157,8 +157,8 @@ describe('container templates', () => {
       templateConnection('mariadb', 'db', mariadbSpec, { address: '203.0.113.10', hostPort: 20002 })
     ).toEqual({
       internal: 'mysql://root:***@db.internal:3306/shop',
-      public: 'mysql://root:***@203.0.113.10:20002/shop',
-      cli: "mariadb -h 203.0.113.10 -P 20002 -u root -p'***' shop",
+      public: null,
+      cli: "mariadb -h db.internal -P 3306 -u root -p'***' shop",
     })
     const mongo = expand({ name: 'mongo', template: { id: 'mongodb', major: '8' } }).body
     expect(
@@ -174,6 +174,27 @@ describe('container templates', () => {
       public: null,
       cli: 'mongosh "mongodb://root:pw@mongo.internal:27017/app?authSource=admin&directConnection=true"',
     })
+  })
+
+  it('does not publish MySQL root credentials for an exposed public port', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'mysql', major: '8.4' },
+      templateInput: { database: 'shop' },
+    })
+    const connection = templateConnection(
+      'mysql',
+      'db',
+      { env: body.env!, ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+      { address: '203.0.113.10', hostPort: 20002 },
+      'secret-password'
+    )
+    expect(connection).toEqual({
+      internal: 'mysql://root:secret-password@db.internal:3306/shop',
+      public: null,
+      cli: "mysql -h db.internal -P 3306 -u root -p'secret-password' shop",
+    })
+    expect(JSON.stringify(connection)).not.toContain('203.0.113.10')
   })
 
   it('accepts exact tags inside the major only', () => {
@@ -238,10 +259,17 @@ describe('container templates', () => {
       public: null,
       cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
     })
-    expect(
-      templateConnection('postgres', 'db', spec, { address: '2001:db8::1', hostPort: 20003 })
-        ?.public
-    ).toBe('postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer')
+    const endpoint = { address: '2001:db8::1', hostPort: 20003 }
+    expect(templateConnection('postgres', 'db', spec, endpoint)).toEqual(
+      templateConnection('postgres', 'db', spec, null)
+    )
+    expect(templateConnection('mysql', 'db', spec, endpoint, 'pw', true)).toMatchObject({
+      public: 'mysql://root:pw@[2001:db8::1]:20003/app',
+      cli: 'mysql -h 2001:db8::1 -P 20003 -u root -p app',
+    })
+    expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
+      'postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer'
+    )
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
       templateConnection(
@@ -253,9 +281,32 @@ describe('container templates', () => {
       )
     ).toEqual({
       internal: 'redis://:pw@cache.internal:6379',
-      public: 'redis://:pw@203.0.113.10:20001',
-      cli: "redis-cli -h 203.0.113.10 -p 20001 -a 'pw'",
+      public: null,
+      cli: "redis-cli -h cache.internal -p 6379 -a 'pw'",
     })
+  })
+
+  it('never publishes credentials on the cleartext public TCP path', () => {
+    // redis/mongodb/mariadb have no verified TLS identity on a mapped public
+    // port, so an exposed endpoint must yield no public URL or CLI hint at
+    // all (#969, #995, #1009); the public address must not even appear.
+    const endpoint = { address: '203.0.113.10', hostPort: 20001 }
+    const cases: Array<[string, string, Record<string, string>]> = [
+      ['redis', '8', {}],
+      ['mongodb', '8', { database: 'shop' }],
+      ['mariadb', '11.8', { database: 'shop' }],
+    ]
+    for (const [id, major, templateInput] of cases) {
+      const { body } = expand({ name: 'db', template: { id, major }, templateInput })
+      const spec = {
+        env: body.env!,
+        ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+      }
+      const connection = templateConnection(id, 'db', spec, endpoint, 'pw')
+      expect(connection?.public, id).toBeNull()
+      expect(connection?.cli, id).not.toContain('203.0.113.10')
+      expect(JSON.stringify(connection), id).not.toContain('203.0.113.10')
+    }
   })
 
   it('hides templates whose minEngine is newer than the running plane', () => {

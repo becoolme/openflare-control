@@ -21,6 +21,7 @@ import {
   pruneVolumeBackups,
   runVolumeBackupTick,
   scheduleDueVolumeBackups,
+  setVolumeBackupProtected,
 } from './volumeBackups.js'
 import { takeHostChangeBackups } from './hostChangeBackups.js'
 
@@ -72,6 +73,9 @@ maybe('container volume backups e2e', () => {
   let s3Url: string
   const s3Calls: S3Call[] = []
   let s3Fail = false
+  // Runs inside the fake S3 while a delete is in flight, before the
+  // response: a race-window injection point for retention tests.
+  let s3DeleteHook: ((path: string) => Promise<void>) | null = null
   const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
   const cellHeaders = { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   const deps = () => ({ pool, secrets: SECRETS, backupAgeRecipients: [RECIPIENT] })
@@ -223,20 +227,23 @@ maybe('container volume backups e2e', () => {
       req.setEncoding('utf8')
       req.on('data', (chunk: string) => (call.body += chunk))
       req.on('end', () => {
-        if (s3Fail) {
-          res.writeHead(500)
-          res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
-          return
-        }
-        if (req.method === 'POST' && u.searchParams.has('uploads')) {
-          res.writeHead(200, { 'content-type': 'application/xml' })
-          res.end(
-            `<InitiateMultipartUploadResult><UploadId>up-${randomBytes(4).toString('hex')}</UploadId></InitiateMultipartUploadResult>`
-          )
-          return
-        }
-        res.writeHead(req.method === 'DELETE' ? 204 : 200)
-        res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
+        void (async () => {
+          if (s3Fail) {
+            res.writeHead(500)
+            res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
+            return
+          }
+          if (req.method === 'POST' && u.searchParams.has('uploads')) {
+            res.writeHead(200, { 'content-type': 'application/xml' })
+            res.end(
+              `<InitiateMultipartUploadResult><UploadId>up-${randomBytes(4).toString('hex')}</UploadId></InitiateMultipartUploadResult>`
+            )
+            return
+          }
+          if (req.method === 'DELETE' && s3DeleteHook) await s3DeleteHook(u.pathname)
+          res.writeHead(req.method === 'DELETE' ? 204 : 200)
+          res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
+        })()
       })
     })
     await new Promise<void>((resolve) => s3.listen(0, '127.0.0.1', resolve))
@@ -268,6 +275,7 @@ maybe('container volume backups e2e', () => {
   beforeEach(async () => {
     s3Calls.length = 0
     s3Fail = false
+    s3DeleteHook = null
     await pool.query(
       `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_container_volumes, plane_container_deployments, plane_containers,
@@ -696,6 +704,50 @@ maybe('container volume backups e2e', () => {
     expect(reads.length).toBeGreaterThan(0)
   })
 
+  it('refuses start, parts and complete the moment the destination is disabled (#925)', async () => {
+    const run = await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    expect(run.status).toBe(202)
+    const op = await pendingOp('vol_pg')
+
+    // The mint-time gate passed: the destination was enabled when the op was
+    // created, and start succeeds while it still is.
+    const start = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(start.status).toBe(200)
+
+    // The operator disables the destination mid-flight.
+    await pool.query(`update plane_backup_destinations set enabled=false where id='dest1'`)
+
+    // Every further channel operation fails closed — no fresh part URLs are
+    // minted against a destination the operator withdrew.
+    const part = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(part.status).toBe(409)
+    expect(part.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+    const restart = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(restart.status).toBe(409)
+    expect(restart.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+    const complete = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      {
+        parts: [{ n: 1, etag: 'tag' }],
+        bytes: 10,
+        sha256: '0'.repeat(64),
+      },
+      cellHeaders
+    )
+    expect(complete.status).toBe(409)
+    expect(complete.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+
+    // Re-enabling resumes the channel for the same upload.
+    await pool.query(`update plane_backup_destinations set enabled=true where id='dest1'`)
+    expect((await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)).status).toBe(200)
+
+    // Suites in this file share one database: drop the unfinished backup so
+    // later tests counting host-change backups see their volumes alone.
+    await pool.query(`delete from plane_volume_backups where op_id=$1`, [op.id])
+    await pool.query(`delete from plane_cell_ops where id=$1`, [op.id])
+  })
+
   it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {
     const startBody = await wireFixture('volume-backup-start-body.json')
     const completeBody = await wireFixture('volume-backup-complete-body.json')
@@ -919,6 +971,132 @@ maybe('container volume backups e2e', () => {
     expect(await pruneVolumeBackups(deps())).toBe(0)
     s3Fail = false
     expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('never leaves a backup protected and pruned when protection lands mid-delete', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_keep', 0) // rank 1: never pruned
+    await insert('vbk_victim', 1) // rank 2 > retention 1: a prune victim
+    // The operator protects the victim exactly while its object delete is
+    // in flight — the race the retention guarantee has to survive. The
+    // protection blocks on the prune's row lock, so it is not awaited here.
+    let protecting: Promise<unknown> | null = null
+    s3DeleteHook = async (path) => {
+      if (!path.includes('vbk_victim')) return
+      protecting = setVolumeBackupProtected(deps(), {
+        backupId: 'vbk_victim',
+        volumeId: 'vol_pg',
+        teamId: 'vbteam',
+        protected: true,
+        actor: 'admin:master',
+      })
+    }
+    const pruned = await pruneVolumeBackups(deps())
+    expect(pruned).toBe(1)
+    // Once the prune commits, the protection sees the tombstone and no-matches.
+    expect(protecting).not.toBeNull()
+    expect(await protecting).toBeNull()
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/bk/ofb/volumes/vbk_victim',
+    ])
+    // The victim was claimed before its delete started, so the protection
+    // update no-matched: the row is pruned and stays unprotected. What must
+    // never happen is the pre-fix outcome — object gone, row tombstoned,
+    // yet protected=true, a restore point the operator believes is safe.
+    const { rows } = await pool.query(
+      `select protected, deleted_at from plane_volume_backups where id='vbk_victim'`
+    )
+    expect(rows[0].deleted_at).not.toBeNull()
+    expect(rows[0].protected).toBe(false)
+  })
+
+  it('keeps a victim visible for retry when the plane dies mid-delete', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_keep', 0)
+    await insert('vbk_victim', 1)
+    // Kill the prune's database session while its object delete is in
+    // flight, as a plane crash or connection loss would.
+    s3DeleteHook = async (path) => {
+      if (!path.includes('vbk_victim')) return
+      await pool.query(
+        `select pg_terminate_backend(pid) from pg_stat_activity
+          where datname=current_database() and pid<>pg_backend_pid()
+            and state like 'idle in transaction%'`
+      )
+    }
+    await expect(pruneVolumeBackups(deps())).rejects.toThrow()
+    const { rows } = await pool.query(
+      `select deleted_at from plane_volume_backups where id='vbk_victim'`
+    )
+    // The tombstone never committed, so the next sweep retries the delete.
+    expect(rows[0].deleted_at).toBeNull()
+    s3DeleteHook = null
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('re-reads the retention policy for every victim instead of pruning a stale snapshot', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 2,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_n1', 0) // rank 1
+    await insert('vbk_n2', 1) // rank 2
+    await insert('vbk_c', 2) // rank 3 at snapshot time: a victim
+    await insert('vbk_d', 3) // rank 4: a victim, pruned first (oldest)
+    // While the first victim's delete is in flight the operator relaxes
+    // retention; the second victim must not be pruned off the stale snapshot.
+    s3DeleteHook = async (path) => {
+      if (!path.includes('vbk_d')) return
+      await pool.query(
+        `update plane_volume_backup_policies set retention_count=4 where volume_id='vol_pg'`
+      )
+    }
+    const pruned = await pruneVolumeBackups(deps())
+    expect(pruned).toBe(1)
+    const { rows } = await pool.query(
+      `select id, deleted_at from plane_volume_backups where id in ('vbk_c','vbk_d') order by id`
+    )
+    expect(rows[0]).toMatchObject({ id: 'vbk_c', deleted_at: null })
+    expect(rows[1].deleted_at).not.toBeNull()
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/bk/ofb/volumes/vbk_d',
+    ])
   })
 
   it('protects only successful backups and audits both directions', async () => {

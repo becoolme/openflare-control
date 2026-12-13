@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import { auditHint } from '../audit.js'
+import { assertNotSystemWorker } from './workerGuards.js'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
@@ -23,7 +24,13 @@ import {
   workerId,
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
-import { assertHostnameWritesSafe } from '../hostnames.js'
+import {
+  assertHostnameWritesSafe,
+  assertReleaseCooldownClear,
+  hostnameSquattableByOthers,
+  issueHostnameChallenge,
+  preemptHostnameClaim,
+} from '../hostnames.js'
 import { runManualTlsCheck } from '../tlsVerification.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import {
@@ -158,6 +165,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -184,6 +195,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(
@@ -213,6 +228,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -239,6 +258,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(
@@ -369,12 +392,36 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       deps,
       { cellId: cell, cause: 'CONFIG', publish: false },
       async (client) => {
-        const claim = await claimHostname(client, {
-          workerId: id,
-          hostname: normalized,
-          status: 'PENDING',
-          kind: 'CUSTOM',
-        })
+        let claim
+        try {
+          claim = await claimHostname(client, {
+            workerId: id,
+            hostname: normalized,
+            status: 'PENDING',
+            kind: 'CUSTOM',
+          })
+        } catch (error) {
+          // A pending claim is not a deed. When unverified custom rows are
+          // all that blocks this worker, the claimant receives its own
+          // challenge instead of a refusal: whoever proves the TXT record
+          // first verifies, so a squatter cannot renew their way past the
+          // real DNS owner. Verified or managed occupancy keeps the 409.
+          const taken = error instanceof OfControlError && error.errorCode === 'OF_HOSTNAME_TAKEN'
+          if (!taken || !(await hostnameSquattableByOthers(client, normalized))) throw error
+          const challenge = await issueHostnameChallenge(client, {
+            hostname: normalized,
+            workerId: id,
+            token: randomBytes(24).toString('base64url'),
+          })
+          return {
+            status: 'PENDING' as const,
+            verification: {
+              name: `_openflare.${normalized}`,
+              value: challenge.token,
+              expiresAt: challenge.expiresAt,
+            },
+          }
+        }
         if (claim.kind === 'MANAGED') return { status: claim.status }
         const [challenge] = (
           await client.query(
@@ -411,12 +458,26 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       const host = normalizeHostname(c.req.param('hostname'))
       const [challenge] = await rows(
         deps,
-        `select id, verification_token from plane_hostnames
+        `select id, verification_token, team_id from plane_hostnames
       where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
         [id, host]
       )
-      if (!challenge?.verification_token)
-        throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+      // No claim of our own — a preemption challenge issued while another
+      // claimant squats the pending row is equally proof-worthy: the TXT
+      // record demonstrates the same DNS control either way.
+      let preemptionToken: string | null = null
+      if (!challenge?.verification_token) {
+        const [row] = await rows(
+          deps,
+          `select token from plane_hostname_challenges
+             where hostname=$1 and worker_id=$2 and expires_at > now()`,
+          [host, id]
+        )
+        preemptionToken = (row?.token as string | undefined) ?? null
+        if (!preemptionToken)
+          throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+      }
+      const expectedToken = challenge?.verification_token ?? preemptionToken
       let records: string[][]
       try {
         const name = `_openflare.${host}`
@@ -426,7 +487,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       } catch {
         throw new OfControlError(409, 'TXT record unavailable. Check DNS and retry.')
       }
-      if (!records.some((r) => r.join('') === challenge.verification_token))
+      if (!records.some((r) => r.join('') === expectedToken))
         throw new OfControlError(409, 'TXT record does not match')
       const { revision } = await mutateCellAndPublish(
         deps,
@@ -436,6 +497,21 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           target: { workerId: id, requestTeamId: c.req.param('teamId') },
         },
         async (client) => {
+          if (!challenge) {
+            // A preempting challenger becomes routable here too, so the
+            // release cooldown bites before the squatting claim is replaced.
+            await assertReleaseCooldownClear(client, host, c.req.param('teamId') ?? null)
+            const won = await preemptHostnameClaim(client, { hostname: host, workerId: id })
+            if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+            return
+          }
+          // The claim was PENDING at insert, so it never faced the release
+          // cooldown: becoming routable is the moment the window must bite.
+          await assertReleaseCooldownClear(
+            client,
+            host,
+            (challenge.team_id as string | null) ?? null
+          )
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
         last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,

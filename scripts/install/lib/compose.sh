@@ -293,11 +293,36 @@ compose_fetch_release_image_digests_or_die() {
   fi
   err="$INSTALLER_TMPDIR/release-image-digests.curl.err"
   url=$(compose_release_image_digests_url)
-  if ! curl -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 \
-      "${INSTALLER_CURL_CA_ARGS[@]}" -o "$INSTALLER_TMPDIR/release-image-digests.txt" "$url" 2>"$err"; then
+  local digest_file="$INSTALLER_TMPDIR/release-image-digests.txt"
+  # curl's --max-filesize is not enforced for chunked responses, so the body
+  # streams through a byte-capped sink instead: head writes at most 65537
+  # bytes and then exits, SIGPIPEing curl mid-transfer — the download can
+  # never fill the tempdir before sigstore verification runs. Exactly 65537
+  # bytes on disk means the cap was hit, which is a hard refusal either way
+  # (the legitimate asset is a few KiB); any other pipeline failure is the
+  # honest download error. --max-filesize stays as cheap early evidence for
+  # endpoints honest enough to declare a length.
+  # The download lands in a scratch file and moves into place only once it
+  # is complete and inside the bound: a failed or oversized transfer must
+  # never destroy evidence a previous verified fetch left behind.
+  local download_file="$INSTALLER_TMPDIR/release-image-digests.download"
+  local pipe_rc=0 size=0
+  curl -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 \
+      "${INSTALLER_CURL_CA_ARGS[@]}" "$url" 2>"$err" | head -c 65537 >"$download_file" || pipe_rc=$?
+  [[ -f $download_file ]] && \
+    size=$(stat -c %s "$download_file" 2>/dev/null || stat -f %z "$download_file" 2>/dev/null || echo 0)
+  if (( size > 65536 )); then
+    # The capped scratch file is left in place on purpose: it is at most
+    # 65537 bytes of forensic evidence about a hostile or broken endpoint,
+    # and the installer tmpdir is reaped either way.
+    die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence for $OPENFLARE_VERSION exceeded the 64 KiB installer bound; refusing to pull unverifiable release images"
+  fi
+  if (( pipe_rc != 0 )); then
+    rm -f -- "$download_file"
     print_file_tail_sanitized "$err" 40 >&2
     die_unavailable 'E_IMAGE_DIGEST' "unable to download the release image digest evidence for $OPENFLARE_VERSION ($url); refusing to pull unverifiable release images"
   fi
+  mv -f -- "$download_file" "$digest_file"
   sigstore_verify_release_digest_evidence_or_die "$skip_commit_binding"
   compose_validate_release_image_digest_asset_or_die "$INSTALLER_TMPDIR/release-image-digests.txt"
 }
@@ -1010,7 +1035,20 @@ edge_https_request() {
   EDGE_HTTPS_STATUS=${status:-000}
   EDGE_HTTPS_RC=$rc
   EDGE_HTTPS_ERROR=$(cat "$err_file" 2>/dev/null || true)
-  return "$rc"
+  # curl's --max-filesize is not enforced for chunked responses, so the
+  # downloaded file is the authoritative bound before it is grepped or
+  # read further — same contract as the plane probe path below.
+  if [[ $EDGE_HTTPS_RC == 0 && -f $body_file ]]; then
+    local body_size
+    body_size=$(stat -c %s "$body_file" 2>/dev/null || stat -f %z "$body_file" 2>/dev/null || echo 0)
+    if (( body_size > 1048576 )); then
+      : >"$body_file"
+      EDGE_HTTPS_STATUS=000
+      EDGE_HTTPS_RC=63
+      EDGE_HTTPS_ERROR='edge probe response body exceeded the 1 MiB installer bound'
+    fi
+  fi
+  return "$EDGE_HTTPS_RC"
 }
 
 edge_https_error_summary() {

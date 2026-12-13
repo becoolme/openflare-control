@@ -670,4 +670,36 @@ maybe('member api keys e2e', () => {
     expect(await tailAuthorizationStillValid(deps, keySnapshot)).toBe(false)
     expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(false)
   })
+
+  it('keys the concurrent-tail quota on the canonical team set, not the raw spelling', async () => {
+    // ?team=a and ?team=a,a (or reordered spellings) are semantically the
+    // same scope: each spelling must not mint its own five-stream budget.
+    const member = await createMember('tailquota')
+    const signed = await signIn(member.login, member.credential)
+    const created = await createKey(signed.token, {
+      label: 'tail quota',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['observability:read'],
+    })
+    const token = created.body.data.key.token as string
+    const open = (query: string) =>
+      app.request(`/api/v1/observability/tail?team=${query}`, { headers: bearer(token) })
+
+    const readers: Array<{ cancel(): Promise<void> }> = []
+    try {
+      for (let i = 0; i < 5; i += 1) {
+        const res = await open(teamA)
+        expect(res.status).toBe(200)
+        readers.push(res.body!.getReader())
+      }
+      // the sixth plain stream is already over budget…
+      expect((await open(teamA)).status).toBe(429)
+      // …and the duplicate spelling must not be a separate budget either
+      expect((await open(`${teamA},${teamA}`)).status).toBe(429)
+    } finally {
+      for (const reader of readers) await reader.cancel().catch(() => undefined)
+    }
+  })
 })

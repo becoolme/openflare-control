@@ -430,8 +430,13 @@ Implemented since the first draft of this analysis:
   (`apps/plane/src/containerTemplates.ts`; #343, #348).
 - Template major-version protection for data-bearing containers
   (`assertTemplateImage` in `apps/plane/src/containerTemplates.ts`).
-- Internal and public connection-string rendering, with password masking and
-  client command hints (`templateConnection` in
+- Internal connection-string rendering for every database template, with
+  password masking and client command hints; public connection hints are
+  rendered only for templates that define a public form. Redis, MongoDB and
+  MariaDB deliberately omit the public URL and CLI because a mapped public TCP
+  port has no verified TLS identity, so the hint would hand credentials to a
+  cleartext listener. MySQL and PostgreSQL require explicit opt-in on each
+  exposed port for unverified public connections (`templateConnection` in
   `apps/plane/src/containerTemplates.ts`).
 - Raw TCP ports in the strict spec and per-cell capability gating
   (`packages/control/src/standaloneDesired.ts`,

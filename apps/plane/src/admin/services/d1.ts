@@ -23,6 +23,8 @@ import {
   D1_TRANSFER_SHA256_HEADER,
   D1_TRANSFER_BYTES_HEADER,
   DEFAULT_D1_TRANSFER_MAX_BYTES,
+  DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS,
+  DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES,
   mintD1TransferArtifactId,
 } from '../../d1TransferArtifacts.js'
 import {
@@ -67,6 +69,10 @@ const isoString = (value: unknown): string | null => {
   if (value == null) return null
   return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString()
 }
+
+// Client clock drift allowance for the time-travel target: the target is a
+// past commit timestamp, so anything meaningfully ahead of now is nonsense.
+const TIME_TRAVEL_FUTURE_SKEW_MS = 5 * 60 * 1000
 
 export const createD1DatabaseInput = z
   .object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) })
@@ -749,7 +755,22 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const body = parse(
       z
         .object({
-          atMs: z.number().int().min(1).optional(),
+          // Time travel targets a commit in the past: a timestamp outside the
+          // ECMAScript Date range would crash every console rendering the op
+          // history (`new Date(ms).toISOString()` throws), and one far in the
+          // future is meaningless. The static cap keeps the payload renderable
+          // even if the skew rule is ever loosened; the skew rule tolerates
+          // client clock drift while rejecting poisoned far-future targets
+          // before they are stored verbatim in the op payload.
+          atMs: z
+            .number()
+            .int()
+            .min(1)
+            .max(8640000000000000)
+            .refine((ms) => ms <= Date.now() + TIME_TRAVEL_FUTURE_SKEW_MS, {
+              message: 'atMs must not be in the future',
+            })
+            .optional(),
           bookmark: z.string().min(1).max(512).optional(),
           dryRun: z.boolean().optional(),
           expiresAt: opExpiresAt,
@@ -837,6 +858,41 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 
+  // Aggregate quota on the shared transfer store. Per-request caps alone
+  // cannot bound disk usage — nothing limited how many capped uploads a
+  // team could pile up, and unbound assets sat in the store for a week.
+  // The quota counts every live artifact byte the team owns (both import
+  // and export rows share the same disk) plus a reservation for each
+  // in-flight upload, so concurrent streaming cannot overrun it either:
+  // the check and the reservation are one synchronous step, and anything
+  // not yet inserted is visible in the reservation ledger.
+  const transferInflight = new Map<string, number>()
+  async function reserveTransferQuota(
+    team: string,
+    reservation: number
+  ): Promise<(() => void) | null> {
+    const byteCap = deps.d1TransferTeamQuotaBytes ?? DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES
+    const countCap = deps.d1TransferTeamMaxArtifacts ?? DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS
+    const [usage] = await rows(
+      deps,
+      `select coalesce(sum(bytes),0)::bigint as bytes, count(*)::int as n
+         from plane_d1_transfer_artifacts where team_id=$1`,
+      [team]
+    )
+    const inflight = transferInflight.get(team) ?? 0
+    if (Number(usage?.n ?? 0) >= countCap) return null
+    if (Number(usage?.bytes ?? 0) + inflight + reservation > byteCap) return null
+    transferInflight.set(team, inflight + reservation)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const left = (transferInflight.get(team) ?? 0) - reservation
+      if (left > 0) transferInflight.set(team, left)
+      else transferInflight.delete(team)
+    }
+  }
+
   // Import asset upload: the script bytes stream into the artifact store
   // (never buffered wholesale — the cap is 256 MiB), the row attests the
   // digest the op payload will carry. team/database binding is fixed at
@@ -864,25 +920,47 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     if (!c.req.raw.body) {
       throw new OfControlError(400, 'import script body is empty')
     }
+    // Reserve against the team quota before a single byte hits the disk:
+    // undeclared lengths reserve the full per-artifact cap, since that is
+    // what the stream may cost.
+    const reservation =
+      Number.isFinite(declaredLength) && declaredLength > 0
+        ? Math.min(declaredLength, maxBytes)
+        : maxBytes
+    const releaseQuota = await reserveTransferQuota(String(dbRow.team_id), reservation)
+    if (!releaseQuota) {
+      throw new OfControlError(
+        429,
+        'D1 transfer artifact team quota exceeded',
+        'OF_D1_TRANSFER_QUOTA'
+      )
+    }
     const { Readable } = await import('node:stream')
     const source = Readable.fromWeb(c.req.raw.body as never)
     const artifactId = mintD1TransferArtifactId()
     let stored: { sha256: string; bytes: number }
     try {
-      stored = await store.putStream(cell, artifactId, source, maxBytes)
-    } catch {
-      throw new OfControlError(413, 'import script stream failed or exceeds the byte cap')
+      try {
+        stored = await store.putStream(cell, artifactId, source, maxBytes)
+      } catch {
+        await store.delete(cell, artifactId).catch(() => undefined)
+        throw new OfControlError(413, 'import script stream failed or exceeds the byte cap')
+      }
+      if (stored.bytes === 0) {
+        await store.delete(cell, artifactId)
+        throw new OfControlError(400, 'import script is empty')
+      }
+      // The reservation is released only after the row exists: at no point
+      // may the bytes sit on disk covered by neither ledger.
+      await deps.pool.query(
+        `insert into plane_d1_transfer_artifacts
+             (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+           values ($1,$2,$3,$4,'import',null,$5,$6)`,
+        [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
+      )
+    } finally {
+      releaseQuota()
     }
-    if (stored.bytes === 0) {
-      await store.delete(cell, artifactId)
-      throw new OfControlError(400, 'import script is empty')
-    }
-    await deps.pool.query(
-      `insert into plane_d1_transfer_artifacts
-           (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
-         values ($1,$2,$3,$4,'import',null,$5,$6)`,
-      [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
-    )
     return c.json(
       { data: { assetId: artifactId, sha256: stored.sha256, bytes: stored.bytes } },
       201
@@ -953,43 +1031,57 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       throw error
     }
 
+    // CSV-generated SQL can amplify the input, so reserve the full cap:
+    // the conversion stream may cost that much disk before it ends.
+    const releaseQuota = await reserveTransferQuota(String(dbRow.team_id), maxBytes)
+    if (!releaseQuota) {
+      throw new OfControlError(
+        429,
+        'D1 transfer artifact team quota exceeded',
+        'OF_D1_TRANSFER_QUOTA'
+      )
+    }
     const artifactId = mintD1TransferArtifactId()
     let stored: { sha256: string; bytes: number }
     try {
-      stored = await store.putStream(cell, artifactId, conversion.stream, maxBytes)
-    } catch (error) {
-      const csvError = (value: unknown): D1CsvImportError | null => {
-        if (value instanceof D1CsvImportError) return value
-        if (!value || typeof value !== 'object' || !('cause' in value)) return null
-        return csvError((value as { cause?: unknown }).cause)
+      try {
+        stored = await store.putStream(cell, artifactId, conversion.stream, maxBytes)
+      } catch (error) {
+        const csvError = (value: unknown): D1CsvImportError | null => {
+          if (value instanceof D1CsvImportError) return value
+          if (!value || typeof value !== 'object' || !('cause' in value)) return null
+          return csvError((value as { cause?: unknown }).cause)
+        }
+        const conversionError = csvError(error)
+        if (conversionError) {
+          throw new OfControlError(
+            conversionError.status,
+            conversionError.message,
+            conversionError.errorCode
+          )
+        }
+        if (error instanceof Error && error.message.includes('byte cap')) {
+          throw new OfControlError(
+            413,
+            'generated SQL exceeds the transfer byte cap; import in smaller CSV chunks',
+            'OF_D1_CSV_SQL_TOO_LARGE'
+          )
+        }
+        throw error
       }
-      const conversionError = csvError(error)
-      if (conversionError) {
-        throw new OfControlError(
-          conversionError.status,
-          conversionError.message,
-          conversionError.errorCode
-        )
+      if (stored.bytes === 0) {
+        await store.delete(cell, artifactId)
+        throw new OfControlError(400, 'CSV input produced no SQL rows', 'OF_D1_CSV_NO_ROWS')
       }
-      if (error instanceof Error && error.message.includes('byte cap')) {
-        throw new OfControlError(
-          413,
-          'generated SQL exceeds the transfer byte cap; import in smaller CSV chunks',
-          'OF_D1_CSV_SQL_TOO_LARGE'
-        )
-      }
-      throw error
-    }
-    if (stored.bytes === 0) {
-      await store.delete(cell, artifactId)
-      throw new OfControlError(400, 'CSV input produced no SQL rows', 'OF_D1_CSV_NO_ROWS')
-    }
-    await deps.pool.query(
-      `insert into plane_d1_transfer_artifacts
+      await deps.pool.query(
+        `insert into plane_d1_transfer_artifacts
            (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
          values ($1,$2,$3,$4,'import',null,$5,$6)`,
-      [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
-    )
+        [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
+      )
+    } finally {
+      releaseQuota()
+    }
     const stats = conversion.stats()
     return c.json(
       {

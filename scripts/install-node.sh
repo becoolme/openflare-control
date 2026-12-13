@@ -16,12 +16,24 @@
 # Usage:
 #   sudo ./scripts/install-node.sh \
 #     --plane-url https://api.example.com \
-#     --trusted-cidr 203.0.113.10/32
+#     --trusted-cidr 203.0.113.10/32 \
+#     --bind 10.8.0.12        # optional; see below
 #
 # --trusted-cidr is the management node's egress address as this node will
 # see it (public IP for NATed docker egress, or the tunnel/LAN address for
 # private interconnects). It governs client-IP attribution trust, not
 # reachability — but do firewall the ingress port down to it anyway.
+#
+# --bind is the address of THIS node's interface facing the management
+# node; the tenant ingress (of-host :8080) publishes there only. It
+# defaults to the source address the kernel routes to --trusted-cidr
+# (then the default route), and the installer fails if none can be
+# detected — pass --bind <ip> explicitly in that case. A wildcard bind
+# (0.0.0.0 / [::]) is never a default: it publishes plaintext tenant
+# ingress on every interface, bypassing the management node's Traefik
+# edge (TLS termination, path sanitization, host exclusions) entirely,
+# so it requires the explicit --allow-wildcard-bind opt-in plus a
+# firewall restricting the port to --trusted-cidr.
 set -euo pipefail
 
 die() { echo "install-node: error: $*" >&2; exit 1; }
@@ -34,7 +46,10 @@ TRUSTED_CIDR=''
 TRAEFIK_IP='172.31.42.250'
 EDGE_MODE='dns-only'
 CF_CIDRS=''
-OF_BIND='0.0.0.0'
+# Empty means "not chosen yet": resolved below from the persisted .env or
+# detected from the route to --trusted-cidr. Never a wildcard default.
+OF_BIND=''
+ALLOW_WILDCARD_BIND=0
 OF_PORT='8080'
 
 while [ $# -gt 0 ]; do
@@ -46,9 +61,10 @@ while [ $# -gt 0 ]; do
     --edge-mode) EDGE_MODE="${2:-}"; shift 2 ;;
     --cf-cidrs) CF_CIDRS="${2:-}"; shift 2 ;;
     --bind) OF_BIND="${2:-}"; shift 2 ;;
+    --allow-wildcard-bind) ALLOW_WILDCARD_BIND=1; shift ;;
     --port) OF_PORT="${2:-}"; shift 2 ;;
     -h|--help)
-      sed -n '2,30p' "$0"; exit 0 ;;
+      sed -n '2,36p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -67,6 +83,96 @@ case "$EDGE_MODE" in
 esac
 if [ "$EDGE_MODE" != 'dns-only' ] && [ -z "$CF_CIDRS" ]; then
   die "--cf-cidrs is required when --edge-mode is $EDGE_MODE (copy OPENFLARE_TRAEFIK_TRUSTED_IPS from the management install)"
+fi
+
+# ---------- ingress bind (fail closed, never wildcard by default) ----------
+# Publishing of-host on 0.0.0.0 (the old default) exposes tenant ingress on
+# every interface of this node: direct plaintext requests with
+# attacker-chosen Host/forwarding headers reach tenant workers without
+# passing the management node's Traefik TLS termination, path
+# sanitization, or host exclusions. The bind must therefore name one
+# specific interface — the one facing the management node — and a
+# wildcard bind is an explicit, acknowledged opt-in only. This runs
+# before any preflight, network probe, or filesystem write so a bad bind
+# refuses the install without touching the host.
+is_wildcard_bind() {
+  case "$1" in
+    '0.0.0.0'|'::'|'[::]') return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+validate_bind_address() {
+  local value="$1"
+  if [[ "$value" =~ ^\[[0-9A-Fa-f:]+\]$ ]]; then return 0; fi
+  if [[ "$value" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$ ]]; then return 0; fi
+  die "invalid bind address '${value}' (from --bind or a persisted OF_BIND in .env) — expected one IPv4 address, one bracketed IPv6 address ([...]), or one hostname (no CIDR, port, or whitespace)"
+}
+
+detect_bind_address() {
+  # Prefer the source address the kernel picks toward the trusted CIDR:
+  # that is the interface facing the management node (the tunnel/LAN
+  # interface for private interconnects, the public one otherwise).
+  # Fall back to the default route, then to the first non-loopback IPv4.
+  local target="${TRUSTED_CIDR%%/*}"
+  local src=''
+  if command -v ip >/dev/null 2>&1; then
+    case "$target" in
+      *:*)
+        src="$(ip -6 route get "$target" 2>/dev/null | sed -n 's/.* src \([0-9A-Fa-f:]*\).*/\1/p' | head -1)" || true ;;
+      [0-9]*)
+        src="$(ip -4 route get "$target" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)" || true ;;
+    esac
+    if [ -z "$src" ]; then
+      src="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)" || true
+    fi
+    if [ -n "$src" ]; then printf '%s' "$src"; return 0; fi
+  fi
+  if command -v hostname >/dev/null 2>&1; then
+    hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | grep -vE '^(127\.|0\.)' | head -1 || true
+  fi
+}
+
+# Resolution order: the OF_BIND an earlier install persisted in .env
+# (operator edits win over --bind, the same write-once contract
+# persist_env applies below), then explicit --bind, then detection. A
+# node re-installed after the old wildcard default therefore refuses
+# loudly instead of silently keeping 0.0.0.0 from its inherited .env —
+# and a persisted specific bind keeps working even where detection
+# cannot run.
+PERSISTED_BIND=''
+if [ -f "${CONFIG_ROOT}/.env" ]; then
+  PERSISTED_BIND="$(grep -E '^OF_BIND=' "${CONFIG_ROOT}/.env" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+fi
+if [ -n "$PERSISTED_BIND" ]; then
+  if [ -n "$OF_BIND" ] && [ "$OF_BIND" != "$PERSISTED_BIND" ]; then
+    info "keeping OF_BIND=${PERSISTED_BIND} persisted in ${CONFIG_ROOT}/.env (operator edits win over --bind ${OF_BIND}); edit .env to change the ingress bind"
+  fi
+  OF_BIND="$PERSISTED_BIND"
+fi
+if [ -z "$OF_BIND" ]; then
+  OF_BIND="$(detect_bind_address)"
+  case "$OF_BIND" in
+    *:*)
+      case "$OF_BIND" in
+        '['*) ;;
+        *) OF_BIND="[${OF_BIND}]" ;;
+      esac
+      ;;
+  esac
+  [ -n "$OF_BIND" ] || die "--bind is required: could not detect this node's interface address facing the management node (trusted CIDR ${TRUSTED_CIDR}) — pass --bind <interface-ip> explicitly; a wildcard bind is never assumed"
+  info "detected ingress bind ${OF_BIND}; pass --bind to override"
+fi
+if is_wildcard_bind "$OF_BIND" && [ "$ALLOW_WILDCARD_BIND" != 1 ]; then
+  die "refusing wildcard ingress bind OF_BIND=${OF_BIND}: publishing tenant ingress on every interface bypasses the Traefik edge (TLS, path sanitization, host exclusions) — pass --bind <specific-interface-ip-facing-the-management-node>, or explicitly --allow-wildcard-bind if port ${OF_PORT} is firewalled to ${TRUSTED_CIDR}"
+fi
+# Docker's short ports syntax needs a bracketed IPv6 host_ip.
+case "$OF_BIND" in '::') OF_BIND='[::]' ;; esac
+validate_bind_address "$OF_BIND"
+if is_wildcard_bind "$OF_BIND"; then
+  info "WARNING: wildcard ingress bind explicitly allowed (--allow-wildcard-bind) — port ${OF_PORT} publishes on every interface; firewall it to ${TRUSTED_CIDR} (management egress) or tenant ingress bypasses the Traefik edge"
+else
+  info "tenant ingress publishes on ${OF_BIND}:${OF_PORT} only"
 fi
 
 : "${OF_CELL_ID:?set OF_CELL_ID (enroll-node.sh output)}"
@@ -126,6 +232,9 @@ mkdir -p "${CONFIG_ROOT}/run/secrets" "${CONFIG_ROOT}/run/pod-delivery" \
   "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners" \
   "${CONFIG_ROOT}/vectorize-data/store"
 chmod 700 "${CONFIG_ROOT}/vectorize-data/store"
+# The secrets directory itself must never be listable or traversable by
+# other local users, even before the first secret lands in it.
+chmod 700 "${CONFIG_ROOT}/run/secrets"
 
 ENV_FILE="${CONFIG_ROOT}/.env"
 touch "$ENV_FILE"
@@ -179,7 +288,13 @@ write_once_file() { # path content
   local path="$1"
   if [ -s "$path" ]; then return 0; fi
   local tmp="${path}.tmp.$$"
-  printf '%s' "$2" >"$tmp"
+  # Create the temp file under a restrictive umask so the secret content
+  # never sits in a world-readable file between printf and chmod: the
+  # tmp name is predictable (.tmp.<pid>) and a local user polling the
+  # directory could otherwise copy the cell token in that window. The
+  # umask is scoped to the redirection only — a global umask would
+  # silently tighten the data directories the containers rely on.
+  ( umask 077; printf '%s' "$2" >"$tmp" )
   chmod 600 "$tmp"
   chown 10001:10001 "$tmp" 2>/dev/null || true
   mv "$tmp" "$path"
@@ -234,6 +349,12 @@ if [ "$HEALTH" != 'healthy' ]; then
   die "of-host did not become healthy (last: ${HEALTH}) — logs above"
 fi
 
+if is_wildcard_bind "$OF_BIND"; then
+  BIND_NOTE="on every interface (wildcard opt-in) — the firewall / cloud security group restricting port ${OF_PORT} to ${TRUSTED_CIDR} is the only gate in front of the Traefik edge"
+else
+  BIND_NOTE="on ${OF_BIND}:${OF_PORT} only"
+fi
+
 cat <<EOF
 
 install-node: cell '${OF_CELL_ID}' is up and pulling from ${PLANE_URL}
@@ -244,6 +365,7 @@ Next steps on the MANAGEMENT node:
        PUT /api/v1/cells/${OF_CELL_ID}/endpoint  ["<this-node-ip>:${OF_PORT}"]
   2. Firewall port ${OF_PORT} down to the management egress (${TRUSTED_CIDR}) —
      the cell-router is the only legitimate client of the ingress listener.
+     Ingress publishes ${BIND_NOTE}.
   3. Create a worker with placement in this cell and watch it route:
        POST /api/v1/cells/${OF_CELL_ID}/teams/<team>/workers
 

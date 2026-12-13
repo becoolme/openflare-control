@@ -70,6 +70,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_SIGSTORE_TRUSTED_ROOT
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
   OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -329,6 +330,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS OF_STANDALONE_PUBLIC_TCP_PORTS
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
   reconfigure_load_env_key OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_AGE_RECIPIENTS
+  reconfigure_load_env_key OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_ALLOW_PLAINTEXT
   reconfigure_load_env_key OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   reconfigure_load_env_key OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_SIGSTORE_TRUSTED_ROOT
   reconfigure_load_env_key OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_BIN
@@ -788,7 +790,12 @@ secret_minimum_length() {
 # their historical minimum length.
 installer_secret_minimum_for_key() {
   local key=$1
-  if installer_secret_key_is_declared "$key"; then
+  # Built-in secrets keep their historical minimum even when a manifest
+  # declares them — both loaders permit declaring a built-in key, and the
+  # declaration must not silently downgrade PLANE_ADMIN_TOKEN or
+  # POSTGRES_PASSWORD from 32/16 characters to a brute-forceable 1. Only
+  # declared non-built-in keys get the add-only non-emptiness contract.
+  if ! installer_secret_key_is_builtin "$key" && installer_secret_key_is_declared "$key"; then
     printf '1'
   else
     secret_minimum_length "$key"
@@ -1217,7 +1224,11 @@ render_env_content() {
   # layer docker-compose.all-in-one.containers.yml on every compose call.
   if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
     content+='OPENFLARE_ENABLE_CONTAINERS=1'$'\n'
-    content+="OF_CONTAINER_INTERCEPTOR_IMAGE=$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE"$'\n'
+    # Single-quoted like the age recipients: bash-sourcing consumers must
+    # never evaluate the text as shell, and compose/dotenv_get strip the
+    # quotes. The digest validator already forbids every character that
+    # could matter — this is the render-side half of the contract.
+    content+="OF_CONTAINER_INTERCEPTOR_IMAGE='$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE'"$'\n'
     content+="OF_CONTAINER_RUNTIME=$OPENFLARE_CONTAINER_RUNTIME"$'\n'
     content+="OF_CONTAINER_ALLOW_RUNC_DEV=$OPENFLARE_CONTAINER_ALLOW_RUNC_DEV"$'\n'
     content+="OF_DOCKER_SOCKET_GID=${INSTALLER_DOCKER_SOCKET_GID:-}"$'\n'
@@ -1273,29 +1284,39 @@ render_env_content() {
     content+="OF_TLS_BIND=$OF_TLS_BIND"$'\n'
   fi
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
-  # Public age recipients only; empty means backups are written unencrypted
-  # (the runner and console both warn). The identity never lives on this host.
-  # Single-quoted: ssh recipients contain a space. restore.sh hands this file
-  # to compose through --env-file (never a shell source); compose and
-  # dotenv_get both strip the quotes.
+  # Public age recipients only; empty makes backup-runner fail every backup
+  # job unless OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1 is explicitly recorded below.
+  # The identity never lives on this host. Single-quoted: ssh recipients
+  # contain a space. restore.sh hands this file to compose through --env-file
+  # (never a shell source); compose and dotenv_get both strip the quotes.
   content+="OPENFLARE_BACKUP_AGE_RECIPIENTS='${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}'"$'\n'
+  local allow_plaintext=${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-0}
+  case $allow_plaintext in
+    0|1) ;;
+    *) die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_ALLOW_PLAINTEXT must be 1 or 0, got $allow_plaintext" ;;
+  esac
+  content+="OPENFLARE_BACKUP_ALLOW_PLAINTEXT=$allow_plaintext"$'\n'
   # Sigstore verification policy is durable operator intent: an installation
   # created with the unsigned-evidence hatch or air-gap verifier overrides
   # must keep exactly that policy across in-panel updates, because the
   # updater container reads these keys from the rendered env through compose.
   # Absent keys mean verification enabled with the embedded pin - the stock
-  # default - so they are only written when explicitly non-default.
+  # default - so they are only written when explicitly non-default. The
+  # overrides are single-quoted because this file is also sourced by bash in
+  # disaster-recovery flows: quoting keeps a validated path or URL inert data
+  # even if a future validator widens the accepted grammar. Compose,
+  # dotenv_get and the updater's env reader all strip the quotes.
   if [[ ${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0} == 1 ]]; then
     content+='OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1'$'\n'
   fi
   if [[ -n ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-} ]]; then
-    content+="OPENFLARE_SIGSTORE_TRUSTED_ROOT=$OPENFLARE_SIGSTORE_TRUSTED_ROOT"$'\n'
+    content+="OPENFLARE_SIGSTORE_TRUSTED_ROOT='$OPENFLARE_SIGSTORE_TRUSTED_ROOT'"$'\n'
   fi
   if [[ -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
-    content+="OPENFLARE_COSIGN_BIN=$OPENFLARE_COSIGN_BIN"$'\n'
+    content+="OPENFLARE_COSIGN_BIN='$OPENFLARE_COSIGN_BIN'"$'\n'
   fi
   if [[ -n ${OPENFLARE_COSIGN_URL:-} ]]; then
-    content+="OPENFLARE_COSIGN_URL=$OPENFLARE_COSIGN_URL"$'\n'
+    content+="OPENFLARE_COSIGN_URL='$OPENFLARE_COSIGN_URL'"$'\n'
   fi
   if [[ -n ${OPENFLARE_COSIGN_SHA256:-} ]]; then
     content+="OPENFLARE_COSIGN_SHA256=$OPENFLARE_COSIGN_SHA256"$'\n'

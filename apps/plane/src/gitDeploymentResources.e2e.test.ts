@@ -166,7 +166,26 @@ maybe('trusted-runner resource resolution API', () => {
     const installationId = String(installationCounter++)
     const bindingId = id26()
     const jobId = id26()
-    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    // The fixture cell has acked with its inventory: null capabilities fail
+    // closed (#911), so resolved resource bindings need reported bits.
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)',
+      [
+        cell,
+        {
+          cron: true,
+          assets: true,
+          kv: true,
+          r2: true,
+          d1: true,
+          queue: true,
+          queueDeliveryDelay: true,
+          serviceProps: true,
+          analyticsEngine: true,
+          tailConsumers: true,
+        },
+      ]
+    )
     await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
       team,
       'Resource Resolve',
@@ -718,6 +737,53 @@ maybe('trusted-runner resource resolution API', () => {
     // Empty unsupported-family objects are tolerated (no behavior to drop).
     const empty = await resolve(fixture.jobId, { bindings: { k2: {} } })
     expect(empty.status).toBe(200)
+  })
+
+  it('enforces the 64-binding cap before any per-entry lookup or creation', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+
+    // 65 entries whose FIRST entry can never resolve: an id-shaped value
+    // fails closed with OF_GIT_RESOURCE_NOT_FOUND rather than creating a
+    // lookalike. If translation ran before the cap, that not-found error
+    // would surface instead — so the cap error proves the count fired
+    // before any per-entry lookup or creation.
+    const kv: Record<string, string> = {}
+    for (let index = 0; index < 65; index += 1) {
+      kv[`NS${index}`] = index === 0 ? 'a'.repeat(26) : `ns-${fixture.suffix}-${index}`
+    }
+    const overCap = await resolve(fixture.jobId, { bindings: { kv } })
+    expect(overCap.status).toBe(400)
+    expect(overCap.body.error.code).toBe('OF_GIT_RESOURCE_RESOLUTION_INVALID')
+    expect(overCap.body.error.message).toContain('at most 64')
+
+    // Capability-array items count toward the same total: 64 valid object
+    // entries plus one loader name are over the cap even though no single
+    // family is. The first KV entry again fails closed if reached.
+    const mixed = await resolve(fixture.jobId, {
+      bindings: {
+        kv: Object.fromEntries(
+          Array.from({ length: 64 }, (_, index) => [
+            `MX${index}`,
+            index === 0 ? 'b'.repeat(26) : `mx-${fixture.suffix}-${index}`,
+          ])
+        ),
+        workerLoaders: ['LOADER'],
+      },
+    })
+    expect(mixed.status).toBe(400)
+    expect(mixed.body.error.message).toContain('at most 64')
+
+    // Boundary positive control: exactly 64 valid entries resolve.
+    const atCap = await resolve(fixture.jobId, {
+      bindings: {
+        kv: Object.fromEntries(
+          Array.from({ length: 64 }, (_, index) => [`OK${index}`, `ok-${fixture.suffix}-${index}`])
+        ),
+      },
+    })
+    expect(atCap.status).toBe(200)
+    expect(atCap.body.data.bindings).toHaveLength(64)
   })
 
   it('rejects malformed, ambiguous, or duplicate logical references', async () => {

@@ -29,6 +29,14 @@ and image references that stay on the declared upstream repository.
   container env vars. Outputs such as `host`, `port`, `user`, `password`, the
   connection URL and `cli` are mapped to bindable environment variables under
   `outputs.environment`.
+- PostgreSQL and MySQL use `unverifiedPublic` for both URL and CLI.
+  By default an active public port still returns `public: null` and the internal CLI.
+  Select **Show public URL and command** when exposing or editing a port
+  (`showUnverifiedConnection` on POST/PATCH). This setting does not open
+  ports, provision certificates or enforce TLS. Traffic may be unencrypted.
+  MySQL prompts for the password. Redis, MongoDB and MariaDB define no public
+  form at all, so they always report `public: null`; templates with an
+  ordinary `public` output are unaffected.
 - `smoke`: commands used by the weekly multi-architecture install check. They
   run inside the container, so `$PASSWORD` variables are expanded by the
   container shell.

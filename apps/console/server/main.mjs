@@ -56,11 +56,16 @@ import {
 
 // Mirrors the plane's CLI_AUTH_EXCHANGE_PATH (apps/plane/src/admin/cliAuth.ts).
 const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
-// Mirrors the plane's step-up header and the updater proxy hook bound to the
-// `installation.update.start` action (apps/plane/src/admin/installationUpdate.ts).
+// Mirrors the plane's step-up header and the updater proxy hooks bound to the
+// installation.* actions (apps/plane/src/admin/installationUpdate.ts).
 const STEP_UP_HEADER = 'x-openflare-step-up'
 const STEP_UP_TOKEN = /^ofsu_[0-9a-f]{64}$/
-const UPDATE_START_STEP_UP_PATH = '/api/v1/system/update/start'
+const UPDATE_STEP_UP_PATHS = Object.freeze({
+  '/v1/update': '/api/v1/system/update/start',
+  '/v1/update-channel': '/api/v1/system/update/channel',
+  '/v1/edge-mode': '/api/v1/system/update/edge-mode',
+  '/v1/scale-zero': '/api/v1/system/update/scale-zero',
+})
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
@@ -175,8 +180,9 @@ const proxy = createProxy({
   planeUrl,
   adminToken,
   extraHeaders: { [LEGACY_BASIC_HEADER]: 'admin' },
+  trustProxy,
 })
-const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true })
+const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true, trustProxy })
 
 // Basic-auth browsers resend credentials cross-site. A custom header is not
 // something a simple cross-site form can add, so every ambient-privileged
@@ -248,15 +254,15 @@ const runPreUpgradeBackup = async () => {
 }
 
 /**
- * Ask the plane to enforce the `installation.update.start` step-up policy
- * before the pre-upgrade backup or the updater runs. The console proxy is not
- * a plane route, so the plane exposes a hook bound to that action; it answers
- * 403 `OF_STEP_UP_REQUIRED` (relayed unchanged so the console UI can confirm
- * and retry) unless the session proved a second factor within the grace
- * window or carries a single-use token bound to this session, action and
- * hook path. Returns false when the update must not proceed.
+ * Ask the plane to enforce the step-up policy of an updater mutation before
+ * the pre-upgrade backup or the updater runs. The console proxy is not a
+ * plane route, so the plane exposes one hook per action; it answers 403
+ * `OF_STEP_UP_REQUIRED` (relayed unchanged so the console UI can confirm and
+ * retry) unless the session proved a second factor within the grace window or
+ * carries a single-use token bound to this session, action and hook path.
+ * Returns false when the mutation must not proceed.
  */
-async function authorizeUpdateStart(req, res, sessionToken) {
+async function authorizeUpdateStepUp(req, res, sessionToken, stepUpPath) {
   if (!sessionToken) {
     // Deprecated Basic mode: the plane refuses such a login as soon as the
     // admin holds a second factor, and a factor is what a step-up proves.
@@ -265,7 +271,7 @@ async function authorizeUpdateStart(req, res, sessionToken) {
   const stepUp = req.headers[STEP_UP_HEADER]
   let upstream
   try {
-    upstream = await fetch(planeUrl + UPDATE_START_STEP_UP_PATH, {
+    upstream = await fetch(planeUrl + stepUpPath, {
       method: 'POST',
       headers: {
         authorization: `Session ${sessionToken}`,
@@ -323,11 +329,14 @@ async function serveUpdate(req, res, update, sessionToken) {
     )
     return
   }
-  if (update.upstream === '/v1/update') {
-    // A whole-installation upgrade or rollback is the `installation.update.start`
-    // step-up action. Check it before any backup work or updater call.
-    if (!(await authorizeUpdateStart(req, res, sessionToken))) return
+  const stepUpPath = UPDATE_STEP_UP_PATHS[update.upstream]
+  if (stepUpPath) {
+    // A channel, edge-mode, scale-zero or whole-installation update mutation
+    // is a step-up action. Check it before any backup work or updater call.
+    if (!(await authorizeUpdateStepUp(req, res, sessionToken, stepUpPath))) return
     delete req.headers[STEP_UP_HEADER]
+  }
+  if (update.upstream === '/v1/update') {
     const backup = await runPreUpgradeBackup()
     if (!backup.ok) {
       res.writeHead(409, { 'content-type': 'application/json' }).end(
@@ -441,13 +450,14 @@ async function signIn(req, res) {
   // Signing in again from the same browser ends the session it replaces.
   const previous = readSessionToken(req.headers.cookie, mode)
   if (previous) {
-    await fetch(planeUrl + SIGN_OUT_PATH, {
-      method: 'POST',
-      headers: { authorization: `Session ${previous}`, 'x-openflare-console-request': '1' },
-      redirect: 'manual',
-    })
-      .then((r) => r.body?.cancel())
-      .catch(() => {})
+    // Never block the fresh sign-in on the old session's revocation, but do
+    // not swallow it silently either: an unrevoked replaced session stays
+    // usable for whoever holds its token.
+    if (!(await revokeSessionOnPlane(previous))) {
+      console.warn(
+        '[openflare-console] sign-in replaced a session the plane did not confirm as revoked'
+      )
+    }
   }
   const maxAge = (Date.parse(session?.expiresAt ?? '') - Date.now()) / 1000
   sendJson(
@@ -559,20 +569,43 @@ async function rotateSession(req, res, path) {
   )
 }
 
-/** POST /api/v1/auth/sign-out: end the session on the plane, then always
- *  drop the cookie, even when the plane already forgot the session. */
-async function signOut(req, res) {
-  if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
-  const mode = cookieMode(req, trustProxy)
-  const token = readSessionToken(req.headers.cookie, mode)
-  if (token) {
-    await fetch(planeUrl + SIGN_OUT_PATH, {
+/** Sign out `token` on the plane. Returns true only when the plane either
+ *  confirmed the revocation or positively answered that no live session
+ *  exists for it — a 5xx or a network failure means the row may still be
+ *  live, and the caller must not claim the session ended. */
+async function revokeSessionOnPlane(token) {
+  try {
+    const r = await fetch(planeUrl + SIGN_OUT_PATH, {
       method: 'POST',
       headers: { authorization: `Session ${token}`, 'x-openflare-console-request': '1' },
       redirect: 'manual',
     })
-      .then((r) => r.body?.cancel())
-      .catch(() => {})
+    await r.body?.cancel().catch(() => {})
+    // 2xx: revoked. 4xx: the plane positively rejects the session token, so
+    // it is useless either way — the sign-out goal is already met. Anything
+    // else (5xx, redirects, oddities) is an honest unknown.
+    return (r.status >= 200 && r.status < 300) || (r.status >= 400 && r.status < 500)
+  } catch {
+    return false
+  }
+}
+
+/** POST /api/v1/auth/sign-out: end the session on the plane, then drop the
+ *  cookie. When the plane never confirms the session is gone the cookie is
+ *  kept so the user can retry — reporting success there would strand a
+ *  stolen token as usable for the rest of the session lifetime. */
+async function signOut(req, res) {
+  if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+  const mode = cookieMode(req, trustProxy)
+  const token = readSessionToken(req.headers.cookie, mode)
+  if (token && !(await revokeSessionOnPlane(token))) {
+    return sendJson(res, 502, {
+      data: null,
+      error: {
+        code: 'OF_SIGN_OUT_FAILED',
+        message: 'the control plane did not confirm the sign-out; retry to end the session',
+      },
+    })
   }
   sendJson(
     res,

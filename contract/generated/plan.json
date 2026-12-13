@@ -3,6 +3,62 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "analytics-engine-datasets",
+      "version": 1,
+      "owner": "analytics-engine",
+      "operations": [
+        {
+          "id": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "source": "admin/services/analytics.ts#registerAnalyticsService",
+          "input": [],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/analyticsQuery.e2e.test.ts"
+          ],
+          "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "io": "query",
+          "fields": [
+            "teamId"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The route parses teamId with the shared team id schema; the e2e suite covers a valid team, an unknown team (404) and a missing teamId (400)."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "fields": [
+            "datasets[].dataset",
+            "datasets[].workers"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/analyticsQuery.e2e.test.ts seeds active, inactive and other-team worker versions and asserts the exact list."
+        }
+      ],
+      "file": "analytics-engine-datasets.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "app-catalog",
       "version": 1,
       "owner": "containers",
@@ -1421,6 +1477,45 @@
     },
     {
       "schemaVersion": 1,
+      "id": "cli-auth-pending-revoke",
+      "version": 1,
+      "owner": "cli-auth",
+      "operations": [
+        {
+          "id": "cli-auth.pending.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/cli-auth/pending",
+          "source": "admin/cliAuth.ts#registerCliAuth",
+          "input": [],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/cliAuth.e2e.test.ts"
+          ],
+          "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "cli-auth.pending.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/cli-auth/pending",
+          "fields": [
+            "revoked"
+          ],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/cliAuth.e2e.test.ts asserts the revoked count returned by the master revoke-all call."
+        }
+      ],
+      "file": "cli-auth-pending-revoke.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "compose-import-typed",
       "version": 1,
       "owner": "containers",
@@ -1519,6 +1614,7 @@
             "services[].container.projectName",
             "services[].container.publicPorts[].address",
             "services[].container.publicPorts[].allowCidrs[]",
+            "services[].container.publicPorts[].showUnverifiedConnection",
             "services[].container.publicPorts[].createdAt",
             "services[].container.publicPorts[].createdBy",
             "services[].container.publicPorts[].hostPort",
@@ -1536,6 +1632,7 @@
             "services[].container.template.connection.public",
             "services[].container.template.id",
             "services[].container.template.major",
+            "services[].container.template.unverifiedConnectionPort",
             "services[].container.template.passwordEnv",
             "services[].container.updatedAt",
             "services[].deployment.active",
@@ -2749,6 +2846,7 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
           "fields": [
             "allowCidrs",
+            "showUnverifiedConnection",
             "confirmOpenToInternet"
           ],
           "owner": "containers",
@@ -2778,6 +2876,7 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
           "fields": [
             "allowCidrs",
+            "showUnverifiedConnection",
             "confirmOpenToInternet",
             "portName"
           ],
@@ -2831,6 +2930,7 @@
           "fields": [
             "containers[].publicPorts[].address",
             "containers[].publicPorts[].allowCidrs[]",
+            "containers[].publicPorts[].showUnverifiedConnection",
             "containers[].publicPorts[].createdAt",
             "containers[].publicPorts[].createdBy",
             "containers[].publicPorts[].hostPort",
@@ -2845,6 +2945,7 @@
             "containers[].template.connection.public",
             "containers[].template.id",
             "containers[].template.major",
+            "containers[].template.unverifiedConnectionPort",
             "containers[].template.passwordEnv"
           ],
           "owner": "containers",
@@ -2860,6 +2961,7 @@
           "fields": [
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -2874,6 +2976,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv"
           ],
           "owner": "containers",
@@ -2889,6 +2992,7 @@
           "fields": [
             "publicPorts[].address",
             "publicPorts[].allowCidrs[]",
+            "publicPorts[].showUnverifiedConnection",
             "publicPorts[].createdAt",
             "publicPorts[].createdBy",
             "publicPorts[].hostPort",
@@ -2912,6 +3016,7 @@
           "fields": [
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -2926,6 +3031,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv"
           ],
           "owner": "containers",
@@ -2941,6 +3047,7 @@
           "fields": [
             "publicPort.address",
             "publicPort.allowCidrs[]",
+            "publicPort.showUnverifiedConnection",
             "publicPort.createdAt",
             "publicPort.createdBy",
             "publicPort.hostPort",
@@ -2968,6 +3075,7 @@
             "connection.public",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -2982,6 +3090,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "generatedSecrets[].name",
             "generatedSecrets[].value"
@@ -2999,6 +3108,7 @@
           "fields": [
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3013,6 +3123,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv"
           ],
           "owner": "containers",
@@ -3028,6 +3139,7 @@
           "fields": [
             "publicPort.address",
             "publicPort.allowCidrs[]",
+            "publicPort.showUnverifiedConnection",
             "publicPort.createdAt",
             "publicPort.createdBy",
             "publicPort.hostPort",
@@ -3271,6 +3383,7 @@
             "container.projectName",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3289,6 +3402,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "container.updatedAt",
             "deployment.active",
@@ -3554,6 +3668,7 @@
             "container.projectName",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3572,6 +3687,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "container.updatedAt",
             "revision"
@@ -3612,6 +3728,7 @@
             "container.projectName",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3630,6 +3747,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "container.updatedAt",
             "revision"
@@ -5710,6 +5828,54 @@
             "apps/console/test/e2e.backend.test.ts"
           ],
           "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
+        },
+        {
+          "id": "installation-update.channel",
+          "method": "POST",
+          "path": "/api/v1/system/update/channel",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the installation update channel. The step-up middleware resolves installation.update_channel.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+        },
+        {
+          "id": "installation-update.edge-mode",
+          "method": "POST",
+          "path": "/api/v1/system/update/edge-mode",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the edge DNS mode. The step-up middleware resolves installation.edge_mode.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+        },
+        {
+          "id": "installation-update.scale-zero",
+          "method": "POST",
+          "path": "/api/v1/system/update/scale-zero",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to enable or disable tenant scale-to-zero. The step-up middleware resolves installation.scale_zero.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
         }
       ],
       "responseCoverage": [
@@ -5717,6 +5883,45 @@
           "operation": "installation-update.start",
           "method": "POST",
           "path": "/api/v1/system/update/start",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        },
+        {
+          "operation": "installation-update.channel",
+          "method": "POST",
+          "path": "/api/v1/system/update/channel",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        },
+        {
+          "operation": "installation-update.edge-mode",
+          "method": "POST",
+          "path": "/api/v1/system/update/edge-mode",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        },
+        {
+          "operation": "installation-update.scale-zero",
+          "method": "POST",
+          "path": "/api/v1/system/update/scale-zero",
           "fields": [
             "authorized"
           ],
@@ -9687,6 +9892,21 @@
   ],
   "operations": [
     {
+      "id": "analytics.datasets.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/datasets",
+      "source": "admin/services/analytics.ts#registerAnalyticsService",
+      "input": [],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/analyticsQuery.e2e.test.ts"
+      ],
+      "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+    },
+    {
       "id": "app-catalog.list",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog",
@@ -9827,6 +10047,21 @@
       "owner": "teams"
     },
     {
+      "id": "cli-auth.pending.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/cli-auth/pending",
+      "source": "admin/cliAuth.ts#registerCliAuth",
+      "input": [],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/cliAuth.e2e.test.ts"
+      ],
+      "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
+    },
+    {
       "id": "d1.import-assets.csv",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
@@ -9905,6 +10140,54 @@
         "apps/console/test/e2e.backend.test.ts"
       ],
       "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
+    },
+    {
+      "id": "installation-update.channel",
+      "method": "POST",
+      "path": "/api/v1/system/update/channel",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the installation update channel. The step-up middleware resolves installation.update_channel.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+    },
+    {
+      "id": "installation-update.edge-mode",
+      "method": "POST",
+      "path": "/api/v1/system/update/edge-mode",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the edge DNS mode. The step-up middleware resolves installation.edge_mode.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+    },
+    {
+      "id": "installation-update.scale-zero",
+      "method": "POST",
+      "path": "/api/v1/system/update/scale-zero",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to enable or disable tenant scale-to-zero. The step-up middleware resolves installation.scale_zero.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
     },
     {
       "id": "member-api-keys.self.list",
@@ -10716,7 +10999,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4083,
+    "generatedCases": 4089,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -70084,7 +70367,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -70121,7 +70405,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -70158,7 +70443,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -70198,7 +70484,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -70235,7 +70522,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -70272,7 +70560,125 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -72409,7 +72815,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72485,7 +72892,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72560,7 +72968,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72633,7 +73042,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72706,7 +73116,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72782,7 +73193,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -124947,7 +125359,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -125393,7 +125806,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -125836,7 +126250,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -126277,7 +126692,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -128669,7 +129085,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128746,7 +129163,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128822,7 +129240,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128896,7 +129315,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128970,7 +129390,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -129047,7 +129468,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -138604,7 +139026,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -138642,7 +139065,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -138680,7 +139104,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138721,7 +139146,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -138759,7 +139185,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -138797,7 +139224,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138842,7 +139270,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138887,7 +139316,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138932,7 +139362,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "valid",
@@ -138976,7 +139407,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "valid",
@@ -139020,7 +139452,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -139062,7 +139495,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -139104,7 +139538,128 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "portName": "valid",
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "portName": "valid",
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -141040,7 +141595,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -141686,7 +142242,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -142201,7 +142758,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -142850,7 +143408,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -143496,7 +144055,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -144011,7 +144571,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -144656,7 +145217,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -145302,7 +145864,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -145817,7 +146380,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -146454,7 +147018,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -147100,7 +147665,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -147615,7 +148181,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -148265,7 +148832,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -148911,7 +149479,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -149426,7 +149995,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -150067,7 +150637,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -150713,7 +151284,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -151228,7 +151800,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -151874,7 +152447,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -152520,7 +153094,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -153035,7 +153610,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -153676,7 +154252,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -154322,7 +154899,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -154837,7 +155415,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -155478,7 +156057,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -156124,7 +156704,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -156639,7 +157220,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -161678,7 +162260,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161780,7 +162363,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161881,7 +162465,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161980,7 +162565,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -162079,7 +162665,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -162181,7 +162768,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184399,7 +184987,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184517,7 +185106,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184634,7 +185224,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184749,7 +185340,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184864,7 +185456,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184982,7 +185575,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -207765,7 +208359,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -207892,7 +208487,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208018,7 +208614,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208142,7 +208739,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208266,7 +208864,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208393,7 +208992,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -348017,6 +348617,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "44995a9146da9881450b8b8379f0a2a00ddb6d8ab63f1bb3bacdf19d69de6332",
-  "planDigest": "5feeb9e2f4af9ff73c39e2faf9a382ccfeae0377a15e0bb870c6811e124df006"
+  "definitionsDigest": "4acbb2c7f0b533c5063fb0957e60befcc7b9949171e78cd93001b4bd19e29228",
+  "planDigest": "ae24be9e055c966718b64d5daa6d82543f40ee6100d771cf6c28ea64aceed24f"
 }

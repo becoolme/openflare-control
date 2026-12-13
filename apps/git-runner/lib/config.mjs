@@ -6,6 +6,7 @@ import {
   DEFAULT_WORKSPACE_LIMIT_BYTES,
   DEFAULT_WORKSPACE_LIMIT_ENTRIES,
 } from './workspaceBudget.mjs'
+import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
 
 /** Unprivileged identity for untrusted builds (the builder image's `node` user). */
 export const DEFAULT_BUILD_USER = '1000:1000'
@@ -274,8 +275,10 @@ export function loadConfig(env = process.env) {
     throw new Error('GIT_BUILDER_CPUS must be a positive decimal no greater than 16')
   }
   const memory = env.GIT_BUILDER_MEMORY ?? '512m'
-  if (!/^[1-9][0-9]*[bkmg]$/i.test(memory)) {
-    throw new Error('GIT_BUILDER_MEMORY must be a Docker byte limit such as 512m or 1g')
+  if (dockerMemoryBytesWithinCeiling(memory) === null) {
+    throw new Error(
+      'GIT_BUILDER_MEMORY must be a Docker byte limit such as 512m or 1g and no greater than 16g'
+    )
   }
 
   // Untrusted build commands run as an unprivileged numeric identity by

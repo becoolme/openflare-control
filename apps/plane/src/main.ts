@@ -3,6 +3,7 @@ import { createPostgresContainerMigrationStore } from './containerMigrationStore
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
+import { createContainerMigrationDataMoveExecutors } from './containerMigrationDataMove.js'
 import { reconcileContainerMigrationsOnce } from './containerMigrationReconciler.js'
 import { parseAgeRecipients } from './volumeBackups.js'
 import { serve } from '@hono/node-server'
@@ -71,6 +72,7 @@ import {
   probeHostnameTls,
   type TlsProbeConfig,
 } from './tlsProbe.js'
+import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
@@ -234,6 +236,14 @@ function parseTlsProbeConfig(): {
       throw new Error('PLANE_TLS_PROBE_CA_FILE must point at a PEM certificate bundle')
     }
   }
+  // Resolved addresses are tenant-controlled DNS answers, so the probe dials
+  // only globally routable ones by default. PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES=1
+  // is the explicit operator opt-out for hermetic test lanes and split-horizon
+  // deployments whose edge legitimately answers on a private network: it
+  // widens the guard to private-network addresses while loopback, link-local
+  // and cloud-metadata addresses stay blocked. Never set it where tenants
+  // control the probed DNS answers.
+  const allowPrivateAddresses = process.env.PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES?.trim() === '1'
   return {
     intervalMs,
     pendingWindowMs,
@@ -242,6 +252,7 @@ function parseTlsProbeConfig(): {
       port: DEFAULT_TLS_PROBE_PORT,
       ...(dnsServers.length > 0 ? { dnsServers } : {}),
       ...(ca ? { ca } : {}),
+      ...(allowPrivateAddresses ? { addressGuard: addressGuardFor('private-network') } : {}),
     },
   }
 }
@@ -338,6 +349,15 @@ if (backupToken) {
   }
   if (backupToken === adminToken) {
     throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+  }
+  // The backup queue hands out plaintext offsite-destination credentials and
+  // full-plane backup artifacts — a different trust domain from the runner
+  // hosts executing untrusted tenant builds, so the tokens must never collapse.
+  if (backupToken === gitRunnerToken) {
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_GIT_RUNNER_TOKEN')
+  }
+  if (backupToken === buildRunnerToken) {
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_BUILD_RUNNER_TOKEN')
   }
 }
 const backupDir = process.env.PLANE_BACKUP_DIR
@@ -464,6 +484,20 @@ if (
   d1TransferArtifactMaxBytes > 1024 * 1024 * 1024
 ) {
   throw new Error('PLANE_D1_TRANSFER_MAX_BYTES must be an integer between 1048576 and 1073741824')
+}
+const d1TransferTeamQuotaBytes = Number(
+  process.env.PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES ?? 4 * 256 * 1024 * 1024
+)
+if (!Number.isSafeInteger(d1TransferTeamQuotaBytes) || d1TransferTeamQuotaBytes < 1) {
+  throw new Error('PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES must be a positive integer')
+}
+const d1TransferTeamMaxArtifacts = Number(process.env.PLANE_D1_TRANSFER_TEAM_MAX_ARTIFACTS ?? 64)
+if (
+  !Number.isSafeInteger(d1TransferTeamMaxArtifacts) ||
+  d1TransferTeamMaxArtifacts < 1 ||
+  d1TransferTeamMaxArtifacts > 4096
+) {
+  throw new Error('PLANE_D1_TRANSFER_TEAM_MAX_ARTIFACTS must be an integer between 1 and 4096')
 }
 const browserRunArtifactMaxBytes = Number(
   process.env.PLANE_BROWSER_ARTIFACT_MAX_BYTES ?? 8 * 1024 * 1024
@@ -652,6 +686,8 @@ const app = createApp({
   browserRunArtifactMaxBytes,
   d1TransferArtifactStore,
   d1TransferArtifactMaxBytes,
+  d1TransferTeamQuotaBytes,
+  d1TransferTeamMaxArtifacts,
   containerUploadStore,
   imageBuilds,
   maxBundleBytes,
@@ -991,10 +1027,11 @@ if (heartbeatMs > 0) {
   beat.unref()
 }
 
-// Container migration source quiesce, target deployment/verification,
-// placement cutover and pre-cutover rollback. Only states with real
-// executors are scanned; earlier states must be composed by their own
-// implementation slices rather than advanced by a no-op. The job runner's
+// Container migration source quiesce, target-volume probe and staged data
+// move, target deployment/verification, placement cutover and pre-cutover
+// rollback. Only states with real executors are scanned; earlier states must
+// be composed by their own implementation slices rather than advanced by a
+// no-op. The job runner's
 // single-flight and leader lock keep one scan at a time here and across
 // replicas; the per-migration advisory and row locks remain the correctness
 // fence inside the scan.
@@ -1015,6 +1052,7 @@ if (containerMigrationReconcileMs > 0) {
   }
   const migrationExecutors = {
     ...createContainerMigrationQuiesceExecutors(migrationExecutorDeps),
+    ...createContainerMigrationDataMoveExecutors(migrationExecutorDeps),
     ...createContainerMigrationTargetExecutors(migrationExecutorDeps),
     ...createContainerMigrationCutoverExecutors(migrationExecutorDeps),
   }

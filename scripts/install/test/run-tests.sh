@@ -115,7 +115,7 @@ reset_tracked_input_marks() {
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
@@ -186,6 +186,7 @@ set_valid_inputs() {
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -240,6 +241,96 @@ test_cli_precedence() {
   assert_eq debug "$TRAEFIK_LOG_LEVEL" 'Traefik log level parsing before normalization' || return 1
   assert_eq 1 "$INSTALLER_ASSUME_YES" 'assume-yes parsing' || return 1
   unset OPENFLARE_BASE_DOMAIN OPENFLARE_API_HOST
+}
+
+test_edge_https_probe_enforces_body_size_bound() {
+  test_begin 'edge https probe refuses oversized bodies even when curl accepts them'
+  # curl's --max-filesize is not enforced for chunked responses: the mock
+  # writes past the 1 MiB bound while reporting success, and the probe must
+  # reject the transfer instead of letting the body reach the grep/readers.
+  installer_init_defaults
+  INSTALLER_TMPDIR="$TEST_TMP/edge-size"
+  mkdir -p "$INSTALLER_TMPDIR"
+  # The mocks and the probe output variables are scoped to a subshell: the
+  # harness shares one shell across every test, and leaking a redefined
+  # installer_prepare_tls_ca_bundle_or_die would silently disable the real
+  # bundle builder for every later test. Assertion state is reported through
+  # the subshell exit code.
+  (
+    installer_prepare_tls_ca_bundle_or_die() { :; }
+    edge_curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2; shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      # one byte past the bound, delivered as a perfectly successful transfer
+      head -c 1048577 /dev/zero | tr '\0' 'x' >"$out"
+      printf '200'
+      return 0
+    }
+    edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
+    assert_eq 63 "$EDGE_HTTPS_RC" 'oversized chunked body must be refused with rc 63' || exit 1
+    assert_eq 000 "$EDGE_HTTPS_STATUS" 'oversized body must not keep its http status' || exit 1
+    case $EDGE_HTTPS_ERROR in
+      *'exceeded the 1 MiB installer bound'*) ;;
+      *)
+        test_fail "expected the size-bound error, got: $EDGE_HTTPS_ERROR"
+        exit 1
+        ;;
+    esac
+    # at the bound exactly the transfer stands
+    edge_curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2; shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      head -c 1048576 /dev/zero | tr '\0' 'x' >"$out"
+      printf '200'
+      return 0
+    }
+    edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
+    assert_eq 0 "$EDGE_HTTPS_RC" 'a body exactly at the bound must pass' || exit 1
+    assert_eq 200 "$EDGE_HTTPS_STATUS" 'in-bound body keeps its status' || exit 1
+  ) || return 1
+}
+
+test_cli_token_refusal_never_echoes_value() {
+  test_begin 'cloudflare token refusals never echo the supplied token value'
+  installer_init_defaults
+  expect_failure_with '--cloudflare-zone-api-token is refused' \
+    installer_parse_args --cloudflare-zone-api-token=CFSECRETVALUE-xyz || return 1
+  if grep -Fq 'CFSECRETVALUE-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  expect_failure_with '--cloudflare-dns-api-token is refused' \
+    installer_parse_args --cloudflare-dns-api-token=CFDNSSECRET-xyz || return 1
+  if grep -Fq 'CFDNSSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'dns token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  # A misspelled secret flag lands in the unknown-option branch, which must
+  # strip the value the same way instead of copying it into scrollback.
+  expect_failure_with 'unknown option: --cloudflare-zone-api-tokn' \
+    installer_parse_args --cloudflare-zone-api-tokn=CFTYPOSECRET-xyz || return 1
+  if grep -Fq 'CFTYPOSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'unknown-option refusal echoed the misspelled token value to stderr'
+    return 1
+  fi
 }
 
 test_validation_and_normalization() {
@@ -461,6 +552,20 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
   validate_input_configuration
 
+  # The builder memory ceiling mirrors the runner boundary: values at the
+  # exact 16 GiB boundary pass in any suffix while anything beyond fails.
+  OPENFLARE_GIT_BUILDER_MEMORY=16g
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16777216k
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16385m
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=16777217k
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=999999999999999g
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=512m
+
   # Workspace exclusion follows the configured install/config paths, not the
   # upstream default literals. With custom install/config locations, the
   # upstream-looking default-shaped path is therefore allowed; overlap with the
@@ -497,6 +602,47 @@ test_containers_inputs_env_and_compose() {
   expect_failure_with 'digest-pinned' validate_input_configuration || return 1
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="https://r.example/x@sha256:$(printf 'a%.0s' {1..64})"
   expect_failure_with 'digest-pinned' validate_input_configuration || return 1
+  # Shell metacharacters in the repo part must be refused before the value
+  # can be rendered unquoted into the env file a later shell sources.
+  local hex64 invalid_image
+  hex64=$(printf 'a%.0s' {1..64})
+  for invalid_image in \
+    "x\$(id>$TEST_TMP/pwned)@sha256:$hex64" \
+    "x;id>$TEST_TMP/pwned;@sha256:$hex64" \
+    "x\`id\`@sha256:$hex64" \
+    "x|id@sha256:$hex64" \
+    "x&id@sha256:$hex64" \
+    "x>id@sha256:$hex64" \
+    "x'id@sha256:$hex64" \
+    'x\id@sha256:'"$hex64" \
+    "Repo@sha256:$hex64" \
+    "GHCR.IO/org/img@sha256:$hex64" \
+    "ghcr.io//org/img@sha256:$hex64" \
+    "/ghcr.io/org/img@sha256:$hex64" \
+    "ghcr.io/org/img/@sha256:$hex64" \
+    "r.example:0/img@sha256:$hex64" \
+    "r.example:99999/img@sha256:$hex64" \
+    "r.example:abc/img@sha256:$hex64" \
+    "ghcr.io/org/img:@sha256:$hex64" \
+    "img:v1:v2@sha256:$hex64" \
+    "img:\$(id>$TEST_TMP/pwned)@sha256:$hex64" \
+    "repo@sha256:$hex64"$'\n'; do
+    OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$invalid_image
+    expect_failure_with 'digest-pinned' validate_input_configuration || return 1
+  done
+  if [[ -e $TEST_TMP/pwned ]]; then
+    test_fail 'shell metacharacters in the interceptor image reached a shell'
+    return 1
+  fi
+  # A registry with an in-range port and a nested repository stays valid.
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="r.example:5000/org/img@sha256:$hex64"
+  validate_input_configuration
+  # 'repo:tag@sha256:...' (docker inspect/pull output) stays valid, so an
+  # existing install that persisted a tagged digest still reconfigures.
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="ghcr.io/org/img:v1@sha256:$hex64"
+  validate_input_configuration
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="nginx:1.2@sha256:$hex64"
+  validate_input_configuration
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runc
   expect_failure_with 'container-allow-runc-dev' validate_input_configuration || return 1
@@ -513,10 +659,22 @@ test_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_CONTAINERS=1' || return 1
-  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
+  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE='$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE'" || return 1
   assert_content_line "$content" 'OF_CONTAINER_RUNTIME=runsc' || return 1
   assert_content_line "$content" 'OF_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
   assert_content_line "$content" 'OF_DOCKER_SOCKET_GID=998' || return 1
+  # Sourcing the rendered line (what bash-sourcing consumers do) yields the
+  # clean reference without the quotes — the same value compose interpolates.
+  local line
+  line=$(printf '%s\n' "$content" | grep -F 'OF_CONTAINER_INTERCEPTOR_IMAGE=')
+  (
+    # shellcheck disable=SC1090
+    source /dev/stdin <<<"$line"
+    [[ $OF_CONTAINER_INTERCEPTOR_IMAGE == "$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" ]]
+  ) || {
+    test_fail 'sourcing the rendered interceptor line must yield the clean reference'
+    return 1
+  }
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
 
   # compose_command layers the overlay + profile only when enabled, and
@@ -1730,6 +1888,7 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -2008,6 +2167,37 @@ test_atomic_writes() {
   expect_failure_with 'E_CONFIG_PATH' atomic_write_text "$symlink_target" 0600 'bad' || return 1
 }
 
+test_redaction_strips_terminal_controls() {
+  test_begin 'redact_text strips C0 control bytes before secret substitution'
+  installer_init_core
+  register_secret_value 'supersecretvalue123'
+
+  # ESC (title/OSC/cursor sequences), CR (overwrite spoofing) and BEL vanish;
+  # the text they carried remains as harmless printable characters.
+  local attack stripped
+  attack=$(printf 'worker-\033]2;pwned\007name\r\033[2K over secret supersecretvalue123 end')
+  stripped=$(redact_text "$attack")
+  case $stripped in
+    *$(printf '\033')*|*$(printf '\r')*|*$(printf '\007')*)
+      test_fail 'control bytes survive redaction'; return 1 ;;
+  esac
+  [[ $stripped == *'[redacted]'* ]] || { test_fail 'secret substitution regressed'; return 1; }
+  [[ $stripped == *'worker-'*' end' ]] || { test_fail 'printable content was damaged'; return 1; }
+
+  # Tab is legitimate formatting and survives; multibyte UTF-8 is unaffected.
+  local benign
+  benign=$(printf 'col1\tcol2 caf\xc3\xa9')
+  assert_eq 'col1	col2 café' "$(redact_text "$benign")" 'tab and UTF-8 survive' || return 1
+
+  # The stream wrapper applies the same sanitization line by line.
+  local streamed
+  streamed=$(printf 'one\033[1m-x\ntwo\r-y\n' | redact_stream)
+  case $streamed in
+    *$(printf '\033')*|*$(printf '\r')*) test_fail 'redact_stream leaks controls'; return 1 ;;
+  esac
+  assert_eq "$(printf 'one[1m-x\ntwo-y')" "$streamed" 'stream content shape' || return 1
+}
+
 test_dotenv_secret_preservation() {
   test_begin 'existing secrets are preserved and duplicate keys fail closed'
   set_valid_inputs
@@ -2142,6 +2332,26 @@ test_release_generated_secrets_fail_closed() {
   chmod 600 "$OPENFLARE_ENV_FILE"
   expect_failure_with 'OF_FEATURE_TOKEN is empty' collect_or_generate_secrets || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OF_FEATURE_TOKEN=' || return 1
+
+  # A manifest may declare a built-in key, but the declaration must not
+  # downgrade the built-in minimum to non-emptiness: a short pre-existing
+  # PLANE_ADMIN_TOKEN is rejected, never silently preserved — while a
+  # compliant value passes, and the add-only downgrade still applies to
+  # non-built-in keys exactly as before.
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"PLANE_ADMIN_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'PLANE_ADMIN_TOKEN=short\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  expect_failure_with 'PLANE_ADMIN_TOKEN must be at least 32 characters' collect_or_generate_secrets || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_ADMIN_TOKEN=short' || return 1
+
+  printf 'PLANE_ADMIN_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_CUSTOM_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'OF_CUSTOM_TOKEN=x\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets || return 1
 }
 
 test_reconfigure_fallback_and_precedence() {
@@ -2164,6 +2374,7 @@ GIT_RUNNER_ID=stored-runner
 GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
 OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
@@ -2184,6 +2395,7 @@ EOF
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
+  assert_eq 1 "$OPENFLARE_BACKUP_ALLOW_PLAINTEXT" 'stored backup plaintext override' || return 1
   assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
@@ -3799,6 +4011,166 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "explicit SSL-check skip did not emit a durable warning: $(cat "$err")"
     return 1
   }
+}
+
+test_cloudflare_name_server_validation_fails_closed() {
+  test_begin 'Cloudflare zone name_servers are validated before any dig probe uses them'
+  local invalid_name_server valid_name_server rc out err long_label
+  local -a invalid_name_servers=(
+    ''
+    'ada.ns.cloudflare.com#5353'
+    'ada.ns.cloudflare.com:5353'
+    '8.8.8.8#53'
+    '8.8.8.8:53'
+    '[2001:db8::53]'
+    '2001:db8::53'
+    '-ada.ns.cloudflare.com'
+    '--help'
+    'ada ns.cloudflare.com'
+    $'ada\tns.cloudflare.com'
+    $'ada.ns.cloudflare.com\ninjected.example.com'
+    'ada..ns.cloudflare.com'
+    '.ada.ns.cloudflare.com'
+    'ada.ns.cloudflare.com..'
+    'ada_ns.cloudflare.com'
+    '*.ns.cloudflare.com'
+    'ada@ns.cloudflare.com'
+    'ada/ns.cloudflare.com'
+    'localhost'
+    '999.1.1.1'
+    '2130706433'
+    '01.2.3.4'
+    'ada-.ns.cloudflare.com'
+    'ada.-ns.cloudflare.com'
+  )
+  long_label=$(printf 'a%.0s' {1..64})
+  invalid_name_servers+=("${long_label}.example.com")
+
+  for invalid_name_server in "${invalid_name_servers[@]}"; do
+    if cloudflare_name_server_syntax_valid "$invalid_name_server"; then
+      test_fail "accepted invalid name server: [$invalid_name_server]"
+      return 1
+    fi
+  done
+  for valid_name_server in \
+    'ada.ns.cloudflare.com' \
+    'ADA.NS.CLOUDFLARE.COM' \
+    'ada.ns.cloudflare.com.' \
+    'ada-bob.ns.cloudflare.com' \
+    'ns1.example.com' \
+    '1ns.example.com' \
+    '8.8.8.8'; do
+    if ! cloudflare_name_server_syntax_valid "$valid_name_server"; then
+      test_fail "rejected valid name server: [$valid_name_server]"
+      return 1
+    fi
+  done
+
+  # Zone-lookup path: a 'host#port' name server (the dig server form) must be
+  # refused while the zone response is collected, before any later
+  # DNS-record lookup happens and before dig is ever called.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-bad-name-server"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-bad-name-server.out"
+  err="$TEST_TMP/cf-bad-name-server.err"
+  rc=0
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/zones?name=example.com')
+          cf_mock_write_json '{"success":true,"errors":[],"result":[{"id":"11111111111111111111111111111111","name":"example.com","status":"active","type":"full","paused":false,"name_servers":["ada.ns.cloudflare.com#5353","bob.ns.cloudflare.com"]}]}' ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    dig() { printf '%s\n' "$1" >>"$INSTALLER_TMPDIR/dig-calls.log"; printf 'x. 300 IN A 8.8.8.8\n'; }
+    cloudflare_lookup_zone_or_die example.com
+  ) >"$out" 2>"$err"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if ((rc == 0)); then
+    test_fail 'zone with a host#port name server unexpectedly passed lookup'
+    return 1
+  fi
+  grep -Fq 'invalid name server' "$err" || {
+    test_fail "host#port name server was not refused as invalid: $(cat "$err")"
+    return 1
+  }
+  if [[ -e "$INSTALLER_TMPDIR/dig-calls.log" ]]; then
+    test_fail 'dig was called before name server validation refused the zone response'
+    return 1
+  fi
+  if grep -Fq 'dns_records' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
+    test_fail 'zone lookup continued to DNS-record queries after refusing a bad name server'
+    return 1
+  fi
+
+  # A zone response with no name servers at all is likewise refused at
+  # collection time instead of reaching the authoritative dig probe empty.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-empty-name-servers"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-empty-name-servers.out"
+  err="$TEST_TMP/cf-empty-name-servers.err"
+  rc=0
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/zones?name=example.com')
+          cf_mock_write_json '{"success":true,"errors":[],"result":[{"id":"11111111111111111111111111111111","name":"example.com","status":"active","type":"full","paused":false,"name_servers":[]}]}' ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_lookup_zone_or_die example.com
+  ) >"$out" 2>"$err"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if ((rc == 0)); then
+    test_fail 'zone with no name servers unexpectedly passed lookup'
+    return 1
+  fi
+  grep -Fq 'no name servers' "$err" || {
+    test_fail "empty name server list was not refused at collection: $(cat "$err")"
+    return 1
+  }
+
+  # Dig sink: even if a bad value reaches the probe list directly, dig must
+  # never be invoked with it; a valid sibling entry is still used.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-dig-name-server"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-dig-name-server.out"
+  err="$TEST_TMP/cf-dig-name-server.err"
+  if ! (
+    cf_mock_prepare_common_inputs
+    dig() {
+      printf '%s\n' "$1" >>"$INSTALLER_TMPDIR/dig-calls.log"
+      printf 'probe.example.com. 300 IN A 8.8.8.8\n'
+    }
+    rc=0
+    cloudflare_dig_authoritative_probe probe.example.com false \
+      $'ada.ns.cloudflare.com#5353\n-ada.ns.cloudflare.com' || rc=$?
+    printf 'bad-only-rc=%s\n' "$rc"
+    cloudflare_dig_authoritative_probe probe.example.com false \
+      $'ada.ns.cloudflare.com#5353\nada.ns.cloudflare.com'
+    printf 'mixed-ok\n'
+  ) >"$out" 2>"$err"; then
+    test_fail "dig sink name server guard failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'bad-only-rc=1' || return 1
+  assert_content_line "$(cat "$out")" 'mixed-ok' || return 1
+  assert_eq 1 "$(grep -c . "$INSTALLER_TMPDIR/dig-calls.log")" 'dig call count with mixed name servers' || return 1
+  assert_file_line "$INSTALLER_TMPDIR/dig-calls.log" '@ada.ns.cloudflare.com' || return 1
+  if grep -Fq '#5353' "$INSTALLER_TMPDIR/dig-calls.log"; then
+    test_fail 'dig was invoked with a host#port name server'
+    return 1
+  fi
 }
 
 test_cloudflare_caa_fail_closed() {
@@ -6072,6 +6444,25 @@ test_release_image_digest_enforcement() {
     return 1
   fi
 
+  # curl's --max-filesize is decorative for chunked responses: a peer that
+  # streams past the 64 KiB bound must be refused by the byte-capped sink
+  # instead of filling the installer tempdir before verification ever runs.
+  compose_fetch_release_image_digests_oversize_fixture() {
+    curl() {
+      head -c 262144 /dev/zero | tr '\0' 'x'
+      return 0
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'exceeded the 64 KiB installer bound' \
+    compose_fetch_release_image_digests_oversize_fixture || return 1
+  local capped_size
+  capped_size=$(stat -c %s "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || stat -f %z "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || echo 0)
+  if (( capped_size > 65537 )); then
+    test_fail "byte-capped sink wrote $capped_size bytes — the tempdir fill the bound exists to prevent"
+    return 1
+  fi
+
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.
   if ! (
@@ -6890,6 +7281,140 @@ EOF_FAKE_COSIGN
   unset OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_SHA256 OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   return 0
+}
+
+# A restored backup or a compromised neighbouring container can plant these
+# overrides in the persisted env file. They are re-rendered into that same
+# file, which disaster-recovery flows source with bash, so every value must
+# be refused unless it is plain data (a normalized absolute path or a plain
+# URL) and must be rendered quoted so sourcing can never execute it.
+test_sigstore_override_env_safety() {
+  test_begin 'sigstore overrides are refused unless env-file-safe and render quoted'
+  local work="$TEST_TMP/sigstore-overrides"
+  local trusted_root="$work/trusted-root.json"
+  local cosign_bin="$work/cosign"
+  local pwned="$work/pwned"
+  # This test runs directly before the ofctl block, which does not call
+  # set_valid_inputs. Restore the installer mode so the leaked dry-run and
+  # reconfigure switches cannot change a later test's expected invocation.
+  local saved_installer_dry_run=${INSTALLER_DRY_RUN:-0}
+  mkdir -p "$work"
+  printf '{}\n' >"$trusted_root"
+  local content sourced malicious invalid_case
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-validate
+
+  for malicious in \
+    "$cosign_bin;touch $pwned" \
+    "$cosign_bin\$(touch $pwned)" \
+    "$cosign_bin\`touch $pwned\`" \
+    "$cosign_bin'touch $pwned" \
+    "$cosign_bin"$'\n'"touch $pwned"; do
+    OPENFLARE_COSIGN_BIN=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_BIN' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_BIN
+  done
+  OPENFLARE_COSIGN_BIN='relative/cosign'
+  expect_failure_with 'OPENFLARE_COSIGN_BIN must be absolute' validate_input_configuration || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  for malicious in \
+    "$trusted_root;touch $pwned" \
+    "$trusted_root\$(touch $pwned)" \
+    "$trusted_root\`touch $pwned\`" \
+    "$trusted_root'touch $pwned" \
+    "$trusted_root"$'\n'"touch $pwned"; do
+    OPENFLARE_SIGSTORE_TRUSTED_ROOT=$malicious
+    expect_failure_with 'OPENFLARE_SIGSTORE_TRUSTED_ROOT' validate_input_configuration || return 1
+    unset OPENFLARE_SIGSTORE_TRUSTED_ROOT
+  done
+
+  for malicious in \
+    "https://mirror.example/cosign;touch $pwned" \
+    "https://mirror.example/cosign\$(touch $pwned)" \
+    "https://mirror.example/cosign\`touch $pwned\`" \
+    "https://mirror.example/cosign'touch $pwned" \
+    "https://mirror.example/cosign"$'\n'"touch $pwned" \
+    "file://$work/cosign\$(touch $pwned)" \
+    'http://mirror.example/cosign'; do
+    OPENFLARE_COSIGN_URL=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_URL' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_URL
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a sigstore override reached a shell before validation'
+    return 1
+  }
+
+  # The supported operator forms still validate: the pin-verified pre-staged
+  # binary, an https mirror, and the file:// drill source.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-forms
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_BIN
+  OPENFLARE_COSIGN_URL='https://mirror.example/cosign?arch=amd64'
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+
+  # A validated override renders as one single-quoted line that survives bash
+  # sourcing as the exact same data.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-bin
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_COSIGN_BIN='$cosign_bin'" || return 1
+  sourced=$(printf '%s\n' "$content" | grep '^OPENFLARE_COSIGN_BIN=' | { set -a; . /dev/stdin; printf '%s' "$OPENFLARE_COSIGN_BIN"; })
+  assert_eq "$cosign_bin" "$sourced" 'rendered cosign binary survives bash sourcing' || return 1
+  printf '%s\n' "$content" >"$work/rendered.env"
+  dotenv_get "$work/rendered.env" OPENFLARE_COSIGN_BIN
+  assert_eq "$cosign_bin" "$DOTENV_VALUE" 'dotenv reader strips the protective quotes' || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-root
+  OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_SIGSTORE_TRUSTED_ROOT='$trusted_root'" || return 1
+  assert_content_line "$content" "OPENFLARE_COSIGN_URL='file://$cosign_bin'" || return 1
+
+  # The reconfigure path is the attack path from the finding: the value is
+  # loaded from the existing env file and must fail before it is rendered
+  # again, not execute when the file is sourced.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-reconfigure
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  for invalid_case in \
+    "OPENFLARE_COSIGN_BIN=$cosign_bin\$(touch $pwned)" \
+    "OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root;touch $pwned" \
+    "OPENFLARE_COSIGN_URL=https://mirror.example/cosign\$(touch $pwned)"; do
+    printf '%s\n' "$invalid_case" >"$OPENFLARE_ENV_FILE"
+    unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+    reconfigure_load_existing_nonsecrets
+    expect_failure_with "${invalid_case%%=*}" validate_input_configuration || return 1
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a stored sigstore override executed while reconfigure refused it'
+    return 1
+  }
+
+  unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+  INSTALLER_RECONFIGURE=0
+  INSTALLER_DRY_RUN=$saved_installer_dry_run
 }
 
 test_ofctl_fixture_installation() {
@@ -8228,6 +8753,76 @@ EOF
   ' _ "$INSTALLER_ROOT" "$aged" "$(sha256_hex "$aged/backup.tar.gz.age")" || return 1
 }
 
+test_ofctl_restore_script_trust_boundary() {
+  test_begin 'ofctl restore never selects a restore script from the current directory'
+  # Earlier tests leave OPENFLARE_ENV_FILE exported in this shell; restore
+  # refuses an env-file override, so shadow it for this test and its children.
+  local OPENFLARE_ENV_FILE=''
+  local root="$TEST_TMP/ofctl-restore-script-trust"
+  mkdir -p "$root"
+  local sha plan="$root/plan.json"
+  sha=$(write_restore_fixture_archive "$root")
+  ofctl_cmd_restore --prepare "$root/backup.tar.gz" --sha256 "$sha" \
+    --plan-out "$plan" --config-root "$root/newconfig" >/dev/null 2>&1 || {
+    test_fail 'failed to prepare the restore fixture plan'
+    return 1
+  }
+
+  local planted="$root/planted-cwd"
+  local install_dir="$root/release-checkout"
+  local planted_marker="$root/planted-ran"
+  local trusted_marker="$root/trusted-ran"
+  mkdir -p "$planted/scripts" "$install_dir/scripts"
+  cat >"$planted/scripts/restore.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'planted\n' >"$PLANTED_RESTORE_MARK"
+EOF
+  chmod 755 "$planted/scripts/restore.sh"
+
+  # A fresh recovery host has no release checkout yet. The operator's working
+  # directory must not become a root code-execution search path.
+  expect_failure_with 'E_RESTORE_SCRIPT' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    unset OPENFLARE_ENV_FILE OPENFLARE_RESTORE_SCRIPT
+    export OPENFLARE_INSTALL_DIR=$4
+    export PLANTED_RESTORE_MARK=$5
+    cd "$3"
+    ofctl_cmd_restore --confirm --plan "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" "$planted" "$install_dir" "$planted_marker" || return 1
+  [[ ! -e $planted_marker ]] || {
+    test_fail 'restore executed a planted scripts/restore.sh from the working directory'
+    return 1
+  }
+
+  # With a release checkout configured, that trusted copy wins even while the
+  # working directory contains a planted script.
+  cat >"$install_dir/scripts/restore.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'trusted\n' >"$TRUSTED_RESTORE_MARK"
+EOF
+  chmod 755 "$install_dir/scripts/restore.sh"
+  (
+    unset OPENFLARE_ENV_FILE OPENFLARE_RESTORE_SCRIPT
+    export OPENFLARE_INSTALL_DIR=$install_dir
+    export PLANTED_RESTORE_MARK=$planted_marker
+    export TRUSTED_RESTORE_MARK=$trusted_marker
+    cd "$planted"
+    ofctl_cmd_restore --confirm --plan "$plan" --config-root "$root/newconfig"
+  ) >/dev/null 2>&1 || {
+    test_fail 'restore did not use the configured release checkout script'
+    return 1
+  }
+  assert_eq 'trusted' "$(cat "$trusted_marker" 2>/dev/null)" \
+    'restore applies through the configured release checkout' || return 1
+  [[ ! -e $planted_marker ]] || {
+    test_fail 'restore executed a planted scripts/restore.sh from the working directory'
+    return 1
+  }
+}
+
 test_ofctl_purge_guard_and_confirmation() {
   test_begin 'ofctl purge requires an explicit confirmation and refuses unsafe roots'
   local root
@@ -8661,6 +9256,8 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 
 main() {
   test_cli_precedence
+  test_edge_https_probe_enforces_body_size_bound
+  test_cli_token_refusal_never_echoes_value
   test_validation_and_normalization
   test_gitdeploy_input_validation
   test_env_rendering
@@ -8668,6 +9265,7 @@ main() {
   test_restore_never_sources_archive_env
   test_restore_verifies_archive_checksum
   test_atomic_writes
+  test_redaction_strips_terminal_controls
   test_dotenv_secret_preservation
   test_release_generated_secrets_from_manifest
   test_release_generated_secret_overrides_builtin_length
@@ -8713,6 +9311,7 @@ main() {
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight
+  test_cloudflare_name_server_validation_fails_closed
   test_cloudflare_caa_fail_closed
   test_cloudflare_response_and_dns_answer_negative_paths
   test_cloudflare_ipv6_unsupported_fail_closed
@@ -8753,6 +9352,7 @@ main() {
   test_postgres_volume_recovery_guard
   test_release_image_digest_enforcement
   test_sigstore_verification
+  test_sigstore_override_env_safety
   test_ofctl_version_and_shim_dispatch
   test_ofctl_config_file_replay
   test_ofctl_compose_resolution
@@ -8767,6 +9367,7 @@ main() {
   test_ofctl_config_get_and_set
   test_ofctl_backup_delegates_to_plane
   test_ofctl_restore_prepare_and_confirm
+  test_ofctl_restore_script_trust_boundary
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_config_root_default_without_env

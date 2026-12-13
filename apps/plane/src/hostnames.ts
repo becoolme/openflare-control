@@ -290,7 +290,7 @@ const hostnameCoolingDown = (): OfControlError =>
  * claimant's team row was created after the release, i.e. a deleted team id
  * was recreated, which is a different tenant under the same id.
  */
-async function assertReleaseCooldownClear(
+export async function assertReleaseCooldownClear(
   client: PoolClient,
   hostname: string,
   claimantTeam: string | null
@@ -512,4 +512,162 @@ export async function claimHostname(
     if (isUniqueViolation(error)) throw hostnameTaken()
     throw error
   }
+}
+
+export interface HostnameChallengeOwnership {
+  workerId?: string
+  containerId?: string
+  containerPort?: string
+}
+
+function challengeOwnerColumns(input: HostnameChallengeOwnership): [string | null, string | null] {
+  if ((input.workerId === undefined) === (input.containerId === undefined)) {
+    throw new Error('hostname challenge requires exactly one of workerId or containerId')
+  }
+  return [input.workerId ?? null, input.containerId ?? null]
+}
+
+/** True when every claim row for the hostname is an unverified custom
+ * pending claim — the one constellation a proof-holding challenger may
+ * pre-empt. A verified or managed row is legitimate occupancy no challenger
+ * may disturb, and an expired pending row is squatting debris the
+ * preemption itself removes inside the claim lock. */
+export async function hostnameSquattableByOthers(
+  client: PoolClient,
+  hostname: string
+): Promise<boolean> {
+  const rows = (
+    await client.query(`select status, kind, verified_at from plane_hostnames where hostname=$1`, [
+      hostname,
+    ])
+  ).rows as { status: string; kind: string; verified_at: unknown }[]
+  return (
+    rows.length > 0 &&
+    rows.every((row) => row.status === 'PENDING' && row.kind === 'CUSTOM' && !row.verified_at)
+  )
+}
+
+/** Issue or renew the claimant's own preemption challenge for a hostname
+ * squatting-blocked claim. Renewal mirrors the claim-row token semantics the
+ * attach endpoint already uses: an unexpired challenge keeps its token (the
+ * DNS proof in progress is not invalidated), an expired one rolls over. */
+export async function issueHostnameChallenge(
+  client: PoolClient,
+  input: HostnameChallengeOwnership & { hostname: string; token: string }
+): Promise<{ token: string; expiresAt: unknown }> {
+  const [workerId, containerId] = challengeOwnerColumns(input)
+  const row = (
+    await client.query(
+      `insert into plane_hostname_challenges (hostname, worker_id, container_id, token, container_port, expires_at)
+         values ($1, $2, $3, $4, $5, now() + interval '24 hours')
+         on conflict (hostname, coalesce(worker_id, ''), coalesce(container_id, ''))
+         do update set
+           token = case when plane_hostname_challenges.expires_at > now()
+                     then plane_hostname_challenges.token else excluded.token end,
+           expires_at = case when plane_hostname_challenges.expires_at > now()
+                          then plane_hostname_challenges.expires_at else excluded.expires_at end,
+           container_port = excluded.container_port
+         returning token, expires_at`,
+      [input.hostname, workerId, containerId, input.token, input.containerPort ?? null]
+    )
+  ).rows[0] as { token: string; expires_at: unknown }
+  return { token: row.token, expiresAt: row.expires_at }
+}
+
+/** The claimant's live challenge for a hostname, when one exists. */
+export async function liveHostnameChallenge(
+  client: PoolClient,
+  input: HostnameChallengeOwnership & { hostname: string }
+): Promise<{ token: string } | null> {
+  const [workerId, containerId] = challengeOwnerColumns(input)
+  const row = (
+    await client.query(
+      `select token from plane_hostname_challenges
+        where hostname=$1 and expires_at > now()
+          and worker_id is not distinct from $2 and container_id is not distinct from $3`,
+      [input.hostname, workerId, containerId]
+    )
+  ).rows[0] as { token: string } | undefined
+  return row ? { token: row.token } : null
+}
+
+/** Pre-empt a squatted hostname claim with a proven DNS challenge. Runs the
+ * same hostname-scoped advisory lock as claimHostname so the transfer cannot
+ * interleave with a claim or another preemption, re-checks that every row is
+ * still an unverified pending squat — a verified or managed row that appeared
+ * since the challenge was issued wins the race — and transfers the claim to
+ * the challenger as VERIFIED. Returns false when the race was lost. */
+export async function preemptHostnameClaim(
+  client: PoolClient,
+  input: HostnameChallengeOwnership & { hostname: string }
+): Promise<boolean> {
+  const hostname = normalizeHostname(input.hostname)
+  const [workerId, containerId] = challengeOwnerColumns(input)
+  await assertHostnameWritesSafe(client)
+  await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    `plane-hostname:${hostname}`,
+  ])
+  const claims = (
+    await client.query(
+      `select id, status, kind, verified_at,
+          (kind='CUSTOM' and status='PENDING' and verification_expires_at<=now()) as expired
+         from plane_hostnames where hostname=$1 for update`,
+      [hostname]
+    )
+  ).rows as {
+    id: string
+    status: string
+    kind: string
+    verified_at: unknown
+    expired: boolean
+  }[]
+  const live = claims.filter((row) => !row.expired)
+  if (!live.every((row) => row.status === 'PENDING' && row.kind === 'CUSTOM' && !row.verified_at)) {
+    return false
+  }
+  // The challenger's intended container port travels on its challenge row:
+  // unlike a claim holder, a challenger never got to write the claim row.
+  const challengeRow = (
+    await client.query(
+      `select container_port from plane_hostname_challenges
+        where hostname=$1 and worker_id is not distinct from $2 and container_id is not distinct from $3`,
+      [hostname, workerId, containerId]
+    )
+  ).rows[0] as { container_port: string | null } | undefined
+  const containerPort = input.containerPort ?? challengeRow?.container_port ?? null
+  const claimantTeam =
+    ((
+      await client.query(
+        `select coalesce(
+           (select team_id from plane_workers where id=$1),
+           (select team_id from plane_containers where container_id=$2)
+         ) as team_id`,
+        [workerId, containerId]
+      )
+    ).rows[0]?.team_id as string | null | undefined) ?? null
+  if (live.length === 0) {
+    // Only expired debris (or nothing) remains: claim fresh exactly like a
+    // first-time attach, already verified by the proven TXT record.
+    await client.query('delete from plane_hostnames where hostname=$1', [hostname])
+    await client.query(
+      `insert into plane_hostnames
+         (id, hostname, worker_id, container_id, container_port, status, kind, team_id,
+          verified_at, last_checked_at)
+       values ($1,$2,$3,$4,$5,'VERIFIED','CUSTOM',$6, now(), now())`,
+      [randomUUID(), hostname, workerId, containerId, containerPort, claimantTeam]
+    )
+  } else {
+    await client.query(
+      `update plane_hostnames set
+         worker_id=$2, container_id=$3, container_port=$4, team_id=$5,
+         status='VERIFIED', verified_at=now(), last_checked_at=now(),
+         verification_error=null, verification_token=null, verification_expires_at=null,
+         tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null,
+         cert_expires_at=null, tls_action_required=false, tls_next_retry_at=null
+       where hostname=$1`,
+      [hostname, workerId, containerId, containerPort, claimantTeam]
+    )
+  }
+  await client.query('delete from plane_hostname_challenges where hostname=$1', [hostname])
+  return true
 }

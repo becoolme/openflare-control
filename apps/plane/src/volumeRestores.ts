@@ -96,7 +96,15 @@ export interface RestorePrepareOptions {
   recipientPublicKey: string
   applyMode?: 'swap-existing' | 'require-empty'
   preRestoreGraceDays?: number
+  /** Idempotent caller identity (migration attempts). */
+  restoreId?: string
+  opId?: string
+  /** Set when a migration owns this restore. */
+  migrationId?: string
 }
+
+export const VOLUME_RESTORE_ID_SHAPE = /^vres_[0-9a-f]{1,64}$/
+const UUID_SHAPE = /^[0-9a-f-]{36}$/
 
 /** A successful, unpruned backup row with every fact needed by a restore. */
 export async function loadRestorableVolumeBackup(
@@ -157,6 +165,12 @@ function validatePrepareOptions(opts: RestorePrepareOptions) {
   if (!AGE_RECIPIENT_SHAPE.test(opts.recipientPublicKey)) {
     throw new OfControlError(400, 'recipientPublicKey must be an age X25519 recipient (age1…)')
   }
+  if (opts.restoreId !== undefined && !VOLUME_RESTORE_ID_SHAPE.test(opts.restoreId)) {
+    throw new Error('mintVolumeRestorePrepare: restoreId must match vres_<lowercase hex>')
+  }
+  if (opts.opId !== undefined && !UUID_SHAPE.test(opts.opId)) {
+    throw new Error('mintVolumeRestorePrepare: opId must be a UUID-shaped identity')
+  }
   const grace = opts.preRestoreGraceDays ?? DEFAULT_PRE_RESTORE_GRACE_DAYS
   if (!Number.isSafeInteger(grace) || grace < 1 || grace > 30) {
     throw new OfControlError(400, 'preRestoreGraceDays must be an integer between 1 and 30')
@@ -200,8 +214,8 @@ export async function mintVolumeRestorePrepare(
   const targetCellId = opts.targetCellId ?? String(backup.cluster_id)
   await requireRestoreCapableCell(db, targetCellId)
 
-  const id = 'vres_' + randomBytes(10).toString('hex')
-  const opId = randomUUID()
+  const id = opts.restoreId ?? 'vres_' + randomBytes(10).toString('hex')
+  const opId = opts.opId ?? randomUUID()
   const payloadKind = payloadKindForVolumeBackup()
   const validation = payloadFactsFor(payloadKind).restore.validation
   const rowForPayload = {
@@ -238,8 +252,8 @@ export async function mintVolumeRestorePrepare(
          (id, backup_id, volume_id, team_id, source_cell_id, target_cell_id, container_id,
           volume_name, container_name, destination_id, object_key, bytes, sha256,
           payload_kind, validation, apply_mode, recipient_public_key, pre_restore_grace_days,
-          status, prepare_op_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'PREPARE_PENDING',$19)
+          status, prepare_op_id, migration_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'PREPARE_PENDING',$19,$20)
        returning *`,
       [
         id,
@@ -261,6 +275,7 @@ export async function mintVolumeRestorePrepare(
         opts.recipientPublicKey,
         options.preRestoreGraceDays,
         opId,
+        opts.migrationId ?? null,
       ]
     )
     await client.query('commit')
@@ -284,8 +299,12 @@ export async function mintVolumeRestoreApply(
   db: Pool,
   restoreId: string,
   actor: string,
-  expectedStageId: string
+  expectedStageId: string,
+  options: { opId?: string } = {}
 ): Promise<Row> {
+  if (options.opId !== undefined && !UUID_SHAPE.test(options.opId)) {
+    throw new Error('mintVolumeRestoreApply: opId must be a UUID-shaped identity')
+  }
   const client = await db.connect()
   try {
     await client.query('begin')
@@ -324,7 +343,7 @@ export async function mintVolumeRestoreApply(
         'OF_VOLUME_RESTORE_CONTAINER_RUNNING'
       )
     }
-    const opId = randomUUID()
+    const opId = options.opId ?? randomUUID()
     await client.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
        values ($1,$2,'',$3,$4,$5,now() + make_interval(secs => $6::double precision / 1000))`,

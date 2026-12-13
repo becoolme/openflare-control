@@ -12,6 +12,7 @@ import {
 import { nextCronTimes } from '../cronPreview.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import {
   assertWorkerCompatibility,
@@ -26,6 +27,7 @@ import {
   type OfCellCapabilities,
 } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
+import { deleteFailedDeployBytes } from '../bundleRetention.js'
 import { type AdminDeps, parse, readJson, readBoundedStream, rows, workerId } from './context.js'
 import {
   activateVersionInTransaction,
@@ -477,12 +479,6 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       )
     }
     const bytes = new Uint8Array(bundle.bytes)
-    await deps.store.registerBundleObject({
-      digest: bundle.digest,
-      bytes: bytes.byteLength,
-      createdById: actor ?? 'plane-api',
-    })
-    await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
     const { modules: sourceModules, activate, publish, versionId, ...rest } = body
     /* Vars are version-scoped and activation reasserts the version's
      * snapshot over plane_vars — so a deploy that carries no vars would wipe
@@ -564,6 +560,24 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           versionInput.vars = { ...jsonVars, ...strings } as VersionBody['vars']
         }
         if (template) await provisionTemplateResources(client, template, team, cell, name)
+        // The bundle is persisted only now — after the grant, concurrency
+        // and variable checks that reject most failing deploys — because
+        // the byte write is outside the transaction's rollback: an aborted
+        // deploy must not grow the shared store. Registration is
+        // transactional and rolls back with a failure; the catch outside
+        // reclaims the bytes when nothing committed references them.
+        await (
+          deps.store as unknown as {
+            registerBundleObject(
+              input: { digest: string; bytes: number; createdById?: string | null },
+              client?: PoolClient
+            ): Promise<void>
+          }
+        ).registerBundleObject(
+          { digest: bundle.digest, bytes: bytes.byteLength, createdById: actor ?? 'plane-api' },
+          client
+        )
+        await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
         const { version, created } = await createVersion(deps, id, versionInput, {
           client,
           createdById: actor,
@@ -580,8 +594,14 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           )
         return { version, created, activated }
       }
-    ).catch((error: unknown) => {
+    ).catch(async (error: unknown) => {
       if (error instanceof TemplateReplay) return error
+      // A deploy that aborts after its in-transaction byte write must not
+      // grow the shared store: the registry row rolled back with the
+      // transaction, so reclaim the bytes unless a committed row or version
+      // names the digest. Best-effort — the retention sweep is the backstop
+      // for anything this misses (a crash, a backend without delete).
+      await deleteFailedDeployBytes(deps.pool, deps.bundleStore, bundle.digest).catch(() => false)
       throw error
     })
     if (mutation instanceof TemplateReplay) return c.json({ data: mutation.receipt })

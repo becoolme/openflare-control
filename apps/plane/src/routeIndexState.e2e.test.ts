@@ -30,7 +30,7 @@ const SOURCES = [
 ]
 
 function connectionFor(database: string) {
-  const url = new URL(databaseUrl!)
+  const url = new URL(databaseUrl ?? 'postgresql://skipped/')
   url.pathname = `/${database}`
   return url.toString()
 }

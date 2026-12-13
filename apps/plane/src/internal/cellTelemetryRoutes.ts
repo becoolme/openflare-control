@@ -131,8 +131,10 @@ export function registerCellTelemetryRoutes(
             for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
           }
         }
+        const settings = deps.logstore.observabilitySettings()
         const parsed = parsePushRecords(records, (workerId) => teams.get(workerId), {
-          requestBodyMode: deps.logstore.observabilitySettings().requestBody,
+          requestBodyMode: settings.requestBody,
+          retentionDays: settings.logRetentionDays,
         })
         const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
         deps.tailHub?.publish(written)

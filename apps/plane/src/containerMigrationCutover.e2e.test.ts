@@ -171,8 +171,8 @@ maybe('container migration cutover/rollback e2e', () => {
     if (opts.hostPort !== undefined) {
       await pool.query(
         `insert into plane_container_public_ports
-           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs)
-         values ($1,$2,$3,'raw',$4,$5::jsonb)`,
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, show_unverified_connection)
+         values ($1,$2,$3,'raw',$4,$5::jsonb,true)`,
         [source, team, container.containerId, opts.hostPort, JSON.stringify(['127.0.0.1/32'])]
       )
     }
@@ -302,7 +302,7 @@ maybe('container migration cutover/rollback e2e', () => {
     )
     expect(volumes.rows.map((row) => row.cluster_id)).toEqual([target])
     const ports = await pool.query(
-      `select cluster_id, host_port, released_at, reusable_after
+      `select cluster_id, host_port, released_at, reusable_after, show_unverified_connection
          from plane_container_public_ports where container_id=$1 order by id`,
       [fixture.containerId]
     )
@@ -313,6 +313,7 @@ maybe('container migration cutover/rollback e2e', () => {
     expect(ports.rows[1]).toMatchObject({
       cluster_id: target,
       host_port: 40003,
+      show_unverified_connection: true,
       released_at: null,
     })
 

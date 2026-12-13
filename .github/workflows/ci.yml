@@ -18,15 +18,103 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides which lanes a run needs. Every job that reads these outputs
+  # compares with `!= 'false'`, so a failed or missing `changes` run leaves
+  # the outputs empty and every lane runs (fail open to more testing).
+  #
+  # - pull_request: `installer` is true when a path the installer harness
+  #   reads changed. `e2e` and `cache_e2e` are false when only prose
+  #   Markdown changed (docs/ and the repo root, minus files tests read);
+  #   quality, control, plane and console still run on those PRs.
+  # - merge_group / workflow_dispatch: everything runs, so the queue tests
+  #   the combined result before it lands.
+  # - push to main: the queue already ran every lane on this exact tree.
+  #   Only the jobs that save caches PR runs read (pnpm, rust-cache, the
+  #   type=gha layer cache) run: quality, control and the cache_e2e lanes.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      installer: ${{ steps.filter.outputs.installer }}
+      checks: ${{ steps.filter.outputs.checks }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+      cache_e2e: ${{ steps.filter.outputs.cache_e2e }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          emit() {
+            printf 'installer=%s\nchecks=%s\ne2e=%s\ncache_e2e=%s\n' "$@" | tee -a "$GITHUB_OUTPUT"
+          }
+          case "$EVENT" in
+            pull_request) ;;
+            push) emit false false false true; exit 0 ;;
+            *) emit true true true true; exit 0 ;;
+          esac
+          # Both sides of a rename count, so renaming code to .md still runs CI.
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          if [ -z "$files" ]; then
+            echo "no changed files reported for PR $PR" >&2
+            exit 1
+          fi
+          installer=false
+          code=false
+          while IFS= read -r f; do
+            # Paths scripts/install/test/run-tests.sh reads: the installer
+            # tree, the all-in-one Traefik templates and compose files, the
+            # updater compose helper, and the yaml dependency.
+            case "$f" in
+              scripts/* | deploy/docker/all-in-one/* | docker-compose*.yml | \
+                apps/updater/* | package.json | pnpm-lock.yaml | \
+                .github/workflows/ci.yml) installer=true ;;
+            esac
+            case "$f" in
+              README.md | CONTRIBUTING.md) code=true ;;
+              apps/* | packages/* | templates/* | contract/* | deploy/* | \
+                tests/* | security/* | integrations/* | scripts/* | contrib/*) code=true ;;
+              *.md) ;;
+              *) code=true ;;
+            esac
+          done <<< "$files"
+          emit "$installer" true "$code" "$code"
+
+  # Installer harness (Bash, mocked Cloudflare/Docker; node --test does not
+  # discover it). It takes ~13 minutes, so it runs beside quality instead of
+  # inside it, and only when its inputs changed. Its result is enforced by
+  # the required `image` job, which fails unless this job passed or was
+  # skipped.
+  installer:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.installer != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/install/test/run-tests.sh
+
   quality:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract-quality
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
@@ -39,7 +127,7 @@ jobs:
       # above has built openflare-control, which the generator imports).
       - run: pnpm check:openapi
       # Materialize the external Runtime only after Control lint/format/type checks.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
@@ -52,7 +140,7 @@ jobs:
         run: pnpm check:contract-matrix
       - name: Preserve matrix pilot evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: contract-matrix-pilot
           path: |
@@ -90,9 +178,6 @@ jobs:
       - run: pnpm --filter openflare-backup-runner test
       - run: pnpm --filter openflare-app-build test
       - run: pnpm --filter openflare-build-cache test
-      # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
-      # harness must run explicitly because node --test does not discover it.
-      - run: bash scripts/install/test/run-tests.sh
       # Repo script tests (compose statics, installer release packaging, k8s
       # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
       - run: pnpm test:scripts
@@ -104,26 +189,26 @@ jobs:
     needs: quality
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
           fetch-depth: 0
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # The runtime owns the wire contract: fail if the vendored fixtures drifted.
       - run: OPENFLARE_DIR=openflare pnpm run check:openflare-contract
       # D/pilot: replay producer fixtures and TS-generated compute.desired through both implementations.
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: openflare }
       - continue-on-error: true
         env:
@@ -131,7 +216,7 @@ jobs:
           OPENFLARE_RUNTIME_DIR: openflare
         run: pnpm check:contract-wire-replay
       - if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: contract-wire-pilot
           path: contract/reports/
@@ -141,7 +226,8 @@ jobs:
       - run: pnpm run check:package-consumption
 
   plane:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.checks != 'false' }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -155,10 +241,10 @@ jobs:
           --health-cmd "pg_isready -U of" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
@@ -174,14 +260,23 @@ jobs:
         run: pnpm test:contract-matrix:missing-write
 
   image:
-    needs: quality
+    needs: [changes, quality, installer]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.checks != 'false' }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      # `installer` is not a required check itself; this job carries it.
+      - name: Installer harness result
+        env:
+          RESULT: ${{ needs.installer.result }}
+        run: |
+          echo "installer: $RESULT"
+          [ "$RESULT" = success ] || [ "$RESULT" = skipped ]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -f apps/plane/Dockerfile -t openflare-plane:ci .
 
   console:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.checks != 'false' }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -199,10 +294,10 @@ jobs:
     env:
       DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # The console e2e boots the real plane in-process, and plane imports
@@ -218,11 +313,12 @@ jobs:
       - run: pnpm --filter openflare-console typecheck
 
   updater-drill:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The drill drives the real updater image through its authenticated HTTP
       # admission API in happy-path, rollback and fail-closed required-config
       # scenarios against real Docker.
@@ -230,7 +326,8 @@ jobs:
       - run: bash scripts/updater-drill.sh
 
   e2e-docker:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     env:
       PLANE_ADMIN_TOKEN: docker-e2e-admin-token-0123456789ab
@@ -239,8 +336,8 @@ jobs:
       CONSOLE_AUTH_PASSWORD: docker-e2e-console-password
       POSTGRES_PASSWORD: docker-e2e-postgres-password
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
       - run: docker compose up -d --build
       - run: node scripts/e2e-docker.mjs
@@ -250,7 +347,8 @@ jobs:
         run: docker compose down -v
 
   e2e-kind:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -261,10 +359,10 @@ jobs:
       KIND_CLUSTER: openflare-e2e
       PLANE_E2E_PORT: '18787'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
-      - uses: helm/kind-action@v1
+      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
         with:
           cluster_name: openflare-e2e
           wait: 120s
@@ -275,7 +373,8 @@ jobs:
   # is asserted to return v1; a second deploy must serve v2. The runtime is
   # checked out at OPENFLARE_CONTRACT_REV (the same pin the contract gate uses).
   e2e-fullstack:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -303,23 +402,23 @@ jobs:
       CELL_CONTROLLER_BIN: ${{ github.workspace }}/openflare/target/debug/cell-controller
       OF_PROVIDER_BIN: ${{ github.workspace }}/openflare/target/debug/of-provider
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: openflare
       - name: Build the cell controller and runtime host
@@ -342,7 +441,8 @@ jobs:
   # data path — independent pull, per-cell ack, router resolution, direct
   # ingress serving — is exercised on one docker host.
   e2e-multi-node:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -355,6 +455,10 @@ jobs:
       OF_CACHE_PURGE_TOKEN: mn-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: mn-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: mn-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly instead of relying on
+      # the removed insecure default.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: mn-e2e-r2-access-key
       OF_R2_SECRET_KEY: mn-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: mn-e2e-r2-binding-access
@@ -366,16 +470,16 @@ jobs:
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:docker-compose.all-in-one.multi-node.yml:docker-compose.all-in-one.multi-node.dev.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
@@ -387,8 +491,8 @@ jobs:
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
-      - uses: docker/setup-buildx-action@v4
-      - uses: crazy-max/ghaction-github-runtime@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - run: docker compose up -d --build
       - run: node scripts/e2e-multi-node.mjs
       - if: always()
@@ -401,7 +505,8 @@ jobs:
   # the Container template and requires nginx's answer through the cell
   # ingress. The default lanes above prove the feature-off install unchanged.
   e2e-all-in-one-containers:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -414,6 +519,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: ctr-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: ctr-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: ctr-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: ctr-e2e-r2-access-key
       OF_R2_SECRET_KEY: ctr-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: ctr-e2e-r2-binding-access
@@ -435,16 +543,16 @@ jobs:
       # gVisor release channel; integrity is checked against its .sha512.
       GVISOR_RELEASE: latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
@@ -475,8 +583,8 @@ jobs:
       # buildx docker-container builder + the Actions runtime env, so the
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml.
-      - uses: docker/setup-buildx-action@v4
-      - uses: crazy-max/ghaction-github-runtime@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - run: docker pull "$OF_CONTAINER_INTERCEPTOR_IMAGE"
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one-containers.mjs
@@ -492,7 +600,8 @@ jobs:
   # surface. The lane uses the source-build override because it tests current
   # edge semantics, not release-image packaging (the prebuilt lane covers that).
   e2e-tls-edge:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -505,6 +614,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: tls-edge-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: tls-edge-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: tls-edge-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: tls-edge-r2-access-key
       OF_R2_SECRET_KEY: tls-edge-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: tls-edge-r2-binding-access
@@ -527,17 +639,17 @@ jobs:
       PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
       PEBBLE_CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
@@ -582,8 +694,8 @@ jobs:
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml. The tls-e2e overlay changes no
       # build inputs, so this lane shares the all-in-one cache scopes.
-      - uses: docker/setup-buildx-action@v4
-      - uses: crazy-max/ghaction-github-runtime@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - name: Build and start the TLS edge stack
         run: docker compose up -d --build
       - run: node scripts/e2e-tls-edge.mjs
@@ -600,7 +712,8 @@ jobs:
   # Runtime verification is deliberately smoke-only; the full data-plane
   # matrix remains in e2e-all-in-one above.
   e2e-all-in-one-prebuilt:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -613,6 +726,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: prebuilt-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: prebuilt-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: prebuilt-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: prebuilt-e2e-r2-access-key
       OF_R2_SECRET_KEY: prebuilt-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: prebuilt-e2e-r2-binding-access
@@ -628,16 +744,16 @@ jobs:
       # installer functions as root and exports the rendered paths they imply.
       OPENFLARE_ENABLE_GIT_DEPLOY: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
@@ -672,8 +788,8 @@ jobs:
       # buildx docker-container builder + the Actions runtime env, so the
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml.
-      - uses: docker/setup-buildx-action@v4
-      - uses: crazy-max/ghaction-github-runtime@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - name: Build the active all-in-one images from source
         env:
           ACTIONS_CACHE_SERVICE_V2: 'true'
@@ -726,22 +842,23 @@ jobs:
         run: docker compose -f docker-compose.all-in-one.yml down -v
 
   k8s:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare
           # Pin the same contract revision as every other lane — an unpinned
           # floating checkout can drift from the contract this branch tests.
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # The build-runner image-layout test copies app-build's compiled output.

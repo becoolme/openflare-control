@@ -51,11 +51,11 @@ outputs:
   url:
     kind: url
     internal: mysql://root:${password}@${host}:${port}/${database}
-    public: mysql://root:${password}@${publicHost}:${publicPort}/${database}
+    unverifiedPublic: mysql://root:${password}@${publicHost}:${publicPort}/${database}
   cli:
     kind: command
     internal: mysql -h ${host} -P ${port} -u root -p'${password}' ${database}
-    public: mysql -h ${publicHost} -P ${publicPort} -u root -p'${password}' ${database}
+    unverifiedPublic: mysql -h ${publicAddress} -P ${publicPort} -u root -p ${database}
   environment:
     DATABASE_URL: url
 # Root stays reachable because the database is a network service inside the

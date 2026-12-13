@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,10 @@ import {
   isDefiniteHeartbeatRejection,
   isValidRootDirectory,
   LeaseSupervisor,
+  maskBuildOutput,
+  MAX_SECRET_MASK_VARIANT_CHARS,
+  MAX_SECRET_MASK_VARIANT_COUNT,
+  MAX_SECRET_MASK_WHOLE_FORM_CHARS,
   PlaneApiError,
   Redactor,
   SpawnProcessRunner,
@@ -251,6 +256,43 @@ test('bounded process execution captures output without a shell and enforces out
   assert.equal(Buffer.byteLength(noisy.stdout) + Buffer.byteLength(noisy.stderr) <= 64, true)
 })
 
+test('timeout kills the whole process group instead of orphaning pipe-holding descendants', async () => {
+  // Process-group signalling is POSIX-only; on win32 the direct-child
+  // fallback is the best available and this scenario does not apply.
+  if (process.platform === 'win32') return
+  // #983: the background subshell inherits the stdout pipe. Killing only the
+  // direct child leaves the descendant alive, the pipe pinned open and the
+  // close event — and therefore the runner — hanging forever. The marker file
+  // proves the descendant never survived long enough to write it.
+  const dir = await mkdtemp(join(tmpdir(), 'procgroup-test-'))
+  const marker = join(dir, 'grandchild-survived')
+  const runner = new SpawnProcessRunner()
+  const outcome = await Promise.race([
+    runner.run('sh', ['-c', `( sleep 3 ; touch '${marker}' ) & wait`], { timeoutMs: 300 }),
+    new Promise((resolve) => setTimeout(() => resolve('hung'), 8000)),
+  ])
+  try {
+    assert.notEqual(
+      outcome,
+      'hung',
+      'run() must settle even when a descendant pins the stdio pipes open'
+    )
+    if (outcome === 'hung') return
+    assert.equal(outcome.timedOut, true)
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    assert.equal(
+      await stat(marker).then(
+        () => true,
+        () => false
+      ),
+      false,
+      'the descendant must die with the process group instead of completing orphaned work'
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('stage captures redact registered and build-secret material before storage', () => {
   const runnerSecret = 'runner-secret-0123456789abcdef'
   const buildSecret = 'build-secret-0123456789abcdef'
@@ -335,4 +377,91 @@ test('stage captures truncate to the shared plane limits with a marker inside th
   )
   assert.ok(Buffer.byteLength(tiny.stdout) <= 8)
   assert.equal(tiny.truncated, true)
+})
+
+test('build-secret masking is leftmost-longest and never rescans its replacement', () => {
+  const first = 'a'.repeat(10) + 'b'.repeat(10)
+  const second = 'b'.repeat(10) + 'c'.repeat(10)
+  const third = 'c'.repeat(5) + 'd'.repeat(5)
+  const env = [
+    { name: 'FIRST', secret: true, value: first },
+    { name: 'SECOND', secret: true, value: second },
+    { name: 'THIRD', secret: true, value: third },
+  ]
+  // The second secret overlaps the first, so it is consumed with it; the
+  // third starts after the first ends and is masked on its own.
+  const masked = maskBuildOutput(
+    {
+      stdout: first + 'c'.repeat(10) + 'd'.repeat(5) + ' tail',
+      stderr: '',
+      outputTruncated: false,
+    },
+    env
+  )
+  assert.equal(masked.stdout, '[redacted]' + 'c'.repeat(5) + '[redacted] tail')
+
+  // A secret that is a substring of the replacement marker must not be
+  // applied again to text the masker already produced.
+  const marker = maskBuildOutput({ stdout: 'xredactedx', stderr: '', outputTruncated: false }, [
+    { name: 'WORD', secret: true, value: 'redacted' },
+  ])
+  assert.equal(marker.stdout, 'x[redacted]x')
+})
+
+test('build-secret masking stays correct on long crafted near-matching output', () => {
+  const secret = 'A'.repeat(4000) + 'C' + 'A'.repeat(4000)
+  const nearMiss = 'A'.repeat(4000) + 'B' + 'A'.repeat(4000)
+  const run = 'A'.repeat(2_000_000)
+  const masked = maskBuildOutput(
+    { stdout: `${run} end ${secret} tail ${nearMiss}`, stderr: '', outputTruncated: false },
+    [{ name: 'LONG', secret: true, value: secret }]
+  )
+  assert.equal(masked.stdout, `${run} end [redacted] tail ${nearMiss}`)
+})
+
+test('build-secret masking bounds variant collection for oversized environments', () => {
+  assert.ok(MAX_SECRET_MASK_VARIANT_CHARS > 0 && MAX_SECRET_MASK_VARIANT_CHARS <= 256 * 1024)
+  assert.ok(MAX_SECRET_MASK_VARIANT_COUNT > 0 && MAX_SECRET_MASK_VARIANT_COUNT <= 8192)
+  // Values far beyond the plane build-environment bound in total: collection
+  // must stop at the caps (whole values first) instead of expanding every
+  // derived form of every secret, and early whole values stay masked.
+  const env = Array.from({ length: 40 }, (_, i) => ({
+    name: `FILLER_${i}`,
+    secret: true,
+    value: `${i}-` + 'x'.repeat(8000),
+  }))
+  const masked = maskBuildOutput(
+    {
+      stdout: `${env[0].value} ${'x'.repeat(9000)} tail`,
+      stderr: '',
+      outputTruncated: false,
+    },
+    env
+  )
+  assert.equal(masked.stdout, `[redacted] ${'x'.repeat(9000)} tail`)
+})
+
+test('build-secret masking keeps every whole form of a plane-bounded environment', () => {
+  // Four secrets near the 64 KiB plane bound in total: their whole forms
+  // exceed the derived-fragment budget, but the URL-encoded form of the last
+  // one must still be masked.
+  assert.ok(MAX_SECRET_MASK_WHOLE_FORM_CHARS >= 64 * 1024 * 48)
+  const env = Array.from({ length: 4 }, (_, i) => ({
+    name: `PEM_${i}`,
+    secret: true,
+    value: `${i}/+=` + 'k+/='.repeat(3750),
+  }))
+  const leaked = encodeURIComponent(env[3].value)
+  assert.ok(env.reduce((n, e) => n + e.value.length, 0) <= 64 * 1024)
+  const masked = maskBuildOutput(
+    { stdout: `before ${leaked} after`, stderr: '', outputTruncated: false },
+    env
+  )
+  assert.equal(masked.stdout, 'before [redacted] after')
+})
+
+test('stage-log masking builds no regex from secret variants', () => {
+  const sourcePath = decodeURIComponent(new URL('../src/stageLogs.mjs', import.meta.url).pathname)
+  const source = readFileSync(sourcePath, 'utf8')
+  assert.equal(source.includes('new RegExp'), false)
 })

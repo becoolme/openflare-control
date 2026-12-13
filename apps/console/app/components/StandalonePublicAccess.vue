@@ -58,11 +58,23 @@ const canReveal = computed(
 const shownConnection = computed(() =>
   revealed.value ? revealed.value.connection : connection.value
 )
+// The template's public URI points at one exposed port. That row copies the
+// whole URI (credentials, database, sslmode), since IP:port alone is not
+// enough to connect; the Connection card then drops its own Public line.
+function publicUrlFor(p: ContainerPublicPort): string | null {
+  const endpoint = publicEndpoint(p)
+  const url = shownConnection.value?.public
+  return endpoint && url && url.includes(`@${endpoint}/`) ? url : null
+}
+const publicUrlInTable = computed(() => exposed.value.some((p) => publicUrlFor(p) !== null))
+let revealGeneration = 0
 watch(
-  () => props.container,
+  [() => props.container, () => props.apiPath, canReveal],
   () => {
+    revealGeneration++
     revealed.value = null
-  }
+  },
+  { flush: 'sync' }
 )
 async function toggleReveal() {
   if (revealed.value) {
@@ -70,7 +82,8 @@ async function toggleReveal() {
     return
   }
   const key = passwordEnv.value
-  if (!key) return
+  if (!key || !canReveal.value) return
+  const generation = revealGeneration
   const result = await revealAction.run(
     () =>
       consoleApi<RevealedSecret>(`${props.apiPath}/secrets/${encodeURIComponent(key)}/reveal`, {
@@ -78,14 +91,16 @@ async function toggleReveal() {
       }),
     { silent: true }
   )
-  if (result !== undefined) revealed.value = result
+  if (result !== undefined && generation === revealGeneration) revealed.value = result
 }
 
 /* ---------- expose / edit dialog ---------- */
 interface Editing {
   portName: string
+  originalHint?: boolean
   existing: boolean
   cidrs: string
+  showUnverifiedConnection: boolean
   confirm: boolean
 }
 const editing = ref<Editing | null>(null)
@@ -103,12 +118,20 @@ const canSave = computed(
     (!wide.value || editing.value.confirm)
 )
 function openExpose(portName: string) {
-  editing.value = { portName, existing: false, cidrs: '', confirm: false }
+  editing.value = {
+    portName,
+    existing: false,
+    showUnverifiedConnection: false,
+    cidrs: '',
+    confirm: false,
+  }
 }
 function openEdit(p: ContainerPublicPort) {
   editing.value = {
     portName: p.portName,
     existing: true,
+    originalHint: p.showUnverifiedConnection ?? false,
+    showUnverifiedConnection: p.showUnverifiedConnection ?? false,
     cidrs: p.allowCidrs.join('\n'),
     confirm: false,
   }
@@ -118,6 +141,10 @@ async function save() {
   if (!e || !canSave.value) return
   const body = {
     allowCidrs: parsed.value,
+    ...(props.container.template?.unverifiedConnectionPort === e.portName &&
+    e.originalHint !== e.showUnverifiedConnection
+      ? { showUnverifiedConnection: e.showUnverifiedConnection }
+      : {}),
     ...(wide.value ? { confirmOpenToInternet: true } : {}),
   }
   const done = await action.run(
@@ -131,7 +158,7 @@ async function save() {
             method: 'POST',
             body: { portName: e.portName, ...body },
           }),
-    { success: e.existing ? `${e.portName} allow-list updated` : `${e.portName} exposed` }
+    { success: e.existing ? `${e.portName} updated` : `${e.portName} exposed` }
   )
   if (done !== undefined) {
     editing.value = null
@@ -140,6 +167,13 @@ async function save() {
 }
 
 const removing = ref<string | null>(null)
+watch(
+  () => props.apiPath,
+  () => {
+    editing.value = null
+    removing.value = null
+  }
+)
 async function unexpose() {
   const portName = removing.value
   if (!portName) return
@@ -204,7 +238,7 @@ function listenerLabel(p: ContainerPublicPort): string {
           ></span
         >
       </div>
-      <div v-if="shownConnection.public" data-connection="public">
+      <div v-if="shownConnection.public && !publicUrlInTable" data-connection="public">
         <span class="muted">Public</span>
         <span class="spa-val"
           ><span class="mono">{{ shownConnection.public }}</span
@@ -263,8 +297,9 @@ function listenerLabel(p: ContainerPublicPort): string {
               variant="secondary"
               size="sm"
               style="margin-left: 8px"
-              @click="copy(publicEndpoint(p)!)"
-              >Copy</UiButton
+              data-test="copy-public"
+              @click="copy(publicUrlFor(p) ?? publicEndpoint(p)!)"
+              >{{ publicUrlFor(p) ? 'Copy URL' : 'Copy' }}</UiButton
             >
           </td>
           <td class="sm">
@@ -277,7 +312,7 @@ function listenerLabel(p: ContainerPublicPort): string {
             }}</UiBadge>
           </td>
           <td style="text-align: right; white-space: nowrap">
-            <UiButton variant="secondary" size="sm" @click="openEdit(p)">Allow-list</UiButton>
+            <UiButton variant="secondary" size="sm" @click="openEdit(p)">Edit</UiButton>
             <UiButton
               variant="secondary"
               size="sm"
@@ -311,12 +346,12 @@ function listenerLabel(p: ContainerPublicPort): string {
 
   <UiDialog
     :open="!!editing"
-    :label="editing?.existing ? 'Edit allow-list' : 'Expose port publicly'"
+    :label="editing?.existing ? 'Edit public port' : 'Expose port publicly'"
     width="480px"
     @close="editing = null"
   >
     <template #title>{{
-      editing?.existing ? `Allow-list for ${editing?.portName}` : `Expose ${editing?.portName}`
+      editing?.existing ? `Edit ${editing?.portName}` : `Expose ${editing?.portName}`
     }}</template>
     <div v-if="editing" class="dlg-body">
       <p class="dlg-hint">
@@ -353,6 +388,13 @@ function listenerLabel(p: ContainerPublicPort): string {
           I understand anyone on the internet can connect directly to this port</label
         >
       </template>
+      <label
+        v-if="container.template?.unverifiedConnectionPort === editing.portName"
+        class="csf-check"
+      >
+        <input type="checkbox" v-model="editing.showUnverifiedConnection" />
+        Show public URL and command (TLS not verified)
+      </label>
       <div class="dlg-acts">
         <UiButton variant="secondary" @click="editing = null">Cancel</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || !canSave" @click="save">{{

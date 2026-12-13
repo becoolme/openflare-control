@@ -129,14 +129,19 @@ describe('worker files page', () => {
     expect(items.at(-1)!.text()).toContain('openflare.config.json')
     expect(items.at(-1)!.attributes('title')).toContain('generated')
 
+    // a source module can be saved; the read-only config has no save button
+    expect(buttonContaining(wrapper, 'Save & deploy')).toBeDefined()
     const configButton = buttonContaining(wrapper, 'openflare.config.json')
     expect(configButton).toBeDefined()
     await configButton!.trigger('click')
     await flushPromises()
+    expect(buttonContaining(wrapper, 'Save & deploy')).toBeUndefined()
     expect(wrapper.text()).toContain(
       'generated from the active version · read-only · edit via Deploy → Version settings'
     )
     expect(wrapper.get('textarea.editor-stub').attributes('readonly')).toBeDefined()
+    // nothing to save on a read-only generated file with no other edits
+    expect(wrapper.text()).not.toContain('Save & deploy')
     expect(wrapper.get('textarea.editor-stub').element).toHaveProperty('value')
     expect((wrapper.get('textarea.editor-stub').element as HTMLTextAreaElement).value).toContain(
       '"vcpuMicros": 250000'

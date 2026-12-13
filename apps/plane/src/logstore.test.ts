@@ -1,10 +1,18 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { applyClientIpMode } from './logstore/clientIp.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
-import { LogStore, dayForTs } from './logstore/store.js'
+import {
+  LogStore,
+  LogWhereError,
+  MAX_AGGREGATION_WINDOW_MS,
+  MAX_LOG_DAYS_PER_BATCH,
+  MAX_OPEN_LOG_DB_HANDLES,
+  MAX_STATS_GROUPS,
+  dayForTs,
+} from './logstore/store.js'
 import { parsePushRecords } from './logstore/push.js'
 import { remaskRequestBody, sanitizeRequestBody } from './logstore/requestBody.js'
 import { TailHub, tailMatches } from './logstore/tail.js'
@@ -165,6 +173,138 @@ describe('LogStore', () => {
     }
   })
 
+  it('pages invocations newest-first with bounded per-day selection', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch(
+        'cell-a',
+        'boot-1',
+        Array.from({ length: 25 }, (_, i) =>
+          record({
+            seq: i + 1,
+            tsMs: now - i * 1000,
+            invocationId: `inv-${String(i).padStart(2, '0')}`,
+          })
+        )
+      )
+      const window = { teamIds: ['team-a'], since: now - DAY, until: now + DAY }
+      const first = f.store.invocationPage({ ...window, limit: 10 })
+      expect(first.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `inv-${String(i).padStart(2, '0')}`)
+      )
+      expect(first.hasMore).toBe(true)
+      expect(first.nextCursor).toBe(`${now - 9000}:inv-09`)
+      const second = f.store.invocationPage({ ...window, limit: 10, cursor: first.nextCursor! })
+      expect(second.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `inv-${String(i + 10).padStart(2, '0')}`)
+      )
+      expect(second.hasMore).toBe(true)
+      const third = f.store.invocationPage({ ...window, limit: 10, cursor: second.nextCursor! })
+      expect(third.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 5 }, (_, i) => `inv-${String(i + 20).padStart(2, '0')}`)
+      )
+      expect(third.hasMore).toBe(false)
+      expect(third.nextCursor).toBeNull()
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('re-aggregates cross-day invocations exactly after candidate selection', () => {
+    const f = fixture()
+    try {
+      const day1 = Date.parse('2026-01-09T23:00:00Z')
+      const day2 = Date.parse('2026-01-10T00:01:00Z')
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: day1, invocationId: 'inv-span', message: 'start' }),
+        record({
+          seq: 2,
+          tsMs: day2,
+          invocationId: 'inv-span',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url: 'https://x/',
+            status: 200,
+            cpuMs: 2,
+            wallMs: 20,
+          },
+        }),
+        // Newer on day 1 than the spanning invocation's day-1 row, so with
+        // limit 2 the day-1 phase-1 selection (limit + 1 = 3) holds only
+        // these fillers; the merged summary must still count day 1.
+        record({
+          seq: 3,
+          tsMs: Date.parse('2026-01-09T23:59:30Z'),
+          invocationId: 'inv-filler-0',
+        }),
+        record({
+          seq: 4,
+          tsMs: Date.parse('2026-01-09T23:59:29Z'),
+          invocationId: 'inv-filler-1',
+        }),
+        record({
+          seq: 5,
+          tsMs: Date.parse('2026-01-09T23:59:28Z'),
+          invocationId: 'inv-filler-2',
+        }),
+      ])
+      const page = f.store.invocationPage({
+        teamIds: ['team-a'],
+        since: day1 - 1000,
+        until: day2 + 1000,
+        limit: 2,
+      })
+      expect(page.invocations.map((row) => row.invocationId)).toEqual(['inv-span', 'inv-filler-0'])
+      expect(page.invocations[0]).toMatchObject({
+        invocationId: 'inv-span',
+        startedAtMs: day1,
+        finishedAtMs: day2,
+        logCount: 2,
+        outcome: 'ok',
+        status: 200,
+      })
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('rejects invocation and stats windows older than the maximum aggregation window', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch('cell-a', 'boot-1', [record({ invocationId: 'inv-1' })])
+      const ancient = now - MAX_AGGREGATION_WINDOW_MS - 1
+      expect(() =>
+        f.store.invocationPage({ teamIds: ['team-a'], limit: 10, since: ancient })
+      ).toThrow(LogWhereError)
+      expect(() =>
+        f.store.invocationPage({ teamIds: ['team-a'], limit: 10, since: ancient })
+      ).toThrow(/maximum/)
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: ancient, until: now, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'level' }
+        )
+      ).toThrow(/maximum/)
+      expect(() =>
+        f.store.stats(
+          {
+            teamIds: ['team-a'],
+            since: now - 1000,
+            until: now + MAX_AGGREGATION_WINDOW_MS,
+            limit: 10,
+          },
+          { intervalMs: 60_000, groupBy: 'level' }
+        )
+      ).toThrow(/maximum/)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('does not leak another team\u2019s outcome into an invocation summary', () => {
     const f = fixture()
     try {
@@ -264,6 +404,39 @@ describe('LogStore', () => {
     }
   })
 
+  it('rejects stats aggregation with too many distinct groups', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch(
+        'cell-a',
+        'boot-1',
+        Array.from({ length: MAX_STATS_GROUPS + 5 }, (_, i) =>
+          record({ seq: i + 1, message: `distinct-${i}` })
+        )
+      )
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'message' }
+        )
+      ).toThrow(LogWhereError)
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'message' }
+        )
+      ).toThrow(/groups/)
+      // A low-cardinality grouping over the same rows still aggregates.
+      const buckets = f.store.stats(
+        { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+        { intervalMs: 60_000, groupBy: 'level' }
+      )
+      expect(buckets[0]!.total).toBe(MAX_STATS_GROUPS + 5)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('scopes the outcome lookup to the invocation group worker and cell', () => {
     const f = fixture()
     try {
@@ -343,14 +516,18 @@ describe('LogStore', () => {
   })
 
   it('deletes expired and over-cap UTC day files', () => {
-    const f = fixture({ retentionDays: 7, maxBytes: 0 })
+    // Write with retention disabled, then maintain with a 7-day window: the
+    // ingest bound now refuses records that are already expired, so the
+    // expired file has to be seeded the way a pre-existing deployment would
+    // have produced it.
+    const f = fixture({ retentionDays: 0, maxBytes: 0 })
     try {
       f.store.writeBatch('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 9 * DAY }),
         record({ seq: 2, tsMs: now - 2 * DAY }),
         record({ seq: 3, tsMs: now }),
       ])
-      const report = f.store.maintain()
+      const report = f.store.maintain({ retentionDays: 7 })
       expect(report.deletedFiles).toBeGreaterThanOrEqual(1)
       expect(dayForTs(now - 9 * DAY) < dayForTs(now - 7 * DAY)).toBe(true)
       const remaining = f.store
@@ -384,9 +561,191 @@ describe('LogStore', () => {
       f.cleanup()
     }
   })
+
+  it('scrubs the client IP copies in meta and forwarding headers', () => {
+    const meta = {
+      clientIp: '203.0.113.99',
+      headers: {
+        'cf-connecting-ip': '203.0.113.99',
+        'x-real-ip': '2001:db8:abcd:1234::1',
+        'x-forwarded-for': '203.0.113.99, 198.51.100.7',
+        'user-agent': 'vitest',
+      },
+    }
+    const cases = [
+      {
+        mode: 'truncate' as const,
+        clientIp: '203.0.113.0',
+        headers: {
+          'cf-connecting-ip': '203.0.113.0',
+          'x-real-ip': '2001:db8:abcd::',
+          'x-forwarded-for': '203.0.113.0, 198.51.100.0',
+          'user-agent': 'vitest',
+        },
+      },
+      {
+        mode: 'off' as const,
+        clientIp: null,
+        headers: { 'user-agent': 'vitest' },
+      },
+    ]
+    for (const expected of cases) {
+      const f = fixture({ clientIpMode: expected.mode })
+      try {
+        const written = f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+        const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
+        expect(row.clientIp).toBe(expected.clientIp)
+        expect(row.meta?.clientIp).toBe(expected.clientIp)
+        expect(row.meta?.headers).toEqual(expected.headers)
+        // The tail publishes the writeBatch result, so it must be scrubbed too.
+        expect(written[0]!.meta).toEqual(row.meta)
+        expect(JSON.stringify(row.meta)).not.toContain('203.0.113.99')
+        expect(JSON.stringify(row.meta)).not.toContain('198.51.100.7')
+        // The inbound record is not mutated.
+        expect(meta.clientIp).toBe('203.0.113.99')
+      } finally {
+        f.cleanup()
+      }
+    }
+  })
+
+  it('keeps the raw meta client IP when the mode is full', () => {
+    const f = fixture({ clientIpMode: 'full' })
+    try {
+      const meta = {
+        clientIp: '203.0.113.99',
+        headers: { 'cf-connecting-ip': '203.0.113.99' },
+      }
+      f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+      const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
+      expect(row.meta?.clientIp).toBe('203.0.113.99')
+      expect(row.meta?.headers).toEqual({ 'cf-connecting-ip': '203.0.113.99' })
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('refuses a push batch that would create hundreds of past day files', () => {
+    const f = fixture({ retentionDays: 7 })
+    try {
+      // The attacker path from the issue: a cell token posts 500 records
+      // whose tsMs values name 500 distinct past days. Parsing must refuse
+      // every one before the store allocates a day file or handle for it.
+      const attackerRecords = Array.from({ length: 500 }, (_, i) => ({
+        workerId: 'team-a:api',
+        seq: i + 1,
+        tsMs: now - (i + 30) * DAY,
+        message: 'backdated',
+      }))
+      const parsed = parsePushRecords(attackerRecords, () => 'team-a', {
+        now: () => now,
+        retentionDays: 7,
+      })
+      expect(parsed.records).toEqual([])
+      expect(parsed.malformed).toHaveLength(500)
+      expect(parsed.malformed[0]!.reason).toMatch(/retention/)
+      const written = f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      expect(written).toEqual([])
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('drops out-of-retention and far-future records at write time', () => {
+    const f = fixture({ retentionDays: 7 })
+    try {
+      const written = f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: now - 30 * DAY }),
+        record({ seq: 2, tsMs: now + 30 * DAY }),
+        record({ seq: 3, tsMs: now }),
+      ])
+      expect(written.map((row) => row.seq)).toEqual([3])
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toEqual([
+        `${dayForTs(now)}.db`,
+      ])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('caps the distinct days opened by one batch to the newest days', () => {
+    const f = fixture({ retentionDays: 365 })
+    try {
+      const batch = Array.from({ length: 20 }, (_, i) =>
+        record({ seq: i + 1, tsMs: now - i * DAY })
+      )
+      const written = f.store.writeBatch('cell-a', 'boot-1', batch)
+      expect(written).toHaveLength(MAX_LOG_DAYS_PER_BATCH)
+      expect(new Set(written.map((row) => row.day)).size).toBe(MAX_LOG_DAYS_PER_BATCH)
+      expect(written.map((row) => row.seq).sort((a, b) => a - b)).toEqual(
+        Array.from({ length: MAX_LOG_DAYS_PER_BATCH }, (_, i) => i + 1)
+      )
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toHaveLength(
+        MAX_LOG_DAYS_PER_BATCH
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('evicts least-recently-used day handles beyond the open cap', () => {
+    const f = fixture({ retentionDays: 365 })
+    try {
+      const openHandles = () => (f.store as unknown as { dbs: Map<string, unknown> }).dbs.size
+      const daysToTouch = MAX_OPEN_LOG_DB_HANDLES + 4
+      for (let i = 0; i < daysToTouch; i++) {
+        f.store.writeBatch('cell-a', 'boot-1', [
+          record({ seq: i + 1, tsMs: now - i * DAY, message: `day-${i}` }),
+        ])
+        expect(openHandles()).toBeLessThanOrEqual(MAX_OPEN_LOG_DB_HANDLES)
+      }
+      // Eviction closes the handle, not the file: the oldest day touched
+      // still reads back (reopening on demand) and stays within the cap.
+      const oldest = now - (daysToTouch - 1) * DAY
+      const page = f.store.query({
+        teamIds: ['team-a'],
+        since: oldest,
+        until: oldest + DAY - 1,
+        limit: 10,
+      })
+      expect(page.logs.map((row) => row.message)).toEqual([`day-${daysToTouch - 1}`])
+      expect(openHandles()).toBeLessThanOrEqual(MAX_OPEN_LOG_DB_HANDLES)
+    } finally {
+      f.cleanup()
+    }
+  })
 })
 
 describe('push parsing and tail hub', () => {
+  it('rejects tsMs older than the retention window and accepts its first day', () => {
+    // now is 2026-01-10T12:00Z with a 7-day retention, so maintenance keeps
+    // the 2026-01-03 day file; records before that day start are refused.
+    const cutoffDayStart = Date.parse('2026-01-03T00:00:00Z')
+    const parsed = parsePushRecords(
+      [
+        { workerId: 'team-a:api', seq: 1, tsMs: cutoffDayStart - 1, message: 'too old' },
+        { workerId: 'team-a:api', seq: 2, tsMs: cutoffDayStart, message: 'boundary' },
+        { workerId: 'team-a:api', seq: 3, tsMs: now - 30 * DAY, message: 'backdated' },
+      ],
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
+    )
+    expect(parsed.records.map((row) => row.seq)).toEqual([2])
+    expect(parsed.malformed).toEqual([
+      { index: 0, reason: 'tsMs is older than the log retention window' },
+      { index: 2, reason: 'tsMs is older than the log retention window' },
+    ])
+    // Retention 0 means keep forever, so the lower bound is disabled there.
+    const forever = parsePushRecords(
+      [{ workerId: 'team-a:api', seq: 1, tsMs: now - 30 * DAY, message: 'old but kept' }],
+      () => 'team-a',
+      { now: () => now, retentionDays: 0 }
+    )
+    expect(forever.malformed).toEqual([])
+    expect(forever.records.map((row) => row.seq)).toEqual([1])
+  })
+
   it('redacts URL query values and drops non-allowlisted headers', () => {
     const parsed = parsePushRecords(
       [
@@ -401,11 +760,48 @@ describe('push parsing and tail hub', () => {
           },
         },
       ],
-      () => 'team-a'
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
     expect(parsed.records[0]!.meta?.url).not.toContain('secret')
     expect(parsed.records[0]!.meta?.headers).toEqual({ 'user-agent': 'ua' })
+  })
+
+  it('redacts referer query values before pushed metadata is stored', () => {
+    const parsed = parsePushRecords(
+      [
+        {
+          workerId: 'team-a:api',
+          seq: 1,
+          tsMs: now,
+          message: 'x',
+          meta: {
+            headers: {
+              referer: 'https://account.example/reset?token=secret-reset-token&next=%2Fdashboard',
+              'user-agent': 'ua',
+            },
+          },
+        },
+      ],
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
+    )
+    expect(parsed.malformed).toEqual([])
+
+    const f = fixture()
+    try {
+      const written = f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      expect(written).toHaveLength(1)
+      const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]
+      const headers = row?.meta?.headers as Record<string, unknown>
+      expect(headers['user-agent']).toBe('ua')
+      expect(String(headers.referer)).not.toContain('secret-reset-token')
+      expect(String(headers.referer)).toContain('token=%5BREDACTED%5D')
+      expect(String(headers.referer)).toContain('next=%5BREDACTED%5D')
+    } finally {
+      f.cleanup()
+    }
   })
 
   it('fans out matching live records and keeps fast-drain TTL', () => {
@@ -477,7 +873,8 @@ describe('push parsing and tail hub', () => {
           },
         },
       ],
-      () => 'team-a'
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
     const stored = parsed.records[0]!.meta!.requestBody as {
@@ -626,7 +1023,7 @@ describe('push parsing and tail hub', () => {
         },
       ],
       () => 'team-a',
-      { requestBodyMode: 'off' }
+      { requestBodyMode: 'off', now: () => now, retentionDays: 7 }
     )
     expect((parsed.records[0]!.meta!.requestBody as { reason?: string }).reason).toBe('disabled')
   })

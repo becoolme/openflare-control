@@ -29,13 +29,15 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const requiredTokens = [
   {
     file: 'scripts/restore.sh',
-    why: 'root restore requires an independent artifact digest, safe staged extraction, and the release compose template instead of archive-supplied orchestration',
+    why: 'root restore requires an independent artifact digest, safe staged extraction, digest-pinned network-isolated helper containers, and the release compose template instead of archive-supplied orchestration',
     tokens: [
       'root restore requires --sha256 HEX',
       '--skip-verify is accepted only with --verify-only',
       'restore_archive_extract',
       'ignoring archived state/docker-compose.yml',
       'COMPOSE_FILE="${REPO_ROOT}/docker-compose.all-in-one.yml"',
+      "ALPINE_IMAGE='alpine:3.22@sha256:",
+      '--network none --read-only',
     ],
   },
   {
@@ -59,6 +61,17 @@ const requiredTokens = [
       'mktemp -d "$output/.openflare-backup.XXXXXX"',
       'mktemp "$staging/.$file.part.XXXXXX"',
       'exec "$container" cat "/backups-ro/$file"',
+    ],
+  },
+  {
+    file: 'scripts/enroll-node.sh',
+    why: 'the plane admin token is never sent to a plaintext non-loopback plane URL',
+    tokens: [
+      'validate_plane_url',
+      'parsed.username is not None or parsed.password is not None',
+      '"127.0.0.1", "::1", "localhost"',
+      '--proto "$PLANE_PROTO"',
+      '--proto-redir "$PLANE_PROTO"',
     ],
   },
   {
@@ -110,8 +123,12 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/workerLifecycleRoutes.ts',
-    why: 'Worker create, edit and delete refuse preview Workers and reserve their name prefix',
-    tokens: ['assertNotPreviewWorker(name)', 'assertNotSystemWorker(', 'reserved for previews'],
+    why: 'Worker create reserves the preview name prefix; edit and delete refuse platform-managed and preview Workers',
+    tokens: [
+      { token: 'assertNotSystemWorker(', min: 2 },
+      'assertNotSystemWorker(name)',
+      'reserved for previews',
+    ],
   },
   {
     file: 'apps/git-runner/lib/gitClone.mjs',
@@ -120,9 +137,10 @@ const requiredTokens = [
   },
   {
     file: 'apps/git-runner/lib/egressGuard.mjs',
-    why: 'self-hosted forge egress validates every DNS answer and pins status connections under the private-network policy',
+    why: 'self-hosted forge egress validates every DNS answer and pins status and clone connections under the private-network policy',
     tokens: [
       'export function createPrivateNetworkPinnedLookup',
+      'export async function resolvePrivateNetworkAddress',
       'export async function resolvesUnderPrivateNetworkPolicy',
       'export function privateNetworkOrPublicIp',
       '(a === 169 && b === 254)',
@@ -191,6 +209,11 @@ const requiredTokens = [
       'WEBHOOK_MAX_RESPONSE_BYTES',
       'timingSafeEqual',
     ],
+  },
+  {
+    file: 'apps/plane/src/tlsProbe.ts',
+    why: 'TLS probe dials only guard-approved resolved addresses, so tenant-controlled DNS cannot steer its handshake to private, loopback, link-local or metadata services',
+    tokens: ['globallyRoutableIp', 'addressGuard', "kind: 'blocked'", 'filterProbeAddresses'],
   },
   {
     file: 'apps/plane/src/notifications/outbox.ts',
@@ -421,14 +444,15 @@ const requiredTokens = [
   },
   {
     file: 'apps/git-runner/lib/gitClone.mjs',
-    why: 'git clones cannot escape the HTTPS GitHub transport or inherit credentials',
+    why: 'git clones cannot escape the HTTPS transport, inherit credentials, or reconnect to a different DNS answer than the vetted one',
     tokens: [
       "GIT_ALLOW_PROTOCOL: 'https'",
       "GIT_TERMINAL_PROMPT: '0'",
       "GIT_CONFIG_GLOBAL: '/dev/null'",
       "'http.followRedirects'",
+      "'http.curloptResolve'",
       'GIT_CLONE_HOST_BLOCKED',
-      'resolvesUnderPrivateNetworkPolicy',
+      'resolvePrivateNetworkAddress',
       'maxOutputBytes: 128 * 1024',
     ],
   },
@@ -473,6 +497,18 @@ const requiredTokens = [
     tokens: ['readBoundedResponseJson'],
   },
   {
+    file: 'scripts/release/lib/installer-release.mjs',
+    why: 'release verification downloads are time-bounded and byte-capped while streaming',
+    tokens: [
+      'RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS',
+      'RELEASE_ASSET_MAX_BYTES',
+      'signal: AbortSignal.timeout(timeoutMs)',
+      'readBoundedAssetText',
+      'total > maxBytes',
+      'reader.cancel',
+    ],
+  },
+  {
     file: 'apps/updater/lib/cloudflareDns.mjs',
     why: 'Cloudflare API responses are byte-capped before JSON parsing',
     tokens: ['readBoundedResponseJson'],
@@ -481,6 +517,16 @@ const requiredTokens = [
     file: 'apps/updater/lib/registry.mjs',
     why: 'registry metadata responses are byte-capped before JSON parsing',
     tokens: ['readBoundedResponseJson'],
+  },
+  {
+    file: 'packages/advisory-feed/index.mjs',
+    why: 'advisory feed redirects are validated as credential-free HTTPS before another request is issued',
+    tokens: [
+      "redirect: 'manual'",
+      'advisory feed redirected to a non-https URL',
+      'advisory feed redirect target must not embed credentials',
+      'maxRedirects',
+    ],
   },
   {
     file: 'apps/updater/server.mjs',
