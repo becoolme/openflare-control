@@ -291,6 +291,12 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
       await client.query('delete from plane_d1_databases where team_id=$1', [id])
+      // Mount rows carry the encrypted remote credentials and the namespace
+      // reservation; orphaned they would reattach to a recreated same-id
+      // team, exactly the reuse hazard this transaction exists to prevent.
+      // They outlive their bucket by design, so nothing else in this list
+      // reaches them.
+      await client.query('delete from plane_r2_mounts where team_id=$1', [id])
       await client.query('delete from plane_r2_buckets where team_id=$1', [id])
       await client.query('delete from plane_kv_namespaces where team_id=$1', [id])
       await client.query('delete from plane_queues where team_id=$1', [id])
