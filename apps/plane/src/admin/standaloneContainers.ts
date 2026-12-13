@@ -56,6 +56,7 @@ import {
   workerId,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { assertReleaseCooldownClear } from '../hostnames.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import { pruneDeploymentHistory } from '../containerDeploymentHistory.js'
 import { containerLock } from '../containerLocks.js'
@@ -3597,6 +3598,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     if (!records.some((r) => r.join('') === challenge.verification_token))
       throw new OfControlError(409, 'TXT record does not match')
     const mutation = await mutateContainer(c, 'CONFIG', async (client, locked) => {
+      // Same transition-time proof as the worker verify: a PENDING claim
+      // inserted inside the release window must not become routable without
+      // the cooldown check the immediate-VERIFIED claim path performs.
+      const claimantTeam =
+        ((await client.query('select team_id from plane_hostnames where id=$1', [challenge.id]))
+          .rows[0]?.team_id as string | null | undefined) ?? null
+      await assertReleaseCooldownClear(client, host, claimantTeam)
       const updated = await client.query(
         `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
                 verification_error=null, verification_token=null, verification_expires_at=null,

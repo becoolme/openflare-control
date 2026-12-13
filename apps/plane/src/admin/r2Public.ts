@@ -21,6 +21,7 @@ import {
   validateManagedHostname,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { assertReleaseCooldownClear } from '../hostnames.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
   activateVersionInTransaction,
@@ -475,6 +476,13 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
         target: { workerId, requestTeamId: bucket.team_id },
       },
       async (client) => {
+        // Same gap as the worker custom-hostname verify: the claim path only
+        // screens immediate VERIFIED claims, so the transition must re-prove
+        // the release cooldown before the name becomes routable.
+        const claimantTeam =
+          ((await client.query('select team_id from plane_hostnames where id=$1', [challenge.id]))
+            .rows[0]?.team_id as string | null | undefined) ?? null
+        await assertReleaseCooldownClear(client, host, claimantTeam)
         const updated = await client.query(
           `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
                verification_error=null, verification_token=null, verification_expires_at=null,

@@ -23,7 +23,7 @@ import {
   workerId,
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
-import { assertHostnameWritesSafe } from '../hostnames.js'
+import { assertHostnameWritesSafe, assertReleaseCooldownClear } from '../hostnames.js'
 import { runManualTlsCheck } from '../tlsVerification.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import {
@@ -436,6 +436,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           target: { workerId: id, requestTeamId: c.req.param('teamId') },
         },
         async (client) => {
+          // The claim path screens only immediate VERIFIED claims, so a
+          // PENDING row can outlive a release window: re-prove the cooldown
+          // here, before the name becomes routable.
+          const claimantTeam =
+            ((await client.query('select team_id from plane_hostnames where id=$1', [challenge.id]))
+              .rows[0]?.team_id as string | null | undefined) ?? null
+          await assertReleaseCooldownClear(client, host, claimantTeam)
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
         last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,

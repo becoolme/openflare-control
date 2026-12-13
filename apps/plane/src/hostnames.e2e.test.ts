@@ -342,4 +342,54 @@ maybe('hostname API correctness', () => {
       (await call('GET', `${path}/missing-${suffix}.customer.test/domain-connect`)).status
     ).toBe(404)
   })
+
+  it('rejects verification of a pending claim inside the release cooldown window (#892)', async () => {
+    const host = `cooldown${suffix}.example.net`
+    // Team A claims, verifies and releases the name, opening the cooldown.
+    const nameA = `cda${suffix}`
+    await createWorker(teamA, nameA)
+    const pathA = `${base}/teams/${teamA}/workers/${nameA}/hostnames`
+    const challengeA = (await call('POST', pathA, { hostname: host })).body.data.verification
+    dns.set(challengeA.name, [[challengeA.value]])
+    expect((await call('POST', `${pathA}/${host}/verify`)).status).toBe(200)
+    expect((await call('DELETE', `${pathA}/${host}`)).status).toBe(200)
+    const release = await pool.query('select 1 from plane_hostname_releases where hostname=$1', [
+      host,
+    ])
+    expect(release.rows).toHaveLength(1)
+
+    // Team B may hold a PENDING claim, but verification must not make the
+    // cooled-down name routable.
+    const nameB = `cdb${suffix}`
+    await createWorker(teamB, nameB)
+    const pathB = `${base}/teams/${teamB}/workers/${nameB}/hostnames`
+    const challengeB = (await call('POST', pathB, { hostname: host })).body.data.verification
+    dns.set(challengeB.name, [[challengeB.value]])
+    const blocked = await call('POST', `${pathB}/${host}/verify`)
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('OF_HOSTNAME_COOLDOWN')
+    const row = await pool.query('select status from plane_hostnames where hostname=$1', [host])
+    expect(row.rows[0].status).toBe('PENDING')
+
+    // Once the release window has elapsed the same verification succeeds.
+    await pool.query(
+      "update plane_hostname_releases set released_at=now()-interval '25 hours' where hostname=$1",
+      [host]
+    )
+    expect((await call('POST', `${pathB}/${host}/verify`)).body.data.status).toBe('VERIFIED')
+  })
+
+  it('lets the releasing team reclaim and verify inside the cooldown window', async () => {
+    const host = `sameowner${suffix}.example.net`
+    const name = `cds${suffix}`
+    await createWorker(teamA, name)
+    const path = `${base}/teams/${teamA}/workers/${name}/hostnames`
+    const first = (await call('POST', path, { hostname: host })).body.data.verification
+    dns.set(first.name, [[first.value]])
+    expect((await call('POST', `${path}/${host}/verify`)).status).toBe(200)
+    expect((await call('DELETE', `${path}/${host}`)).status).toBe(200)
+    const second = (await call('POST', path, { hostname: host })).body.data.verification
+    dns.set(second.name, [[second.value]])
+    expect((await call('POST', `${path}/${host}/verify`)).body.data.status).toBe('VERIFIED')
+  })
 })

@@ -290,7 +290,7 @@ const hostnameCoolingDown = (): OfControlError =>
  * claimant's team row was created after the release, i.e. a deleted team id
  * was recreated, which is a different tenant under the same id.
  */
-async function assertReleaseCooldownClear(
+export async function assertReleaseCooldownClear(
   client: PoolClient,
   hostname: string,
   claimantTeam: string | null
@@ -399,7 +399,7 @@ export async function claimHostname(
   ])
   const claims = (
     await client.query(
-      `select id, hostname, worker_id, container_id, container_port, status, kind,
+      `select id, hostname, worker_id, container_id, container_port, status, kind, team_id,
           (kind='CUSTOM' and status='PENDING' and verification_expires_at<=now()) as expired
          from plane_hostnames
         where hostname=$1
@@ -415,6 +415,7 @@ export async function claimHostname(
     expired?: boolean
     status: OfStoreHostname['status']
     kind: OfStoreHostname['kind']
+    team_id: string | null
   }[]
 
   const expired = claims.filter((row) => row.expired)
@@ -437,6 +438,9 @@ export async function claimHostname(
   }
   if (own) {
     if (kind === 'MANAGED' && (own.kind !== 'MANAGED' || own.status !== 'VERIFIED')) {
+      // Flipping a pending row straight to VERIFIED is another routable
+      // transition the release cooldown must gate.
+      await assertReleaseCooldownClear(client, own.hostname, own.team_id ?? null)
       const updated = (
         await client.query(
           `update plane_hostnames
