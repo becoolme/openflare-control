@@ -45,6 +45,8 @@ describe('container templates', () => {
       { name: 'POSTGRES_USER', value: 'postgres' },
       { name: 'POSTGRES_DB', value: 'app' },
     ])
+    expect(body.command?.[2]).toContain('CREATE ROLE app LOGIN NOSUPERUSER')
+    expect(body.command?.[2]).toContain('ALTER ROLE postgres PASSWORD NULL')
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', portName: 'pg', startPeriodSecs: 30 })
     expect(body.instance).toBe('basic')
   })
@@ -255,14 +257,14 @@ describe('container templates', () => {
       ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(templateConnection('postgres', 'db', spec, null)).toEqual({
-      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      internal: 'postgres://app:***@db.internal:5432/shop',
       public: null,
-      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
+      cli: 'psql "postgres://app:***@db.internal:5432/shop"',
     })
     expect(
       templateConnection('postgres', 'db', spec, { address: '2001:db8::1', hostPort: 20003 })
         ?.public
-    ).toBe('postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer')
+    ).toBe('postgres://app:***@[2001:db8::1]:20003/shop?sslmode=prefer')
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
       templateConnection(
@@ -359,6 +361,7 @@ describe('container templates', () => {
       env: 'POSTGRES_PASSWORD',
     })
     expect(postgres.outputs.host).toMatchObject({ kind: 'host' })
+    expect(postgres.outputs.user).toMatchObject({ kind: 'value', value: 'app' })
     expect(postgres.outputs.url).toMatchObject({ kind: 'url' })
     expect(postgres.outputs.environment).toEqual({ DATABASE_URL: 'url' })
     const redis = templateCatalogEntry(containerTemplate('redis')!)
