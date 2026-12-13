@@ -12,6 +12,7 @@ import {
   AdvisoryFeedError,
   advisoryPayloadDigest,
   evaluateAdvisories,
+  fetchWithValidatedHttpsRedirects,
   normalizeAdvisoryDigests,
   parseAndVerifyAdvisoryFeed,
   parseSemver,
@@ -225,20 +226,12 @@ export class AdvisoryService {
   }
 
   private async fetchEnvelope(): Promise<string> {
-    const response = await this.fetchImpl(this.config.feedUrl, {
+    // Redirects are followed for the release-asset CDN, but never downgraded.
+    const response = await fetchWithValidatedHttpsRedirects(this.fetchImpl, this.config.feedUrl, {
       headers: { accept: 'application/json', 'user-agent': 'openflare-plane-advisories/1' },
-      redirect: 'follow',
       signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     })
     if (!response.ok) throw new Error(`advisory feed fetch failed: HTTP ${response.status}`)
-    // Redirects are followed for the release-asset CDN, but never downgraded.
-    if (response.url) {
-      const finalUrl = new URL(response.url)
-      if (finalUrl.protocol !== 'https:') {
-        await response.body?.cancel().catch(() => {})
-        throw new Error('advisory feed redirected to a non-https URL')
-      }
-    }
     const declared = Number(response.headers.get('content-length') ?? '0')
     if (Number.isFinite(declared) && declared > FEED_MAX_BYTES) {
       await response.body?.cancel().catch(() => {})

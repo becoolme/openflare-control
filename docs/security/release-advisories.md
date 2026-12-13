@@ -93,7 +93,9 @@ Both the plane and the updater reject a feed when any of these checks fail:
 - `issuedAt` more than five minutes in the future;
 - `revision` lower than the highest revision previously accepted;
 - `revision` equal to the highest revision previously accepted but with a
-  different payload. A changed document always needs a higher revision.
+  different payload. A changed document always needs a higher revision;
+- every redirect target is credential-free HTTPS before the client follows it,
+  and redirect chains are bounded.
 
 When validation fails, the surface reports **advisory feed unavailable** and
 carries on with normal operations. The previous revision floor is retained so
@@ -233,5 +235,9 @@ an honest limitation: an unavailable digest never fabricates a match.
   and the updater continues to check releases.
 - The last accepted revision is retained, but expired advisories are not shown
   as current.
+- An unreadable or corrupt updater state file is fail-closed: the updater
+  reports the feed as unavailable and refuses to replace that state, because
+  the persisted revision floor is unknown. Repair the file with the correct
+  revision floor, or remove it only as a deliberate re-bootstrap of the floor.
 - A feed error never blocks an upgrade, a deploy or any other management
   operation.

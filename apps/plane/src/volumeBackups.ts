@@ -118,6 +118,7 @@ export function partSizeFor(sizeGb: number): number {
 export interface LoadedDestination {
   id: string
   name: string
+  enabled: boolean
   dest: S3Destination
 }
 
@@ -125,6 +126,7 @@ function toDestination(row: Row, secrets: SecretsCipher): LoadedDestination {
   return {
     id: String(row.id),
     name: String(row.name),
+    enabled: row.enabled === true,
     dest: {
       endpoint: String(row.endpoint),
       bucket: String(row.bucket),

@@ -13,6 +13,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -416,10 +417,10 @@ function fixtureFetch(assets) {
   return async (url) => {
     for (const [name, content] of Object.entries(assets)) {
       if (url.endsWith(`/${name}`)) {
-        return { ok: true, status: 200, text: async () => content }
+        return new Response(content, { status: 200 })
       }
     }
-    return { ok: false, status: 404, text: async () => 'not found' }
+    return new Response('not found', { status: 404 })
   }
 }
 
@@ -479,6 +480,160 @@ test('verifyReleaseInstallerAssets passes a complete fixture release', async () 
   })
   assert.equal(report.ok, true, report.errors.join('; '))
   assert.equal(report.digestCount, 13)
+})
+
+test('release asset downloads abort at the configured timeout', async () => {
+  const { assets } = remoteArgs()
+  const slowFetch = (url, init) => {
+    if (!url.endsWith('/install.sh')) return fixtureFetch(assets)(url)
+    return new Promise((_, reject) => {
+      const fallback = setTimeout(() => reject(new Error('fixture fetch was not aborted')), 100)
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(fallback)
+        const timeout = new Error('The operation was aborted due to timeout')
+        timeout.name = 'TimeoutError'
+        reject(timeout)
+      })
+    })
+  }
+
+  const started = Date.now()
+  await assert.rejects(
+    verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: slowFetch,
+      downloadTimeoutMs: 10,
+    }),
+    (error) => {
+      assert.ok(error instanceof InstallerReleaseError)
+      assert.equal(error.code, 'E_DOWNLOAD')
+      assert.match(error.message, /aborted due to timeout/i)
+      return true
+    }
+  )
+  assert.ok(Date.now() - started < 1000, 'timeout fixture did not settle promptly')
+})
+
+test('native fetch release downloads abort slow-drip response bodies', async () => {
+  const server = createServer((_, response) => {
+    response.writeHead(200, { 'content-type': 'text/plain' })
+    response.write('partial')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const { assets } = remoteArgs()
+    const port = server.address().port
+    const nativeSlowFetch = (url, init) => {
+      if (url.endsWith('/install.sh')) return fetch(`http://127.0.0.1:${port}/install.sh`, init)
+      return fixtureFetch(assets)(url)
+    }
+    const verification = verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: nativeSlowFetch,
+      downloadTimeoutMs: 40,
+    })
+    const outcome = await Promise.race([
+      verification.then(
+        () => ({ rejected: false }),
+        (error) => ({ rejected: true, error })
+      ),
+      new Promise((resolve) => setTimeout(() => resolve({ watchdog: true }), 1000)),
+    ])
+
+    assert.equal(outcome.watchdog, undefined, 'slow-drip download was not aborted')
+    assert.equal(outcome.rejected, true)
+    assert.ok(outcome.error instanceof InstallerReleaseError)
+    assert.equal(outcome.error.code, 'E_DOWNLOAD')
+    assert.match(outcome.error.message, /timeout|aborted/i)
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('release asset downloads cap streamed bodies before buffering', async () => {
+  const { assets } = remoteArgs()
+  let canceled = false
+  const infinite = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(8))
+    },
+    cancel() {
+      canceled = true
+    },
+  })
+  const streamingFetch = (url) => {
+    if (url.endsWith('/install.sh')) return new Response(infinite, { status: 200 })
+    return fixtureFetch(assets)(url)
+  }
+
+  await assert.rejects(
+    verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: streamingFetch,
+      maxAssetBytes: 16,
+    }),
+    (error) => {
+      assert.ok(error instanceof InstallerReleaseError)
+      assert.equal(error.code, 'E_DOWNLOAD')
+      assert.match(error.message, /exceeded the 16 byte release asset limit/)
+      return true
+    }
+  )
+  assert.equal(canceled, true, 'oversized stream was not cancelled')
+})
+
+test('release asset downloads reject declared oversized bodies before reading them', async () => {
+  const { assets } = remoteArgs()
+  let pulls = 0
+  let canceled = false
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(8))
+    },
+    pull(controller) {
+      pulls += 1
+      controller.enqueue(new Uint8Array(8))
+    },
+    cancel() {
+      canceled = true
+    },
+  })
+  const declaredOversizeFetch = (url) => {
+    if (url.endsWith('/install.sh')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => (name.toLowerCase() === 'content-length' ? '32' : null) },
+        body,
+      }
+    }
+    return fixtureFetch(assets)(url)
+  }
+
+  await assert.rejects(
+    verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: declaredOversizeFetch,
+      maxAssetBytes: 16,
+    }),
+    (error) => {
+      assert.ok(error instanceof InstallerReleaseError)
+      assert.equal(error.code, 'E_DOWNLOAD')
+      assert.match(error.message, /declares 32 bytes, exceeding the 16 byte release asset limit/)
+      return true
+    }
+  )
+  assert.equal(pulls, 0, 'oversized declared body was read before rejection')
+  assert.equal(canceled, true, 'oversized declared body was not cancelled')
 })
 
 test('verifyReleaseInstallerAssets fails when any installer asset pair is missing', async () => {

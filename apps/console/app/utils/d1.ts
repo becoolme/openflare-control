@@ -1,5 +1,5 @@
 /** Helpers shared by the D1 detail page and its components. */
-import { consoleApi, waitForOp } from '../composables/useConsoleApi'
+import { ConsoleApiError, consoleApi, waitForOp } from '../composables/useConsoleApi'
 
 export type D1Row = Record<string, unknown>
 
@@ -140,4 +140,51 @@ export function opFailure(op: D1OpResult): string {
   return op.status === 'PENDING'
     ? 'query op is still PENDING — no cell is connected to execute it'
     : (op.error ?? `op ${op.status}`)
+}
+
+/** True for the plane's 409 `OF_D1_OPS_PENDING`: a D1 write op (migrations,
+ *  promote, time travel) was refused because another op is still pending on
+ *  the database. Nothing was enqueued. */
+export function isD1OpsPending(e: unknown): boolean {
+  return e instanceof ConsoleApiError && e.status === 409 && e.serverMessage === 'OF_D1_OPS_PENDING'
+}
+
+export interface D1OpsPendingRetry {
+  /** Give up and rethrow after this long (default 15 s). */
+  timeoutMs?: number
+  /** Pause between submissions (default 500 ms). */
+  intervalMs?: number
+  /** Called before each wait, e.g. to tell the user what is happening. */
+  onWait?: () => void
+  /** Injectable for tests. */
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}
+
+/**
+ * Submit a D1 write op, resubmitting while the plane answers 409
+ * `OF_D1_OPS_PENDING`. Only use it for idempotent submissions: the refused
+ * request enqueued nothing, so sending it again cannot apply anything twice.
+ * The usual cause is the detail page's own schema query, fired on load and
+ * still pending when the user acts. Any other error, or a database that stays
+ * busy past `timeoutMs`, is rethrown unchanged.
+ */
+export async function retryWhileD1OpsPending<T>(
+  submit: () => Promise<T>,
+  options: D1OpsPendingRetry = {}
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? 15_000
+  const intervalMs = options.intervalMs ?? 500
+  const now = options.now ?? Date.now
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const deadline = now() + timeoutMs
+  for (;;) {
+    try {
+      return await submit()
+    } catch (e) {
+      if (!isD1OpsPending(e) || now() + intervalMs > deadline) throw e
+      options.onWait?.()
+      await sleep(intervalMs)
+    }
+  }
 }

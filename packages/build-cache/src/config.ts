@@ -8,6 +8,11 @@ export const BUILD_CACHE_CONFIG_DEFAULTS = {
   ttlHours: 168,
   targetPercent: 90,
   perOwnerMaxBytes: 0,
+  // Every distinct cache identity a tenant can retain costs a metadata read
+  // on each later build for the whole shared runner, and byte-based eviction
+  // never selects these tiny files. Keep the per-owner identity count finite
+  // by default so TTL alone never bounds it.
+  perOwnerMaxEntries: 64,
   evictionIntervalMs: 900_000,
   workerIdleMs: 600_000,
 } as const
@@ -15,6 +20,7 @@ export const BUILD_CACHE_CONFIG_DEFAULTS = {
 export const BUILD_CACHE_CONFIG_LIMITS = {
   maxPercent: 100,
   ttlHours: 24 * 365,
+  perOwnerMaxEntries: 10_000,
   evictionIntervalMs: { min: 1_000, max: 86_400_000 },
   workerIdleMs: { min: 1_000, max: 86_400_000 },
 } as const
@@ -132,6 +138,15 @@ export function parseBuildCacheConfig(
   if (!perOwnerMaxBytes.ok)
     return failure('BUILD_CACHE_PER_OWNER_MAX_BYTES', perOwnerMaxBytes.message)
 
+  const perOwnerMaxEntries = readInteger(
+    env,
+    'BUILD_CACHE_PER_OWNER_MAX_ENTRIES',
+    BUILD_CACHE_CONFIG_DEFAULTS.perOwnerMaxEntries,
+    { min: 0, max: BUILD_CACHE_CONFIG_LIMITS.perOwnerMaxEntries }
+  )
+  if (!perOwnerMaxEntries.ok)
+    return failure('BUILD_CACHE_PER_OWNER_MAX_ENTRIES', perOwnerMaxEntries.message)
+
   const evictionIntervalMs = readInteger(
     env,
     'BUILD_CACHE_EVICTION_INTERVAL_MS',
@@ -170,6 +185,7 @@ export function parseBuildCacheConfig(
     ttlMs: ttlHours.value * 3_600_000,
     targetPercent: targetPercent.value,
     perOwnerMaxBytes: perOwnerMaxBytes.value,
+    perOwnerMaxEntries: perOwnerMaxEntries.value,
     evictionIntervalMs: evictionIntervalMs.value,
     workerIdleMs: workerIdleMs.value,
     filesystemTotalBytes,

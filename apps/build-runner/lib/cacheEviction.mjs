@@ -48,6 +48,7 @@ const STORAGE_ID = /^[0-9a-f]{64}$/
  * @property {number} targetBytes
  * @property {number} ttlMs
  * @property {number} perOwnerMaxBytes
+ * @property {number} [perOwnerMaxEntries]
  * @property {number} evictionIntervalMs
  */
 
@@ -221,6 +222,10 @@ export class BuildCacheEvictionManager {
     this.targetBytes = nonNegativeInteger(config.targetBytes, 'targetBytes')
     this.ttlMs = nonNegativeInteger(config.ttlMs, 'ttlMs')
     this.perOwnerMaxBytes = nonNegativeInteger(config.perOwnerMaxBytes, 'perOwnerMaxBytes')
+    this.perOwnerMaxEntries = nonNegativeInteger(
+      config.perOwnerMaxEntries ?? 0,
+      'perOwnerMaxEntries'
+    )
     this.evictionIntervalMs = nonNegativeInteger(config.evictionIntervalMs, 'evictionIntervalMs')
     if (this.evictionIntervalMs < 1_000) {
       throw new Error('evictionIntervalMs must be at least 1000')
@@ -402,6 +407,7 @@ export class BuildCacheEvictionManager {
       targetBytes: this.targetBytes,
       ttlMs: this.ttlMs,
       perOwnerMaxBytes: this.perOwnerMaxBytes,
+      perOwnerMaxEntries: this.perOwnerMaxEntries,
       now,
       protectedStorageIds,
       ...(this.protectedOwnersAvailable ? { queuedOwners: deferred } : {}),
