@@ -9707,7 +9707,9 @@ EOF_FAKE_BOOTSTRAP_COSIGN
       sh "$INSTALLER_ROOT/install-bootstrap.sh"
 }
 
-main() {
+# Every test case, in run order. CI splits this list across parallel jobs with
+# INSTALLER_TEST_SHARD=<index>/<count> (1-based, round-robin); unset runs all.
+INSTALLER_TESTS=(
   test_cli_precedence
   test_edge_https_probe_enforces_body_size_bound
   test_cli_token_refusal_never_echoes_value
@@ -9832,8 +9834,54 @@ main() {
   test_ofctl_rollback_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
   test_acme_json_import_inputs
+)
 
-  printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
+main() {
+  local shard=${INSTALLER_TEST_SHARD:-1/1}
+  if [[ ! $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
+    ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    printf 'INSTALLER_TEST_SHARD must be <index>/<count> with 1 <= index <= count, got [%s]\n' "$shard" >&2
+    return 64
+  fi
+  local pick=$((BASH_REMATCH[1] - 1)) count=${BASH_REMATCH[2]} index=0 test_case rc
+  local -a failed=()
+  for test_case in "${INSTALLER_TESTS[@]}"; do
+    if ((index % count == pick)); then
+      # Each case runs in its own subshell, so variables, functions, traps
+      # and shell options it sets cannot leak into the next case: a shard
+      # runs a different subset than the full suite, and a case must pass
+      # whichever cases ran before it. Errexit stays on inside the subshell
+      # (it is not in a conditional), and a failing case no longer stops the
+      # rest of the run.
+      set +e
+      (
+        trap - EXIT
+        set -e
+        # A case may record a failure and still return 0; count it.
+        TESTS_FAILED=0
+        # Installer code stages files under INSTALLER_TMPDIR. Cases that need
+        # a specific one set it; the rest get a fresh, private directory
+        # instead of whatever an earlier case left behind.
+        INSTALLER_TMPDIR="$TEST_TMP/case-$index"
+        mkdir -m 700 -- "$INSTALLER_TMPDIR"
+        "$test_case"
+        ((TESTS_FAILED == 0))
+      )
+      rc=$?
+      set -e
+      TESTS_RUN=$((TESTS_RUN + 1))
+      if ((rc != 0)); then
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        failed+=("$test_case (exit $rc)")
+      fi
+    fi
+    index=$((index + 1))
+  done
+
+  printf 'tests: %d, failures: %d (shard %s)\n' "$TESTS_RUN" "$TESTS_FAILED" "$shard"
+  if ((${#failed[@]})); then
+    printf '  failed: %s\n' "${failed[@]}"
+  fi
   ((TESTS_FAILED == 0))
 }
 

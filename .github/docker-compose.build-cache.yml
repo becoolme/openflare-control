@@ -11,12 +11,16 @@
 # alone give a full hit, and the multi-GB cargo builder layers stay out of the
 # 10 GB repo cache budget. Node images: mode=max, so the pnpm install layer is
 # reused when only source changes.
+#
+# Every export sets ignore-error=true: a failed cache upload (the Actions cache
+# service answering not_found mid-export, say) only loses the cache entry, and
+# must not fail the build and pull the change out of the merge queue.
 
 services:
   plane:
     build:
       cache_from: ['type=gha,scope=aio-plane']
-      cache_to: ['type=gha,scope=aio-plane,mode=max']
+      cache_to: ['type=gha,scope=aio-plane,mode=max,ignore-error=true']
   # Same Dockerfile and context as plane: share its cache entry.
   cell-init:
     build:
@@ -27,36 +31,36 @@ services:
   console:
     build:
       cache_from: ['type=gha,scope=aio-console']
-      cache_to: ['type=gha,scope=aio-console,mode=max']
+      cache_to: ['type=gha,scope=aio-console,mode=max,ignore-error=true']
   updater:
     build:
       cache_from: ['type=gha,scope=aio-updater']
-      cache_to: ['type=gha,scope=aio-updater,mode=max']
+      cache_to: ['type=gha,scope=aio-updater,mode=max,ignore-error=true']
   cell-router:
     build:
       cache_from: ['type=gha,scope=aio-cell-router']
-      cache_to: ['type=gha,scope=aio-cell-router,mode=max']
+      cache_to: ['type=gha,scope=aio-cell-router,mode=max,ignore-error=true']
   backup-runner:
     build:
       cache_from: ['type=gha,scope=aio-backup-runner']
-      cache_to: ['type=gha,scope=aio-backup-runner,mode=max']
+      cache_to: ['type=gha,scope=aio-backup-runner,mode=max,ignore-error=true']
   of-host:
     build:
       cache_from: ['type=gha,scope=aio-of-host']
-      cache_to: ['type=gha,scope=aio-of-host,mode=min']
+      cache_to: ['type=gha,scope=aio-of-host,mode=min,ignore-error=true']
   cell-controller:
     build:
       cache_from: ['type=gha,scope=aio-cell-controller']
-      cache_to: ['type=gha,scope=aio-cell-controller,mode=min']
+      cache_to: ['type=gha,scope=aio-cell-controller,mode=min,ignore-error=true']
   of-provider:
     build:
       cache_from: ['type=gha,scope=aio-of-provider']
-      cache_to: ['type=gha,scope=aio-of-provider,mode=min']
+      cache_to: ['type=gha,scope=aio-of-provider,mode=min,ignore-error=true']
   of-sql:
     build:
       cache_from: ['type=gha,scope=aio-of-sql']
-      cache_to: ['type=gha,scope=aio-of-sql,mode=min']
+      cache_to: ['type=gha,scope=aio-of-sql,mode=min,ignore-error=true']
   of-container-agent:
     build:
       cache_from: ['type=gha,scope=aio-of-container-agent']
-      cache_to: ['type=gha,scope=aio-of-container-agent,mode=min']
+      cache_to: ['type=gha,scope=aio-of-container-agent,mode=min,ignore-error=true']
