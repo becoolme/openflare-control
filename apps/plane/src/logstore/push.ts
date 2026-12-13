@@ -26,6 +26,8 @@ const RECORD_BYTES = 8 * 1024
 // toISOString() and fail the whole batch forever; such records are stamped
 // with the ingest time instead.
 const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+const DEFAULT_RETENTION_DAYS = 7
 
 const cleanText = (value: unknown, max: number): string =>
   String(value ?? '')
@@ -124,7 +126,7 @@ function sanitizeFields(input: unknown): Record<string, unknown> | null {
 export function parsePushRecords(
   input: unknown,
   teamByWorker: (workerId: string) => string | undefined,
-  opts: { requestBodyMode?: RequestBodyMode } = {}
+  opts: { requestBodyMode?: RequestBodyMode; retentionDays?: number } = {}
 ) {
   const malformed: Array<{ index: number; reason: string }> = []
   const records: LogWriteRecord[] = []
@@ -148,6 +150,12 @@ export function parsePushRecords(
     }
     const tsMs = Math.trunc(Number(r.tsMs))
     const status = Number(r.status)
+    // Every distinct past day in a batch opens (and caches) another SQLite
+    // day file, so the age of an accepted record must stay inside the
+    // retention window whose maintenance would purge anything older anyway.
+    // Out-of-window timestamps fall back to now exactly like invalid ones —
+    // the store never sees a day outside the bounded window around it.
+    const floorMs = Date.now() - Math.max(1, opts.retentionDays ?? DEFAULT_RETENTION_DAYS) * DAY_MS
     const message = cleanText(r.message ?? '', 4096)
     const meta = sanitizeMeta(r.meta, opts.requestBodyMode ?? 'allow')
     const fields = sanitizeFields(r.fields)
@@ -173,7 +181,7 @@ export function parsePushRecords(
       bootId: '',
       seq,
       tsMs:
-        Number.isSafeInteger(tsMs) && tsMs > 0 && tsMs <= Date.now() + MAX_FUTURE_SKEW_MS
+        Number.isSafeInteger(tsMs) && tsMs >= floorMs && tsMs <= Date.now() + MAX_FUTURE_SKEW_MS
           ? tsMs
           : Date.now(),
       level: cleanText(r.level ?? 'info', 16),

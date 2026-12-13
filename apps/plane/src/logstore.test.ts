@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -406,6 +406,70 @@ describe('push parsing and tail hub', () => {
     expect(parsed.malformed).toEqual([])
     expect(parsed.records[0]!.meta?.url).not.toContain('secret')
     expect(parsed.records[0]!.meta?.headers).toEqual({ 'user-agent': 'ua' })
+  })
+
+  it('clamps timestamps outside the retention window instead of opening ancient day files', () => {
+    const realNow = Date.now()
+    const ancient = realNow - 30 * DAY
+    const edgeOutside = realNow - 8 * DAY
+    const within = realNow - 2 * DAY
+    const parsed = parsePushRecords(
+      [
+        { workerId: 'team-a:api', seq: 1, tsMs: ancient, message: 'ancient' },
+        { workerId: 'team-a:api', seq: 2, tsMs: within, message: 'within' },
+        { workerId: 'team-a:api', seq: 3, tsMs: edgeOutside, message: 'edge' },
+      ],
+      () => 'team-a'
+    )
+    expect(parsed.malformed).toEqual([])
+    // The two out-of-window records land on now rather than their ancient
+    // days; the in-window record passes through untouched.
+    expect(Math.abs(parsed.records[0]!.tsMs - realNow)).toBeLessThan(60_000)
+    expect(parsed.records[0]!.tsMs).not.toBe(ancient)
+    expect(parsed.records[1]!.tsMs).toBe(within)
+    expect(Math.abs(parsed.records[2]!.tsMs - realNow)).toBeLessThan(60_000)
+  })
+
+  it('keeps the retention window configurable when clamping timestamps', () => {
+    const realNow = Date.now()
+    const fiveDaysAgo = realNow - 5 * DAY
+    // A one-day retention floor rejects what the default seven-day window
+    // would still accept.
+    const strict = parsePushRecords(
+      [{ workerId: 'team-a:api', seq: 1, tsMs: fiveDaysAgo, message: 'x' }],
+      () => 'team-a',
+      { retentionDays: 1 }
+    )
+    expect(Math.abs(strict.records[0]!.tsMs - realNow)).toBeLessThan(60_000)
+    const lenient = parsePushRecords(
+      [{ workerId: 'team-a:api', seq: 1, tsMs: fiveDaysAgo, message: 'x' }],
+      () => 'team-a',
+      { retentionDays: 7 }
+    )
+    expect(lenient.records[0]!.tsMs).toBe(fiveDaysAgo)
+  })
+
+  it('never writes a day file outside the retention window', () => {
+    const f = fixture()
+    try {
+      const realNow = Date.now()
+      const parsed = parsePushRecords(
+        [
+          { workerId: 'team-a:api', seq: 1, tsMs: realNow - 45 * DAY, message: 'ancient' },
+          { workerId: 'team-a:api', seq: 2, tsMs: realNow - 100 * DAY, message: 'older' },
+        ],
+        () => 'team-a'
+      )
+      f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      // Both ancient records clamped onto today: exactly one day file can
+      // exist, and its day is inside the retention window around now.
+      const files = readdirSync(f.dir).filter((name) => name.endsWith('.db'))
+      expect(files.length).toBe(1)
+      const dayMs = Date.parse(`${files[0]!.slice(0, -3)}T00:00:00Z`)
+      expect(realNow - dayMs).toBeLessThan(7 * DAY)
+    } finally {
+      f.cleanup()
+    }
   })
 
   it('fans out matching live records and keeps fast-drain TTL', () => {
