@@ -59,6 +59,7 @@ import {
 import {
   hostnameSquattableByOthers,
   issueHostnameChallenge,
+  hostnamePreemptionChallenges,
   preemptHostnameClaim,
 } from '../hostnames.js'
 import { mutateCellAndPublish } from '../publish.js'
@@ -538,6 +539,31 @@ async function hostnamesOf(db: Db, containerIds: string[]): Promise<Map<string, 
     const id = s(r.container_id)
     out.set(id, [...(out.get(id) ?? []), r])
   }
+  const challengeDb = 'pool' in db ? db.pool : db
+  for (const challenge of await hostnamePreemptionChallenges(challengeDb, {
+    containerId: containerIds,
+  })) {
+    const id = s(challenge.containerId)
+    const existing = out.get(id) ?? []
+    if (!existing.some((host) => s(host.hostname) === challenge.hostname)) {
+      existing.push({
+        container_id: challenge.containerId,
+        hostname: challenge.hostname,
+        container_port: challenge.containerPort,
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification_token: challenge.token,
+        verification_expires_at: challenge.expiresAt,
+        preemption: true,
+      })
+      existing.sort((a, b) => {
+        const left = s(a.hostname)
+        const right = s(b.hostname)
+        return left < right ? -1 : left > right ? 1 : 0
+      })
+      out.set(id, existing)
+    }
+  }
   return out
 }
 
@@ -671,6 +697,7 @@ const mapHostname = (r: Row, tlsIntervalMs?: number) => ({
   portName: s(r.container_port),
   status: s(r.status),
   kind: s(r.kind),
+  ...(r.preemption === true ? { preemption: true } : {}),
   ...(r.verification_token && r.status === 'PENDING'
     ? {
         verification: {
@@ -3755,6 +3782,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         })
         return {
           status: 'PENDING' as const,
+          preemption: true,
           verification: {
             name: `_openflare.${host}`,
             value: challenge.token,
@@ -3839,6 +3867,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
         return
       }
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `plane-hostname:${host}`,
+      ])
       // The claim was PENDING at insert, so it never faced the release
       // cooldown: becoming routable is the moment the window must bite.
       await assertReleaseCooldownClear(client, host, (challenge.team_id as string | null) ?? null)
@@ -3852,6 +3883,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       )
       if (!updated.rowCount)
         throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+      await client.query('delete from plane_hostname_challenges where hostname=$1', [host])
     })
     return c.json({ data: { hostname: host, status: 'VERIFIED', revision: mutation.revision } })
   })
@@ -3876,12 +3908,25 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     // loadContainer pins the container to this team and cell, so a hostname
     // on another cell or in another team answers 404 before any lookup runs.
     const container = await loadContainer(deps, team, cell, name)
-    const [hostnameRow] = await rows(
+    let [hostnameRow] = await rows(
       deps,
       `select verification_token, verification_expires_at from plane_hostnames
          where container_id=$1 and hostname=$2 and kind='CUSTOM'`,
       [container.container_id, host]
     )
+    if (!hostnameRow) {
+      const [challenge] = await hostnamePreemptionChallenges(deps.pool, {
+        containerId: s(container.container_id),
+        hostname: host,
+        includeExpired: true,
+      })
+      hostnameRow = challenge
+        ? {
+            verification_token: challenge.token,
+            verification_expires_at: challenge.expiresAt,
+          }
+        : undefined
+    }
     if (!hostnameRow) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
     if (!deps.domainConnect) {
       return c.json({ data: { supported: false, reason: 'not_configured' } })
@@ -3979,7 +4024,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         'delete from plane_hostnames where container_id=$1 and hostname=$2',
         [row.container_id, host]
       )
-      if (!deleted.rowCount)
+      const deletedChallenge = await client.query(
+        'delete from plane_hostname_challenges where container_id=$1 and hostname=$2',
+        [row.container_id, host]
+      )
+      if (!deleted.rowCount && !deletedChallenge.rowCount)
         throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
       await writeAudit(client, c, {
         teamId: team,
@@ -4314,6 +4363,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           [id]
         )
         await client.query('delete from plane_hostnames where container_id=$1', [id])
+        await client.query('delete from plane_hostname_challenges where container_id=$1', [id])
         await client.query('delete from plane_container_secrets where container_id=$1', [id])
         const releasedPorts = await releasePublicPorts(client, id)
         const tombRevision = revision ?? 0

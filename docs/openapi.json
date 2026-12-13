@@ -19932,6 +19932,18 @@
                               "kind": {
                                 "type": "string"
                               },
+                              "preemption": {
+                                "type": "boolean"
+                              },
+                              "verificationToken": {
+                                "type": "string"
+                              },
+                              "verificationExpiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "tlsStatus": {
                                 "anyOf": [
                                   {
@@ -23864,6 +23876,9 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "preemption": {
+                          "type": "boolean"
                         },
                         "verification": {
                           "type": "object",
@@ -37231,6 +37246,9 @@
                 },
                 "kind": {
                   "type": "string"
+                },
+                "preemption": {
+                  "type": "boolean"
                 },
                 "verification": {
                   "type": "object",

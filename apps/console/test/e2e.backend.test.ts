@@ -1682,12 +1682,31 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect(challenger.status).toBe(201)
     const challenge = challenger.body.data as never as {
       status: string
+      preemption?: boolean
       verification: { name: string; value: string }
     }
     expect(challenge.status).toBe('PENDING')
+    expect(challenge.preemption).toBe(true)
     expect(challenge.verification.name).toBe(ownerChallenge.name)
     expect(challenge.verification.value).not.toBe(ownerChallenge.value)
     expect(await claimRow()).toEqual(squatted)
+    const challengerDetail = await api('GET', wpath('e2e-other'))
+    expect(
+      (
+        challengerDetail.body.data as never as {
+          hostnames: {
+            hostname: string
+            status: string
+            verificationToken?: string
+            preemption?: boolean
+          }[]
+        }
+      ).hostnames.find((h) => h.hostname === 'extra.example.com')
+    ).toMatchObject({
+      status: 'PENDING',
+      verificationToken: challenge.verification.value,
+      preemption: true,
+    })
 
     // once the claim holder proves DNS control (the Verify button), attaching
     // the same name to another worker conflicts with a readable message

@@ -29,6 +29,7 @@ import {
   assertReleaseCooldownClear,
   hostnameSquattableByOthers,
   issueHostnameChallenge,
+  hostnamePreemptionChallenges,
   preemptHostnameClaim,
 } from '../hostnames.js'
 import { runManualTlsCheck } from '../tlsVerification.js'
@@ -295,12 +296,25 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       await assertWorkerOnCell(c)
       const id = worker(c)
       const host = normalizeHostname(c.req.param('hostname'))
-      const [row] = await rows(
+      let [row] = await rows(
         deps,
         `select verification_token, verification_expires_at from plane_hostnames
            where worker_id=$1 and hostname=$2 and kind='CUSTOM'`,
         [id, host]
       )
+      if (!row) {
+        const [challenge] = await hostnamePreemptionChallenges(deps.pool, {
+          workerId: id,
+          hostname: host,
+          includeExpired: true,
+        })
+        row = challenge
+          ? {
+              verification_token: challenge.token,
+              verification_expires_at: challenge.expiresAt,
+            }
+          : undefined
+      }
       if (!row) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
       if (!deps.domainConnect) {
         return c.json({ data: { supported: false, reason: 'not_configured' } })
@@ -415,6 +429,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           })
           return {
             status: 'PENDING' as const,
+            preemption: true,
             verification: {
               name: `_openflare.${normalized}`,
               value: challenge.token,
@@ -505,6 +520,9 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
             if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
             return
           }
+          await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+            `plane-hostname:${host}`,
+          ])
           // The claim was PENDING at insert, so it never faced the release
           // cooldown: becoming routable is the moment the window must bite.
           await assertReleaseCooldownClear(
@@ -522,6 +540,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           )
           if (!updated.rowCount)
             throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+          await client.query('delete from plane_hostname_challenges where hostname=$1', [host])
         }
       )
       return c.json({ data: { hostname: host, status: 'VERIFIED', revision } })
@@ -673,7 +692,12 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           'delete from plane_hostnames where worker_id=$1 and hostname=$2',
           [worker(c), normalized]
         )
-        if (deleted.rowCount === 0) throw new OfControlError(404, 'Hostname not found')
+        const deletedChallenge = await client.query(
+          'delete from plane_hostname_challenges where worker_id=$1 and hostname=$2',
+          [worker(c), normalized]
+        )
+        if (deleted.rowCount === 0 && deletedChallenge.rowCount === 0)
+          throw new OfControlError(404, 'Hostname not found')
       }
     )
     return c.json({ data: { deleted: true, revision: mutation.revision } })

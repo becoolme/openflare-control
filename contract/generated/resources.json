@@ -1570,6 +1570,11 @@
         },
         {
           "repo": "control",
+          "id": "hostname-preemption",
+          "source": "contract/definitions/hostname-preemption.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "tls-verification",
           "source": "contract/definitions/tls-verification.v1.json"
         }
@@ -8648,6 +8653,11 @@
           "repo": "control",
           "id": "domain-connect",
           "source": "contract/definitions/domain-connect.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "hostname-preemption",
+          "source": "contract/definitions/hostname-preemption.v1.json"
         },
         {
           "repo": "control",

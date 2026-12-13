@@ -847,6 +847,39 @@ describe('standalone container domains', () => {
     expect(refresh).toHaveBeenCalled()
   })
 
+  it('marks a preemption challenge with its expiry and keeps the row actionable', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    const expiresAt = new Date(Date.now() + 3600_000).toISOString()
+    api.mockResolvedValue({
+      domains: [
+        {
+          hostname: 'api.example.com',
+          portName: 'http',
+          status: 'PENDING',
+          kind: 'CUSTOM',
+          preemption: true,
+          verification: { name: '_openflare.api.example.com', value: 'tok-123', expiresAt },
+        },
+      ],
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    const txt = w.get('[data-verification="api.example.com"]')
+    expect(txt.get('[data-preemption]').text()).toContain(
+      'Another unverified claim for this hostname is pending'
+    )
+    expect(txt.text()).toContain('Valid until')
+    const row = w.get('[data-domain="api.example.com"]')
+    expect(row.findAll('button').some((b) => b.text() === 'Verify')).toBe(true)
+    expect(row.findAll('button').some((b) => b.text() === 'Remove')).toBe(true)
+  })
+
   it('offers one-click Domain Connect setup for a pending domain', async () => {
     current = planeContainer({
       spec: {

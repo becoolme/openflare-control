@@ -1073,6 +1073,7 @@
       "step-up": ["step-up"],
       "mfa": ["mfa"],
       "tls-verification": ["workers", "containers"],
+      "hostname-preemption": ["workers", "containers"],
       "domain-connect": ["workers", "containers"],
       "worker-binding-sizes": ["workers"],
       "metrics-alert-rules": ["metrics"],

@@ -8404,6 +8404,13 @@
           "defaulted": false
         },
         {
+          "path": "containers[].hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "containers[].hostnames[].status",
           "type": "string",
           "optional": false,
@@ -8757,6 +8764,13 @@
           "path": "container.hostnames[].portName",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -12938,6 +12952,13 @@
           "defaulted": false
         },
         {
+          "path": "hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "hostnames[].status",
           "type": "string",
           "optional": false,
@@ -12996,6 +13017,20 @@
             "values": ["ACTIVE", "PENDING", "FAILED"]
           },
           "values": ["ACTIVE", "PENDING", "FAILED"]
+        },
+        {
+          "path": "hostnames[].verificationExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "hostnames[].verificationToken",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "secretKeys[]",
@@ -18410,6 +18445,13 @@
           "path": "container.hostnames[].portName",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -24102,6 +24144,13 @@
           "defaulted": false
         },
         {
+          "path": "services[].container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "services[].container.hostnames[].status",
           "type": "string",
           "optional": false,
@@ -27281,6 +27330,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].status",
           "type": "string",
           "optional": false,
@@ -29051,6 +29107,13 @@
           "path": "container.hostnames[].portName",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -32861,6 +32924,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].status",
           "type": "string",
           "optional": false,
@@ -33506,6 +33576,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].status",
           "type": "string",
           "optional": false,
@@ -33870,6 +33947,13 @@
           "path": "container.hostnames[].portName",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].preemption",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -35534,6 +35618,13 @@
           "path": "hostname",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preemption",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },

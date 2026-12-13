@@ -591,6 +591,86 @@ export async function liveHostnameChallenge(
   return row ? { token: row.token } : null
 }
 
+interface HostnameChallengeQueryable {
+  query(text: string, values: unknown[]): Promise<{ rows: unknown[] }>
+}
+
+export interface HostnamePreemptionChallenge {
+  hostname: string
+  workerId: string | null
+  containerId: string | null
+  token: string
+  containerPort: string | null
+  expiresAt: unknown
+}
+
+export async function hostnamePreemptionChallenges(
+  client: HostnameChallengeQueryable,
+  input: {
+    workerId?: string | readonly string[]
+    containerId?: string | readonly string[]
+    hostname?: string
+    includeExpired?: boolean
+  }
+): Promise<HostnamePreemptionChallenge[]> {
+  const workerIds =
+    input.workerId === undefined
+      ? []
+      : Array.isArray(input.workerId)
+        ? input.workerId
+        : [input.workerId]
+  const containerIds =
+    input.containerId === undefined
+      ? []
+      : Array.isArray(input.containerId)
+        ? input.containerId
+        : [input.containerId]
+  if ((workerIds.length === 0) === (containerIds.length === 0)) {
+    throw new Error('hostname challenge listing requires exactly one owner kind')
+  }
+  const ownerColumn = workerIds.length ? 'worker_id' : 'container_id'
+  const otherColumn = workerIds.length ? 'container_id' : 'worker_id'
+  const ownerIds = workerIds.length ? workerIds : containerIds
+  const rows = (
+    await client.query(
+      `select hostname, worker_id, container_id, token, container_port, expires_at
+         from plane_hostname_challenges
+        where ${input.includeExpired === true ? 'true' : 'expires_at > now()'}
+          and ${ownerColumn} = any($1::text[])
+          and ($2::text is null or hostname=$2)
+          and ${otherColumn} is null
+          and not exists (
+            select 1 from plane_hostnames h
+             where h.hostname=plane_hostname_challenges.hostname
+               and h.worker_id is not distinct from plane_hostname_challenges.worker_id
+               and h.container_id is not distinct from plane_hostname_challenges.container_id
+          )
+          and not exists (
+            select 1 from plane_hostnames h
+             where h.hostname=plane_hostname_challenges.hostname
+               and not (h.status='PENDING' and h.kind='CUSTOM' and h.verified_at is null)
+          )
+        order by hostname`,
+      [ownerIds, input.hostname ?? null]
+    )
+  ).rows as {
+    hostname: string
+    worker_id: string | null
+    container_id: string | null
+    token: string
+    container_port: string | null
+    expires_at: unknown
+  }[]
+  return rows.map((row) => ({
+    hostname: row.hostname,
+    workerId: row.worker_id,
+    containerId: row.container_id,
+    token: row.token,
+    containerPort: row.container_port,
+    expiresAt: row.expires_at,
+  }))
+}
+
 /** Pre-empt a squatted hostname claim with a proven DNS challenge. Runs the
  * same hostname-scoped advisory lock as claimHostname so the transfer cannot
  * interleave with a claim or another preemption, re-checks that every row is

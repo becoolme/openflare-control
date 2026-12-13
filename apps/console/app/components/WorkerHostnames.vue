@@ -180,6 +180,10 @@ function domainConnectProvider(h: WorkerHostname) {
                 >Add these records at your DNS provider, then press <b>Verify DNS</b>. Records
                 usually propagate within minutes; some providers take up to an hour.</p
               >
+              <p v-if="h.preemption" class="dns-lead" data-preemption
+                >Another unverified claim for this hostname is pending. This is your competing
+                challenge; the first claim to prove the TXT record becomes verified.</p
+              >
               <div v-if="domainConnectState(h) === 'loading'" class="dc-state dim"
                 >Checking for one-click DNS setup…</div
               >

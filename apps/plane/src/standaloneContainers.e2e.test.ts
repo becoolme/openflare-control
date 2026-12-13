@@ -795,8 +795,79 @@ maybe('standalone containers e2e', () => {
     })
     expect(attach.status).toBe(201)
     expect(attach.body.data.status).toBe('PENDING')
+    expect(attach.body.data.preemption).toBe(true)
     const token = attach.body.data.verification?.value as string
     expect(typeof token).toBe('string')
+    const domains = await call('GET', `${otherBase}/challenger/domains`)
+    expect(domains.status).toBe(200)
+    const listed = domains.body.data.domains.find((h: any) => h.hostname === host)
+    expect(listed).toMatchObject({
+      status: 'PENDING',
+      kind: 'CUSTOM',
+      portName: 'http',
+      preemption: true,
+      verification: {
+        name: `_openflare.${host}`,
+        value: token,
+        expiresAt: expect.any(String),
+      },
+    })
+    expect(listed).not.toHaveProperty('containerId')
+    const detail = await call('GET', `${otherBase}/challenger`)
+    expect(
+      detail.body.data.container.hostnames.find((h: any) => h.hostname === host)
+    ).toMatchObject({ preemption: true, verification: { value: token } })
+
+    const lostHost = `ctr-preempt-loss-${suffix}.test`
+    const winningClaim = await call('POST', `${base}/squatter/domains`, {
+      hostname: lostHost,
+      portName: 'http',
+    })
+    expect(winningClaim.status).toBe(201)
+    const losingAttach = await call('POST', `${otherBase}/challenger/domains`, {
+      hostname: lostHost,
+      portName: 'http',
+    })
+    expect(losingAttach.status).toBe(201)
+    expect(losingAttach.body.data.preemption).toBe(true)
+    expect(
+      (await call('GET', `${otherBase}/challenger/domains`)).body.data.domains.some(
+        (h: any) => h.hostname === lostHost
+      )
+    ).toBe(true)
+    dnsTxt.set(`_openflare.${lostHost}`, [[winningClaim.body.data.verification.value]])
+    expect((await call('POST', `${base}/squatter/domains/${lostHost}/verify`)).status).toBe(200)
+    expect(
+      (await call('GET', `${otherBase}/challenger/domains`)).body.data.domains.some(
+        (h: any) => h.hostname === lostHost
+      )
+    ).toBe(false)
+
+    const abandonedHost = `ctr-preempt-abandon-${suffix}.test`
+    expect(
+      (
+        await call('POST', `${base}/squatter/domains`, {
+          hostname: abandonedHost,
+          portName: 'http',
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await call('POST', `${otherBase}/challenger/domains`, {
+          hostname: abandonedHost,
+          portName: 'http',
+        })
+      ).status
+    ).toBe(201)
+    expect((await call('DELETE', `${otherBase}/challenger/domains/${abandonedHost}`)).status).toBe(
+      200
+    )
+    expect(
+      (await call('GET', `${otherBase}/challenger/domains`)).body.data.domains.some(
+        (h: any) => h.hostname === abandonedHost
+      )
+    ).toBe(false)
 
     // Proving the TXT record transfers the name to the challenger outright.
     dnsTxt.set(`_openflare.${host}`, [[token]])
@@ -809,10 +880,36 @@ maybe('standalone containers e2e', () => {
     expect(rows.rows).toHaveLength(1)
     expect(rows.rows[0].container_id).toBe(challenger.body.data.container.containerId)
     expect(rows.rows[0].status).toBe('VERIFIED')
+    const verifiedDomains = await call('GET', `${otherBase}/challenger/domains`)
+    const verifiedListed = verifiedDomains.body.data.domains.find((h: any) => h.hostname === host)
+    expect(verifiedListed).toMatchObject({ status: 'VERIFIED' })
+    expect(verifiedListed).not.toHaveProperty('preemption')
     // The squatter's stale claim token verifies nothing any more.
     expect((await call('POST', `${base}/squatter/domains/${host}/verify`)).status).toBe(409)
 
-    await call('DELETE', `${otherBase}/challenger`)
+    const cleanupHost = `ctr-preempt-cleanup-${suffix}.test`
+    expect(
+      (
+        await call('POST', `${base}/squatter/domains`, {
+          hostname: cleanupHost,
+          portName: 'http',
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await call('POST', `${otherBase}/challenger/domains`, {
+          hostname: cleanupHost,
+          portName: 'http',
+        })
+      ).status
+    ).toBe(201)
+    expect((await call('DELETE', `${otherBase}/challenger`)).status).toBe(200)
+    const orphaned = await pool.query(
+      'select count(*)::int as n from plane_hostname_challenges where hostname=$1 and container_id=$2',
+      [cleanupHost, challenger.body.data.container.containerId]
+    )
+    expect(orphaned.rows[0].n).toBe(0)
     await call('DELETE', `${base}/squatter`)
     await call('DELETE', `/api/v1/teams/${otherTeam}`)
   })
@@ -847,6 +944,31 @@ maybe('standalone containers e2e', () => {
     const alias = await call('GET', `${base}/${name}/hostnames/${host}/domain-connect`)
     expect(alias.status).toBe(200)
     expect(alias.body.data).toEqual(offer.body.data)
+
+    const otherTeam = `ctr-dc-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherTeam, name: otherTeam })).status
+    ).toBe(201)
+    const otherBase = `/api/v1/cells/${cell}/teams/${otherTeam}/containers`
+    const challengerName = `dcc${suffix.replace(/\D/g, '')}`
+    expect((await call('POST', otherBase, createBody(challengerName))).status).toBe(201)
+    const competing = await call('POST', `${otherBase}/${challengerName}/domains`, {
+      hostname: host,
+      portName: 'http',
+    })
+    expect(competing.status).toBe(201)
+    expect(competing.body.data.preemption).toBe(true)
+    const competingOffer = await call(
+      'GET',
+      `${otherBase}/${challengerName}/domains/${host}/domain-connect`
+    )
+    expect(competingOffer.status).toBe(200)
+    expect(competingOffer.body.data.supported).toBe(true)
+    expect(new URL(competingOffer.body.data.applyUrl).searchParams.get('verificationToken')).toBe(
+      competing.body.data.verification.value
+    )
+    await call('DELETE', `${otherBase}/${challengerName}`)
+    await call('DELETE', `/api/v1/teams/${otherTeam}`)
 
     dnsTxt.delete('_domainconnect.customer.test')
     expect((await call('GET', `${base}/${name}/domains/${host}/domain-connect`)).body.data).toEqual(
