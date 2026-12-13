@@ -437,7 +437,7 @@ async function readComposeModelWith(compose, composeEnv) {
   }
 }
 
-/** Plan the fixed control -> runtime -> console stages. Every service in a
+/** Plan the fixed control -> edge -> runtime -> console stages. Every service in a
  *  stage's up set is convergence-gated — not just a hardcoded allowlist:
  *  edge/ingress and infrastructure services (traefik, postgres, redis,
  *  git-runner, plane-loopback, ...) are recreated by the same `compose up`
@@ -455,15 +455,29 @@ async function readComposeModelWith(compose, composeEnv) {
  *  losing that ordering. Postgres stays in the runtime set as well, so a
  *  postgres that dies between the control and runtime stages still fails
  *  the runtime gate. */
-function rolloutStagePlan(services, composeModel) {
+const EDGE_ROUTER_SERVICE = 'cell-router'
+
+export function rolloutStagePlan(services, composeModel) {
   const oneShotServices = oneShotServicesFromComposeModel(composeModel, services)
   const noRestartServices = noRestartServicesFromComposeModel(composeModel, services)
-  const runtimeServices = services.filter((service) => service !== 'plane' && service !== 'console')
+  const runtimeServices = services.filter(
+    (service) => service !== 'plane' && service !== 'console' && service !== EDGE_ROUTER_SERVICE
+  )
   const controlServices = services.includes('plane')
     ? ['postgres', 'plane'].filter((service) => services.includes(service))
     : []
   const stages = [
     { name: 'control', upServices: controlServices },
+    // The edge router is replaced on its own, BEFORE the runtime chain. Its
+    // short restart is covered by Traefik's tenant-upgrade-hold retry while
+    // the old of-host keeps serving; the new router then holds tenant
+    // requests (EDGE_UPSTREAM_HOLD_MS) while the runtime stage recreates
+    // of-host. Recreating both in one `compose up` would stop the router
+    // exactly while it holds requests for the of-host being replaced.
+    {
+      name: 'edge',
+      upServices: services.includes(EDGE_ROUTER_SERVICE) ? [EDGE_ROUTER_SERVICE] : [],
+    },
     { name: 'runtime', upServices: runtimeServices },
     { name: 'console', upServices: services.includes('console') ? ['console'] : [] },
   ]
@@ -525,6 +539,10 @@ function stageMessage(rollback, stage, phase) {
         start: 'rollback control: restoring plane',
         success: 'rollback control: plane verified healthy on the rollback version',
       },
+      edge: {
+        start: 'rollback edge: restoring cell-router',
+        success: 'rollback edge: cell-router verified healthy on the rollback version',
+      },
       runtime: {
         start: 'rollback runtime: restoring the worker runtime chain',
         success: 'rollback runtime: runtime chain verified healthy; tenant traffic restored',
@@ -541,9 +559,13 @@ function stageMessage(rollback, stage, phase) {
       start: 'control: updating plane (tenant traffic is not affected by this stage)',
       success: 'control: plane is healthy on the target version',
     },
+    edge: {
+      start: 'edge: updating cell-router (requests are retried at the gateway while it restarts)',
+      success: 'edge: cell-router is healthy on the target version',
+    },
     runtime: {
       start:
-        'runtime: updating the worker runtime chain — this is the tenant-facing interruption window',
+        'runtime: updating the worker runtime chain — tenant requests are held at cell-router until it is back (bounded by EDGE_UPSTREAM_HOLD_MS)',
       success: 'runtime: runtime chain healthy; tenant traffic restored',
     },
     console: {
@@ -554,7 +576,7 @@ function stageMessage(rollback, stage, phase) {
   return messages[stage][phase]
 }
 
-/** Execute the fixed control -> runtime -> console rollout and health gates.
+/** Execute the fixed control -> edge -> runtime -> console rollout and health gates.
  *  Upgrade and rollback deliberately share this helper so rollback is verified
  *  with the same convergence semantics instead of merely requested. */
 async function executeRolloutStages({
@@ -576,9 +598,9 @@ async function executeRolloutStages({
     await onStage?.(stage)
     const label = rollback ? `rollback ${stage.name}` : stage.name
     await log(stageMessage(rollback, stage.name, 'start'))
-    // Runtime services depend on a healthy plane (cell-init renders through
-    // it; cell-router, backup-runner, git-runner and build-runner wait on
-    // it), but plane belongs to the control stage, not this one. Re-check
+    // Edge and runtime services depend on a healthy plane (cell-init renders
+    // through it; cell-router, backup-runner, git-runner and build-runner
+    // wait on it), but plane belongs to the control stage, not this one. Re-check
     // it through the updater's own polling gate before touching the runtime
     // chain: a plane that is transiently restarting (pending, never a
     // failure verdict) is waited out for the full verify window instead of
@@ -586,7 +608,7 @@ async function executeRolloutStages({
     // removes below, without compose's one-shot snapshot of dependency
     // health (issue #805: a transiently unhealthy plane aborted the whole
     // runtime `up`, leaving a half-recreated chain and a rollback).
-    if (stage.name === 'runtime' && services.includes('plane')) {
+    if ((stage.name === 'edge' || stage.name === 'runtime') && services.includes('plane')) {
       await waitForServiceConvergence({
         compose,
         composeEnv,
@@ -1610,9 +1632,12 @@ export async function performUpdate(job, store, config) {
     //   1. control: plane first. Tenant traffic never touches plane; if the
     //      new control plane cannot boot, the runtime is still running the
     //      old version and tenants see nothing at all.
-    //   2. runtime: the of-* chain. This is the only stage with a
-    //      tenant-facing interruption window.
-    //   3. console: management UI last — least important, and it confirms the
+    //   2. edge: cell-router alone, while the old runtime still serves.
+    //      Traefik's tenant-upgrade-hold retry covers its short restart.
+    //   3. runtime: the of-* chain. The tenant-facing interruption window —
+    //      requests are held at cell-router (EDGE_UPSTREAM_HOLD_MS) instead
+    //      of failing, and released as soon as of-host listens again.
+    //   4. console: management UI last — least important, and it confirms the
     //      update API's own host is back.
     const rollout = await executeRolloutStages({
       compose,

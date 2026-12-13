@@ -78,11 +78,30 @@ http:
       # the wildcard at the bottom so future exact custom-domain routers win
       # deterministically instead of losing to this rule's long exclusion list.
       priority: 1
+      middlewares:
+        - tenant-upgrade-hold
       service: tenant-ingress
       tls:
         certResolver: le
         domains:
           - main: '*.{{OPENFLARE_WORKER_BASE_DOMAIN}}'
+
+  middlewares:
+    # cell-router is replaced in its own rollout stage during an update. While
+    # it restarts, Traefik's dial to it fails (refused / no such host); retry
+    # the dial instead of answering a tenant-visible 502. Traefik retries a
+    # network error only when no byte reached the backend, and no `status`
+    # list is set, so a response is never replayed and the request body is
+    # not buffered. `timeout` (Traefik >= 3.7, pinned in the compose file)
+    # caps the whole retry window and does not cut slow successful responses.
+    # Once cell-router is up it holds requests itself while of-host restarts
+    # (EDGE_UPSTREAM_HOLD_MS).
+    tenant-upgrade-hold:
+      retry:
+        attempts: 200
+        initialInterval: 100ms
+        timeout: 30s
+        retryNonIdempotentMethod: false
 
   services:
     console:

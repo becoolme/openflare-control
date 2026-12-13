@@ -393,6 +393,11 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
   数有上限（`EDGE_MAX_TUNNELS`，默认 4096；超限直接 503），避免未认证客户端
   通过 fallback cell 无限堆积隧道耗尽 edge 的文件描述符；HTTP 有空闲超时
   （默认 120s）。
+- 上游连接被拒（升级时 of-host 正在重建）时，请求在 router 里等待并只重试
+  _连接_：连接建立之前不读取请求体，所以请求体绝不会发送两次。等待时长
+  （`EDGE_UPSTREAM_HOLD_MS`，默认 60s，0 关闭）和同时等待的请求数
+  （`EDGE_UPSTREAM_HOLD_MAX_REQUESTS`，默认 2000）都有上限，超出直接
+  503 + Retry-After。连接已建立后的失败仍只对无请求体的幂等请求重放。
 - XFF 只追加不替换；hop-by-hop 头（含 Connection 提名头）不过代理。
 - 单节点拓扑 = 多节点拓扑（本地 cell 就是 fallback cell），无特例。
 
