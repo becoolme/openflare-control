@@ -279,16 +279,19 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
           <span style="display: flex; align-items: baseline; gap: 8px; min-width: 0">
             <span class="mono" style="font-size: 12.5px">{{ selected?.name }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
-            <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap">generated from the active version · read-only · edit via Deploy → Version settings</span>
+            <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">generated from the active version · read-only · edit via Deploy → Version settings</span>
             <span v-else-if="selected?.readOnly" class="muted" style="font-size: 11px; white-space: nowrap">read-only</span>
           </span>
-          <span style="display: flex; align-items: center; gap: 10px">
+          <span style="display: flex; align-items: center; gap: 10px; flex-shrink: 0">
             <span v-if="deployPhase === 'deploying'" class="muted" style="font-size: 12px">deploying…</span>
             <span v-else-if="deployPhase === 'converging'" class="muted" style="font-size: 12px">rolling out to the edge…</span>
             <span v-else-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
             <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
             <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">unsaved changes</span>
+            <!-- A generated file is never editable, so its pane offers no save
+                 unless another module already carries unsaved edits. -->
             <UiButton
+              v-if="!selected?.generated || anyDirty"
               variant="primary"
               size="sm"
               :disabled="action.pending.value || deployPhase === 'converging' || (!dirty && !anyDirty)"
