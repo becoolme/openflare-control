@@ -113,6 +113,24 @@ test('environment configuration carries trusted keys and installed digests', () 
   )
 })
 
+test('does not issue a downgraded advisory redirect request', async () => {
+  const calls = []
+  const store = new AdvisoryFeedStore(join(dir, 'redirect-downgrade.json'), config(), {
+    fetchImpl: async (url, init) => {
+      calls.push({ url, redirect: init.redirect })
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'http://169.254.169.254/latest/meta-data' },
+      })
+    },
+    now: () => NOW,
+  })
+  await assert.rejects(store.fetchEnvelope(), /non-https/)
+  assert.deepEqual(calls, [
+    { url: 'https://advisories.example.test/feed.json', redirect: 'manual' },
+  ])
+})
+
 test('caches a verified feed and evaluates it against the installed version', async () => {
   const store = storeFor('ok', signed(feed()))
   await store.refresh()
