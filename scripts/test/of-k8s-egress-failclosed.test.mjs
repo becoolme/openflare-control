@@ -67,8 +67,29 @@ ${policyDoc({
   egress: ['to: []'],
 })}`
     const failures = tenantEgressNetpolFailures(rendered)
+    // The named of-host policy is retargeted: the attachment check
+    // reports it before any egress rule is trusted.
     assert.ok(
-      failures.some((f) => /no NetworkPolicy selects of-host pods/.test(f)),
+      failures.some((f) => /NetworkPolicy of-host .*does not select the of-host pod/.test(f)),
+      `expected a fail-closed finding, got: ${JSON.stringify(failures)}`
+    )
+  }
+)
+
+test(
+  'tenant egress fails closed when the only egress policy is unnamed and retargeted',
+  { skip: !hasOpenflare && 'OPENFLARE_DIR unset' },
+  () => {
+    const rendered = `${HOST_DEPLOYMENT}
+---
+${policyDoc({
+  name: 'tenant-egress',
+  selector: 'unrelated-component',
+  egress: ['to: []'],
+})}`
+    const failures = tenantEgressNetpolFailures(rendered)
+    assert.ok(
+      failures.some((f) => /no Egress NetworkPolicy selects the of-host pod/.test(f)),
       `expected a fail-closed finding, got: ${JSON.stringify(failures)}`
     )
   }
