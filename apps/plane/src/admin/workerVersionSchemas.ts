@@ -128,7 +128,9 @@ export const versionBody = z
     assetsRouting: z.enum(['ASSETS_FIRST', 'WORKER_FIRST']).nullable().optional(),
     assetsRunWorkerFirst: z.array(z.string()).optional(),
     assetsBasePath: z.string().max(1024).refine(validAssetsBasePath).nullable().optional(),
-    exportedClassNames: z.array(workerDoClassNameSchema).optional(),
+    // One INSERT per entry inside the deploy transaction, so the array is
+    // capped like the equivalent durableObjectClasses declarations.
+    exportedClassNames: z.array(workerDoClassNameSchema).max(64).optional(),
     // Additive Durable Object declarations for this worker. Deploy may
     // create missing classes, but never rewrites an existing storage key or
     // flips the storage surface of a class already declared plane-side.

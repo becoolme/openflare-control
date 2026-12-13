@@ -359,6 +359,10 @@ API and marks each surface `LIVE`, `MISSING` or `ERROR`.
 - Runtime cell report ingest (`POST /api/internal/.../of/metrics`) carrying
   request/error/latency/CPU/cold-start deltas, D1/queue stats and
   Workflow/DO instance files. Replays are idempotent per `(cell, sampledAt)`.
+  Every worker, tenant, container and D1 database named in a report must belong
+  to the authenticated cell at its sample time; entries that do not are dropped
+  before storage and counted in the response. A report timestamp more than five
+  minutes ahead or six hours behind the plane's clock is refused.
 - D1/R2/queue/workflow/DO stats endpoints — real data-plane values from the
   report (R2 on demand via a read-only `R2_STATS` cell op).
 - Live workflow/DO instance listings (engine class-dir sqlite stems).
