@@ -461,6 +461,20 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
   validate_input_configuration
 
+  # The builder memory ceiling mirrors the runner boundary: values at the
+  # exact 16 GiB boundary pass in any suffix while anything beyond fails.
+  OPENFLARE_GIT_BUILDER_MEMORY=16g
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16777216k
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16385m
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=16777217k
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=999999999999999g
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=512m
+
   # Workspace exclusion follows the configured install/config paths, not the
   # upstream default literals. With custom install/config locations, the
   # upstream-looking default-shaped path is therefore allowed; overlap with the
@@ -6110,6 +6124,25 @@ test_release_image_digest_enforcement() {
     compose_fetch_release_image_digests_missing_asset_fixture || return 1
   if ! grep -Fq 'refusing to pull unverifiable release images' "$TEST_TMP/expect.err"; then
     test_fail 'missing release asset failure does not explain the fail-closed operator decision'
+    return 1
+  fi
+
+  # curl's --max-filesize is decorative for chunked responses: a peer that
+  # streams past the 64 KiB bound must be refused by the byte-capped sink
+  # instead of filling the installer tempdir before verification ever runs.
+  compose_fetch_release_image_digests_oversize_fixture() {
+    curl() {
+      head -c 262144 /dev/zero | tr '\0' 'x'
+      return 0
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'exceeded the 64 KiB installer bound' \
+    compose_fetch_release_image_digests_oversize_fixture || return 1
+  local capped_size
+  capped_size=$(stat -c %s "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || stat -f %z "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || echo 0)
+  if (( capped_size > 65537 )); then
+    test_fail "byte-capped sink wrote $capped_size bytes — the tempdir fill the bound exists to prevent"
     return 1
   fi
 

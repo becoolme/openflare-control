@@ -129,10 +129,13 @@ describe('worker files page', () => {
     expect(items.at(-1)!.text()).toContain('openflare.config.json')
     expect(items.at(-1)!.attributes('title')).toContain('generated')
 
+    // a source module can be saved; the read-only config has no save button
+    expect(buttonContaining(wrapper, 'Save & deploy')).toBeDefined()
     const configButton = buttonContaining(wrapper, 'openflare.config.json')
     expect(configButton).toBeDefined()
     await configButton!.trigger('click')
     await flushPromises()
+    expect(buttonContaining(wrapper, 'Save & deploy')).toBeUndefined()
     expect(wrapper.text()).toContain(
       'generated from the active version · read-only · edit via Deploy → Version settings'
     )
