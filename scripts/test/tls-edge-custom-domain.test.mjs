@@ -58,6 +58,10 @@ test('tls-e2e compose override wires plane ownership and TLS probes to the CoreD
     plane.environment?.PLANE_TLS_PROBE_DNS_SERVERS,
     '${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}'
   )
+  // The lane's edge answers on the private compose subnet, so it must opt
+  // into the probe's private-network guard explicitly; production keeps the
+  // default globally-routable guard.
+  assert.equal(plane.environment?.PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES, '1')
   assert.ok(
     Object.keys(plane.depends_on ?? {}).includes('custom-domain-dns'),
     'plane must start after the DNS fixture'
