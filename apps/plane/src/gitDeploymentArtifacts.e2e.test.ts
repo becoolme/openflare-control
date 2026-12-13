@@ -324,6 +324,77 @@ maybe('trusted-runner artifact deployment API', () => {
     return workerId
   }
 
+  it('refuses to activate a preview deployment whose preview entered teardown', async () => {
+    const fixture = await createFixture()
+    // Attach a live preview to the fixture worker: the fixture worker name is
+    // not preview-shaped, so write a conforming row directly — the gate only
+    // reads status and the settings join.
+    const previewId = id26()
+    const insertPreview = (status: string) =>
+      pool.query(
+        `insert into plane_git_previews
+           (preview_id, binding_id, base_worker_id, team_id, cell_id, provider, pr_number,
+            is_fork, head_sha, worker_id, worker_name, hostname, access_mode, status, expires_at)
+         values ($1,$2,$3,$4,$5,'github',7,false,$6,$7,$8,$9,'PUBLIC',$10,now()+interval '1 day')`,
+        [
+          previewId,
+          fixture.bindingId,
+          fixture.workerId,
+          fixture.team,
+          fixture.cell,
+          commitSha(),
+          fixture.workerId,
+          `pr-7--${fixture.worker}`,
+          `pr-7--${fixture.worker}.preview.test`,
+          status,
+        ]
+      )
+    await insertPreview('ACTIVE')
+
+    // Positive control: a live (ACTIVE) preview accepts the deployment.
+    const bundle = makeBundle(`preview-active-${fixture.suffix}`)
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    const live = await deploy(fixture.jobId, deployBody(bundle, `pv-live-${fixture.suffix}`))
+    expect(live.status, JSON.stringify(live.body)).toBe(201)
+
+    // The close/disable/delete decision is made while a second deployment is
+    // in flight: the preview row flips to TEARDOWN_PENDING and teardown has
+    // not run yet. Activating now would serve revoked code at the preview
+    // hostname for the whole teardown window.
+    const second = await createFixture()
+    await pool.query(
+      `insert into plane_git_previews
+         (preview_id, binding_id, base_worker_id, team_id, cell_id, provider, pr_number,
+          is_fork, head_sha, worker_id, worker_name, hostname, access_mode, status, expires_at)
+       values ($1,$2,$3,$4,$5,'github',7,false,$6,$7,$8,$9,'PUBLIC','TEARDOWN_PENDING',now()+interval '1 day')`,
+      [
+        id26(),
+        second.bindingId,
+        second.workerId,
+        second.team,
+        second.cell,
+        commitSha(),
+        second.workerId,
+        `pr-7--${second.worker}`,
+        `pr-7--${second.worker}.preview.test`,
+      ]
+    )
+    const bundle2 = makeBundle(`preview-closing-${second.suffix}`)
+    await claimAndAdvance(second.jobId, 'UPLOADING')
+    expect((await uploadBundle(second.jobId, bundle2)).status).toBe(201)
+    await transition(second.jobId, 'DEPLOYING')
+    const refused = await deploy(second.jobId, deployBody(bundle2, `pv-dead-${second.suffix}`))
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409)
+    expect(JSON.stringify(refused.body)).toContain('preview has been closed')
+    // Nothing activated: the worker still has no active version.
+    const active = await pool.query('select active_version_id from plane_workers where id=$1', [
+      second.workerId,
+    ])
+    expect(active.rows[0]!.active_version_id).toBeNull()
+  })
+
   it('uploads a runtime bundle, atomically activates+publishes, and completes with matching coordinates', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')

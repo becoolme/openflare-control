@@ -468,6 +468,79 @@ maybe('d1 transfer management+internal API', () => {
     expect(await countArtifacts()).toBe(before)
   })
 
+  it('bounds import uploads by the per-team aggregate quota', async () => {
+    await setCaps({ d1: true, d1CellOps: true, d1Transfer: true })
+    // A small-quota plane: byte ceiling 128, artifact ceiling 2. Neither cap
+    // is reachable through one upload (the per-artifact cap is far larger),
+    // so every refusal below is the aggregate control the audit asked for.
+    const small = createApp({
+      metrics: testMetricsStore(),
+      store,
+      pool,
+      bundleStore: new MemoryBundles(),
+      adminToken: TOKEN,
+      signing: resolvePlaneSigningKey('d1-transfer-signing-0123456789abcdef'),
+      secrets: createSecretsCipher('d1-transfer-secrets-key-00000000001'),
+      d1TransferArtifactStore: new MemoryD1TransferArtifactStore(),
+      d1TransferTeamQuotaBytes: 128,
+      d1TransferTeamMaxArtifacts: 2,
+    })
+    const upload = (bytes: number, db = databaseId) =>
+      small.request(`${base}/d1/databases/${db}/import-assets`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'content-type': 'application/octet-stream',
+          'content-length': String(bytes),
+        },
+        body: new Uint8Array(bytes).slice().buffer as ArrayBuffer,
+      })
+
+    // A dedicated team: sibling tests in this file store transfer artifacts
+    // for the shared team, and the quota honestly counts every live byte.
+    const qteam = `qteam-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: qteam, name: 'DTQ' })).status).toBe(201)
+    const qdb = `dq${suffix}qqqqqqqqqqqqqqqq`.slice(0, 26).padEnd(26, 'q')
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4) on conflict do nothing`,
+      [qdb, qteam, cell, 'xferdbq']
+    )
+    const qupload = (bytes: number, db = qdb) => upload(bytes, db)
+
+    // First artifact: 96 bytes against a 128 ceiling — admitted.
+    expect((await qupload(96)).status).toBe(201)
+    // Byte ceiling: 96 + 96 > 128 — refused, and the refusal is typed.
+    const overBytes = await qupload(96)
+    expect(overBytes.status).toBe(429)
+    expect(((await overBytes.json()) as { error: { code: string } }).error.code).toBe(
+      'OF_D1_TRANSFER_QUOTA'
+    )
+    // What fits exactly inside the remaining budget — 128 - 96 = 32 — is
+    // still admitted, and that second artifact also fills the count ceiling.
+    expect((await qupload(32)).status).toBe(201)
+    // Count ceiling: even a single byte is refused once two artifacts live.
+    expect((await qupload(1)).status).toBe(429)
+
+    // The ceiling is per-team: a second team's upload is unaffected.
+    const team2 = `team2-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: team2, name: 'DT2' })).status).toBe(201)
+    const db2 = `d2${suffix}2222222222222222`.slice(0, 26).padEnd(26, '2')
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4) on conflict do nothing`,
+      [db2, team2, cell, 'xferdb2']
+    )
+    expect((await qupload(96, db2)).status).toBe(201)
+
+    // Freeing an artifact re-opens the budget: delete one row (the asset is
+    // consumed or pruned in production) and the same upload is admitted.
+    await pool.query(`delete from plane_d1_transfer_artifacts where team_id=$1 and bytes=96`, [
+      qteam,
+    ])
+    expect((await qupload(96)).status).toBe(201)
+  })
+
   it('unauthenticated surfaces stay closed', async () => {
     expect(
       (

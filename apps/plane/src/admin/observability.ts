@@ -8,6 +8,8 @@ import { memberCredentialUsable } from '../mfa/store.js'
 import {
   LogWhereError,
   LOG_CURSOR_PATTERN,
+  MAX_AGGREGATION_WINDOW_MS,
+  MAX_STATS_BUCKETS,
   type LogWhereClause,
   type WrittenLogRecord,
 } from '../logstore/index.js'
@@ -92,15 +94,26 @@ function validateBaseQuery(q: z.infer<typeof baseQuery>): void {
 }
 
 /**
- * Invocations and stats aggregate every matching row in memory, so an open
- * ended request would scan the whole retention window. Default to the last
- * 24 hours when the caller gives no lower bound.
+ * Invocations and stats aggregate matching rows, so an open ended request
+ * would scan the whole retention window. Default to the last 24 hours when
+ * the caller gives no lower bound, and reject windows older or wider than
+ * the fixed aggregation maximum before any store lookup happens. The store
+ * enforces the same caps (plus grouped-row and distinct-group limits for
+ * stats) for non-HTTP callers.
  */
 const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000
-const MAX_STATS_BUCKETS = 10_000
 function boundWindow(q: { since?: number; until?: number }): void {
   q.until ??= Date.now()
   q.since ??= q.until - DEFAULT_WINDOW_MS
+  if (
+    q.since < Date.now() - MAX_AGGREGATION_WINDOW_MS ||
+    q.until - q.since > MAX_AGGREGATION_WINDOW_MS
+  ) {
+    throw new OfControlError(
+      400,
+      `aggregation window exceeds the maximum of ${MAX_AGGREGATION_WINDOW_MS / DEFAULT_WINDOW_MS} days`
+    )
+  }
 }
 
 const OPS = new Set(['=', '!=', '>', '<', 'contains', 'exists'])

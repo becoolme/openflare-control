@@ -1284,18 +1284,22 @@ render_env_content() {
   # must keep exactly that policy across in-panel updates, because the
   # updater container reads these keys from the rendered env through compose.
   # Absent keys mean verification enabled with the embedded pin - the stock
-  # default - so they are only written when explicitly non-default.
+  # default - so they are only written when explicitly non-default. The
+  # overrides are single-quoted because this file is also sourced by bash in
+  # disaster-recovery flows: quoting keeps a validated path or URL inert data
+  # even if a future validator widens the accepted grammar. Compose,
+  # dotenv_get and the updater's env reader all strip the quotes.
   if [[ ${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0} == 1 ]]; then
     content+='OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1'$'\n'
   fi
   if [[ -n ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-} ]]; then
-    content+="OPENFLARE_SIGSTORE_TRUSTED_ROOT=$OPENFLARE_SIGSTORE_TRUSTED_ROOT"$'\n'
+    content+="OPENFLARE_SIGSTORE_TRUSTED_ROOT='$OPENFLARE_SIGSTORE_TRUSTED_ROOT'"$'\n'
   fi
   if [[ -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
-    content+="OPENFLARE_COSIGN_BIN=$OPENFLARE_COSIGN_BIN"$'\n'
+    content+="OPENFLARE_COSIGN_BIN='$OPENFLARE_COSIGN_BIN'"$'\n'
   fi
   if [[ -n ${OPENFLARE_COSIGN_URL:-} ]]; then
-    content+="OPENFLARE_COSIGN_URL=$OPENFLARE_COSIGN_URL"$'\n'
+    content+="OPENFLARE_COSIGN_URL='$OPENFLARE_COSIGN_URL'"$'\n'
   fi
   if [[ -n ${OPENFLARE_COSIGN_SHA256:-} ]]; then
     content+="OPENFLARE_COSIGN_SHA256=$OPENFLARE_COSIGN_SHA256"$'\n'

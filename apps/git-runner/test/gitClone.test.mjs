@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gitBaseEnvironment, GitCloner, isPreviewFetchRef } from '../lib/gitClone.mjs'
+import {
+  gitBaseEnvironment,
+  GitCloner,
+  isPreviewFetchRef,
+  pinnedGitResolveEntry,
+} from '../lib/gitClone.mjs'
 import {
   isValidCommitSha,
   isValidGitHubOwner,
@@ -11,6 +16,13 @@ import {
 import { testCommitSha, testInstallationToken } from './helpers.mjs'
 
 const publicDnsLookup = async () => [{ address: '93.184.216.34', family: 4 }]
+
+/** @param {Record<string, string>} env */
+function gitConfigValues(env) {
+  return Object.entries(env)
+    .filter(([key]) => /^GIT_CONFIG_VALUE_[0-9]+$/.test(key))
+    .map(([, value]) => value)
+}
 
 /** @param {{ revParse?: string, failAt?: string, abortAt?: string, stderr?: string }} [options] */
 function fakeGitRunner(options = {}) {
@@ -120,7 +132,7 @@ test('clone uses exact-sha fetch, shell-free argv, ephemeral auth env, and no cr
   )
 
   const env = /** @type {Record<string, string>} */ (fetchCall.options.env)
-  assert.equal(env.GIT_CONFIG_COUNT, '2')
+  assert.equal(env.GIT_CONFIG_COUNT, '3')
   assert.equal(env.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader')
   assert.equal(
     env.GIT_CONFIG_VALUE_0,
@@ -129,6 +141,12 @@ test('clone uses exact-sha fetch, shell-free argv, ephemeral auth env, and no cr
   )
   assert.equal(env.GIT_CONFIG_KEY_1, 'http.followRedirects')
   assert.equal(env.GIT_CONFIG_VALUE_1, 'false')
+  assert.equal(env.GIT_CONFIG_KEY_2, 'http.curloptResolve')
+  assert.equal(
+    env.GIT_CONFIG_VALUE_2,
+    'github.com:443:93.184.216.34',
+    'the vetted DNS answer is pinned so the fetch cannot resolve the host again'
+  )
   assert.equal(env.GIT_TERMINAL_PROMPT, '0')
   assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null')
   assert.equal(env.GIT_CONFIG_SYSTEM, '/dev/null')
@@ -222,6 +240,116 @@ test('clone refuses a forge hostname resolving to loopback or metadata before gi
     )
     assert.equal(runner.calls.length, 0, address)
   }
+})
+
+test('clone resolves the forge host once and pins the vetted address for connect', async () => {
+  const runner = fakeGitRunner()
+  let lookups = 0
+  const cloner = new GitCloner({
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: async () => {
+      lookups += 1
+      // A rebinding answer after the check would point at loopback; the pin
+      // must keep the fetch on the address the policy actually approved.
+      return lookups === 1
+        ? [{ address: '93.184.216.34', family: 4 }]
+        : [{ address: '127.0.0.1', family: 4 }]
+    },
+  })
+  await cloner.cloneExactCommit({
+    owner: 'group/sub',
+    repo: 'app',
+    commitSha: testCommitSha,
+    destination: '/tmp/job/repo',
+    homeDir: '/tmp/job/home',
+    installationToken: testInstallationToken,
+    source: {
+      remote: 'https://git.example.test:8443/group/sub/app.git',
+      authEnv: {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'http.https://git.example.test:8443/.extraheader',
+        GIT_CONFIG_VALUE_0: 'AUTHORIZATION: basic Zm9yZ2U6dG9rZW4=',
+      },
+      secrets: ['forge-token'],
+      forbiddenConfigMarkers: [],
+    },
+  })
+  assert.equal(lookups, 1, 'the forge host is resolved exactly once')
+  const fetchCall = runner.calls.find((call) => call.args.includes('fetch'))
+  const env = /** @type {Record<string, string>} */ (fetchCall?.options.env)
+  assert.equal(env.GIT_CONFIG_KEY_2, 'http.curloptResolve')
+  assert.equal(env.GIT_CONFIG_VALUE_2, 'git.example.test:8443:93.184.216.34')
+  assert.equal(
+    gitConfigValues(env).some((value) => value.includes('127.0.0.1')),
+    false,
+    'no unvetted answer reaches the fetch environment'
+  )
+})
+
+test('a provider-supplied curloptResolve entry cannot override the vetted pin', async () => {
+  const runner = fakeGitRunner()
+  const cloner = new GitCloner({
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+  })
+  await cloner.cloneExactCommit({
+    owner: 'group/sub',
+    repo: 'app',
+    commitSha: testCommitSha,
+    destination: '/tmp/job/repo',
+    homeDir: '/tmp/job/home',
+    installationToken: testInstallationToken,
+    source: {
+      remote: 'https://git.example.test/group/sub/app.git',
+      authEnv: {
+        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_KEY_0: 'http.curloptResolve',
+        GIT_CONFIG_VALUE_0: 'git.example.test:443:127.0.0.1',
+        GIT_CONFIG_KEY_1: 'http.https://git.example.test/.extraheader',
+        GIT_CONFIG_VALUE_1: 'AUTHORIZATION: basic Zm9yZ2U6dG9rZW4=',
+        GIT_CONFIG_KEY_2: 'http.https://git.example.test/.curloptResolve',
+        GIT_CONFIG_VALUE_2: 'git.example.test:443:127.0.0.2',
+      },
+      secrets: ['forge-token'],
+      forbiddenConfigMarkers: [],
+    },
+  })
+  const fetchCall = runner.calls.find((call) => call.args.includes('fetch'))
+  const env = /** @type {Record<string, string>} */ (fetchCall?.options.env)
+  assert.equal(env.GIT_CONFIG_COUNT, '3')
+  assert.equal(env.GIT_CONFIG_KEY_2, 'http.curloptResolve')
+  assert.equal(env.GIT_CONFIG_VALUE_2, 'git.example.test:443:93.184.216.34')
+  assert.equal(
+    gitConfigValues(env).some((value) => /127\.0\.0\./.test(value)),
+    false
+  )
+})
+
+test('pinned resolve entries keep the URL hostname and format IPv6 addresses', () => {
+  assert.equal(
+    pinnedGitResolveEntry(new URL('https://git.example.test/group/app.git'), {
+      address: '93.184.216.34',
+      family: 4,
+    }),
+    'git.example.test:443:93.184.216.34'
+  )
+  assert.equal(
+    pinnedGitResolveEntry(new URL('https://git.example.test:8443/group/app.git'), {
+      address: 'fd12::5',
+      family: 6,
+    }),
+    'git.example.test:8443:[fd12::5]'
+  )
+  assert.equal(
+    pinnedGitResolveEntry(new URL('https://10.0.0.8/group/app.git'), {
+      address: '10.0.0.8',
+      family: 4,
+    }),
+    null,
+    'an IP-literal remote already addresses the connection endpoint directly'
+  )
 })
 
 test('clone failure propagates a typed error with token-bearing process output redacted', async () => {
