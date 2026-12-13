@@ -300,10 +300,19 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
   // history is exactly the extant restore-point set plus unpruned failures.
   // Rows in 'deleted' are the operator-tombstone half of the same flow.
   app.delete('/api/internal/backup/jobs/:id', async (c) => {
+    // Return the recorded per-destination upload keys with the deletion:
+    // retention must delete the objects the job actually uploaded, not the
+    // keys the destination's current prefix would imply.
     const deleted = await deps.pool.query(
-      "delete from plane_backup_jobs where id=$1 and status in ('done','failed','deleted')",
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed','deleted') returning uploads",
       [c.req.param('id')]
     )
-    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
+    const row = deleted.rows[0] as { uploads?: unknown } | undefined
+    return c.json({
+      data: {
+        deleted: (deleted.rowCount ?? 0) > 0,
+        uploads: Array.isArray(row?.uploads) ? row.uploads : [],
+      },
+    })
   })
 }

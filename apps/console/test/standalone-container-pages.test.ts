@@ -797,6 +797,56 @@ describe('public TCP access card', () => {
     expect(w.text()).toContain('"nope" is not an IP address')
   })
 
+  it('copies the full public URI from the exposed port row', async () => {
+    const exposedPg = {
+      portName: 'pg',
+      hostPort: 20100,
+      address: '203.0.113.10',
+      allowCidrs: ['0.0.0.0/0'],
+      openToInternet: true,
+      status: 'ACTIVE',
+      listener: { state: 'listening', error: null },
+    }
+    api.mockImplementation(async (path: string) =>
+      path.endsWith('/reveal')
+        ? {
+            name: 'POSTGRES_PASSWORD',
+            value: 'pw123',
+            connection: {
+              internal: 'postgres://postgres:pw123@db.internal:5432/app',
+              public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer',
+              cli: 'psql',
+            },
+          }
+        : {}
+    )
+    const w = mountCard({
+      ...db,
+      template: {
+        ...db.template,
+        connection: {
+          ...db.template.connection,
+          public: 'postgres://postgres:***@203.0.113.10:20100/app?sslmode=prefer',
+        },
+      },
+      publicPorts: [exposedPg],
+    })
+    expect(w.find('[data-connection="public"]').exists()).toBe(false)
+    const button = w.get('[data-public-port="pg"] [data-test="copy-public"]')
+    expect(button.text()).toBe('Copy URL')
+    await button.trigger('click')
+    expect(copy).toHaveBeenLastCalledWith(
+      'postgres://postgres:***@203.0.113.10:20100/app?sslmode=prefer'
+    )
+
+    await w.get('[data-test="toggle-password"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-public-port="pg"] [data-test="copy-public"]').trigger('click')
+    expect(copy).toHaveBeenLastCalledWith(
+      'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer'
+    )
+  })
+
   it('lists an exposed port and unexposes it', async () => {
     api.mockResolvedValue({})
     const w = mountCard({

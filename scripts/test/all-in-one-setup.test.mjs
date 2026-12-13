@@ -1,0 +1,99 @@
+// Behavioral regression coverage for all-in-one-setup --upgrade-env secret
+// file permissions: freshly generated credentials must never be published
+// under a permissive inherited .env mode, and the database_url secret must
+// be owner-only even when it pre-existed with group/other bits.
+//
+//   node --test scripts/test/all-in-one-setup.test.mjs
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const setupSource = join(root, 'scripts', 'all-in-one-setup.mjs')
+
+// The script roots itself at its own location, so copy it into a fixture
+// checkout layout instead of letting it anywhere near the real tree.
+function fixtureCheckout(envMode = 0o600) {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-aio-setup-'))
+  mkdirSync(join(dir, 'scripts'), { recursive: true })
+  mkdirSync(join(dir, 'packages', 'control'), { recursive: true })
+  cpSync(setupSource, join(dir, 'scripts', 'all-in-one-setup.mjs'))
+  writeFileSync(join(dir, 'packages', 'control', 'package.json'), '{"version":"0.15.2"}\n')
+  writeFileSync(
+    join(dir, '.env'),
+    'POSTGRES_PASSWORD=fixture-password\nOF_CACHE_PURGE_TOKEN=existing\n',
+    { mode: envMode }
+  )
+  chmodSync(join(dir, '.env'), envMode)
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+function runUpgrade(dir) {
+  return spawnSync('node', [join(dir, 'scripts', 'all-in-one-setup.mjs'), '--upgrade-env'], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+}
+
+test('a permissive .env is tightened before secret additions are published', () => {
+  const f = fixtureCheckout(0o644)
+  try {
+    const r = runUpgrade(f.dir)
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    const mode = statSync(join(f.dir, '.env')).mode & 0o777
+    assert.equal(mode & 0o077, 0, `group/other bits survived in mode ${mode.toString(8)}`)
+    assert.match(readFileSync(join(f.dir, '.env'), 'utf8'), /OF_R2_SECRET_KEY=[0-9a-f]{64}/)
+    assert.match(r.stdout + r.stderr, /tightened .*permissions/)
+    const dbMode = statSync(join(f.dir, '.aio-config', 'secrets', 'database_url')).mode & 0o777
+    assert.equal(dbMode & 0o077, 0)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a pre-existing permissive database_url is rewritten owner-only', () => {
+  const f = fixtureCheckout(0o600)
+  try {
+    // plant the permissive secret file the first --upgrade-env run would
+    // otherwise silently preserve: writeFileSync's mode is creation-only
+    mkdirSync(join(f.dir, '.aio-config', 'secrets'), { recursive: true })
+    writeFileSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 'postgresql://leaked\n')
+    chmodSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 0o644)
+    const r = runUpgrade(f.dir)
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    const mode = statSync(join(f.dir, '.aio-config', 'secrets', 'database_url')).mode & 0o777
+    assert.equal(mode & 0o077, 0, `database_url stayed permissive at mode ${mode.toString(8)}`)
+    assert.match(
+      readFileSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 'utf8'),
+      /^postgresql:\/\/of:fixture-password@/
+    )
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('an owner-only .env keeps its exact mode and gains no noise', () => {
+  const f = fixtureCheckout(0o600)
+  try {
+    const r = runUpgrade(f.dir)
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    assert.equal(statSync(join(f.dir, '.env')).mode & 0o777, 0o600)
+    assert.doesNotMatch(r.stdout + r.stderr, /tightened/)
+  } finally {
+    f.cleanup()
+  }
+})

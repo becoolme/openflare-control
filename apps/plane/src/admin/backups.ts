@@ -1,9 +1,9 @@
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { auditHint } from '../audit.js'
-import { createReadStream } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { constants, createReadStream } from 'node:fs'
+import { open, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
@@ -145,23 +145,49 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     const path = join(deps.backupDir, file)
     let size: number
     let artifactPath = path
+    let artifactFd: import('node:fs/promises').FileHandle | undefined
     try {
-      const [realDir, realArtifact] = await Promise.all([realpath(deps.backupDir), realpath(path)])
-      if (!realArtifact.startsWith(`${realDir}${sep}`)) {
+      // ARTIFACT_SHAPE's fixed `openflare-backup-` prefix means the artifact
+      // name is always a plain basename — no traversal, no nesting — so the
+      // artifact is exactly the final path component inside the backup
+      // directory. Resolving the directory alone keeps deployments where the
+      // directory itself is a legitimate symlink working, while the artifact
+      // open below never resolves the artifact name at all.
+      const realDir = await realpath(deps.backupDir)
+      artifactPath = join(realDir, file)
+      // Validation and streaming must not be two separate lookups of the
+      // artifact name: the shared directory is writable by the
+      // lower-privileged runner, which can swap the artifact for a symlink
+      // after any check and have the plane stream any file it can read.
+      // Opening the artifact once with O_NOFOLLOW atomically refuses a
+      // symlinked final component — whether statically planted or swapped in
+      // mid-race — and taking both the size and the bytes from that single
+      // descriptor means the checked file and the served file are the same
+      // incarnation. Containment then holds by construction: every component
+      // above the basename is the plane-controlled real directory, and the
+      // basename itself cannot be a symlink.
+      artifactFd = await open(artifactPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+      const opened = await artifactFd.stat()
+      if (!opened.isFile()) {
         throw new OfControlError(
           409,
-          'Artifact file escapes the backup directory',
-          'OF_BACKUP_ARTIFACT_ESCAPE'
+          'Artifact file is missing from the backup directory',
+          'OF_BACKUP_FILE_MISSING'
         )
       }
-      artifactPath = realArtifact
-      size = (await stat(realArtifact)).size
+      size = opened.size
     } catch (error) {
+      if (artifactFd) await artifactFd.close().catch(() => undefined)
       if (error instanceof OfControlError) throw error
+      // ELOOP: the artifact itself was a symlink even where containment
+      // resolved inside the directory — same refusal either way.
+      const code = (error as NodeJS.ErrnoException)?.code
       throw new OfControlError(
         409,
-        'Artifact file is missing from the backup directory',
-        'OF_BACKUP_FILE_MISSING'
+        code === 'ELOOP'
+          ? 'Artifact file escapes the backup directory'
+          : 'Artifact file is missing from the backup directory',
+        code === 'ELOOP' ? 'OF_BACKUP_ARTIFACT_ESCAPE' : 'OF_BACKUP_FILE_MISSING'
       )
     }
     c.header(
@@ -171,7 +197,13 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     c.header('content-disposition', `attachment; filename="${file}"`)
     c.header('content-length', String(size))
     c.header('cache-control', 'no-store')
-    return c.body(Readable.toWeb(createReadStream(artifactPath)) as never)
+    // Stream from the already-open descriptor: ownership passes to the stream
+    // (autoClose), so nothing in this path can reopen a swapped name.
+    return c.body(
+      Readable.toWeb(
+        createReadStream(artifactPath, { fd: artifactFd.fd, autoClose: true })
+      ) as never
+    )
   })
 
   app.delete('/api/v1/backups/:id', async (c) => {

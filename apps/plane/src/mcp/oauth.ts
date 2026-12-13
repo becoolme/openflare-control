@@ -13,6 +13,7 @@ import { loadStepUpPolicy } from '../stepUp/enforce.js'
 import { requiredStepUp } from '../stepUp/policy.js'
 import {
   createPinnedLookup,
+  globallyRoutableIp,
   resolvesGloballyRoutable,
   unbracketIpLiteral,
   type OutboundDnsLookup,
@@ -59,6 +60,10 @@ export interface McpOauthConfig {
   /** Process-wide cap per minute on audit rows for refused MCP execute calls
    * (denied operation or unknown route). Default 300. */
   refusalAuditBudget?: number
+  /** Per-principal cap per minute on audit rows for access-request tool
+   * calls; the tool response is unaffected once the budget is exhausted.
+   * Default 60. */
+  accessRequestAuditBudget?: number
 }
 
 export interface OAuthTokenRecord {
@@ -318,6 +323,8 @@ function validClientMetadataDocumentUrl(clientId: string): boolean {
       url.pathname === '/'
     )
       return false
+    const literal = unbracketIpLiteral(url.hostname)
+    if (isIP(literal) && !globallyRoutableIp(literal)) return false
     // Dot segments are forbidden in the unparsed Client Identifier URL. The
     // WHATWG parser normalizes them away, so inspect the raw path as well.
     const rawPath = /^https:\/\/[^/?#]+(\/[^?#]*)$/i.exec(clientId)?.[1] ?? '/'

@@ -4436,7 +4436,7 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
-        "x-mcp": true
+        "x-mcp": false
       }
     },
     "/api/v1/backups/volumes/{volumeId}/restores": {
@@ -5108,6 +5108,49 @@
         "summary": "Get cells",
         "tags": [
           "cells"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "cells:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "cells:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/cells/{cellId}/analytics/datasets": {
+      "get": {
+        "operationId": "get_cells_by_cellId_analytics_datasets",
+        "summary": "List datasets",
+        "tags": [
+          "cells",
+          "analytics"
         ],
         "parameters": [
           {
@@ -16100,7 +16143,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume": {
