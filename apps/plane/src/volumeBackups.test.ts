@@ -168,14 +168,13 @@ describe('verifyCompletedObject', () => {
     headObject: vi.fn(head),
     deleteObject: vi.fn(async () => undefined),
   })
-  const rejection = async (promise: Promise<unknown>) => {
-    try {
-      await promise
-    } catch (error) {
-      return error as { status: number; errorCode: string }
-    }
-    throw new Error('expected a rejection')
-  }
+  const rejection = (promise: Promise<unknown>) =>
+    promise.then(
+      () => {
+        throw new Error('expected a rejection')
+      },
+      (error: unknown) => error as { status: number; errorCode: string }
+    )
 
   it('accepts a matching md5 composite', async () => {
     const fake = s3(async () => ({
