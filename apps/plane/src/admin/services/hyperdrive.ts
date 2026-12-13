@@ -2,8 +2,15 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError, hyperdriveResourceId } from 'openflare-control'
 import { isIP } from 'node:net'
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { parseTcpOrigin } from '../../hyperdriveOrigin.js'
-import { blockedEgressHost, normalizeHostname, unbracketIpLiteral } from '../../outboundUrl.js'
+import {
+  type OutboundDnsLookup,
+  blockedEgressHost,
+  globallyRoutableIp,
+  normalizeHostname,
+  unbracketIpLiteral,
+} from '../../outboundUrl.js'
 import {
   type AdminDeps,
   assertOriginNoCredentials,
@@ -66,10 +73,42 @@ function isClusterOrUnqualifiedHost(host: string): boolean {
   return !lower.includes('.')
 }
 
-function assertPublicHyperdriveHost(host: string): void {
+/**
+ * Creation/update-time egress screen for tenant-supplied postgres origins.
+ * Beyond the synchronous name and literal checks, the hostname is resolved
+ * once here and every answer must be globally routable: a tenant-controlled
+ * name that resolves to loopback, RFC 1918, link-local or metadata addresses
+ * would otherwise be dialed by the cell with the stored credentials. This is
+ * a deploy-time screen, not a dial-time pin -- the cell's own resolution is
+ * outside this repository, so pinned-lookup dialing remains the runtime's
+ * responsibility.
+ */
+async function assertPublicHyperdriveHost(
+  host: string,
+  resolve: OutboundDnsLookup = dnsLookup as unknown as OutboundDnsLookup
+): Promise<void> {
   if (process.env.OF_ALLOW_PRIVATE_PG_ORIGIN === '1') return
   if (blockedEgressHost(host, 'public') || isClusterOrUnqualifiedHost(host)) {
     throw new OfControlError(400, 'Hyperdrive origin host is not allowed by the egress policy')
+  }
+  const literal = unbracketIpLiteral(normalizeHostname(host))
+  if (isIP(literal)) return
+  let addresses: Array<{ address: string }>
+  try {
+    addresses = (await resolve(literal, { all: true, verbatim: true })) as Array<{
+      address: string
+    }>
+  } catch {
+    throw new OfControlError(400, 'Hyperdrive origin host does not resolve')
+  }
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    throw new OfControlError(400, 'Hyperdrive origin host does not resolve')
+  }
+  if (!addresses.every((entry) => globallyRoutableIp(entry.address))) {
+    throw new OfControlError(
+      400,
+      'Hyperdrive origin host resolves to an address that is not globally routable'
+    )
   }
 }
 
@@ -96,7 +135,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     if (!originShape.ok) {
       throw new OfControlError(400, originShape.error)
     }
-    await assertPublicHyperdriveHost(originShape.parts.host)
+    await assertPublicHyperdriveHost(originShape.parts.host, deps.resolveDns)
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
     const inserted = await deps.pool.query(
@@ -220,7 +259,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     if (!connectionShape.ok) {
       throw new OfControlError(400, connectionShape.error)
     }
-    await assertPublicHyperdriveHost(connectionShape.parts.host)
+    await assertPublicHyperdriveHost(connectionShape.parts.host, deps.resolveDns)
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
     const updated = await deps.pool.query(
       `update plane_hyperdrives

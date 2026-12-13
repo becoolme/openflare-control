@@ -5,7 +5,7 @@ import type { AdminDeps } from './admin/context.js'
 import { registerHyperdriveService } from './admin/services/hyperdrive.js'
 import { registerPgService } from './admin/services/pg.js'
 
-function testApp() {
+function testApp(resolveDns?: AdminDeps['resolveDns']) {
   const app = new Hono()
   app.onError((err, c) => {
     if (err instanceof OfControlError) {
@@ -17,6 +17,7 @@ function testApp() {
   const deps = {
     pool: { query },
     secrets: { encrypt: (v: string) => v },
+    resolveDns,
   } as unknown as AdminDeps
   registerHyperdriveService(app, deps)
   registerPgService(app, deps)
@@ -86,5 +87,65 @@ describe('Hyperdrive & PG HTTP endpoint egress policy', () => {
       expect(patch.status, `PATCH pg ${endpoint}`).toBe(400)
     }
     expect(query).not.toHaveBeenCalled()
+  })
+  it('rejects origin names whose DNS answers are not globally routable (#1024/#926)', async () => {
+    const poisoned: AdminDeps['resolveDns'] = async () =>
+      [
+        { address: '93.184.215.14', family: 4 },
+        { address: '192.168.1.1', family: 4 },
+      ] as never
+    const { app, query } = testApp(poisoned)
+    for (const origin of ['postgres://db.example.com:5432/db', 'postgres://db2.example.com/db']) {
+      const res = await app.request('/api/v1/cells/c1/hyperdrive', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ teamId: 'acme', name: 'db', origin }),
+      })
+      expect(res.status, `POST hyperdrive ${origin}`).toBe(400)
+      const body = (await res.json()) as { error: { message: string } }
+      expect(body.error.message).toContain('not globally routable')
+
+      const put = await app.request(
+        '/api/v1/cells/c1/hyperdrive/0123456789abcdef0123456789abcdef/connection',
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ origin, user: 'u', password: 'p' }),
+        }
+      )
+      expect(put.status, `PUT hyperdrive connection ${origin}`).toBe(400)
+    }
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('rejects origin names that do not resolve at all', async () => {
+    const nxdomain: AdminDeps['resolveDns'] = async () => {
+      throw new Error('ENOTFOUND')
+    }
+    const { app, query } = testApp(nxdomain)
+    const res = await app.request('/api/v1/cells/c1/hyperdrive', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ teamId: 'acme', name: 'db', origin: 'postgres://db.example.com/db' }),
+    })
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { error: { message: string } }
+    expect(body.error.message).toContain('does not resolve')
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('admits origin names resolving only to globally routable addresses', async () => {
+    const clean: AdminDeps['resolveDns'] = async () =>
+      [{ address: '93.184.215.14', family: 4 }] as never
+    const { app, query } = testApp(clean)
+    const res = await app.request('/api/v1/cells/c1/hyperdrive', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ teamId: 'acme', name: 'db', origin: 'postgres://db.example.com/db' }),
+    })
+    // Past the egress screen the request fails later (unknown team), proving
+    // validation did not stop it.
+    expect(res.status).not.toBe(400)
+    expect(query).toHaveBeenCalled()
   })
 })

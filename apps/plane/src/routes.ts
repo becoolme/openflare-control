@@ -42,6 +42,9 @@ import { isDatabaseBusyError } from './dbPool.js'
 export interface AppDeps {
   store: OfControlStore
   pool: Pool
+  /** DNS resolution for tenant-supplied outbound hostnames. Injected in
+      tests; production uses the system resolver. */
+  resolveDns?: import('./outboundUrl.js').OutboundDnsLookup
   /** Bound on contended advisory-lock waits (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). */
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */

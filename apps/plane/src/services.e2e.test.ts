@@ -29,6 +29,12 @@ class NoBundles implements BundleStore {
   }
 }
 
+/** Hermetic DNS for hyperdrive origin validation: every public-looking test
+    name resolves to one globally routable address. */
+const fakePublicDns: import('./outboundUrl.js').OutboundDnsLookup = async () => [
+  { address: '93.184.215.14', family: 4 },
+]
+
 maybe('service resource API e2e', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
@@ -63,6 +69,7 @@ maybe('service resource API e2e', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('services-signing-secret-0123456789abcdef'),
+      resolveDns: fakePublicDns,
     })
     await provisionCellToken(cell)
   })

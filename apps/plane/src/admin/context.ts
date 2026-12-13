@@ -17,6 +17,9 @@ import {
 
 export interface AdminDeps {
   pool: Pool
+  /** DNS resolution for tenant-supplied outbound hostnames (hyperdrive
+      origins). Injected in tests; production uses the system resolver. */
+  resolveDns?: import('../outboundUrl.js').OutboundDnsLookup
   /** Bound on contended `withAdvisoryLocks` waits in milliseconds
       (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). Defaults to 30 seconds; 0 waits
       without a bound. */
