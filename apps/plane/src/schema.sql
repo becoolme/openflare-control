@@ -3288,6 +3288,10 @@ create index if not exists plane_hostnames_container on plane_hostnames(containe
 -- owning team at claim time; it is what survives a cascade, when the owner
 -- row itself is already gone.
 alter table plane_hostnames add column if not exists team_id text;
+alter table plane_hostnames add column if not exists claimed_at timestamptz;
+update plane_hostnames set claimed_at = coalesce(verified_at, now()) where claimed_at is null;
+alter table plane_hostnames alter column claimed_at set default clock_timestamp();
+alter table plane_hostnames alter column claimed_at set not null;
 update plane_hostnames h set team_id = w.team_id
   from plane_workers w
  where h.team_id is null and h.worker_id = w.id;
@@ -4297,6 +4301,177 @@ create table if not exists plane_traffic_country_day (
 );
 create index if not exists plane_traffic_country_day_host_day
   on plane_traffic_country_day (hostname, day);
+
+alter table plane_traffic_minute add column if not exists claim_id text;
+alter table plane_traffic_day add column if not exists claim_id text;
+alter table plane_traffic_path_day add column if not exists claim_id text;
+alter table plane_traffic_country_day add column if not exists claim_id text;
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = current_schema() and table_name = 'plane_traffic_minute'
+       and column_name = 'claim_id' and is_nullable = 'YES'
+  ) then
+    update plane_traffic_minute m
+       set claim_id = h.id
+      from plane_hostnames h
+     where m.claim_id is null
+       and h.hostname = m.hostname
+       and not exists (
+         select 1 from plane_hostnames other
+          where other.hostname = m.hostname and other.id <> h.id
+       )
+       and (
+         (
+           h.kind <> 'CUSTOM'
+           and not exists (
+             select 1 from plane_hostname_releases r where r.hostname = m.hostname
+           )
+         )
+         or (h.verified_at is not null and m.bucket >= h.verified_at)
+       );
+    delete from plane_traffic_minute where claim_id is null;
+    alter table plane_traffic_minute alter column claim_id set not null;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = current_schema() and table_name = 'plane_traffic_day'
+       and column_name = 'claim_id' and is_nullable = 'YES'
+  ) then
+    update plane_traffic_day d
+       set claim_id = h.id
+      from plane_hostnames h
+     where d.claim_id is null
+       and h.hostname = d.hostname
+       and not exists (
+         select 1 from plane_hostnames other
+          where other.hostname = d.hostname and other.id <> h.id
+       )
+       and (
+         (
+           h.kind <> 'CUSTOM'
+           and not exists (
+             select 1 from plane_hostname_releases r where r.hostname = d.hostname
+           )
+         )
+         or (
+           h.verified_at is not null
+           and (d.day::timestamp at time zone 'UTC') >= h.verified_at
+         )
+       );
+    delete from plane_traffic_day where claim_id is null;
+    alter table plane_traffic_day alter column claim_id set not null;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = current_schema() and table_name = 'plane_traffic_path_day'
+       and column_name = 'claim_id' and is_nullable = 'YES'
+  ) then
+    update plane_traffic_path_day p
+       set claim_id = h.id
+      from plane_hostnames h
+     where p.claim_id is null
+       and h.hostname = p.hostname
+       and not exists (
+         select 1 from plane_hostnames other
+          where other.hostname = p.hostname and other.id <> h.id
+       )
+       and (
+         (
+           h.kind <> 'CUSTOM'
+           and not exists (
+             select 1 from plane_hostname_releases r where r.hostname = p.hostname
+           )
+         )
+         or (
+           h.verified_at is not null
+           and (p.day::timestamp at time zone 'UTC') >= h.verified_at
+         )
+       );
+    delete from plane_traffic_path_day where claim_id is null;
+    alter table plane_traffic_path_day alter column claim_id set not null;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = current_schema() and table_name = 'plane_traffic_country_day'
+       and column_name = 'claim_id' and is_nullable = 'YES'
+  ) then
+    update plane_traffic_country_day c
+       set claim_id = h.id
+      from plane_hostnames h
+     where c.claim_id is null
+       and h.hostname = c.hostname
+       and not exists (
+         select 1 from plane_hostnames other
+          where other.hostname = c.hostname and other.id <> h.id
+       )
+       and (
+         (
+           h.kind <> 'CUSTOM'
+           and not exists (
+             select 1 from plane_hostname_releases r where r.hostname = c.hostname
+           )
+         )
+         or (
+           h.verified_at is not null
+           and (c.day::timestamp at time zone 'UTC') >= h.verified_at
+         )
+       );
+    delete from plane_traffic_country_day where claim_id is null;
+    alter table plane_traffic_country_day alter column claim_id set not null;
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_traffic_minute_claim_fk'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_traffic_minute
+      add constraint plane_traffic_minute_claim_fk
+      foreign key (claim_id) references plane_hostnames(id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_traffic_day_claim_fk'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_traffic_day
+      add constraint plane_traffic_day_claim_fk
+      foreign key (claim_id) references plane_hostnames(id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_traffic_path_day_claim_fk'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_traffic_path_day
+      add constraint plane_traffic_path_day_claim_fk
+      foreign key (claim_id) references plane_hostnames(id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_traffic_country_day_claim_fk'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_traffic_country_day
+      add constraint plane_traffic_country_day_claim_fk
+      foreign key (claim_id) references plane_hostnames(id) on delete cascade;
+  end if;
+end $$;
+
+create index if not exists plane_traffic_minute_claim
+  on plane_traffic_minute (claim_id);
+create index if not exists plane_traffic_day_claim
+  on plane_traffic_day (claim_id);
+create index if not exists plane_traffic_path_day_claim
+  on plane_traffic_path_day (claim_id);
+create index if not exists plane_traffic_country_day_claim
+  on plane_traffic_country_day (claim_id);
 
 -- Top Paths is opt-in per project. A missing row means "off": the path
 -- dimension is not stored, and turning an existing row off deletes the

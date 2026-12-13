@@ -61,6 +61,10 @@ old owner, so this was an instant cross-tenant takeover of a managed name.
 - `PENDING` custom claims are not blocked by the cooldown. They must pass a
   fresh TXT proof with a new token, and the old owner's token is not
   accepted. This is the "others only after verification" rule.
+- Traffic analytics rows are scoped to the hostname row as one claim
+  generation and cascade away with it. A later claim starts empty, and the
+  traffic ingest path drops a minute bucket that predates the current claim
+  instead of attaching that late snapshot to the new owner.
 
 **Tests** (`1. release on delete`):
 

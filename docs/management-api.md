@@ -167,6 +167,10 @@ current minute buckets. Ranges are aligned outward to whole buckets.
 `requestsByStatus` and `requestsByMethod`. `points`, `hosts`, `topPaths` and
 `topCountries` carry the same dimensions per bucket, host and top-N row. The
 request is refused when the hostname is not currently attached to the team.
+Analytics belong to one hostname claim rather than to the DNS name forever:
+deleting or releasing the claim deletes its minute and daily rows, a later
+claim starts with empty analytics, and a late cell snapshot whose bucket
+predates that claim is dropped instead of being attributed to the new owner.
 
 - `approximate` is true when the runtime hit a cardinality or memory cap and
   folded low-volume keys into `other`. It is never hidden as exact data.

@@ -35,10 +35,17 @@ maybe('traffic analytics e2e', () => {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `trf-${suffix}`
   const team = `team-${suffix}`
+  const teamB = `team-b-${suffix}`
   const project = `prj_${suffix}`
+  const projectB = `prj_b_${suffix}`
   const environment = `env_${suffix}`
-  const workerId = `wrk_${suffix}`
+  const environmentB = `env_b_${suffix}`
+  const workerName = `worker-${suffix}`
+  const workerId = `${team}:${workerName}`
+  const workerBName = `worker-b-${suffix}`
+  const workerBId = `${teamB}:${workerBName}`
   const hostname = `app-${suffix}.example.com`
+  const dns = new Map<string, string[][]>()
   const cellToken = `cell-token-${suffix}`
   const adminHeaders = {
     authorization: `Bearer ${TOKEN}`,
@@ -111,10 +118,22 @@ maybe('traffic analytics e2e', () => {
     )
   }
 
-  async function query(params: string): Promise<Record<string, unknown>> {
-    const res = await call('GET', `/api/v1/teams/${team}/analytics?${params}`)
+  async function query(params: string, teamId = team): Promise<Record<string, unknown>> {
+    const res = await call('GET', `/api/v1/teams/${teamId}/analytics?${params}`)
     expect(res.status).toBe(200)
     return res.body!.data as Record<string, unknown>
+  }
+
+  const hostnamesPath = (teamId: string, name: string) =>
+    `/api/v1/cells/${cell}/teams/${teamId}/workers/${name}/hostnames`
+
+  async function verifyCustomHostname(teamId: string, name: string, host: string) {
+    const claim = await call('POST', hostnamesPath(teamId, name), { hostname: host })
+    expect(claim.status).toBe(201)
+    const challenge = claim.body!.data as { verification: { name: string; value: string } }
+    dns.set(challenge.verification.name, [[challenge.verification.value]])
+    const verified = await call('POST', `${hostnamesPath(teamId, name)}/${host}/verify`)
+    expect(verified.status).toBe(200)
   }
 
   beforeAll(async () => {
@@ -128,37 +147,42 @@ maybe('traffic analytics e2e', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('traffic-signing-secret-0123456789abcdef'),
+      resolveHostnameTxt: async (host) => dns.get(host) ?? [],
     })
     await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
     await pool.query(`insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)`, [
       cell,
       createHash('sha256').update(cellToken).digest('hex'),
     ])
-    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, team])
-    await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
-      project,
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2),($3,$4)', [
       team,
-      'app',
+      team,
+      teamB,
+      teamB,
     ])
     await pool.query(
+      'insert into plane_projects (project_id, team_id, name) values ($1,$2,$3),($4,$5,$3)',
+      [project, team, 'app', projectB, teamB]
+    )
+    await pool.query(
       `insert into plane_project_environments (environment_id, project_id, name)
-       values ($1,$2,'production')`,
-      [environment, project]
+       values ($1,$2,'production'),($3,$4,'production')`,
+      [environment, project, environmentB, projectB]
     )
     await pool.query(
       `insert into plane_workers (id, team_id, cluster_id, name, environment_id)
-       values ($1,$2,$3,$4,$5)`,
-      [workerId, team, cell, `worker-${suffix}`, environment]
+       values ($1,$2,$3,$4,$5),($6,$7,$3,$8,$9)`,
+      [workerId, team, cell, workerName, environment, workerBId, teamB, workerBName, environmentB]
     )
     await pool.query(
-      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id)
-       values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id, claimed_at)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4,'2020-01-01T00:00:00Z')`,
       [`hst_${suffix}`, hostname, workerId, team]
     )
   })
 
   afterAll(async () => {
-    await pool.query('delete from plane_teams where team_id=$1', [team])
+    await pool.query('delete from plane_teams where team_id=any($1::text[])', [[team, teamB]])
     await pool.query('delete from plane_cells where cell_id=$1', [cell])
     await pool.end()
   })
@@ -259,6 +283,7 @@ maybe('traffic analytics e2e', () => {
     expect(firstRow.rowCount).toBe(1)
     expect(firstRow.rows[0].requests).toBe('10')
     expect(firstRow.rows[0].visitors).toBe('2')
+    expect(firstRow.rows[0].claim_id).toBe(`hst_${suffix}`)
 
     const second = await rollupTrafficDay(pool, now)
     expect(second.hosts).toBe(1)
@@ -281,14 +306,113 @@ maybe('traffic analytics e2e', () => {
     expect((data.topPaths as unknown[]).length).toBe(2)
   })
 
+  it('deletes analytics on release and fences them from the next claimant', async () => {
+    const transferHost = `transfer-${suffix}.example.com`
+    await verifyCustomHostname(team, workerName, transferHost)
+    await pool.query(
+      `update plane_hostnames
+          set claimed_at=now()-interval '30 minutes', verified_at=now()-interval '29 minutes'
+        where hostname=$1`,
+      [transferHost]
+    )
+    const enable = await call('PUT', `/api/v1/teams/${team}/analytics/settings`, {
+      projectId: project,
+      topPathsEnabled: true,
+    })
+    expect(enable.status).toBe(200)
+
+    const start = minute(-10 * 60_000)
+    const first = await ingest([windowSnapshot(start, { hostname: transferHost })])
+    expect(first.status).toBe(200)
+    expect(first.body!.data).toMatchObject({ windows: 1, windowsDropped: 0 })
+    const {
+      rows: [claim],
+    } = await pool.query('select id from plane_hostnames where hostname=$1', [transferHost])
+    await pool.query(
+      `insert into plane_traffic_day
+         (cell_id,hostname,day,requests,bytes_in,bytes_out,visitors,claim_id)
+       values ($1,$2,'2026-01-02',5,10,20,2,$3)`,
+      [cell, transferHost, claim.id]
+    )
+    await pool.query(
+      `insert into plane_traffic_path_day
+         (cell_id,hostname,day,path,requests,bytes_out,claim_id)
+       values ($1,$2,'2026-01-02','/old',5,20,$3)`,
+      [cell, transferHost, claim.id]
+    )
+    await pool.query(
+      `insert into plane_traffic_country_day
+         (cell_id,hostname,day,country,requests,claim_id)
+       values ($1,$2,'2026-01-02','US',5,$3)`,
+      [cell, transferHost, claim.id]
+    )
+    const beforeDelete = await query(
+      `hostname=${transferHost}&from=${start}&to=${start + 60_000}&granularity=minute&top=5`
+    )
+    expect((beforeDelete.totals as { requests: number }).requests).toBe(10)
+    expect((beforeDelete.topPaths as unknown[]).length).toBe(2)
+
+    const detach = await call('DELETE', `${hostnamesPath(team, workerName)}/${transferHost}`)
+    expect(detach.status).toBe(200)
+    const leftover = await pool.query(
+      `select
+         (select count(*)::int from plane_traffic_minute where hostname=$1) as minute,
+         (select count(*)::int from plane_traffic_visitor_minute where hostname=$1) as visitors,
+         (select count(*)::int from plane_traffic_path_minute where hostname=$1) as paths,
+         (select count(*)::int from plane_traffic_country_minute where hostname=$1) as countries,
+         (select count(*)::int from plane_traffic_day where hostname=$1) as day,
+         (select count(*)::int from plane_traffic_path_day where hostname=$1) as path_days,
+         (select count(*)::int from plane_traffic_country_day where hostname=$1) as country_days`,
+      [transferHost]
+    )
+    expect(leftover.rows[0]).toEqual({
+      minute: 0,
+      visitors: 0,
+      paths: 0,
+      countries: 0,
+      day: 0,
+      path_days: 0,
+      country_days: 0,
+    })
+
+    await verifyCustomHostname(teamB, workerBName, transferHost)
+    const afterReclaim = await query(
+      `hostname=${transferHost}&from=${start}&to=${start + 60_000}&granularity=minute&top=5`,
+      teamB
+    )
+    expect((afterReclaim.totals as { requests: number }).requests).toBe(0)
+    expect(afterReclaim.points).toEqual([])
+    expect(afterReclaim.topPaths).toEqual([])
+    expect(afterReclaim.topCountries).toEqual([])
+
+    const replay = await ingest([windowSnapshot(start, { hostname: transferHost })])
+    expect(replay.status).toBe(200)
+    expect(replay.body!.data).toMatchObject({ windows: 0, windowsDropped: 1 })
+    const afterReplay = await query(
+      `hostname=${transferHost}&from=${start}&to=${start + 60_000}&granularity=minute&top=5`,
+      teamB
+    )
+    expect((afterReplay.totals as { requests: number }).requests).toBe(0)
+
+    const freshStart = minute(60_000)
+    const fresh = await ingest([windowSnapshot(freshStart, { hostname: transferHost })])
+    expect(fresh.status).toBe(200)
+    expect(fresh.body!.data).toMatchObject({ windows: 1, windowsDropped: 0 })
+    const freshData = await query(
+      `hostname=${transferHost}&from=${freshStart}&to=${freshStart + 60_000}&granularity=minute&top=5`,
+      teamB
+    )
+    expect((freshData.totals as { requests: number }).requests).toBe(10)
+  })
+
   it('prunes minute and daily data outside the configured windows', async () => {
     const old = minute(-72 * 60 * 60_000)
     expect((await ingest([windowSnapshot(old)])).status).toBe(200)
     await pool.query(
       `insert into plane_traffic_day
-         (cell_id,hostname,day,requests,bytes_in,bytes_out,visitors)
-       values ($1,$2,'2020-01-01',1,1,1,1)`,
-      [cell, hostname]
+         (cell_id,hostname,day,requests,bytes_in,bytes_out,visitors,claim_id)
+       values ($1,$2,'2020-01-01',1,1,1,1,$3)`,
+      [cell, hostname, `hst_${suffix}`]
     )
     await pruneTraffic(pool, 48, 400)
     const minuteLeft = await pool.query(
