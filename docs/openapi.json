@@ -15373,7 +15373,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_preview_settings",
@@ -15569,7 +15570,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews": {
@@ -15679,7 +15681,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}": {
@@ -15778,7 +15781,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       },
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_previews_by_previewId",
@@ -15870,7 +15874,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve": {
@@ -16000,7 +16005,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/link": {
@@ -16100,7 +16106,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume": {
@@ -16204,7 +16211,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy": {
@@ -18556,7 +18564,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars": {
@@ -19161,7 +19170,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps": {
@@ -19444,7 +19454,8 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store": {
@@ -22078,7 +22089,8 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects": {
@@ -22992,7 +23004,8 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_preview_settings",
@@ -23149,7 +23162,8 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews": {
@@ -23257,7 +23271,8 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}": {
@@ -23356,7 +23371,8 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       },
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_previews_by_previewId",
@@ -23446,7 +23462,8 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve": {
@@ -23576,7 +23593,8 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link": {

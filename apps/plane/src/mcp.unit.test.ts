@@ -284,6 +284,19 @@ describe('MCP operation access policy', () => {
     }
   })
 
+  it('refuses the container preview link route before dispatch', () => {
+    const concrete = resolveManagementRoute(
+      policy.routes,
+      'POST',
+      '/api/v1/cells/cell/teams/team/containers/app/git-deploy/previews/0123456789abcdef01234567/link'
+    )
+    expect(concrete).toEqual({
+      method: 'POST',
+      path: '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link',
+    })
+    expect(isMcpOperationDenied(policy, concrete!.method, concrete!.path)).toBe(true)
+  })
+
   it('fails closed for excluded operations without x-mcp: true and for undocumented routes', () => {
     const synthetic = mcpAccessPolicyFromOpenApi(app, {
       openapi: '3.1.0',

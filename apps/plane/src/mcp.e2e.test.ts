@@ -433,6 +433,10 @@ maybe('MCP OAuth and meta-tools', () => {
         'POST',
         '/api/v1/cells/cell/teams/team/workers/worker/git-deploy/previews/0123456789abcdef01234567/link',
       ],
+      [
+        'POST',
+        '/api/v1/cells/cell/teams/team/containers/app/git-deploy/previews/0123456789abcdef01234567/link',
+      ],
       ['GET', '/api/v1/backups/0123456789abcdef01234567ab/download'],
       ['POST', '/api/v1/backups'],
       ['POST', '/api/v1/backup-destinations'],

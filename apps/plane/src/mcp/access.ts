@@ -140,6 +140,40 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
     secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/link':
     secretUnavailable,
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link':
+    secretUnavailable,
+
+  'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/migrations/preview':
+    reviewedAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview':
+    reviewedAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview': reviewedAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/detection-preview':
+    reviewedAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/preview-settings':
+    reviewedAllowed,
+  'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/preview-settings':
+    writeOnlySecretAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews': reviewedAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId':
+    reviewedAllowed,
+  'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/approve':
+    reviewedAllowed,
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId':
+    reviewedAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings':
+    reviewedAllowed,
+  'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings':
+    writeOnlySecretAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews': reviewedAllowed,
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId':
+    reviewedAllowed,
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/approve':
+    reviewedAllowed,
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/resume':
+    reviewedAllowed,
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId':
+    reviewedAllowed,
 
   // Team authorization settings (member container-deploy permission) and the
   // audit log. The audit list endpoint also serves the full CSV/NDJSON export
@@ -259,6 +293,8 @@ const SENSITIVE_SEGMENT_SUBSTRINGS = [
   'backup',
   'download',
   'export',
+  'link',
+  'preview',
   'token',
   'secret',
   'credential',

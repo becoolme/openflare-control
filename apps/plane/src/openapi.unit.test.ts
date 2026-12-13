@@ -125,6 +125,8 @@ describe('OpenAPI management spec', () => {
       '/api/v1/ssh-keys',
       '/api/v1/signing-key',
       '/api/v1/things/:tokenId',
+      '/api/v1/things/:id/link',
+      '/api/v1/things/:id/preview',
     ])
       expect(requiresExplicitMcpDecision(path), path).toBe(true)
     for (const path of [
@@ -139,6 +141,12 @@ describe('OpenAPI management spec', () => {
     expect(op('POST', '/api/v1/api-keys')).toMatchObject({ 'x-mcp': false })
     expect(op('POST', '/api/v1/auth/sign-in')).toMatchObject({ 'x-mcp': false })
     expect(op('POST', '/api/v1/cells/:cellId/token')).toMatchObject({ 'x-mcp': false })
+    expect(
+      op(
+        'POST',
+        '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link'
+      )
+    ).toMatchObject({ 'x-mcp': false })
     expect(
       op('PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key')
     ).toMatchObject({ 'x-mcp': true })
