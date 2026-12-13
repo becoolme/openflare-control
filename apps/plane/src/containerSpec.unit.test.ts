@@ -10,6 +10,7 @@ import {
 } from './containerSpec.js'
 
 const IMAGE = 'ghcr.io/acme/api@sha256:' + 'a'.repeat(64)
+const DIGEST = 'sha256:' + 'b'.repeat(64)
 
 const createBody = (extra: Record<string, unknown> = {}) =>
   createContainerInput.parse({
@@ -20,6 +21,42 @@ const createBody = (extra: Record<string, unknown> = {}) =>
     volumes: [{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }],
     ...extra,
   })
+
+describe('image reference intake', () => {
+  it('accepts tags and strict digest pins', () => {
+    for (const image of [
+      'mysql:8.4',
+      'nginx',
+      'ghcr.io/acme/api:1.2.3',
+      `ghcr.io/acme/api@${DIGEST}`,
+      `ghcr.io/acme/api:1.2.3@${DIGEST}`,
+    ])
+      expect(() => createBody({ image }), image).not.toThrow()
+  })
+
+  it('rejects references the registry parser would refuse', () => {
+    for (const image of [
+      'ghcr.io/Acme/api:1',
+      'ghcr.io/acme//api:1',
+      'ghcr.io/acme/api:',
+      'https://ghcr.io/acme/api:1',
+      'ghcr.io/acme/api 1',
+    ])
+      expect(() => createBody({ image }), image).toThrow()
+  })
+
+  it('rejects a hand-built spec whose digest name is outside the grammar', () => {
+    const base = specFromCreate(createBody(), IMAGE)
+    for (const image of [
+      `ghcr.io/Acme/api@sha256:${'a'.repeat(64)}`,
+      `ghcr.io/acme/api@latest`,
+      `@sha256:${'a'.repeat(64)}`,
+    ])
+      expect(() => assertContainerSpec({ ...base, image }, []), image).toThrow(
+        /image must resolve to a digest/
+      )
+  })
+})
 
 describe('container stop timeout', () => {
   it('stores an explicit stop timeout from create and exposes it', () => {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { OutboundDnsLookup } from './outboundUrl.js'
 import {
   assertCredentialScope,
+  assertDigestRefRegistryAllowed,
   createImageDigestResolver,
   imageIdentity,
   imageManifestTokenScope,
@@ -84,5 +86,95 @@ describe('image resolver credential scope', () => {
     await expect(resolve(`ghcr.io/other/api@${DIGEST}`, { credential })).rejects.toMatchObject({
       errorCode: 'OF_REGISTRY_CREDENTIAL_SCOPE',
     })
+  })
+})
+
+describe('digest-pinned registry classification', () => {
+  const neverLookup = (async () => {
+    throw new Error('a digest-pinned reference must not resolve DNS')
+  }) as OutboundDnsLookup
+
+  it('refuses literal loopback, private, link-local and metadata registries without a lookup', async () => {
+    let lookups = 0
+    const resolve = createImageDigestResolver({
+      resolve: async () => {
+        lookups += 1
+        return [{ address: '203.0.113.10', family: 4 }]
+      },
+    })
+    for (const registry of [
+      '127.0.0.1',
+      '127.0.0.1:5000',
+      '10.1.2.3',
+      '172.16.4.5:5000',
+      '192.168.1.7',
+      '169.254.169.254',
+      '100.64.0.9',
+      '0.0.0.0',
+      '224.0.0.1',
+    ]) {
+      await expect(resolve(`${registry}/acme/api@${DIGEST}`), registry).rejects.toMatchObject({
+        status: 422,
+        errorCode: 'OF_IMAGE_REGISTRY_BLOCKED',
+      })
+    }
+    expect(lookups).toBe(0)
+  })
+
+  it('refuses loopback and cloud metadata registry names', async () => {
+    const resolve = createImageDigestResolver({ resolve: neverLookup })
+    for (const registry of [
+      'localhost',
+      'localhost:5000',
+      'registry.localhost',
+      'metadata.google.internal',
+    ]) {
+      await expect(resolve(`${registry}/acme/api@${DIGEST}`), registry).rejects.toMatchObject({
+        errorCode: 'OF_IMAGE_REGISTRY_BLOCKED',
+      })
+    }
+  })
+
+  it('keeps a globally routable literal and the allowlisted first-party registry', async () => {
+    const resolve = createImageDigestResolver({ resolve: neverLookup })
+    await expect(resolve(`8.8.8.8/acme/api@${DIGEST}`)).resolves.toBe(`8.8.8.8/acme/api@${DIGEST}`)
+
+    const privateHost = '10.1.2.3:5000'
+    const resolver = createImageDigestResolver({
+      resolve: neverLookup,
+      allowedPrivateRegistryHosts: [privateHost],
+    })
+    await expect(resolver(`${privateHost}/team/app@${DIGEST}`)).resolves.toBe(
+      `${privateHost}/team/app@${DIGEST}`
+    )
+    // The allowlist widens RFC 1918 only; loopback stays blocked.
+    const loopback = createImageDigestResolver({
+      resolve: neverLookup,
+      allowedPrivateRegistryHosts: ['127.0.0.1:5000'],
+    })
+    await expect(loopback(`127.0.0.1:5000/acme/api@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_REGISTRY_BLOCKED',
+    })
+  })
+
+  it('refuses a malformed digest-pinned name instead of short-circuiting it', async () => {
+    const resolve = createImageDigestResolver({ resolve: neverLookup })
+    for (const image of [
+      `ghcr.io/Acme/api@${DIGEST}`,
+      `ghcr.io/acme//api@${DIGEST}`,
+      `ghcr.io/acme/api@sha256:${'a'.repeat(63)}`,
+      `ghcr.io/acme/api:latest@${DIGEST}?`,
+    ]) {
+      await expect(resolve(image), image).rejects.toMatchObject({ errorCode: 'OF_IMAGE_INVALID' })
+    }
+  })
+
+  it('classifies a parsed digest reference without dialing it', () => {
+    expect(assertDigestRefRegistryAllowed(`ghcr.io/acme/api@${DIGEST}`)).toBe(
+      `ghcr.io/acme/api@${DIGEST}`
+    )
+    expect(() => assertDigestRefRegistryAllowed(`localhost:5000/x@${DIGEST}`)).toThrow(
+      /not reachable from a cell/
+    )
   })
 })

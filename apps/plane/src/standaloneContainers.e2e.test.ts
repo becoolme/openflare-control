@@ -19,7 +19,7 @@ import {
   type BundleStore,
   type SnapshotSigningContext,
 } from 'openflare-control'
-import { createApp } from './routes.js'
+import { createApp, type AppDeps } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -48,6 +48,7 @@ class NoBundles implements BundleStore {
 maybe('standalone containers e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let strictApp: ReturnType<typeof createApp>
   let store: ReturnType<typeof createPlaneStore>
   let signing: SnapshotSigningContext
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
@@ -65,6 +66,18 @@ maybe('standalone containers e2e', () => {
     const res = await app.request(path, {
       method,
       headers: { authorization: auth, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+  }
+
+  /** Same request against the app whose image resolver is the production one
+   * (strict digest grammar + registry address classification, no lookup). */
+  async function strictCall(method: string, path: string, body?: unknown) {
+    const res = await strictApp.request(path, {
+      method,
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     const text = await res.text()
@@ -108,7 +121,7 @@ maybe('standalone containers e2e', () => {
     store = createPlaneStore(pool)
     signing = resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef')
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
-    app = createApp({
+    const baseDeps: AppDeps = {
       metrics: testMetricsStore(),
       store,
       pool,
@@ -150,12 +163,16 @@ maybe('standalone containers e2e', () => {
         pendingWindowMs: 30 * 60_000,
         intervalMs: 600_000,
       },
+    }
+    app = createApp({
+      ...baseDeps,
       resolveImageDigest: async (image, opts) => {
         resolved.push(image)
         resolvedCredentials.push(opts?.credential)
         return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`
       },
     })
+    strictApp = createApp(baseDeps)
     for (const c of [cell, bareCell]) {
       await pool.query(
         'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
@@ -191,6 +208,27 @@ maybe('standalone containers e2e', () => {
     expect(res.body.error?.code ?? res.body.code).toBe('standalone_containers_unsupported')
     const left = await pool.query('select 1 from plane_containers where cluster_id=$1', [bareCell])
     expect(left.rowCount).toBe(0)
+  })
+
+  it('refuses a digest-pinned image from a cell-internal registry before creating anything', async () => {
+    const images = [
+      `169.254.169.254/acme/api@${DIGEST}`,
+      `127.0.0.1:5000/acme/api@${DIGEST}`,
+      `10.0.0.7/acme/api@${DIGEST}`,
+      `localhost:5000/acme/api@${DIGEST}`,
+      `metadata.google.internal/acme/api@${DIGEST}`,
+    ]
+    for (const [index, image] of images.entries()) {
+      const name = `probe-${index}`
+      const res = await strictCall('POST', base, createBody(name, { image }))
+      expect(res.status, image).toBe(422)
+      expect(res.body.error?.code ?? res.body.code, image).toBe('OF_IMAGE_REGISTRY_BLOCKED')
+      const rows = await pool.query(
+        'select 1 from plane_containers where cluster_id=$1 and name=$2',
+        [cell, name]
+      )
+      expect(rows.rowCount, image).toBe(0)
+    }
   })
 
   it('rejects privileged or unknown spec fields', async () => {

@@ -116,6 +116,13 @@ describe('standalone containers in compute.desired', () => {
     ])
   })
 
+  it('emits a tag-and-digest reference unchanged', () => {
+    const image = 'ghcr.io/acme/api:1.0@sha256:' + 'c'.repeat(64)
+    const built = build([worker()], state({ containers: [container({ image })] }))
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.standaloneContainers![0]!.image).toBe(image)
+  })
+
   it('creates tenant entries for container-only tenants', () => {
     const built = build([], state({ workerNetworks: {}, containers: [container({ routes: [] })] }))
     expect(built.payload.tenants.map((t) => t.tenantId)).toEqual(['t1'])
@@ -124,6 +131,10 @@ describe('standalone containers in compute.desired', () => {
 
   it.each([
     ['tag image', { image: 'ghcr.io/acme/api:latest' }],
+    ['uppercase repository', { image: 'ghcr.io/Acme/api@sha256:' + 'b'.repeat(64) }],
+    ['digest marker without a name', { image: '@sha256:' + 'b'.repeat(64) }],
+    ['non-digest suffix', { image: 'ghcr.io/acme/api@latest' }],
+    ['empty repository component', { image: 'ghcr.io/acme//api@sha256:' + 'b'.repeat(64) }],
     ['replicas with volumes', { replicas: 2 }],
     ['mount under /proc', { volumes: [{ volumeId: 'v', mountPath: '/proc/x', readOnly: false }] }],
     ['unnormalized mount', { volumes: [{ volumeId: 'v', mountPath: '/a/../b', readOnly: false }] }],

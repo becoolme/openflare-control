@@ -18,7 +18,9 @@ import {
   OF_MAX_CONTAINER_PORTS,
   OF_MAX_CONTAINER_REPLICAS,
   OF_MAX_CONTAINER_VOLUMES,
+  OF_MAX_IMAGE_REFERENCE_BYTES,
   OfControlError,
+  parseImageReference,
   validContainerImageDigestRef,
   validContainerInstanceSize,
   validContainerMountPath,
@@ -110,14 +112,15 @@ export const envValue = z
 export const containerImageRef = z
   .string()
   .min(1)
-  .max(512)
-  .refine(
-    (v) =>
-      !v.includes('://') &&
-      !/\s/.test(v) &&
-      ![...v].some((ch) => ch <= ' ' || ch === '\x7f' || ch === '"' || ch === '\\'),
-    'invalid image reference'
-  )
+  .max(OF_MAX_IMAGE_REFERENCE_BYTES)
+  .refine((v) => {
+    try {
+      parseImageReference(v)
+      return true
+    } catch {
+      return false
+    }
+  }, 'invalid image reference')
 
 const credentialRef = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
 

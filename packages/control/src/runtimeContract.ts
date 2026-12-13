@@ -129,6 +129,11 @@ export const OF_CONTROL_ONLY_LIMITS: readonly OfControlOnlyLimit[] = [
     control: 'OF_MAX_WORKER_ENV_VALUE_BYTES',
     reason: 'request-side var/secret value bound; resolved bindings carry the render value only',
   },
+  {
+    control: 'OF_MAX_IMAGE_REFERENCE_BYTES',
+    reason:
+      'control-plane spelling bound on a stored image reference; the pinned runtime validates the reference grammar itself',
+  },
 ]
 
 export interface OfPendingRuntimeCapability {

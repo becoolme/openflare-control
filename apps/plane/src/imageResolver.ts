@@ -12,18 +12,30 @@
  * connection — the registry and its token realm — goes over HTTPS through the
  * SSRF-pinned DNS lookup shared with the MCP CIMD fetcher, so a user-supplied
  * registry name can never reach loopback, RFC 1918, link-local or metadata
- * addresses, including via DNS rebinding.
+ * addresses, including via DNS rebinding. A digest-pinned reference skips the
+ * lookup, so it is parsed with the same strict grammar and its literal
+ * registry address is classified before the plane accepts it.
  */
 import { request as httpsRequest } from 'node:https'
 import { lookup as dnsLookup } from 'node:dns/promises'
-import { OfControlError, validContainerImageDigestRef } from 'openflare-control'
+import { isIP } from 'node:net'
+import {
+  OF_DOCKER_HUB_REGISTRY,
+  OfControlError,
+  normalizeRegistryHost,
+  parseImageReference,
+  validContainerImageDigestRef,
+} from 'openflare-control'
 import type { McpDnsLookup } from './mcp/oauth.js'
 import {
   createPinnedLookup,
   globallyRoutableIp,
+  loopbackOrMetadataHostname,
   privateNetworkOrPublicIp,
   type AddressGuard,
 } from './outboundUrl.js'
+
+export { normalizeRegistryHost, parseImageReference }
 
 /** A decrypted team registry credential (plane_registry_credentials). */
 export interface RegistryCredential {
@@ -39,62 +51,6 @@ export type ResolveImageDigest = (
   image: string,
   opts?: { credentialRef?: string; credential?: RegistryCredential }
 ) => Promise<string>
-
-interface ParsedImage {
-  registry: string
-  repository: string
-  reference: string
-}
-
-const DOCKER_HUB = 'registry-1.docker.io'
-
-export function parseImageReference(image: string): ParsedImage {
-  const bad = () =>
-    new OfControlError(422, `Invalid image reference '${image}'`, 'OF_IMAGE_INVALID')
-  if (!image || image.length > 512 || /[\s"\\]/.test(image) || image.includes('://')) throw bad()
-  let rest = image
-  let reference = 'latest'
-  const at = rest.indexOf('@')
-  if (at >= 0) {
-    reference = rest.slice(at + 1)
-    rest = rest.slice(0, at)
-  } else {
-    const slash = rest.lastIndexOf('/')
-    const colon = rest.lastIndexOf(':')
-    if (colon > slash) {
-      reference = rest.slice(colon + 1)
-      rest = rest.slice(0, colon)
-    }
-  }
-  const parts = rest.split('/')
-  let registry = DOCKER_HUB
-  if (parts.length > 1 && /[.:]|^localhost$/.test(parts[0]!)) {
-    registry = parts.shift()!
-    if (registry === 'docker.io' || registry === 'index.docker.io') registry = DOCKER_HUB
-  }
-  if (registry === DOCKER_HUB && parts.length === 1) parts.unshift('library')
-  const repository = parts.join('/')
-  if (
-    !/^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$/.test(
-      repository
-    )
-  )
-    throw bad()
-  if (!/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|sha256:[0-9a-f]{64})$/.test(reference)) throw bad()
-  if (!/^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/.test(registry)) throw bad()
-  return { registry, repository, reference }
-}
-
-/** Normalize a registry host the way the cell runner does: Docker Hub's
- * aliases collapse to `docker.io`, everything else is lowercased. Returns
- * null for anything that is not `host[:port]`. */
-export function normalizeRegistryHost(input: string): string | null {
-  const host = input.trim().toLowerCase()
-  if (host.length > 253 || !/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(host)) return null
-  if (!/[a-z0-9]/.test(host) || host.startsWith('.') || host.startsWith('-')) return null
-  if (['docker.io', 'index.docker.io', 'registry-1.docker.io'].includes(host)) return 'docker.io'
-  return host
-}
 
 /**
  * Address guard for one manifest-resolution request (image build pipeline
@@ -116,13 +72,52 @@ export function registryAddressGuard(
   return globallyRoutableIp
 }
 
+function registryHostname(registry: string): string {
+  const colon = registry.lastIndexOf(':')
+  return colon >= 0 ? registry.slice(0, colon) : registry
+}
+
+/**
+ * A digest-pinned reference skips the registry round trip, so the pinned
+ * lookup that classifies a tag's registry address never runs. Apply the same
+ * classification to the literal part of the reference before returning it:
+ *
+ * - a literal address must pass the registry's address guard, so loopback,
+ *   RFC 1918, link-local, CGNAT, documentation and metadata addresses are
+ *   refused unless the host is the allowlisted first-party registry;
+ * - a loopback or cloud metadata hostname (`localhost`, `*.localhost`,
+ *   `metadata.google.internal`, …) is always refused.
+ *
+ * A DNS name is not resolved here: naming a private address does not make the
+ * plane dial it, and the cell's pull-time lookup still classifies the answer.
+ */
+export function assertDigestRefRegistryAllowed(
+  image: string,
+  allowedPrivateRegistryHosts: readonly string[] = []
+): string {
+  const parsed = parseImageReference(image)
+  const hostname = registryHostname(parsed.registry)
+  const blocked = isIP(hostname)
+    ? !registryAddressGuard(parsed.registry, allowedPrivateRegistryHosts)(hostname)
+    : loopbackOrMetadataHostname(hostname)
+  if (blocked)
+    throw new OfControlError(
+      422,
+      `Image registry '${parsed.registry}' is not reachable from a cell; use a digest-pinned image from an allowed registry`,
+      'OF_IMAGE_REGISTRY_BLOCKED'
+    )
+  return image
+}
+
 /** `{registry, repository}` as the runner's `normalized_image_identity` sees
  * it (Docker Hub = `docker.io`, `library/` for official images). */
 export function imageIdentity(image: string): { registry: string; repository: string } {
   const parsed = parseImageReference(image)
   return {
     registry:
-      parsed.registry === DOCKER_HUB ? 'docker.io' : (normalizeRegistryHost(parsed.registry) ?? ''),
+      parsed.registry === OF_DOCKER_HUB_REGISTRY
+        ? 'docker.io'
+        : (normalizeRegistryHost(parsed.registry) ?? ''),
     repository: parsed.repository,
   }
 }
@@ -356,7 +351,11 @@ export function createImageDigestResolver(opts: ManifestResolverOptions = {}): R
   return async (image, resolveOpts) => {
     const credential = resolveOpts?.credential
     if (credential) assertCredentialScope(image, credential)
-    if (validContainerImageDigestRef(image)) return image
+    // A digest-pinned reference needs no registry round trip, but it is still
+    // parsed strictly and its registry address classified: that lookup is the
+    // only earlier place those checks ran.
+    if (validContainerImageDigestRef(image))
+      return assertDigestRefRegistryAllowed(image, resolved.allowedPrivateRegistryHosts)
     const failure = (why: string) =>
       new OfControlError(
         422,

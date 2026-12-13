@@ -11,6 +11,7 @@
  */
 import { isIP } from 'node:net'
 import type { OfStandaloneContainerView, OfStandaloneState } from './domainTypes.js'
+import { validContainerImageDigestRef } from './imageReference.js'
 import { validOfHostname, validOfIdentifier } from './ofValidation.js'
 
 export const OF_MAX_STANDALONE_CONTAINERS_PER_TENANT = 128
@@ -82,15 +83,6 @@ export function validContainerMountPath(value: unknown): value is string {
   const parts = value.slice(1).split('/')
   if (parts.some((p) => p === '' || p === '.' || p === '..')) return false
   return !FORBIDDEN_MOUNT_ROOTS.some((root) => value === root || value.startsWith(root + '/'))
-}
-
-export function validContainerImageDigestRef(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > 512)
-    return false
-  // eslint-disable-next-line no-control-regex -- reject control characters
-  if (value.includes('://') || /[\s"\\\x00-\x1f\x7f]/.test(value)) return false
-  const at = value.split('@')
-  return at.length === 2 && at[0]!.length > 0 && /^sha256:[0-9a-f]{64}$/.test(at[1]!)
 }
 
 export function validContainerInstanceSize(
