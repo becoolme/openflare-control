@@ -52,7 +52,7 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 
 ## 加密（默认必需，除非显式接受明文）
 
-归档里的 `state/.env` 含 `PLANE_SECRETS_KEY`、签名密钥和 admin token，数据库里的密文配上这把密钥即可全部解开。**未加密的备份一旦泄露（本地卷、S3 桶、运维笔记本），等于整套实例沦陷。**因此加密是默认且必需的行为：没有配置收件人时 `backup-runner` 拒绝启动（重启循环、日志可见），绝不会悄悄写出一份明文归档。只有在显式设置 `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1`（容器内为 `BACKUP_ALLOW_PLAINTEXT=1`）时，runner 才会接受明文产物并打印 WARNING；这个开关只用于明确接受风险的诊断或一次性迁移，不要留在生产环境。
+归档里的 `state/.env` 含 `PLANE_SECRETS_KEY`、签名密钥和 admin token，数据库里的密文配上这把密钥即可全部解开。**未加密的备份一旦泄露（本地卷、S3 桶、运维笔记本），等于整套实例沦陷。**因此加密是默认且必需的行为：没有配置收件人时 `backup-runner` 会让每个备份任务在暂存或写盘之前直接失败（console Backups 页和 `ofctl doctor` 可见，runner 日志打印原因），绝不会悄悄写出一份明文归档。runner 进程本身保持运行，所以全新安装和面板升级不会因为还没配置密钥而失败。只有在显式设置 `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1`（容器内为 `BACKUP_ALLOW_PLAINTEXT=1`）时，runner 才会接受明文产物并打印 WARNING；这个开关只用于明确接受风险的诊断或一次性迁移，不要留在生产环境。
 
 开启方式是 [age](https://age-encryption.org) 公钥加密：主机上只放**公钥**，私钥（identity）离线保存。
 
@@ -65,7 +65,7 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 ```
 
 - 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档文件；S3 副本上传的就是密文。打包前的输入（pg_dump、state 副本）在 backup-data 卷上的 0700 暂存目录 `.work-<id>` 里，任务结束即删除，runner 被强杀遗留的暂存目录在下次启动时清理
-- 没有收件人（且没有显式 `BACKUP_ALLOW_PLAINTEXT=1`）时 runner **启动即失败**；配置了收件人但 age 不可用 / 收件人无效时同样启动失败，绝不静默回退到明文
+- 没有收件人（且没有显式 `BACKUP_ALLOW_PLAINTEXT=1`）时每个备份任务**直接失败**、不写任何产物；配置了收件人但 age 不可用 / 收件人无效时 runner **启动即失败**，绝不静默回退到明文
 - 安装器拒绝把 identity（`AGE-SECRET-KEY-...`）写进配置；也不要把 identity 放进 `state/`——它本身就在备份里
 - 建议至少两个收件人（例如一把日常 key + 一把锁在保险柜里的 break-glass key），丢失全部 identity 意味着加密备份无法恢复
 - 开启前产生的旧备份仍是明文（console 会提示数量），按保留策略自然淘汰，或在 Backups 页手动删除；已上传到 S3 的旧明文对象需在桶里自行删除

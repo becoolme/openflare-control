@@ -1275,8 +1275,8 @@ render_env_content() {
     content+="OF_TLS_BIND=$OF_TLS_BIND"$'\n'
   fi
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
-  # Public age recipients only; empty makes backup-runner refuse to start
-  # unless OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1 is explicitly recorded below.
+  # Public age recipients only; empty makes backup-runner fail every backup
+  # job unless OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1 is explicitly recorded below.
   # The identity never lives on this host. Single-quoted: ssh recipients
   # contain a space. restore.sh hands this file to compose through --env-file
   # (never a shell source); compose and dotenv_get both strip the quotes.

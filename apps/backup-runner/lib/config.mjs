@@ -93,7 +93,7 @@ export function loadConfig(env = process.env) {
   const ageRecipients = parseAgeRecipients(envSecret('BACKUP_AGE_RECIPIENTS', env))
 
   // Secure by default: without a recipient the archive would carry the master
-  // key in plaintext, so the runner refuses to start or write. This override
+  // key in plaintext, so the runner refuses to write any artifact. This override
   // is the only way to accept that trade-off, and it must be explicit.
   const allowPlaintext = booleanFlag(env.BACKUP_ALLOW_PLAINTEXT, 'BACKUP_ALLOW_PLAINTEXT')
 
