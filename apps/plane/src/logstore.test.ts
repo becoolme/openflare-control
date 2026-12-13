@@ -165,6 +165,59 @@ describe('LogStore', () => {
     }
   })
 
+  it("does not attach another team's outcome sharing invocation id and timestamp (#909)", () => {
+    const f = fixture()
+    try {
+      // Attacker rows first, victim outcome second: the unscoped lookup
+      // ordered by id desc would pick the victim's richer row.
+      f.store.writeBatch('cell-a', 'boot-2', [
+        record({
+          workerId: 'team-b:api',
+          teamId: 'team-b',
+          seq: 1,
+          invocationId: 'inv-shared',
+          message: 'attacker log line',
+          tsMs: now - 10,
+        }),
+        record({
+          workerId: 'team-b:api',
+          teamId: 'team-b',
+          seq: 2,
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          tsMs: now,
+        }),
+      ])
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({
+          seq: 1,
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          tsMs: now,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url: 'https://victim.internal/secret-path',
+            status: 200,
+            cpuMs: 1,
+            wallMs: 5,
+          },
+        }),
+      ])
+      const invocations = f.store.invocationPage({ teamIds: ['team-b'], limit: 10 })
+      expect(invocations.invocations).toHaveLength(1)
+      // The team-b outcome carries no meta of its own; without team scoping
+      // the lookup would copy the victim's url into team-b's summary.
+      expect(invocations.invocations[0]!.url).toBeNull()
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('deletes expired and over-cap UTC day files', () => {
     const f = fixture({ retentionDays: 7, maxBytes: 0 })
     try {
