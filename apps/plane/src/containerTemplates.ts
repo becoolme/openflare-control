@@ -375,7 +375,7 @@ export interface TemplateConnection {
 export function templateConnection(
   templateId: string,
   name: string,
-  spec: Pick<ContainerSpec, 'env' | 'ports'>,
+  spec: Pick<ContainerSpec, 'env' | 'ports' | 'command'>,
   publicEndpoint: { address: string; hostPort: number } | null,
   password = '***'
 ): TemplateConnection | null {
@@ -389,10 +389,17 @@ export function templateConnection(
     ? (spec.env.find((entry) => entry.name === databaseInput.env)?.value ??
       String(databaseInput.default ?? 'app'))
     : undefined
+  const declaredUser = t.outputs.user?.value ?? ''
+  const hasApplicationRoleInit = (spec.command ?? []).some((part) =>
+    part.includes('.openflare-application-role')
+  )
   const vars: Record<string, string> = {
     host,
     port: String(port),
-    user: t.outputs.user?.value ?? '',
+    user:
+      templateId === 'postgres' && declaredUser === 'app' && !hasApplicationRoleInit
+        ? 'postgres'
+        : declaredUser,
     password,
     database: database ?? '',
   }

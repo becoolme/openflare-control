@@ -254,6 +254,7 @@ describe('container templates', () => {
     })
     const spec = {
       env: body.env!,
+      ...(body.command ? { command: body.command } : {}),
       ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(templateConnection('postgres', 'db', spec, null)).toEqual({
@@ -278,6 +279,23 @@ describe('container templates', () => {
       internal: 'redis://:pw@cache.internal:6379',
       public: null,
       cli: "redis-cli -h cache.internal -p 6379 -a 'pw'",
+    })
+  })
+
+  it('keeps legacy PostgreSQL containers on the postgres user in connection strings', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    const legacySpec = {
+      env: body.env!,
+      ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templateConnection('postgres', 'db', legacySpec, null)).toEqual({
+      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
     })
   })
 
