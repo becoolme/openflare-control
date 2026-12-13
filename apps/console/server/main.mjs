@@ -180,8 +180,9 @@ const proxy = createProxy({
   planeUrl,
   adminToken,
   extraHeaders: { [LEGACY_BASIC_HEADER]: 'admin' },
+  trustProxy,
 })
-const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true })
+const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true, trustProxy })
 
 // Basic-auth browsers resend credentials cross-site. A custom header is not
 // something a simple cross-site form can add, so every ambient-privileged

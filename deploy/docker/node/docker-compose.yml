@@ -31,9 +31,16 @@ services:
       OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
       OF_CACHE_UPPER_URL: ${OF_CACHE_UPPER_URL:-}
     # The cell-router fleet reaches the ingress here — this is the one port
-    # a node must expose, and the installer documents firewalling it down
-    # to the management node's egress addresses.
-    ports: ['${OF_BIND:-0.0.0.0}:${OF_PORT:-8080}:8080']
+    # a node must expose. OF_BIND is required with no wildcard fallback:
+    # the installer binds the one interface facing the management node
+    # (a wildcard bind is an explicit --allow-wildcard-bind opt-in only),
+    # and the port must still be firewalled down to the management
+    # node's egress addresses. Rendering without OF_BIND fails closed
+    # instead of publishing tenant ingress on every interface.
+    ports:
+      [
+        '${OF_BIND:?set OF_BIND to the node interface facing the management node}:${OF_PORT:-8080}:8080',
+      ]
     volumes:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/of
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/of:ro

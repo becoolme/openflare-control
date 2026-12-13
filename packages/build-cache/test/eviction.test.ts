@@ -113,6 +113,34 @@ describe('eviction planning', () => {
     expect(result.targetMet).toBe(true)
   })
 
+  it('enforces a per-owner identity ceiling without touching protected state', () => {
+    const result = plan(
+      [
+        entry(1, { lastUsedAt: NOW - 5 * HOUR }),
+        entry(2, { lastUsedAt: NOW - 4 * HOUR }),
+        entry(3, { lastUsedAt: NOW - 3 * HOUR, protected: true }),
+        entry(4, { lastUsedAt: NOW - 2 * HOUR }),
+        entry(5, { lastUsedAt: NOW - HOUR, owner: OTHER_OWNER }),
+      ],
+      { perOwnerMaxEntries: 2 }
+    )
+    // Protected state counts toward the retained set but is never selected,
+    // so the two oldest unprotected identities are removed while the
+    // protected one and the newest unprotected one remain.
+    expect(result.evictions.map((item) => [item.storageId, item.reason])).toEqual([
+      [id(1), 'lru'],
+      [id(2), 'lru'],
+    ])
+    expect(result.evictions.every((item) => item.owner === OWNER)).toBe(true)
+    expect(result.remainingBytes).toBe(30)
+    expect(result.targetMet).toBe(true)
+  })
+
+  it('rejects an invalid per-owner identity ceiling', () => {
+    expect(() => plan([entry(1)], { perOwnerMaxEntries: -1 })).toThrow(BuildCachePolicyError)
+    expect(() => plan([entry(1)], { perOwnerMaxEntries: 1.5 })).toThrow(BuildCachePolicyError)
+  })
+
   it('treats an unmeasurable idle state as corrupt and evictable', () => {
     const result = plan([
       entry(1, { measurable: false, lastUsedAt: NOW - HOUR }),

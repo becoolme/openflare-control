@@ -3063,12 +3063,62 @@ create table if not exists plane_container_migration_volumes (
   -- protection keeps its own provenance and is never cleared by migration
   -- cleanup.
   backup_protected_by_migration boolean not null default false,
+  -- Target-volume probe and staged-restore evidence for the data-move step.
+  -- `target_probe_state` is READY only after the target cell's non-destructive
+  -- prepare phase succeeded; unknown/conflicting probes are recorded as
+  -- CONFLICT and the migration never mints an apply for this volume.
+  target_probe_state text check (
+    target_probe_state is null or target_probe_state in ('PENDING','READY','CONFLICT')
+  ),
+  target_probe_evidence jsonb check (
+    target_probe_evidence is null or jsonb_typeof(target_probe_evidence) = 'object'
+  ),
+  restore_id text,
+  restore_prepare_op_id text,
+  restore_apply_op_id text,
+  restore_stage_id text,
+  restore_status text,
+  restore_bytes bigint check (restore_bytes is null or restore_bytes >= 0),
+  restore_file_count bigint check (restore_file_count is null or restore_file_count >= 0),
+  restore_pre_volume text,
+  restore_error text,
+  restored_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   primary key (migration_id, volume_id)
 );
+alter table plane_container_migration_volumes add column if not exists target_probe_state text;
+alter table plane_container_migration_volumes add column if not exists target_probe_evidence jsonb;
+alter table plane_container_migration_volumes add column if not exists restore_id text;
+alter table plane_container_migration_volumes add column if not exists restore_prepare_op_id text;
+alter table plane_container_migration_volumes add column if not exists restore_apply_op_id text;
+alter table plane_container_migration_volumes add column if not exists restore_stage_id text;
+alter table plane_container_migration_volumes add column if not exists restore_status text;
+alter table plane_container_migration_volumes add column if not exists restore_bytes bigint;
+alter table plane_container_migration_volumes add column if not exists restore_file_count bigint;
+alter table plane_container_migration_volumes add column if not exists restore_pre_volume text;
+alter table plane_container_migration_volumes add column if not exists restore_error text;
+alter table plane_container_migration_volumes add column if not exists restored_at timestamptz;
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conname = 'plane_container_migration_volumes_target_probe_state_check') then
+    alter table plane_container_migration_volumes
+      add constraint plane_container_migration_volumes_target_probe_state_check
+      check (target_probe_state is null or target_probe_state in ('PENDING','READY','CONFLICT'));
+  end if;
+  if not exists (select 1 from pg_constraint
+                  where conname = 'plane_container_migration_volumes_target_probe_evidence_check') then
+    alter table plane_container_migration_volumes
+      add constraint plane_container_migration_volumes_target_probe_evidence_check
+      check (target_probe_evidence is null or jsonb_typeof(target_probe_evidence) = 'object');
+  end if;
+end
+$$;
 create index if not exists plane_container_migration_volumes_backup
   on plane_container_migration_volumes(backup_id) where backup_id is not null;
+create index if not exists plane_container_migration_volumes_restore
+  on plane_container_migration_volumes(restore_id) where restore_id is not null;
 
 create table if not exists plane_container_migration_events (
   event_id bigserial primary key,
@@ -4147,12 +4197,18 @@ create table if not exists plane_volume_restores (
   confirmed_by text,
   confirmed_at timestamptz,
   error text,
+  -- Set only for migration-owned restores. The migration data-move executor
+  -- adopts this row after a crash instead of minting a second prepare/apply.
+  migration_id text,
   created_at timestamptz not null default now(),
   started_at timestamptz,
   prepared_at timestamptz,
   apply_started_at timestamptz,
   finished_at timestamptz
 );
+alter table plane_volume_restores add column if not exists migration_id text;
+create index if not exists plane_volume_restores_migration
+  on plane_volume_restores(migration_id) where migration_id is not null;
 create index if not exists plane_volume_restores_volume on plane_volume_restores(volume_id, created_at desc);
 create index if not exists plane_volume_restores_backup on plane_volume_restores(backup_id);
 create unique index if not exists plane_volume_restores_prepare_op on plane_volume_restores(prepare_op_id);
