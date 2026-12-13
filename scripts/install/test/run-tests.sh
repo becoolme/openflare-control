@@ -7869,8 +7869,19 @@ test_ofctl_backup_delegates_to_plane() {
   printf 'artifact-bytes\n' >"$source"
   local sha
   sha=$(sha256_hex "$source")
+  # Regression coverage for the predictable, permissively-modeled backup
+  # temp file: a permissive source artifact and umask (below), plus symlinks
+  # pre-planted at the old predictable temp paths in a shared output
+  # directory. The copy must neither expose the artifact bytes through a
+  # world-readable temp file nor follow those symlinks.
+  chmod 644 "$source"
+  mkdir -p "$root/backups"
+  printf 'victim\n' >"$root/victim"
+  ln -s "$root/victim" "$root/backups/.$artifact.part.$$"
+  ln -s "$root/victim" "$root/backups/$artifact.sha256.part.$$"
   local out
   out=$(
+    umask 022
     ROOT=$root ARTIFACT="$artifact" SHA=$sha
     ofctl_begin_mutation() { return 0; }
     compose_container_for_service() { printf 'ctr-plane'; }
@@ -7887,8 +7898,14 @@ test_ofctl_backup_delegates_to_plane() {
       esac
     }
     installer_controlled_docker() {
-      if [[ $1 == cp ]]; then
-        cp "$ROOT/artifact-src" "$3"
+      if [[ $1 == exec && $3 == cat ]]; then
+        local found
+        found=$(find "$ROOT/backups" -type f 2>/dev/null | head -n 1)
+        if [[ -n $found ]]; then
+          printf '%s %s' "$(file_mode "$found")" "$(file_mode "$(dirname "$found")")" \
+            >"$ROOT/copy-tmp-mode"
+        fi
+        cat "$ROOT/artifact-src"
         return 0
       fi
       return 0
@@ -7911,6 +7928,22 @@ test_ofctl_backup_delegates_to_plane() {
   }
   assert_eq "$sha  $artifact" "$(cat "$root/backups/$artifact.sha256")" \
     'backup writes a sidecar from the verified local bytes' || return 1
+  assert_eq '600 700' "$(cat "$root/copy-tmp-mode")" \
+    'backup temp file is mode 0600 in a mode 0700 staging directory during the copy' || return 1
+  assert_eq '600' "$(file_mode "$root/backups/$artifact")" \
+    'copied backup artifact is mode 0600 when published' || return 1
+  assert_eq '600' "$(file_mode "$root/backups/$artifact.sha256")" \
+    'backup sidecar is mode 0600 when published' || return 1
+  assert_eq 'victim' "$(cat "$root/victim")" \
+    'pre-planted predictable temp symlink target is not overwritten' || return 1
+  [[ -L "$root/backups/.$artifact.part.$$" && -L "$root/backups/$artifact.sha256.part.$$" ]] || {
+    test_fail 'pre-planted predictable temp symlinks were replaced'
+    return 1
+  }
+  if compgen -G "$root/backups/.openflare-backup.*" >/dev/null; then
+    test_fail 'backup staging directory was left behind after a successful copy'
+    return 1
+  fi
 
   expect_failure_with 'E_BACKUP_FAILED' bash -c '
     INSTALLER_ROOT=$1
@@ -7948,12 +7981,20 @@ test_ofctl_backup_delegates_to_plane() {
       esac
     }
     installer_controlled_docker() {
-      if [[ $1 == cp ]]; then cp "$ROOT/wrong-src" "$3"; return 0; fi
+      if [[ $1 == exec && $3 == cat ]]; then cat "$ROOT/wrong-src"; return 0; fi
       return 0
     }
     OFCTL_POLL_INTERVAL=0
     ofctl_cmd_backup --output "$ROOT/backups-wrong" --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" "$artifact" || return 1
+  [[ ! -e "$root/backups-wrong/$artifact" ]] || {
+    test_fail 'digest-mismatch backup published an artifact'
+    return 1
+  }
+  if compgen -G "$root/backups-wrong/.openflare-backup.*" >/dev/null; then
+    test_fail 'backup staging directory was left behind after a digest mismatch'
+    return 1
+  fi
 
   # --dry-run never talks to the plane.
   out=$(
