@@ -472,6 +472,22 @@ maybe('container migration cutover/rollback e2e', () => {
     expect(retainedSource.stopped).toBe(true)
     expect(retainedSource.publicTcp).toBeUndefined()
 
+    // The source runner remains in reporting scope while the stopped shadow
+    // is retained, so control-plane evidence can distinguish a retained
+    // stopped instance from an orphaned report.
+    const retainedReport = await pushStatus(source, [
+      {
+        tenantId: team,
+        containerId: fixture.containerId,
+        deploymentId: fixture.deploymentId,
+        desiredReplicas: 0,
+        readyReplicas: 0,
+        stopped: true,
+        instances: [],
+      },
+    ])
+    expect(retainedReport.data).toMatchObject({ accepted: 1, ignored: 0 })
+
     // Render inputs for the retained source shadow come from the sealed
     // frozen snapshot, not mutable post-migration secret rows.
     await pool.query(
@@ -544,6 +560,23 @@ maybe('container migration cutover/rollback e2e', () => {
     })
     const cleanupPublication = await publicationByRevision(source, cleanupRevision)
     expect(containerEntry(cleanupPublication, fixture.containerId)).toBeUndefined()
+    const cleanupInputs = await call('GET', `/api/internal/clusters/${source}/of/render-inputs`)
+    expect(cleanupInputs.status).toBe(200)
+    expect(
+      cleanupInputs.body.tenants[team]?.secrets?.[`ctrsec:${fixture.containerId}:DB_PASSWORD`]
+    ).toBeUndefined()
+    const expiredReport = await pushStatus(source, [
+      {
+        tenantId: team,
+        containerId: fixture.containerId,
+        deploymentId: fixture.deploymentId,
+        desiredReplicas: 0,
+        readyReplicas: 0,
+        stopped: true,
+        instances: [],
+      },
+    ])
+    expect(expiredReport.data).toMatchObject({ accepted: 0, ignored: 1 })
     const cleanup = await pool.query(
       'select source_cleanup_state from plane_container_migrations where migration_id=$1',
       [fixture.migrationId]

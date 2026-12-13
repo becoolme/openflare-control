@@ -393,6 +393,14 @@ async function movePlacementInTransaction(
     allowCidrs: stringArray(row.allow_cidrs),
   }))
   const targetPool = publicTcpCapabilityOf(targetCapabilities)
+  // Serialize allocation with the ordinary public-port mutation path. The
+  // unique index is only a backstop: without this cell-scoped lock two
+  // cutovers (or a cutover and an unrelated expose) can read the same free
+  // set and turn a recoverable allocation race into a placement conflict.
+  if (requests.length > 0)
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `plane-public-ports:${migration.targetCellId}`,
+    ])
   const { rows: busyRows } = await client.query(
     `select host_port from plane_container_public_ports
       where cluster_id=$1 and (released_at is null or reusable_after > now())`,

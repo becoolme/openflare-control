@@ -72,7 +72,8 @@ async function placedWorkerIds(
 }
 
 /** `ctr:<containerId>` references resolve against the cell's containers,
- * including a migration target's shadow, exactly like container status. */
+ * including a migration target's shadow or a retained stopped source shadow,
+ * exactly like container status. */
 async function ownedContainers(
   pool: Pool,
   cellId: string,
