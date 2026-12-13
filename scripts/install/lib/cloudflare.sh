@@ -1220,15 +1220,43 @@ cloudflare_check_ssl_mode_or_die() {
 }
 
 cloudflare_fetch_edge_ip_ranges_or_die() {
-  local url line trimmed count_v4=0 count_v6=0
+  local url line trimmed normalized prefix existing found is_v6 count_v4=0 count_v6=0
   local -a urls=(
     'https://www.cloudflare.com/ips-v4'
     'https://www.cloudflare.com/ips-v6'
   )
+  # Pinned expected Cloudflare edge ranges (the ranges published at
+  # www.cloudflare.com/ips-v4 and ips-v6; refresh this list when Cloudflare
+  # publishes new ranges). Fetched ranges become Traefik forwardedHeaders
+  # trustedIPs, so syntax validation alone is not enough: a hostile or
+  # corrupted fetch response could otherwise install an attacker-chosen CIDR
+  # (down to a single /32 or /128 host) as a trusted forwarding-header proxy
+  # and let direct-to-origin connections from that range spoof
+  # X-Forwarded-For client IPs. Every fetched range must therefore be a
+  # member of this pinned set, duplicates are refused, and the distinct
+  # pinned counts must clear a floor (10 IPv4 / 5 IPv6 of the 15 / 7 pinned)
+  # so a truncated response cannot shrink the trusted set to a token entry.
+  # Prefix floors match the downstream client-IP contract (/8 IPv4, /16 IPv6).
+  local -a expected_v4=(
+    '173.245.48.0/20' '103.21.244.0/22' '103.22.200.0/22' '103.31.4.0/22'
+    '141.101.64.0/18' '108.162.192.0/18' '190.93.240.0/20' '188.114.96.0/20'
+    '197.234.240.0/22' '198.41.128.0/17' '162.158.0.0/15' '104.16.0.0/13'
+    '104.24.0.0/14' '172.64.0.0/13' '131.0.72.0/22'
+  )
+  local -a expected_v6=(
+    '2400:cb00::/32' '2606:4700::/32' '2803:f800::/32' '2405:b500::/32'
+    '2405:8100::/32' '2a06:98c0::/29' '2c0f:f248::/32'
+  )
+  local -a expected=()
+  local min_count_v4=10 min_count_v6=5
   local range_file="$INSTALLER_TMPDIR/cloudflare-ip-ranges.txt"
 
   INSTALLER_TRAEFIK_TRUSTED_IPS=()
   for url in "${urls[@]}"; do
+    is_v6=0
+    case $url in
+      *ips-v6*) is_v6=1 ;;
+    esac
     if ! curl -fsS --connect-timeout 5 --max-time 15 --max-filesize 16384 -o "$range_file" "$url" 2>"$INSTALLER_TMPDIR/cloudflare-ip-ranges.err"; then
       die_unavailable 'E_CLOUDFLARE_IP_RANGES' "unable to fetch Cloudflare edge IP ranges from $url"
     fi
@@ -1236,16 +1264,48 @@ cloudflare_fetch_edge_ip_ranges_or_die() {
       trimmed=$(printf '%s' "$line" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
       [[ -n $trimmed ]] || continue
       validate_trusted_proxy_cidr_or_die "$trimmed"
-      case $trimmed in
-        *:*) count_v6=$((count_v6 + 1)) ;;
-        *) count_v4=$((count_v4 + 1)) ;;
-      esac
-      INSTALLER_TRAEFIK_TRUSTED_IPS+=("$trimmed")
+      prefix=${trimmed##*/}
+      if ((is_v6)); then
+        [[ $trimmed == *:* ]] || \
+          die_unavailable 'E_CLOUDFLARE_IP_RANGES' "fetched Cloudflare IPv6 edge range list contained a non-IPv6 CIDR: $trimmed"
+        ((10#$prefix >= 16)) || \
+          die_unavailable 'E_CLOUDFLARE_IP_RANGES' "refusing over-broad fetched Cloudflare edge IPv6 range: $trimmed"
+        normalized=$(printf '%s' "$trimmed" | tr '[:upper:]' '[:lower:]')
+        expected=("${expected_v6[@]}")
+      else
+        [[ $trimmed != *:* ]] || \
+          die_unavailable 'E_CLOUDFLARE_IP_RANGES' "fetched Cloudflare IPv4 edge range list contained an IPv6 CIDR: $trimmed"
+        ((10#$prefix >= 8)) || \
+          die_unavailable 'E_CLOUDFLARE_IP_RANGES' "refusing over-broad fetched Cloudflare edge IPv4 range: $trimmed"
+        normalized=$trimmed
+        expected=("${expected_v4[@]}")
+      fi
+      found=0
+      for existing in "${expected[@]}"; do
+        if [[ $existing == "$normalized" ]]; then
+          found=1
+          break
+        fi
+      done
+      ((found)) || \
+        die_unavailable 'E_CLOUDFLARE_IP_RANGES' "fetched Cloudflare edge range $normalized is not in the pinned expected Cloudflare range set; refusing to trust it as a forwarded-headers proxy"
+      if ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} > 0)); then
+        for existing in "${INSTALLER_TRAEFIK_TRUSTED_IPS[@]}"; do
+          [[ $existing != "$normalized" ]] || \
+            die_unavailable 'E_CLOUDFLARE_IP_RANGES' "duplicate fetched Cloudflare edge range: $normalized"
+        done
+      fi
+      if ((is_v6)); then
+        count_v6=$((count_v6 + 1))
+      else
+        count_v4=$((count_v4 + 1))
+      fi
+      INSTALLER_TRAEFIK_TRUSTED_IPS+=("$normalized")
     done <"$range_file"
   done
 
-  if ((count_v4 == 0 || count_v6 == 0)); then
-    die_unavailable 'E_CLOUDFLARE_IP_RANGES' 'Cloudflare edge IP range response was empty or incomplete'
+  if ((count_v4 < min_count_v4 || count_v6 < min_count_v6)); then
+    die_unavailable 'E_CLOUDFLARE_IP_RANGES' "Cloudflare edge IP range response was incomplete: got $count_v4 IPv4 and $count_v6 IPv6 pinned ranges, expected at least $min_count_v4 IPv4 and $min_count_v6 IPv6"
   fi
   log_verbose "loaded ${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} Cloudflare trusted proxy CIDRs"
 }

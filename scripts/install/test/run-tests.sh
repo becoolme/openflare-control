@@ -3761,9 +3761,9 @@ run_cloudflare_mock_proxied() {
       *'/settings/ssl')
         cf_mock_write_json '{"success":true,"errors":[],"result":{"value":"strict"}}' ;;
       'https://www.cloudflare.com/ips-v4')
-        printf '173.245.48.0/20\n104.16.0.0/13\n' >"$CF_MOCK_OUTFILE" ;;
+        printf '173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22\n' >"$CF_MOCK_OUTFILE" ;;
       'https://www.cloudflare.com/ips-v6')
-        printf '2400:cb00::/32\n2c0f:f248::/32\n' >"$CF_MOCK_OUTFILE" ;;
+        printf '2400:cb00::/32\n2606:4700::/32\n2803:f800::/32\n2405:b500::/32\n2405:8100::/32\n2a06:98c0::/29\n2c0f:f248::/32\n' >"$CF_MOCK_OUTFILE" ;;
       *'cloudflare-dns.com/dns-query?'*)
         cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"104.16.1.1"}]}' ;;
       *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
@@ -3817,7 +3817,7 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "proxied Cloudflare mock failed: $(cat "$err")"
     return 1
   fi
-  if ! printf '%s\n' "$(cat "$out")" | grep -Fqx 'mode=proxied trusted=4 wildcard=true console=true'; then
+  if ! printf '%s\n' "$(cat "$out")" | grep -Fqx 'mode=proxied trusted=22 wildcard=true console=true'; then
     test_fail "unexpected proxied result: $(cat "$out")"
     return 1
   fi
@@ -3831,7 +3831,7 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "proxied Cloudflare mock with explicit SSL-check skip failed: $(cat "$err")"
     return 1
   fi
-  assert_content_line "$(cat "$out")" 'mode=proxied trusted=4 wildcard=true console=true' || return 1
+  assert_content_line "$(cat "$out")" 'mode=proxied trusted=22 wildcard=true console=true' || return 1
   if grep -Eq '/ssl/universal/settings|/ssl/certificate_packs|/settings/ssl' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
     test_fail 'explicit SSL-check skip still queried Cloudflare SSL endpoints'
     return 1
@@ -3840,6 +3840,111 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "explicit SSL-check skip did not emit a durable warning: $(cat "$err")"
     return 1
   }
+}
+
+cf_edge_fetch_case() {
+  local v4_file=$1
+  local v6_file=$2
+  curl() {
+    local outfile='' url='' arg index
+    local -a curl_args=("$@")
+    for ((index = 0; index < ${#curl_args[@]}; index++)); do
+      arg=${curl_args[$index]}
+      case $arg in
+        -o)
+          index=$((index + 1))
+          outfile=${curl_args[$index]}
+          ;;
+        http://*|https://*) url=$arg ;;
+      esac
+    done
+    [[ -n $outfile && -n $url ]] || return 2
+    case $url in
+      *'ips-v4') cat "$v4_file" >"$outfile" ;;
+      *'ips-v6') cat "$v6_file" >"$outfile" ;;
+      *) return 2 ;;
+    esac
+  }
+  INSTALLER_TMPDIR="$TEST_TMP/cf-edge-fetch"
+  mkdir -p "$INSTALLER_TMPDIR"
+  cloudflare_fetch_edge_ip_ranges_or_die
+  local last_index=$((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} - 1))
+  printf 'trusted=%s first=%s last=%s\n' "${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]}" \
+    "${INSTALLER_TRAEFIK_TRUSTED_IPS[0]}" "${INSTALLER_TRAEFIK_TRUSTED_IPS[$last_index]}"
+}
+
+test_cloudflare_edge_ranges_pinned_and_bounded() {
+  test_begin 'fetched Cloudflare edge ranges must be pinned, floored, and complete'
+  local dir="$TEST_TMP/cf-edge-ranges"
+  mkdir -p "$dir"
+  # Independent copy of the published ranges (www.cloudflare.com/ips-v4 and
+  # ips-v6): the pinned set in cloudflare.sh must match this list, so a typo
+  # in either copy fails closed here instead of silently trusting a gap.
+  cat >"$dir/ips-v4.txt" <<'EOF'
+173.245.48.0/20
+103.21.244.0/22
+103.22.200.0/22
+103.31.4.0/22
+141.101.64.0/18
+108.162.192.0/18
+190.93.240.0/20
+188.114.96.0/20
+197.234.240.0/22
+198.41.128.0/17
+162.158.0.0/15
+104.16.0.0/13
+104.24.0.0/14
+172.64.0.0/13
+131.0.72.0/22
+EOF
+  cat >"$dir/ips-v6.txt" <<'EOF'
+2400:cb00::/32
+2606:4700::/32
+2803:f800::/32
+2405:b500::/32
+2405:8100::/32
+2a06:98c0::/29
+2c0f:f248::/32
+EOF
+
+  if ! ( trap - EXIT; cf_edge_fetch_case "$dir/ips-v4.txt" "$dir/ips-v6.txt" ) >"$dir/out" 2>"$dir/err"; then
+    test_fail "pinned Cloudflare edge fetch failed: $(cat "$dir/err")"
+    return 1
+  fi
+  assert_eq 'trusted=22 first=173.245.48.0/20 last=2c0f:f248::/32' "$(cat "$dir/out")" 'pinned edge fetch result' || return 1
+
+  # An attacker-chosen single-host CIDR appended to an otherwise complete
+  # response must be refused before it can become a trusted proxy range.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-attacker.txt"
+  printf '203.0.113.7/32\n' >>"$dir/ips-v4-attacker.txt"
+  expect_failure_with 'not in the pinned expected Cloudflare range set' \
+    cf_edge_fetch_case "$dir/ips-v4-attacker.txt" "$dir/ips-v6.txt" || return 1
+
+  # A broad /8 passes the prefix floor (prefix >= 8) but is not a pinned
+  # Cloudflare range, so it is refused by the membership check.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-broad.txt"
+  printf '1.0.0.0/8\n' >>"$dir/ips-v4-broad.txt"
+  expect_failure_with 'not in the pinned expected Cloudflare range set' \
+    cf_edge_fetch_case "$dir/ips-v4-broad.txt" "$dir/ips-v6.txt" || return 1
+
+  # A range broader than the /8 IPv4 floor is refused by the floor check.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-overbroad.txt"
+  printf '1.0.0.0/7\n' >>"$dir/ips-v4-overbroad.txt"
+  expect_failure_with 'refusing over-broad fetched Cloudflare edge IPv4 range' \
+    cf_edge_fetch_case "$dir/ips-v4-overbroad.txt" "$dir/ips-v6.txt" || return 1
+
+  # A duplicate pinned entry cannot inflate the distinct-range counts.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-duplicate.txt"
+  printf '173.245.48.0/20\n' >>"$dir/ips-v4-duplicate.txt"
+  expect_failure_with 'duplicate fetched Cloudflare edge range' \
+    cf_edge_fetch_case "$dir/ips-v4-duplicate.txt" "$dir/ips-v6.txt" || return 1
+
+  # A truncated response with only token entries is incomplete, even though
+  # every entry it contains is a real pinned range.
+  printf '104.16.0.0/13\n' >"$dir/ips-v4-truncated.txt"
+  printf '2400:cb00::/32\n' >"$dir/ips-v6-truncated.txt"
+  expect_failure_with 'Cloudflare edge IP range response was incomplete' \
+    cf_edge_fetch_case "$dir/ips-v4-truncated.txt" "$dir/ips-v6-truncated.txt" || return 1
 }
 
 test_cloudflare_caa_fail_closed() {
@@ -8754,6 +8859,7 @@ main() {
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight
+  test_cloudflare_edge_ranges_pinned_and_bounded
   test_cloudflare_caa_fail_closed
   test_cloudflare_response_and_dns_answer_negative_paths
   test_cloudflare_ipv6_unsupported_fail_closed
