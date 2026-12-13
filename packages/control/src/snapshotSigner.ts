@@ -92,6 +92,12 @@ export function signSnapshotProtocolEnvelope(input: {
   // Canonicalize the payload once so the stored payload and the digest are
   // computed over exactly the bytes the verifier re-canonicalizes.
   const payloadCanonical = canonicalControlPlaneSnapshotV2(input.payload)
+  // The envelope embeds the payload verbatim, so a payload already beyond
+  // the protocol bound makes rejection certain — refuse before paying for
+  // the parse plus the unsigned and full envelope canonicalizations.
+  if (Buffer.byteLength(payloadCanonical, 'utf8') > SNAPSHOT_MAX_BYTES) {
+    throw new Error('Snapshot envelope exceeds the protocol size bound')
+  }
   const payload = JSON.parse(payloadCanonical) as unknown
   const payloadDigest = createHash('sha256').update(payloadCanonical).digest('hex')
 
