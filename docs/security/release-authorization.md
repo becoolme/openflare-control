@@ -98,6 +98,12 @@ the security gate or any build runs.
   with `--access public --provenance`, so a dirty tree or a dispatch
   that does not resolve to the expected branch state fails instead of
   publishing.
+- Every third-party action in the publish job is pinned to a reviewed
+  full commit SHA, because those actions run before the build in the job
+  that holds `NPM_TOKEN`. The token is set only on the publish command
+  step, not at job level. `scripts/test/release-npm-pinning.test.mjs`
+  fails if an action returns to a mutable ref or the token spreads to
+  another step.
 
 ## Operator procedure
 
