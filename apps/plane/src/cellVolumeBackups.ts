@@ -12,6 +12,7 @@ import {
   deleteObject,
   headObject,
   presignUploadPart,
+  type S3Destination,
 } from './s3Client.js'
 import {
   VOLUME_BACKUP_MAX_PARTS,
@@ -80,6 +81,9 @@ const s3Failure = (error: unknown) =>
     'OF_VOLUME_BACKUP_S3'
   )
 
+const isNoSuchUpload = (error: unknown) =>
+  error instanceof S3RequestError && error.status === 404 && /NoSuchUpload/.test(error.message)
+
 /** The backup an op belongs to, checked against the calling cell. Missing
  * and foreign ops are the same 404 so cells cannot probe each other. */
 async function activeBackup(deps: VolumeBackupDeps, cellId: string, opId: string) {
@@ -130,26 +134,93 @@ async function audit(
   })
 }
 
+const MD5_HEX = /^[0-9a-f]{32}$/i
+const MULTIPART_ETAG = /^[0-9a-f]{32}-\d+$/i
+const unquote = (etag: string) => etag.trim().replace(/^"|"$/g, '').toLowerCase()
+
 /** The multipart completion ETag S3 derives from the uploaded parts:
  * md5 of the concatenated binary part md5s, suffixed with the part count.
  * Because completion already validated every part ETag against the bytes
  * actually uploaded, a matching composite proves the finished object is
- * exactly the concatenation of those parts — no trailing or missing data. */
-export function expectedMultipartEtag(parts: readonly { n: number; etag: string }[]): string {
-  const concatenated = Buffer.concat(
-    parts.map((part) => {
-      const hex = part.etag.replace(/^"|"$/g, '')
-      if (!/^[0-9a-f]{32}$/i.test(hex)) {
-        throw new OfControlError(
-          400,
-          'part etags must be unchecksummed multipart md5s',
-          'OF_VOLUME_BACKUP_ETAG'
-        )
-      }
-      return Buffer.from(hex, 'hex')
-    })
-  )
-  return `"${createHash('md5').update(concatenated).digest('hex')}-${parts.length}"`
+ * exactly the concatenation of those parts — no trailing or missing data.
+ *
+ * Returns null when any part ETag is not a plain 32-hex md5. Buckets with
+ * SSE-KMS or SSE-C default encryption, and several S3-compatible stores,
+ * hand out part ETags that are not md5s of the bytes, so no composite can
+ * be derived; the caller then skips the ETag proof rather than failing a
+ * backup whose object is fine. */
+export function expectedMultipartEtag(
+  parts: readonly { n: number; etag: string }[]
+): string | null {
+  const digests: Buffer[] = []
+  for (const part of parts) {
+    const hex = unquote(part.etag)
+    if (!MD5_HEX.test(hex)) return null
+    digests.push(Buffer.from(hex, 'hex'))
+  }
+  return `"${createHash('md5').update(Buffer.concat(digests)).digest('hex')}-${parts.length}"`
+}
+
+export interface CompletedObjectS3 {
+  headObject: typeof headObject
+  deleteObject: typeof deleteObject
+}
+
+/** Independent measurement of a completed multipart object before anything
+ * is recorded: it must exist with exactly the declared size, and — when the
+ * ETags allow the comparison — its ETag must be the composite of the part
+ * ETags completion validated. Otherwise the DONE ack would certify an object
+ * that is empty, truncated, oversized or not what the cell uploaded.
+ *
+ * Only a real mismatch deletes the object, so a retry starts clean instead
+ * of completing over bad bytes. A failed HEAD (5xx, timeout, network) says
+ * nothing about the object: it is kept and the failure surfaces as the
+ * retryable OF_VOLUME_BACKUP_S3 upstream error, like every other S3 call. */
+export async function verifyCompletedObject(
+  dest: S3Destination,
+  key: string,
+  expected: { bytes: number; parts: readonly { n: number; etag: string }[] },
+  s3: CompletedObjectS3 = { headObject, deleteObject }
+): Promise<void> {
+  let head: Awaited<ReturnType<typeof headObject>>
+  try {
+    head = await s3.headObject(dest, key)
+  } catch (error) {
+    throw s3Failure(error)
+  }
+  let mismatch: OfControlError | null = null
+  if (head.contentLength !== expected.bytes) {
+    mismatch = new OfControlError(
+      502,
+      `completed object size ${head.contentLength} does not match the declared ${expected.bytes}`,
+      'OF_VOLUME_BACKUP_SIZE'
+    )
+  } else {
+    // The ETag proof only applies when every ETag is in plain md5 form: md5
+    // part ETags and a "<md5>-<parts>" object ETag on an object that is not
+    // SSE-KMS/SSE-C encrypted. Anything else (encrypted buckets, stores
+    // with their own ETag schemes) cannot be compared, so the proof is
+    // skipped and the size check above stands alone.
+    const composite = expectedMultipartEtag(expected.parts)
+    const actual = head.etag === null ? null : unquote(head.etag)
+    if (
+      composite !== null &&
+      actual !== null &&
+      !head.encrypted &&
+      MULTIPART_ETAG.test(actual) &&
+      actual !== unquote(composite)
+    ) {
+      mismatch = new OfControlError(
+        502,
+        'completed object etag does not match the uploaded parts',
+        'OF_VOLUME_BACKUP_ETAG_MISMATCH'
+      )
+    }
+  }
+  if (mismatch) {
+    await s3.deleteObject(dest, key).catch(() => undefined)
+    throw mismatch
+  }
 }
 
 export function registerCellVolumeBackupRoutes(
@@ -347,35 +418,13 @@ export function registerCellVolumeBackupRoutes(
           body.parts
         )
       } catch (error) {
-        throw s3Failure(error)
+        // NoSuchUpload on a retry: an earlier attempt may already have
+        // completed the upload and then failed verification transiently
+        // (the object is kept in that case). Fall through and measure the
+        // object; a missing object fails the HEAD below as a retryable error.
+        if (!isNoSuchUpload(error)) throw s3Failure(error)
       }
-      // Independent measurement before anything is recorded: the object must
-      // exist with exactly the declared size, and its ETag must be the
-      // composite of the part ETags completion validated — otherwise the DONE
-      // ack would certify an object that is empty, truncated, oversized or
-      // not what the cell uploaded. A failed verification deletes the object
-      // so a retry starts clean instead of completing over bad bytes.
-      try {
-        const head = await headObject(target.dest, String(row.object_key))
-        const composite = expectedMultipartEtag(body.parts)
-        if (head.contentLength !== body.bytes) {
-          throw new OfControlError(
-            502,
-            `completed object size ${head.contentLength} does not match the declared ${body.bytes}`,
-            'OF_VOLUME_BACKUP_SIZE'
-          )
-        }
-        if (head.etag !== null && head.etag !== composite) {
-          throw new OfControlError(
-            502,
-            'completed object etag does not match the uploaded parts',
-            'OF_VOLUME_BACKUP_ETAG_MISMATCH'
-          )
-        }
-      } catch (error) {
-        await deleteObject(target.dest, String(row.object_key)).catch(() => undefined)
-        throw error
-      }
+      await verifyCompletedObject(target.dest, String(row.object_key), body)
       await deps.pool.query(
         `update plane_volume_backups set bytes=$2, sha256=$3, upload_completed_at=now()
           where id=$1 and upload_completed_at is null`,

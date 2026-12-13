@@ -72,6 +72,12 @@ maybe('container volume backups e2e', () => {
   let s3Url: string
   const s3Calls: S3Call[] = []
   let s3Fail = false
+  // SSE-KMS-style bucket: part and object ETags are opaque, not md5s.
+  let s3OpaqueEtags = false
+  // Fail this many HEAD requests with a 503 before answering normally.
+  let s3HeadFailures = 0
+  // Serve an md5-form object ETag that does not match the parts.
+  let s3WrongEtag = false
   const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
   const cellHeaders = { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   const deps = () => ({ pool, secrets: SECRETS, backupAgeRecipients: [RECIPIENT] })
@@ -282,7 +288,8 @@ maybe('container volume backups e2e', () => {
             return
           }
           upload.parts.set(Number(u.searchParams.get('partNumber')), body)
-          res.writeHead(200, { etag: `"${createHash('md5').update(body).digest('hex')}"` })
+          const md5 = createHash('md5').update(body).digest('hex')
+          res.writeHead(200, { etag: s3OpaqueEtags ? `"kms-${md5}"` : `"${md5}"` })
           res.end()
           return
         }
@@ -296,7 +303,7 @@ maybe('container volume backups e2e', () => {
           const requested = [
             ...body
               .toString('utf8')
-              .matchAll(/<PartNumber>(\d+)<\/PartNumber><ETag>"?([0-9a-f]+)"?<\/ETag>/g),
+              .matchAll(/<PartNumber>(\d+)<\/PartNumber><ETag>"?(?:kms-)?([0-9a-f]+)"?<\/ETag>/g),
           ]
           const parts: Buffer[] = []
           let valid = requested.length > 0
@@ -314,7 +321,14 @@ maybe('container volume backups e2e', () => {
           const composite = `"${createHash('md5')
             .update(Buffer.concat(parts.map((p) => createHash('md5').update(p).digest())))
             .digest('hex')}-${parts.length}"`
-          s3Objects.set(key, { bytes: assembled, etag: composite })
+          s3Objects.set(key, {
+            bytes: assembled,
+            etag: s3OpaqueEtags
+              ? `"kms-${randomBytes(8).toString('hex')}"`
+              : s3WrongEtag
+                ? `"${'0'.repeat(32)}-${parts.length}"`
+                : composite,
+          })
           s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
           res.writeHead(200, { 'content-type': 'application/xml' })
           res.end(
@@ -323,6 +337,12 @@ maybe('container volume backups e2e', () => {
           return
         }
         if (req.method === 'HEAD') {
+          if (s3HeadFailures > 0) {
+            s3HeadFailures--
+            res.writeHead(503)
+            res.end()
+            return
+          }
           const object = s3Objects.get(key)
           if (!object) {
             res.writeHead(404)
@@ -332,6 +352,7 @@ maybe('container volume backups e2e', () => {
           res.writeHead(200, {
             'content-length': String(object.bytes.byteLength),
             etag: object.etag,
+            ...(s3OpaqueEtags ? { 'x-amz-server-side-encryption': 'aws:kms' } : {}),
           })
           res.end()
           return
@@ -392,6 +413,9 @@ maybe('container volume backups e2e', () => {
   beforeEach(async () => {
     s3Calls.length = 0
     s3Fail = false
+    s3OpaqueEtags = false
+    s3HeadFailures = 0
+    s3WrongEtag = false
     await pool.query(
       `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_container_volumes, plane_container_deployments, plane_containers,
@@ -909,6 +933,85 @@ maybe('container volume backups e2e', () => {
       durationMs: 5,
     })
     expect(done.body.data).toEqual({ acked: 0, malformed: 1 })
+  })
+
+  it('keeps completed objects whose ETags are not md5s (SSE-KMS buckets)', async () => {
+    s3OpaqueEtags = true
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    const op = await pendingOp('vol_pg')
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+    const uploaded = await uploadParts(op, [Buffer.alloc(10, 0x61)])
+    expect(uploaded[0]!.etag).toMatch(/^"kms-/)
+    const res = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: uploaded, bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(res.status).toBe(200)
+    expect(s3Objects.has('/' + res.body.data.objectKey)).toBe(true)
+    const done = await ack(op.seq, 'DONE', {
+      bytes: 10,
+      sha256: SHA,
+      stoppedContainer: false,
+      durationMs: 5,
+    })
+    expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
+  })
+
+  it('keeps the object on a transient HEAD failure and completes on retry', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    const op = await pendingOp('vol_pg')
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+    const uploaded = await uploadParts(op, [Buffer.alloc(10, 0x61)])
+    const objectKey = (
+      await pool.query(`select object_key from plane_volume_backups where op_id=$1`, [op.id])
+    ).rows[0].object_key
+    s3HeadFailures = 1
+    const first = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: uploaded, bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(first.status).toBe(502)
+    expect(first.body.error.code).toBe('OF_VOLUME_BACKUP_S3')
+    expect(s3Objects.has('/' + objectKey)).toBe(true)
+    // The upload is already completed, so the retry's CompleteMultipartUpload
+    // answers NoSuchUpload; the plane measures the existing object instead.
+    const retry = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: uploaded, bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(retry.status).toBe(200)
+    expect(s3Objects.has('/' + objectKey)).toBe(true)
+  })
+
+  it('rejects and deletes an object whose md5 ETag does not match the parts', async () => {
+    s3WrongEtag = true
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    const op = await pendingOp('vol_pg')
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+    const uploaded = await uploadParts(op, [Buffer.alloc(10, 0x61)])
+    const objectKey = (
+      await pool.query(`select object_key from plane_volume_backups where op_id=$1`, [op.id])
+    ).rows[0].object_key
+    const res = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: uploaded, bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(res.status).toBe(502)
+    expect(res.body.error.code).toBe('OF_VOLUME_BACKUP_ETAG_MISMATCH')
+    expect(s3Objects.has('/' + objectKey)).toBe(false)
+    const { rows } = await pool.query(
+      `select upload_completed_at from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(rows[0].upload_completed_at).toBeNull()
   })
 
   it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {

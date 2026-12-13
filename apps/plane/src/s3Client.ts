@@ -329,7 +329,7 @@ export async function abortMultipartUpload(
 export async function headObject(
   dest: S3Destination,
   key: string
-): Promise<{ contentLength: number; etag: string | null }> {
+): Promise<{ contentLength: number; etag: string | null; encrypted: boolean }> {
   const url = objectUrl(dest, key)
   const signed = signRequest({
     method: 'HEAD',
@@ -355,7 +355,12 @@ export async function headObject(
     throw new S3RequestError(`S3 HeadObject failed: HTTP ${res.status}`, res.status)
   }
   const contentLength = Number(res.headers.get('content-length') ?? -1)
-  return { contentLength, etag: res.headers.get('etag') }
+  // SSE-KMS and SSE-C objects carry ETags that are not md5-derived.
+  const sse = res.headers.get('x-amz-server-side-encryption') ?? ''
+  const encrypted =
+    sse.startsWith('aws:kms') ||
+    res.headers.get('x-amz-server-side-encryption-customer-algorithm') !== null
+  return { contentLength, etag: res.headers.get('etag'), encrypted }
 }
 
 export async function deleteObject(dest: S3Destination, key: string): Promise<void> {
