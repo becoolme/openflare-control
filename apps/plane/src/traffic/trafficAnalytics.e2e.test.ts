@@ -39,6 +39,14 @@ maybe('traffic analytics e2e', () => {
   const environment = `env_${suffix}`
   const workerId = `wrk_${suffix}`
   const hostname = `app-${suffix}.example.com`
+  const containerId = `ctr_${suffix}`
+  const containerHostname = `container-${suffix}.example.com`
+  const victimCell = `trf-victim-${suffix}`
+  const victimTeam = `team-victim-${suffix}`
+  const victimProject = `prj_victim_${suffix}`
+  const victimEnvironment = `env_victim_${suffix}`
+  const victimWorkerId = `wrk_victim_${suffix}`
+  const victimHostname = `victim-${suffix}.example.com`
   const cellToken = `cell-token-${suffix}`
   const adminHeaders = {
     authorization: `Bearer ${TOKEN}`,
@@ -111,6 +119,33 @@ maybe('traffic analytics e2e', () => {
     )
   }
 
+  async function insertMinute(start: number) {
+    await pool.query(
+      `insert into plane_traffic_minute
+         (cell_id, hostname, bucket, requests, bytes_in, bytes_out,
+          status_2xx, status_4xx, method_get, method_post, visitors)
+       values ($1,$2,$3,10,100,2000,9,1,9,1,2)`,
+      [cell, hostname, new Date(start)]
+    )
+    await pool.query(
+      `insert into plane_traffic_visitor_minute (cell_id, hostname, bucket, visitor_hash)
+       select $1,$2,$3,hash from unnest($4::text[]) as hash`,
+      [cell, hostname, new Date(start), ['a1', 'b2']]
+    )
+    await pool.query(
+      `insert into plane_traffic_path_minute
+         (cell_id, hostname, bucket, path, requests, bytes_out)
+       values ($1,$2,$3,'/',3,200),($1,$2,$3,'/users/:id',7,1800)`,
+      [cell, hostname, new Date(start)]
+    )
+    await pool.query(
+      `insert into plane_traffic_country_minute
+         (cell_id, hostname, bucket, country, requests)
+       values ($1,$2,$3,'US',7),($1,$2,$3,'DE',2),($1,$2,$3,'unknown',1)`,
+      [cell, hostname, new Date(start)]
+    )
+  }
+
   async function query(params: string): Promise<Record<string, unknown>> {
     const res = await call('GET', `/api/v1/teams/${team}/analytics?${params}`)
     expect(res.status).toBe(200)
@@ -155,11 +190,48 @@ maybe('traffic analytics e2e', () => {
        values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
       [`hst_${suffix}`, hostname, workerId, team]
     )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [containerId, team, cell, environment, `container-${suffix}`]
+    )
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, container_id, container_port, status, kind, team_id)
+       values ($1,$2,$3,'http','VERIFIED','CUSTOM',$4)`,
+      [`hst_container_${suffix}`, containerHostname, containerId, team]
+    )
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [victimCell])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
+      victimTeam,
+      victimTeam,
+    ])
+    await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
+      victimProject,
+      victimTeam,
+      'victim-app',
+    ])
+    await pool.query(
+      `insert into plane_project_environments (environment_id, project_id, name)
+       values ($1,$2,'production')`,
+      [victimEnvironment, victimProject]
+    )
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, environment_id)
+       values ($1,$2,$3,$4,$5)`,
+      [victimWorkerId, victimTeam, victimCell, `victim-worker-${suffix}`, victimEnvironment]
+    )
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
+      [`hst_victim_${suffix}`, victimHostname, victimWorkerId, victimTeam]
+    )
   })
 
   afterAll(async () => {
     await pool.query('delete from plane_teams where team_id=$1', [team])
+    await pool.query('delete from plane_teams where team_id=$1', [victimTeam])
     await pool.query('delete from plane_cells where cell_id=$1', [cell])
+    await pool.query('delete from plane_cells where cell_id=$1', [victimCell])
     await pool.end()
   })
 
@@ -189,6 +261,32 @@ maybe('traffic analytics e2e', () => {
     )
     expect((second.totals as { requests: number }).requests).toBe(10)
     expect((second.totals as { visitors: number }).visitors).toBe(2)
+  })
+
+  it('drops a reported hostname owned by a worker in another cell', async () => {
+    const start = minute(-120_000)
+    const attack = await ingest([
+      windowSnapshot(start, { hostname: victimHostname, requests: 999 }),
+    ])
+    expect(attack.status).toBe(200)
+    expect(attack.body!.data).toMatchObject({ windows: 0, windowsDropped: 1 })
+    const rows = await pool.query(
+      'select count(*)::int as n from plane_traffic_minute where hostname=$1',
+      [victimHostname]
+    )
+    expect(rows.rows[0].n).toBe(0)
+  })
+
+  it('accepts a hostname attached to a container in the authenticated cell', async () => {
+    const start = minute(-120_000)
+    const accepted = await ingest([windowSnapshot(start, { hostname: containerHostname })])
+    expect(accepted.status).toBe(200)
+    expect(accepted.body!.data).toMatchObject({ windows: 1, windowsDropped: 0 })
+    const rows = await pool.query(
+      'select count(*)::int as n from plane_traffic_minute where hostname=$1 and bucket=$2',
+      [containerHostname, new Date(start)]
+    )
+    expect(rows.rows[0].n).toBe(1)
   })
 
   it('stores top paths and countries after opt-in and deletes them on opt-out', async () => {
@@ -238,6 +336,8 @@ maybe('traffic analytics e2e', () => {
     expect(foreign.status).toBe(404)
     const future = await ingest([windowSnapshot(minute(10 * 60_000))])
     expect(future.status).toBe(400)
+    const stale = await ingest([windowSnapshot(minute(-66 * 60_000))])
+    expect(stale.status).toBe(400)
   })
 
   it('rolls a finished day up from complete minutes and overwrites it on repeat', async () => {
@@ -248,7 +348,7 @@ maybe('traffic analytics e2e', () => {
     const yesterday = new Date(Date.UTC(2026, 3, 12, 12, 0, 0))
     // Rollups use the real "now"; this bucket is safely in the past.
     const start = Math.floor(yesterday.getTime() / 60_000) * 60_000
-    expect((await ingest([windowSnapshot(start)])).status).toBe(200)
+    await insertMinute(start)
     const now = new Date(Date.UTC(2026, 3, 13, 6, 0, 0))
     const first = await rollupTrafficDay(pool, now)
     expect(first.hosts).toBe(1)
@@ -283,7 +383,7 @@ maybe('traffic analytics e2e', () => {
 
   it('prunes minute and daily data outside the configured windows', async () => {
     const old = minute(-72 * 60 * 60_000)
-    expect((await ingest([windowSnapshot(old)])).status).toBe(200)
+    await insertMinute(old)
     await pool.query(
       `insert into plane_traffic_day
          (cell_id,hostname,day,requests,bytes_in,bytes_out,visitors)

@@ -58,6 +58,24 @@ const HOST_OWNER_JOINS = `
     on e.environment_id = coalesce(w.environment_id, c.environment_id)
 `
 
+async function cellOwnedHostnames(
+  client: Pool | PoolClient,
+  cellId: string,
+  hostnames: string[]
+): Promise<Set<string>> {
+  if (hostnames.length === 0) return new Set()
+  const { rows } = await client.query<HostOwnerRow>(
+    `select distinct h.hostname
+       from plane_hostnames h
+       left join plane_workers w on w.id = h.worker_id
+       left join plane_containers c on c.container_id = h.container_id
+      where h.hostname = any($1::text[])
+        and (w.cluster_id = $2 or c.cluster_id = $2)`,
+    [hostnames, cellId]
+  )
+  return new Set(rows.map((row) => row.hostname))
+}
+
 async function hostSettings(
   client: Pool | PoolClient,
   hostnames: string[]
@@ -150,6 +168,7 @@ function dedupeCountries(window: TrafficWindow): Array<{ country: string; reques
 
 export interface IngestResult {
   windows: number
+  windowsDropped: number
   pathsStored: number
   pathsDropped: number
   visitors: number
@@ -172,13 +191,17 @@ export async function ingestTraffic(
   const client = await pool.connect()
   try {
     await client.query('begin')
+    const hostnames = [...new Set(report.windows.map((window) => window.hostname))]
+    const ownedHostnames = await cellOwnedHostnames(client, cellId, hostnames)
+    const windows = report.windows.filter((window) => ownedHostnames.has(window.hostname))
+    const windowsDropped = report.windows.length - windows.length
     const settings = await hostSettings(client, [
-      ...new Set(report.windows.map((window) => window.hostname)),
+      ...new Set(windows.map((window) => window.hostname)),
     ])
     let pathsStored = 0
     let pathsDropped = 0
     let visitors = 0
-    for (const window of report.windows) {
+    for (const window of windows) {
       const bucket = new Date(window.bucketStartMs)
       const hashes = [...new Set(window.visitors)]
       visitors += hashes.length
@@ -297,7 +320,7 @@ export async function ingestTraffic(
       }
     }
     await client.query('commit')
-    return { windows: report.windows.length, pathsStored, pathsDropped, visitors }
+    return { windows: windows.length, windowsDropped, pathsStored, pathsDropped, visitors }
   } catch (error) {
     await client.query('rollback').catch(() => {})
     throw error

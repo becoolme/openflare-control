@@ -168,6 +168,11 @@ current minute buckets. Ranges are aligned outward to whole buckets.
 `topCountries` carry the same dimensions per bucket, host and top-N row. The
 request is refused when the hostname is not currently attached to the team.
 
+Ingest is scoped to the authenticated cell: windows whose hostname is not
+currently attached to a Worker or Container in that cell are dropped, and
+buckets older than the collector's 60-minute retry horizon (plus five minutes
+of clock skew) or more than five minutes in the future are refused.
+
 - `approximate` is true when the runtime hit a cardinality or memory cap and
   folded low-volume keys into `other`. It is never hidden as exact data.
 - Paths are normalized by the runtime: numeric, UUID, hash-like and long

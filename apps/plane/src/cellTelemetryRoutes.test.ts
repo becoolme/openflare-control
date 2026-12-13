@@ -1,7 +1,10 @@
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { describe, expect, it, vi } from 'vitest'
-import { registerCellTelemetryRoutes } from './internal/cellTelemetryRoutes.js'
+import {
+  MAX_TRAFFIC_BUCKET_AGE_MS,
+  registerCellTelemetryRoutes,
+} from './internal/cellTelemetryRoutes.js'
 import { MAX_REPORT_AGE_MS, MAX_REPORT_FUTURE_SKEW_MS } from './cellReportScope.js'
 import type { AppDeps } from './routes.js'
 import { testMetricsStore } from './metrics/testing.js'
@@ -43,6 +46,7 @@ interface HarnessOptions {
   ownedTeams?: string[]
   ownedDatabases?: string[]
   ownedContainers?: Array<{ container_id: string; team_id: string }>
+  ownedHostnames?: string[]
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -69,6 +73,10 @@ function harness(options: HarnessOptions = {}) {
   const client = {
     query: vi.fn(async (text: string, values: unknown[] = []) => {
       clientCalls.push({ text, values })
+      if (text.includes('select distinct h.hostname')) {
+        const rows = (options.ownedHostnames ?? []).map((hostname) => ({ hostname }))
+        return { rows, rowCount: rows.length }
+      }
       return { rows: [], rowCount: text.startsWith('insert') ? 1 : 0 }
     }),
     release: vi.fn(),
@@ -101,6 +109,55 @@ async function post(report: Record<string, unknown>, h: ReturnType<typeof harnes
   })
   return { status: res.status, body: await res.json(), ...h }
 }
+
+async function postTraffic(
+  report: Record<string, unknown>,
+  h: ReturnType<typeof harness> = harness()
+) {
+  const res = await h.app.request(`/api/internal/clusters/${CELL}/of/traffic`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(report),
+  })
+  return { status: res.status, body: await res.json(), ...h }
+}
+
+const trafficBucket = (offsetMs = 0) => Math.floor((Date.now() + offsetMs) / 60_000) * 60_000
+
+const trafficWindow = (
+  hostname: string,
+  bucketStartMs: number,
+  overrides: Record<string, unknown> = {}
+) => ({
+  hostname,
+  bucketStartMs,
+  requests: 10,
+  bytesIn: 100,
+  bytesOut: 2_000,
+  status: { '1xx': 0, '2xx': 9, '3xx': 0, '4xx': 1, '5xx': 0 },
+  methods: {
+    GET: 9,
+    HEAD: 0,
+    POST: 1,
+    PUT: 0,
+    PATCH: 0,
+    DELETE: 0,
+    OPTIONS: 0,
+    OTHER: 0,
+  },
+  visitors: ['a1', 'b2'],
+  approximate: false,
+  paths: [{ path: '/', requests: 10, bytesOut: 2_000 }],
+  countries: [{ country: 'US', requests: 10 }],
+  ...overrides,
+})
+
+const trafficReport = (windows: unknown[]) => ({
+  schemaVersion: 1,
+  cellId: CELL,
+  generatedAtMs: Date.now(),
+  windows,
+})
 
 const histogram = (count: number) => ({
   count,
@@ -358,5 +415,51 @@ describe('cell telemetry metrics report validation', () => {
     })
     expect(res.query).not.toHaveBeenCalled()
     expect(res.connect).not.toHaveBeenCalled()
+  })
+})
+
+describe('cell telemetry traffic report validation', () => {
+  it('refuses a bucket older than the accepted retry window before any lookup or write', async () => {
+    const start = trafficBucket(-MAX_TRAFFIC_BUCKET_AGE_MS - 60_000)
+    const res = await postTraffic(trafficReport([trafficWindow('app.example.com', start)]))
+    expect(res.status).toBe(400)
+    expect(res.body).toMatchObject({
+      error: { message: `Invalid traffic report: bucket ${start} is too old` },
+    })
+    expect(res.query).not.toHaveBeenCalled()
+    expect(res.connect).not.toHaveBeenCalled()
+  })
+
+  it('drops windows for hostnames outside the authenticated cell before writing them', async () => {
+    const start = trafficBucket(-120_000)
+    const h = harness({ ownedHostnames: ['owned.example.com'] })
+    const res = await postTraffic(
+      trafficReport([
+        trafficWindow('owned.example.com', start),
+        trafficWindow('foreign.example.com', start, { requests: 999 }),
+      ]),
+      h
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({ windows: 1, windowsDropped: 1, visitors: 2 })
+
+    const ownership = res.clientCalls.find((call) =>
+      call.text.includes('select distinct h.hostname')
+    )
+    expect(ownership?.text).toContain('w.cluster_id')
+    expect(ownership?.text).toContain('c.cluster_id')
+    expect(ownership?.values).toEqual([['owned.example.com', 'foreign.example.com'], CELL])
+
+    const minuteWrites = res.clientCalls.filter((call) =>
+      call.text.includes('insert into plane_traffic_minute')
+    )
+    expect(minuteWrites).toHaveLength(1)
+    expect(minuteWrites[0]?.values[1]).toBe('owned.example.com')
+    const foreignWrites = res.clientCalls.filter(
+      (call) =>
+        (call.text.startsWith('insert') || call.text.startsWith('delete')) &&
+        call.values.includes('foreign.example.com')
+    )
+    expect(foreignWrites).toEqual([])
   })
 })

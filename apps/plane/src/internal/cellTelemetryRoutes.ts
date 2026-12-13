@@ -54,6 +54,11 @@ const meterBatchSchema = z
  */
 const METER_PLACEMENT_SKEW_MS = 120_000
 
+const TRAFFIC_BUCKET_FUTURE_SKEW_MS = 5 * 60_000
+const TRAFFIC_BUCKET_RETRY_HORIZON_MS = 60 * 60_000
+export const MAX_TRAFFIC_BUCKET_AGE_MS =
+  TRAFFIC_BUCKET_RETRY_HORIZON_MS + TRAFFIC_BUCKET_FUTURE_SKEW_MS
+
 /**
  * Worker ids the cell owned for the whole of [windowStart, windowEnd] (within
  * the skew allowance), per the append-only plane_worker_placements history.
@@ -287,14 +292,30 @@ export function registerCellTelemetryRoutes(
         )
       }
       const now = Date.now()
-      const tooFarAhead = report.windows.find((window) => window.bucketStartMs > now + 5 * 60_000)
+      const tooFarAhead = report.windows.find(
+        (window) => window.bucketStartMs > now + TRAFFIC_BUCKET_FUTURE_SKEW_MS
+      )
       if (tooFarAhead) {
         throw new OfControlError(
           400,
           `Invalid traffic report: bucket ${tooFarAhead.bucketStartMs} is in the future`
         )
       }
+      const tooOld = report.windows.find(
+        (window) => window.bucketStartMs < now - MAX_TRAFFIC_BUCKET_AGE_MS
+      )
+      if (tooOld) {
+        throw new OfControlError(
+          400,
+          `Invalid traffic report: bucket ${tooOld.bucketStartMs} is too old`
+        )
+      }
       const stored = await ingestTraffic(deps.pool, cellId, report)
+      if (stored.windowsDropped > 0) {
+        console.warn(
+          `[openflare-plane] traffic report from ${cellId} dropped ${stored.windowsDropped} windows for hostnames the cell does not own`
+        )
+      }
       return c.json({ data: stored })
     } catch (error) {
       return respondError(c, error)
