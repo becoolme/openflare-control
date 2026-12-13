@@ -279,7 +279,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
           <span style="display: flex; align-items: baseline; gap: 8px; min-width: 0">
             <span class="mono" style="font-size: 12.5px">{{ selected?.name }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
-            <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap">generated from the active version · read-only · edit via Deploy → Version settings</span>
+            <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">generated from the active version · read-only · edit via Deploy → Version settings</span>
             <span v-else-if="selected?.readOnly" class="muted" style="font-size: 11px; white-space: nowrap">read-only</span>
           </span>
           <span style="display: flex; align-items: center; gap: 10px">
@@ -289,8 +289,10 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
             <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
             <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">unsaved changes</span>
             <UiButton
+              v-if="!selected?.readOnly"
               variant="primary"
               size="sm"
+              data-test="save-deploy"
               :disabled="action.pending.value || deployPhase === 'converging' || (!dirty && !anyDirty)"
               @click="save"
             >{{ saveButtonLabel }}</UiButton>
