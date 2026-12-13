@@ -49,6 +49,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'common.noTeam': '无团队',
   'common.noCell': '无单元',
   'common.metricsUnavailable': '指标不可用',
+  'common.signOutFailed': '退出登录失败。您仍处于登录状态——请检查网络连接后重试。',
 
   'nav.group.compute': '计算',
   'nav.group.storage': '存储与数据库',

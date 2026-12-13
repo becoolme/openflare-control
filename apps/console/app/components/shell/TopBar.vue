@@ -15,8 +15,15 @@ const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
 const auth = useConsoleAuth()
 const signingOut = ref(false)
 async function signOut() {
+  if (signingOut.value) return
   signingOut.value = true
-  await auth.signOut()
+  // Only a confirmed sign-out redirects (see useConsoleAuth.signOut). When
+  // the request did not land, the session is still valid: say so, keep the
+  // account presented as signed in, and re-enable the button for a retry.
+  if (!(await auth.signOut())) {
+    signingOut.value = false
+    useToasts().err(t('common.signOutFailed'))
+  }
 }
 onMounted(() => {
   refresh()

@@ -52,6 +52,8 @@ export const en = {
   'common.noTeam': 'no team',
   'common.noCell': 'no cell',
   'common.metricsUnavailable': 'metrics unavailable',
+  'common.signOutFailed':
+    'Sign-out failed. You are still signed in — check your connection and try again.',
 
   'nav.group.compute': 'Compute',
   'nav.group.storage': 'Storage & Databases',

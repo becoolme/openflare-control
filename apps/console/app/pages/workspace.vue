@@ -1,11 +1,24 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 definePageMeta({ layout: false })
+const { t } = useI18n()
 const auth = useConsoleAuth()
 const signingOut = ref(false)
+const signOutFailed = ref(false)
 onMounted(() => void auth.refresh())
 async function signOut() {
+  if (signingOut.value) return
   signingOut.value = true
-  await auth.signOut()
+  signOutFailed.value = false
+  // Only a confirmed sign-out redirects (see useConsoleAuth.signOut). When
+  // the request did not land, the session is still valid: say so here (this
+  // page has no toast host), keep the account presented as signed in, and
+  // re-enable the button for a retry.
+  if (!(await auth.signOut())) {
+    signingOut.value = false
+    signOutFailed.value = true
+  }
 }
 interface Worker {
   cellId: string
@@ -63,6 +76,9 @@ watch(data, (value)=>{
         >
       </div>
     </div>
+    <UiBanner v-if="signOutFailed" tone="err" icon="warn" role="alert">{{
+      t('common.signOutFailed')
+    }}</UiBanner>
     <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
     <UiSkeleton v-else-if="pending && !data" :lines="2" />
     <section v-else-if="!data?.workers.length" class="card pnl"
