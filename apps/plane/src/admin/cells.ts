@@ -227,6 +227,10 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_cell_container_status where cluster_id=$1', [cell])
       await client.query('delete from plane_container_deletions where cluster_id=$1', [cell])
       await client.query('delete from plane_containers where cluster_id=$1', [cell])
+      // Alarm snapshots are keyed only by the cell id and carry no cascade
+      // FK — leaving one behind hands a re-created cell id alarm visibility
+      // state the previous incarnation planted.
+      await client.query('delete from plane_cell_alarm_snapshots where cell_id=$1', [cell])
       await client.query('delete from plane_cells where cell_id=$1', [cell])
       await client.query('commit')
       // The metrics store is not transactional with Postgres: drop the cell's
