@@ -51,11 +51,14 @@ const requiredTokens = [
   },
   {
     file: 'scripts/install/lib/cli.sh',
-    why: 'ofctl restore cannot turn an archive-adjacent checksum or verification bypass into restore authorization',
+    why: 'ofctl restore cannot turn an archive-adjacent checksum or verification bypass into restore authorization, and the ofctl backup copy streams the secret-bearing artifact into a private mkstemp staging file (mode 0600, unpredictable name) instead of a predictable permissive temp path',
     tokens: [
       'corruption detection only, not restore authorization',
       '--skip-verify cannot prepare a root restore',
       'restore_archive_extract',
+      'mktemp -d "$output/.openflare-backup.XXXXXX"',
+      'mktemp "$staging/.$file.part.XXXXXX"',
+      'exec "$container" cat "/backups-ro/$file"',
     ],
   },
   {
