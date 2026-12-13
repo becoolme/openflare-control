@@ -62,6 +62,17 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'scripts/enroll-node.sh',
+    why: 'the plane admin token is never sent to a plaintext non-loopback plane URL',
+    tokens: [
+      'validate_plane_url',
+      'parsed.username is not None or parsed.password is not None',
+      '"127.0.0.1", "::1", "localhost"',
+      '--proto "$PLANE_PROTO"',
+      '--proto-redir "$PLANE_PROTO"',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/index.ts',
     why: 'the management API authenticates every non-PKCE route before dispatch',
     tokens: [
