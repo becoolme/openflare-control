@@ -250,54 +250,61 @@ test_edge_https_probe_enforces_body_size_bound() {
   installer_init_defaults
   INSTALLER_TMPDIR="$TEST_TMP/edge-size"
   mkdir -p "$INSTALLER_TMPDIR"
-  installer_prepare_tls_ca_bundle_or_die() { :; }
-  edge_curl() {
-    local out=''
-    while (($#)); do
-      case $1 in
-        -o)
-          out=$2; shift 2
-          ;;
-        *)
-          shift
-          ;;
-      esac
-    done
-    # one byte past the bound, delivered as a perfectly successful transfer
-    head -c 1048577 /dev/zero | tr '\0' 'x' >"$out"
-    printf '200'
-    return 0
-  }
-  edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
-  assert_eq 63 "$EDGE_HTTPS_RC" 'oversized chunked body must be refused with rc 63' || return 1
-  assert_eq 000 "$EDGE_HTTPS_STATUS" 'oversized body must not keep its http status' || return 1
-  case $EDGE_HTTPS_ERROR in
-    *'exceeded the 1 MiB installer bound'*) ;;
-    *)
-      test_fail "expected the size-bound error, got: $EDGE_HTTPS_ERROR"
-      return 1
-      ;;
-  esac
-  # at the bound exactly the transfer stands
-  edge_curl() {
-    local out=''
-    while (($#)); do
-      case $1 in
-        -o)
-          out=$2; shift 2
-          ;;
-        *)
-          shift
-          ;;
-      esac
-    done
-    head -c 1048576 /dev/zero | tr '\0' 'x' >"$out"
-    printf '200'
-    return 0
-  }
-  edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
-  assert_eq 0 "$EDGE_HTTPS_RC" 'a body exactly at the bound must pass' || return 1
-  assert_eq 200 "$EDGE_HTTPS_STATUS" 'in-bound body keeps its status' || return 1
+  # The mocks and the probe output variables are scoped to a subshell: the
+  # harness shares one shell across every test, and leaking a redefined
+  # installer_prepare_tls_ca_bundle_or_die would silently disable the real
+  # bundle builder for every later test. Assertion state is reported through
+  # the subshell exit code.
+  (
+    installer_prepare_tls_ca_bundle_or_die() { :; }
+    edge_curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2; shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      # one byte past the bound, delivered as a perfectly successful transfer
+      head -c 1048577 /dev/zero | tr '\0' 'x' >"$out"
+      printf '200'
+      return 0
+    }
+    edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
+    assert_eq 63 "$EDGE_HTTPS_RC" 'oversized chunked body must be refused with rc 63' || exit 1
+    assert_eq 000 "$EDGE_HTTPS_STATUS" 'oversized body must not keep its http status' || exit 1
+    case $EDGE_HTTPS_ERROR in
+      *'exceeded the 1 MiB installer bound'*) ;;
+      *)
+        test_fail "expected the size-bound error, got: $EDGE_HTTPS_ERROR"
+        exit 1
+        ;;
+    esac
+    # at the bound exactly the transfer stands
+    edge_curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2; shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      head -c 1048576 /dev/zero | tr '\0' 'x' >"$out"
+      printf '200'
+      return 0
+    }
+    edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
+    assert_eq 0 "$EDGE_HTTPS_RC" 'a body exactly at the bound must pass' || exit 1
+    assert_eq 200 "$EDGE_HTTPS_STATUS" 'in-bound body keeps its status' || exit 1
+  ) || return 1
 }
 
 test_validation_and_normalization() {
