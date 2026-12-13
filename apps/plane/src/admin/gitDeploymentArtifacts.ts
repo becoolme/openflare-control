@@ -397,15 +397,68 @@ function validateStoredRuntimeBundleSemantics(bytes: Uint8Array, stored: unknown
   }
 }
 
+/**
+ * Exact decoded length of a canonical base64 string without decoding it.
+ * `decodeRuntimeBase64` accepts only canonical padded base64, so the length
+ * arithmetic is exact for every value the full validation would decode; a
+ * non-canonical value is rejected downstream regardless, which makes the
+ * approximation here safe to use for early rejection only.
+ */
+function base64DecodedByteLength(value: string): number {
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
+  return Math.floor(value.length / 4) * 3 - padding
+}
+
+/**
+ * Byte-cap pre-flight, deliberately cheaper than the canonical rebuild both
+ * the semantic validation and the digest verification perform: one arithmetic
+ * pass over the module list with no decoding, parsing or allocation. Every
+ * cap enforced here is re-enforced exactly by the semantic validation, so the
+ * pre-flight can only ever reject earlier — never differently.
+ */
+function enforceRuntimeBundleByteCapsBeforeRebuild(stored: unknown): void {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) invalidStoredBundle()
+  const modules = (stored as Record<string, unknown>).modules
+  if (!Array.isArray(modules)) invalidStoredBundle()
+  let totalBytes = 0
+  for (const raw of modules) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalidStoredBundle()
+    const module = raw as Record<string, unknown>
+    let size: number
+    if (typeof module.text === 'string') {
+      size = Buffer.byteLength(module.text, 'utf8')
+    } else if (typeof module.dataBase64 === 'string') {
+      size = base64DecodedByteLength(module.dataBase64)
+    } else {
+      invalidStoredBundle()
+    }
+    if ((size as number) > RUNTIME_MAX_MODULE_BYTES) {
+      invalidStoredBundle('Stored bundle module exceeds the 64 MiB per-module limit')
+    }
+    totalBytes += size as number
+    if (totalBytes > RUNTIME_MAX_BUNDLE_BYTES) {
+      invalidStoredBundle('Stored bundle modules exceed the 64 MiB total limit')
+    }
+  }
+}
+
 function parseAndValidateRuntimeBundle(digestValue: string, bytes: Uint8Array): unknown {
-  if (!verifyRuntimeBundle(digestValue, bytes)) invalidStoredBundle()
+  // The raw stored cap is enforceable before parsing anything, and the
+  // decoded byte caps are enforceable with arithmetic alone — both must fire
+  // before the expensive canonical rebuilds, or an oversized document spends
+  // several full parse/canonicalize passes only to be rejected anyway.
+  if (bytes.byteLength > RUNTIME_MAX_STORED_BYTES) {
+    invalidStoredBundle('Stored bundle exceeds the 96 MiB raw size limit')
+  }
   let stored: unknown
   try {
     stored = JSON.parse(Buffer.from(bytes).toString('utf8'))
   } catch {
     invalidStoredBundle()
   }
+  enforceRuntimeBundleByteCapsBeforeRebuild(stored)
   validateStoredRuntimeBundleSemantics(bytes, stored)
+  if (!verifyRuntimeBundle(digestValue, bytes)) invalidStoredBundle()
   return stored
 }
 

@@ -686,6 +686,41 @@ maybe('trusted-runner artifact deployment API', () => {
     expect(dateUpload.body.error.code).toBe('OF_GIT_ARTIFACT_BUNDLE_INVALID')
   })
 
+  it('rejects oversized valid-digest bundles before the verification rebuild', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    // One module one byte over the 64 MiB per-module cap, with an otherwise
+    // fully valid digest: verification would accept this document, so the
+    // rejection can only come from the byte caps. The specific cap message
+    // proves the cheap pre-flight fired — the post-rebuild semantic pass
+    // reports oversized modules only with the generic message.
+    const oversized = buildRuntimeBundle({
+      mainModule: 'main.js',
+      modules: [{ name: 'main.js', type: 'esModule', text: 'a'.repeat(64 * 1024 * 1024 + 1) }],
+      compatibilityDate: '2024-01-01',
+    })
+    const modulePath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${oversized.digest}`
+    const moduleUpload = await raw('PUT', modulePath, oversized.bytes)
+    expect(moduleUpload.status).toBe(400)
+    expect(moduleUpload.body.error.code).toBe('OF_GIT_ARTIFACT_BUNDLE_INVALID')
+    expect(moduleUpload.body.error.message).toContain('per-module limit')
+
+    // Two modules each under the per-module cap but over the 64 MiB total.
+    const half = 'b'.repeat(33 * 1024 * 1024)
+    const totalOversized = buildRuntimeBundle({
+      mainModule: 'main.js',
+      modules: [
+        { name: 'main.js', type: 'esModule', text: half },
+        { name: 'second.js', type: 'esModule', text: half },
+      ],
+      compatibilityDate: '2024-01-01',
+    })
+    const totalPath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${totalOversized.digest}`
+    const totalUpload = await raw('PUT', totalPath, totalOversized.bytes)
+    expect(totalUpload.status).toBe(400)
+    expect(totalUpload.body.error.message).toContain('total limit')
+  })
+
   it('requires exact activation input instead of management-API defaults', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')
