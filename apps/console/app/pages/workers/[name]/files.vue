@@ -283,14 +283,16 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
             <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">generated from the active version · read-only · edit via Deploy → Version settings</span>
             <span v-else-if="selected?.readOnly" class="muted" style="font-size: 11px; white-space: nowrap">read-only</span>
           </span>
-          <span style="display: flex; align-items: center; gap: 10px">
+          <span style="display: flex; align-items: center; gap: 10px; flex-shrink: 0">
             <span v-if="deployPhase === 'deploying'" class="muted" style="font-size: 12px">deploying…</span>
             <span v-else-if="deployPhase === 'converging'" class="muted" style="font-size: 12px">rolling out to the edge…</span>
             <span v-else-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
             <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
             <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">unsaved changes</span>
+            <!-- A read-only file is never editable, so its pane offers no save
+                 unless another module already carries unsaved edits. -->
             <UiButton
-              v-if="!selected?.readOnly"
+              v-if="!selected?.readOnly || anyDirty"
               variant="primary"
               size="sm"
               data-test="save-deploy"

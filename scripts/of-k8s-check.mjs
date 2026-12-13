@@ -1668,6 +1668,98 @@ export function tenantIngressNetpolFailures(rendered) {
   return out
 }
 
+/// A template placeholder that names one probe source: the operator
+/// replaces the whole token with a real node/CNI-gateway address, so the
+/// prefix length must already be a single address (/32 or /128).
+const PROBE_SOURCE_PLACEHOLDER = /^REPLACE_ME[A-Z0-9_]*\/(?:32|128)$/
+
+/// Probe-ingress scoping for the co-located cell-controller health
+/// listener (of-host pod :9090). Kubernetes probes originate from the node,
+/// not from a pod label, so the rule cannot use a pod/namespace selector —
+/// but it must not be a bare `ports:` entry either: that admits EVERY pod in
+/// the cluster to the listener that gates pod readiness (health/readiness and
+/// convergence state, plus flooding it). Every peer must therefore be a
+/// single-address ipBlock (/32 or /128): the node IPs and per-node CNI
+/// gateway addresses. A template overlay may keep a REPLACE_ME…/32 token
+/// until the operator fills it in; a deployable render must not. A rule
+/// without `ports:` admits every port and is refused outright.
+export function probeIngressNetpolFailures(rendered, { template = false } = {}) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const np = docs.find((d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'of-host')
+  if (!np) return out // a missing of-host policy is tenantIngressNetpolFailures' business
+  const tag = 'NetworkPolicy of-host :9090 probe ingress'
+  // Named ports resolve against the pod's container ports; `health` is the
+  // cell-controller containerPort name, so a rule that names it covers 9090
+  // exactly like the numeric form. `endPort` ranges (9xxx) also reach 9090
+  // even when the range starts elsewhere — a rule is scoped or it is not,
+  // whatever shape identifies it.
+  const coversProbe = (p) => {
+    if (p?.port === 'health') return true
+    const port = Number(p?.port)
+    if (!Number.isFinite(port)) return false
+    const end = p?.endPort === undefined ? port : Number(p.endPort)
+    return port <= 9090 && 9090 <= end
+  }
+  const covering = (np.spec?.ingress ?? []).filter(
+    (r) => !Array.isArray(r?.ports) || !r.ports.length || r.ports.some(coversProbe)
+  )
+  if (!covering.length) {
+    out.push(
+      `${tag} is missing — kubelet probes to the cell-controller health port would be denied`
+    )
+    return out
+  }
+  for (const r of covering) {
+    if (!Array.isArray(r?.ports)) {
+      out.push(
+        `${tag} rule has no \`ports:\` — every port is admitted from its sources (narrow it to 9090)`
+      )
+    } else if (!r.ports.length) {
+      out.push(`${tag} rule has an empty \`ports:\` list`)
+      continue
+    }
+    if (!Array.isArray(r?.from) || !r.from.length) {
+      out.push(
+        `${tag} has no \`from:\` — every pod can reach cell health/readiness state and flood readiness`
+      )
+      continue
+    }
+    for (const peer of r.from) {
+      if (peer?.namespaceSelector || peer?.podSelector) {
+        out.push(
+          `${tag} admits a pod/namespace selector — probes come from the NODE, so selector peers are exactly the cluster-wide hole this rule must not leave`
+        )
+        continue
+      }
+      if (!peer?.ipBlock) {
+        out.push(`${tag} \`from:\` peer is neither an ipBlock nor a pod/namespace selector`)
+        continue
+      }
+      const cidr = String(peer.ipBlock.cidr ?? '').trim()
+      if (PROBE_SOURCE_PLACEHOLDER.test(cidr)) {
+        if (!template) {
+          out.push(
+            `${tag} placeholder ${cidr} survived the render — fill in every node/CNI-gateway address`
+          )
+        }
+        continue
+      }
+      if (!ipBlockIsSingleAddress(peer.ipBlock)) {
+        out.push(
+          `${tag} ipBlock must be a single address (/32 or /128) — ${JSON.stringify(peer.ipBlock)}`
+        )
+      }
+    }
+  }
+  return out
+}
+
 /// True when a CIDR/address text is an IPv4-mapped IPv6 (::ffff:0:0/96)
 /// address — decided on the parsed 128-bit value, not on the spelling.
 export function isIpv4MappedCidr(text) {
@@ -2057,6 +2149,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...r2BindingFailures(rendered),
     ...vectorizeFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
+    ...probeIngressNetpolFailures(rendered, { template }),
     ...tenantEgressNetpolFailures(rendered),
     ...probeIngressNetpolFailures(rendered, { template }),
     ...networkPolicyAttachmentFailures(rendered),

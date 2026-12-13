@@ -20,14 +20,19 @@ import { RunnerError } from 'openflare-runner-core'
  * - setuid, setgid and sticky bits; extracted entries get a fixed owner and
  *   mode.
  *
- * The whole extraction is bounded: compressed bytes, extracted file bytes,
- * entry count and path length are checked before and during streaming. A
- * breach is a terminal `BUILD_LIMIT_EXCEEDED`, never a partial tree: the
- * destination is removed on every failure path.
+ * The whole extraction is bounded: compressed bytes, decompressed tar bytes,
+ * file and metadata payload bytes, archive objects and path length are
+ * checked before and during streaming. A breach is a terminal
+ * `BUILD_LIMIT_EXCEEDED`, never a partial tree: the destination is removed on
+ * every failure path.
  */
 
 const TAR_BLOCK = 512
 const MAX_PAX_BYTES = 64 * 1024
+const MAX_PAX_GLOBAL_KEYS = 256
+const MAX_PAX_GLOBAL_BYTES = 64 * 1024
+const TAR_ENTRY_OVERHEAD_BYTES = TAR_BLOCK * 2
+const TAR_END_PADDING_BYTES = TAR_BLOCK * 20
 
 export const DEFAULT_CONTEXT_LIMITS = Object.freeze({
   maxCompressedBytes: 100 * 1024 * 1024,
@@ -39,8 +44,8 @@ export const DEFAULT_CONTEXT_LIMITS = Object.freeze({
 /**
  * @typedef {object} ContextLimits
  * @property {number} maxCompressedBytes
- * @property {number} maxExtractedBytes
- * @property {number} maxEntries
+ * @property {number} maxExtractedBytes uncompressed file and metadata payload byte cap
+ * @property {number} maxEntries object cap covering tar headers and created directories
  * @property {number} maxPathBytes
  */
 
@@ -84,7 +89,7 @@ function contextIntegrity(message) {
  * @typedef {object} ExtractedContext
  * @property {string} sha256 verified lowercase hex SHA-256 of the compressed bytes
  * @property {number} bytes compressed byte count
- * @property {number} entries tar entries extracted
+ * @property {number} entries filesystem entries extracted
  * @property {number} extractedBytes regular-file bytes written
  */
 
@@ -296,6 +301,32 @@ function paddingLength(size) {
   return (TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK
 }
 
+/** @param {number[]} parts */
+function saturatingByteCap(parts) {
+  let total = 0
+  for (const part of parts) {
+    if (part >= Number.MAX_SAFE_INTEGER - total) return Number.MAX_SAFE_INTEGER
+    total += part
+  }
+  return total
+}
+
+/**
+ * Derive the largest tar stream that can still satisfy the configured entry
+ * and payload limits. Each entry contributes at most one header block plus
+ * one padding block; the fixed tail allowance covers the end marker and the
+ * record padding written by common tar implementations.
+ *
+ * @param {ContextLimits} limits
+ */
+function tarStreamByteCap(limits) {
+  const entryOverhead =
+    limits.maxEntries > Math.floor(Number.MAX_SAFE_INTEGER / TAR_ENTRY_OVERHEAD_BYTES)
+      ? Number.MAX_SAFE_INTEGER
+      : limits.maxEntries * TAR_ENTRY_OVERHEAD_BYTES
+  return saturatingByteCap([limits.maxExtractedBytes, entryOverhead, TAR_END_PADDING_BYTES])
+}
+
 class TarExtractor {
   /**
    * @param {{ destination: string, limits: ContextLimits, signal?: AbortSignal }} options
@@ -311,7 +342,11 @@ class TarExtractor {
     this.bodyRemaining = 0
     this.paddingRemaining = 0
     this.extractedBytes = 0
+    this.payloadBytes = 0
     this.entries = 0
+    this.budgetedObjects = 0
+    this.tarBytes = 0
+    this.maxTarBytes = tarStreamByteCap(this.limits)
     this.zeroBlocks = 0
     this.sawEnd = false
     /** @type {Map<string, 'file' | 'dir' | 'symlink'>} */
@@ -320,6 +355,7 @@ class TarExtractor {
     this.symlinks = new Map()
     /** @type {Map<string, string>} */
     this.paxGlobal = new Map()
+    this.paxGlobalBytes = 0
     /** @type {Map<string, string>} */
     this.paxNext = new Map()
     /** @type {string | null} */
@@ -336,6 +372,7 @@ class TarExtractor {
   async push(chunk) {
     this.assertActive()
     const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    this.chargeDecompressedBytes(incoming.byteLength)
     this.buffer = this.buffer.byteLength === 0 ? incoming : Buffer.concat([this.buffer, incoming])
     for (;;) {
       this.assertActive()
@@ -381,11 +418,6 @@ class TarExtractor {
         this.buffer = this.buffer.subarray(take)
         await current.handle.write(slice)
         this.extractedBytes += take
-        if (this.extractedBytes > this.limits.maxExtractedBytes) {
-          throw limitExceeded(
-            `build context exceeds the ${this.limits.maxExtractedBytes}-byte extracted cap`
-          )
-        }
         this.bodyRemaining -= take
         if (this.bodyRemaining === 0) {
           await current.handle.close()
@@ -444,11 +476,13 @@ class TarExtractor {
     if (!Number.isSafeInteger(header.size) || header.size < 0) {
       throw invalidContext('tar header has an invalid size')
     }
+    this.budgetObject()
 
     if (header.type === 'x' || header.type === 'g' || header.type === 'L' || header.type === 'K') {
       if (header.size > MAX_PAX_BYTES) {
         throw invalidContext('tar metadata header exceeds its size cap')
       }
+      this.chargePayloadBytes(header.size)
       this.meta = { type: header.type, chunks: [], remaining: header.size, size: header.size }
       this.state = 'meta'
       if (header.size === 0) {
@@ -463,11 +497,11 @@ class TarExtractor {
       throw invalidContext(`tar entry uses an unsupported type: ${JSON.stringify(header.type)}`)
     }
 
-    const pax = new Map(this.paxGlobal)
-    for (const [key, value] of this.paxNext) pax.set(key, value)
+    const paxPath = this.paxNext.has('path') ? this.paxNext.get('path') : this.paxGlobal.get('path')
+    const paxLink = this.paxNext.has('linkpath')
+      ? this.paxNext.get('linkpath')
+      : this.paxGlobal.get('linkpath')
     this.paxNext = new Map()
-    const paxPath = pax.get('path')
-    const paxLink = pax.get('linkpath')
     let rawName = paxPath ?? this.longName ?? header.name
     if (paxPath === undefined && this.longName === null && header.prefix) {
       rawName = `${header.prefix}/${header.name}`
@@ -479,6 +513,31 @@ class TarExtractor {
     await this.processEntry(header.type, rawName, linkname, header.mode, header.size)
   }
 
+  budgetObject() {
+    this.budgetedObjects += 1
+    if (this.budgetedObjects > this.limits.maxEntries) {
+      throw limitExceeded(`build context exceeds the ${this.limits.maxEntries}-entry cap`)
+    }
+  }
+
+  /** @param {number} bytes */
+  chargePayloadBytes(bytes) {
+    if (bytes > this.limits.maxExtractedBytes - this.payloadBytes) {
+      throw limitExceeded(
+        `build context exceeds the ${this.limits.maxExtractedBytes}-byte extracted cap`
+      )
+    }
+    this.payloadBytes += bytes
+  }
+
+  /** @param {number} bytes */
+  chargeDecompressedBytes(bytes) {
+    if (bytes > this.maxTarBytes - this.tarBytes) {
+      throw limitExceeded(`build context exceeds the ${this.maxTarBytes}-byte decompressed tar cap`)
+    }
+    this.tarBytes += bytes
+  }
+
   /**
    * @param {string} type
    * @param {string} rawName
@@ -488,9 +547,6 @@ class TarExtractor {
    */
   async processEntry(type, rawName, linkname, mode, size) {
     this.entries += 1
-    if (this.entries > this.limits.maxEntries) {
-      throw limitExceeded(`build context exceeds the ${this.limits.maxEntries}-entry cap`)
-    }
     const { relative, parts } = normalizeArchivePath(rawName, this.limits.maxPathBytes)
     const existing = this.existing.get(relative)
     const kind = type === '5' ? 'dir' : type === '2' ? 'symlink' : 'file'
@@ -527,11 +583,7 @@ class TarExtractor {
       return
     }
 
-    if (this.extractedBytes + size > this.limits.maxExtractedBytes) {
-      throw limitExceeded(
-        `build context exceeds the ${this.limits.maxExtractedBytes}-byte extracted cap`
-      )
-    }
+    this.chargePayloadBytes(size)
     const fileMode = mode & 0o111 ? 0o755 : 0o644
     const handle = await open(path, 'w', fileMode)
     this.existing.set(relative, 'file')
@@ -551,6 +603,7 @@ class TarExtractor {
     for (let index = 1; index < parts.length; index += 1) {
       const relative = parts.slice(0, index).join('/')
       if (this.existing.has(relative)) continue
+      this.budgetObject()
       const path = join(this.destination, ...parts.slice(0, index))
       await mkdir(path, { mode: 0o755 })
       await chmod(path, 0o755)
@@ -567,14 +620,33 @@ class TarExtractor {
   }
 
   /**
-   * @param {{ type: string, chunks: Buffer[], size: number }} meta
+   * @param {string} key
+   * @param {string} value
    */
+  setPaxGlobal(key, value) {
+    const keyBytes = Buffer.byteLength(key, 'utf8')
+    const valueBytes = Buffer.byteLength(value, 'utf8')
+    let nextBytes = this.paxGlobalBytes + keyBytes + valueBytes
+    if (this.paxGlobal.has(key)) {
+      const previous = this.paxGlobal.get(key) ?? ''
+      nextBytes -= keyBytes + Buffer.byteLength(previous, 'utf8')
+    } else if (this.paxGlobal.size >= MAX_PAX_GLOBAL_KEYS) {
+      throw limitExceeded('tar global pax records exceed the aggregate key cap')
+    }
+    if (nextBytes > MAX_PAX_GLOBAL_BYTES) {
+      throw limitExceeded('tar global pax records exceed the aggregate byte cap')
+    }
+    this.paxGlobal.set(key, value)
+    this.paxGlobalBytes = nextBytes
+  }
+
+  /** @param {{ type: string, chunks: Buffer[], size: number }} meta */
   async finishMeta(meta) {
     const data = Buffer.concat(meta.chunks)
     if (meta.type === 'x') {
       this.paxNext = parsePaxRecords(data)
     } else if (meta.type === 'g') {
-      for (const [key, value] of parsePaxRecords(data)) this.paxGlobal.set(key, value)
+      for (const [key, value] of parsePaxRecords(data)) this.setPaxGlobal(key, value)
     } else if (meta.type === 'L') {
       this.longName = Buffer.from(data).toString('utf8').replace(/\0.*$/s, '')
     } else if (meta.type === 'K') {

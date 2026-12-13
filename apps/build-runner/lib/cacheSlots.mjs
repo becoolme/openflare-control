@@ -103,6 +103,15 @@ export const DEFAULT_BUILD_CACHE_LEASE_MS = 120_000
 export const BUILD_CACHE_RUNNER_KEY_BYTES = 32
 
 /**
+ * Maximum metadata documents one acquire reads and parses to compare secret
+ * generations. Metadata is one small file per cache identity and a tenant can
+ * retain many identities within the TTL, so the directory walk must stay
+ * bounded: a shared runner may not pay an unbounded per-build read for
+ * another tenant's metadata history.
+ */
+export const DEFAULT_BUILD_CACHE_METADATA_SCAN_MAX_ENTRIES = 256
+
+/**
  * Attach decision exposed to the executor for redacted build-log reporting.
  * It deliberately contains no storage id or secret generation.
  *
@@ -696,6 +705,8 @@ export class BuildCacheSlotManager {
    *   cacheRoot: string,
    *   workerIdleMs?: number,
    *   leaseMs?: number,
+   *   metadataScanMaxEntries?: number,
+   *   readMetadataFile?: (path: string) => Promise<Record<string, unknown> | null>,
    *   clock?: import('openflare-runner-core').RunnerClock,
    *   logger?: { info(message: string): void, warn(message: string): void, error(message: string): void },
    * }} options
@@ -716,6 +727,16 @@ export class BuildCacheSlotManager {
         'cache lease lifetime must be a positive integer'
       )
     }
+    this.metadataScanMaxEntries =
+      options.metadataScanMaxEntries ?? DEFAULT_BUILD_CACHE_METADATA_SCAN_MAX_ENTRIES
+    if (!Number.isSafeInteger(this.metadataScanMaxEntries) || this.metadataScanMaxEntries < 1) {
+      throw cacheError(
+        'BUILD_CACHE_CONFIG_INVALID',
+        'metadata scan limit must be a positive integer'
+      )
+    }
+    this.metadataScanTruncated = false
+    this.readMetadataFile = options.readMetadataFile ?? readBuildCacheMetadataFile
     this.clock = options.clock ?? systemClock
     this.logger = options.logger ?? { info: () => {}, warn: () => {}, error: () => {} }
     /** @type {Map<string, BuildCacheSlotInternal>} */
@@ -950,6 +971,13 @@ export class BuildCacheSlotManager {
    * method; callers receive only the boolean required by the redacted build
    * summary. Corrupt, foreign-owner or quarantined documents cannot vote.
    *
+   * The walk is bounded to `metadataScanMaxEntries` documents per acquire and
+   * visits a deterministic (name-sorted) subset, so one tenant's retained
+   * identity history cannot make every later build pay for the whole
+   * directory. When the directory is larger than the bound the flag may miss
+   * a document outside the subset; it stays a redacted diagnostic only and
+   * never affects cache attachment.
+   *
    * @param {BuildCacheOwner} owner
    * @param {BuildCacheSlotMetadataInput} metadata
    * @param {string} currentStorageId
@@ -969,9 +997,18 @@ export class BuildCacheSlotManager {
     let latestIsCurrent = false
     /** @type {string | null} */
     let latestGeneration = null
-    for (const entry of entries) {
-      if (!META_FILE.test(entry.name) || !entry.isFile()) continue
-      const stored = await readBuildCacheMetadataFile(join(layout.metaDir, entry.name))
+    const candidates = entries
+      .filter((entry) => entry.isFile() && META_FILE.test(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+    let examined = 0
+    for (const name of candidates) {
+      if (examined >= this.metadataScanMaxEntries) {
+        this.noteMetadataScanTruncated(candidates.length)
+        break
+      }
+      examined += 1
+      const stored = await this.readMetadataFile(join(layout.metaDir, name))
       if (stored === null || stored.cacheScope !== metadata.cacheScope) continue
       if (stored.state === 'quarantined') continue
       /** @type {BuildCacheOwner | null} */
@@ -987,13 +1024,28 @@ export class BuildCacheSlotManager {
       }
       const usedAt = Date.parse(stored.lastUsedAt)
       if (!Number.isFinite(usedAt) || usedAt < latestTime) continue
-      const isCurrent = entry.name === `${currentStorageId}.json`
+      const isCurrent = name === `${currentStorageId}.json`
       if (usedAt === latestTime && latestIsCurrent && !isCurrent) continue
       latestTime = usedAt
       latestIsCurrent = isCurrent
       latestGeneration = stored.secretGeneration
     }
     return latestGeneration !== null && latestGeneration !== metadata.secretGeneration
+  }
+
+  /**
+   * Warn once per process when a metadata directory exceeds the per-acquire
+   * scan bound, so a large cache is visible without logging on every build.
+   *
+   * @param {number} candidateCount
+   */
+  noteMetadataScanTruncated(candidateCount) {
+    if (this.metadataScanTruncated) return
+    this.metadataScanTruncated = true
+    this.logger.warn(
+      `cache metadata holds ${candidateCount} documents; each acquire compares at most ` +
+        `${this.metadataScanMaxEntries} of them`
+    )
   }
 
   /**

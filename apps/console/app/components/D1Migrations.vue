@@ -17,6 +17,8 @@ const action = useAction()
 const file = shallowRef<File | null>(null)
 const input = ref<HTMLInputElement | null>(null)
 const note = ref('')
+/** True while the plane refuses the apply because another op is pending. */
+const waiting = ref(false)
 async function apply() {
   const sqlFile = file.value
   if (!sqlFile) return
@@ -24,10 +26,29 @@ async function apply() {
   const done = await action.run(async () => {
     if (sqlFile.size > 1024 * 1024) throw new Error('SQL file exceeds 1 MiB')
     const migration = { name: sqlFile.name, sql: await sqlFile.text() }
-    const result = await consoleApi<{ status: string; opId?: string }>(base.value, {
-      method: 'POST',
-      body: { migrations: [migration] },
-    })
+    // The plane refuses MIGRATIONS_APPLY with 409 OF_D1_OPS_PENDING while any
+    // op is pending, and the detail page fires a schema query on load, so an
+    // early click races it. The refused request enqueued nothing and applying
+    // is idempotent per migration name: wait for the database and resubmit.
+    let result: { status: string; opId?: string }
+    try {
+      result = await retryWhileD1OpsPending(
+        () =>
+          consoleApi<{ status: string; opId?: string }>(base.value, {
+            method: 'POST',
+            body: { migrations: [migration] },
+          }),
+        { onWait: () => (waiting.value = true) }
+      )
+    } catch (e) {
+      if (isD1OpsPending(e))
+        throw new Error(
+          'another operation is still pending on this database — apply again once it finishes'
+        )
+      throw e
+    } finally {
+      waiting.value = false
+    }
     if (!result.opId) return 'Already applied'
     const op = await waitForOp(props.cell, result.opId, 12000)
     return op.error ?? op.status
@@ -67,6 +88,9 @@ async function apply() {
         >Apply migration</UiButton
       >
     </form>
+    <p v-if="waiting" class="pnl-note" role="status"
+      >Waiting for a pending operation on this database to finish…</p
+    >
     <p v-if="note" class="pnl-note" role="status"
       >Last apply · <span class="mono">{{ note }}</span></p
     >

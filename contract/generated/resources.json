@@ -967,6 +967,11 @@
       "owner": "cli-auth",
       "api": [
         {
+          "key": "DELETE /api/v1/cli-auth/pending",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "POST /api/v1/cli-auth/approve",
           "schema": null,
           "typed": false
@@ -983,7 +988,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "cli-auth-pending-revoke",
+          "source": "contract/definitions/cli-auth-pending-revoke.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": []
     },
@@ -1731,6 +1742,9 @@
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.null",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.omit",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.wrong-type",
+        "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.null",
+        "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.omit",
+        "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.above-max-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.below-min-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.max-length",
@@ -2645,6 +2659,9 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.above-max-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.below-min-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.max-length",
@@ -4150,6 +4167,21 @@
       "id": "installation",
       "owner": "installation",
       "api": [
+        {
+          "key": "POST /api/v1/system/update/channel",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/update/edge-mode",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/update/scale-zero",
+          "schema": null,
+          "typed": false
+        },
         {
           "key": "POST /api/v1/system/update/start",
           "schema": null,

@@ -14,7 +14,10 @@ import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sweepPreviews } from './gitPreviews.js'
-import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+import {
+  createGitHubBindingTestDeps,
+  type GitHubBindingTestDeps,
+} from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -55,12 +58,13 @@ interface Fixture {
 maybe('pull request previews', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let githubBinding: GitHubBindingTestDeps
   const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
-    const githubBinding = createGitHubBindingTestDeps()
+    githubBinding = createGitHubBindingTestDeps()
     app = createApp({
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
@@ -80,6 +84,7 @@ maybe('pull request previews', () => {
   })
 
   beforeEach(async () => {
+    githubBinding.setHandler()
     await pool.query('delete from plane_git_previews')
     await pool.query('delete from plane_git_webhook_deliveries')
     await pool.query('delete from plane_git_commit_statuses')
@@ -181,6 +186,7 @@ maybe('pull request previews', () => {
       base?: string
       label?: string
       merged?: boolean
+      sender?: string
     }
   ) {
     const full = `${fixture.owner}/${fixture.repo}`
@@ -201,7 +207,7 @@ maybe('pull request previews', () => {
       ...(options.label ? { label: { name: options.label } } : {}),
       repository: { name: fixture.repo, full_name: full, owner: { login: fixture.owner } },
       installation: { id: Number(fixture.installationId) },
-      sender: { login: 'octocat' },
+      sender: { login: options.sender ?? 'octocat' },
     }
   }
 
@@ -457,6 +463,80 @@ maybe('pull request previews', () => {
       headSha: sha2,
     })
     expect(invalid.status).toBe(409)
+  })
+
+  it('does not approve a fork from a label added by a read-only collaborator', async () => {
+    const fixture = await createFixture()
+    await enablePreviews(fixture)
+    const sha = commitSha()
+    const opened = await webhook(
+      prPayload(fixture, { action: 'opened', number: 11, sha, fork: true })
+    )
+    expect(opened.body.data.outcome).toBe('PREVIEW_AWAITING_APPROVAL')
+    const [waiting] = await previewsOf(fixture)
+    expect(waiting).toMatchObject({ status: 'AWAITING_APPROVAL', approvedSha: null })
+
+    const reply = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { 'content-type': 'application/json' },
+      })
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return reply({ token: 'installation-token' })
+      if (call.url.endsWith('/permission')) {
+        return reply({ permission: 'read', role_name: 'read' })
+      }
+      return reply({})
+    })
+
+    const denied = await webhook(
+      prPayload(fixture, {
+        action: 'labeled',
+        number: 11,
+        sha,
+        fork: true,
+        label: 'safe-to-preview',
+        sender: 'triage-user',
+      })
+    )
+    expect(denied.body.data.outcome).toBe('PREVIEW_IGNORED')
+
+    // The label never became an approval and no preview resource was created.
+    const [stillWaiting] = await previewsOf(fixture)
+    expect(stillWaiting).toMatchObject({
+      status: 'AWAITING_APPROVAL',
+      headSha: sha,
+      approvedSha: null,
+    })
+    const noWorker = await pool.query('select 1 from plane_workers where id=$1', [
+      `${fixture.team}:pr-11--${fixture.worker}`,
+    ])
+    expect(noWorker.rows).toHaveLength(0)
+    const noJob = await pool.query('select 1 from plane_git_deployments where binding_id=$1', [
+      fixture.bindingId,
+    ])
+    expect(noJob.rows).toHaveLength(0)
+    expect(
+      githubBinding.calls.some(
+        (call) =>
+          call.url.endsWith('/collaborators/triage-user/permission') &&
+          call.headers.authorization === 'Bearer installation-token'
+      )
+    ).toBe(true)
+
+    // A writer's label still approves the same head.
+    githubBinding.setHandler()
+    const allowed = await webhook(
+      prPayload(fixture, {
+        action: 'labeled',
+        number: 11,
+        sha,
+        fork: true,
+        label: 'safe-to-preview',
+      })
+    )
+    expect(allowed.body.data.outcome).toBe('PREVIEW_ENQUEUED')
+    const [active] = await previewsOf(fixture, 'live')
+    expect(active).toMatchObject({ status: 'ACTIVE', headSha: sha, approvedSha: sha })
   })
 
   it('enforces the per-team concurrent preview quota', async () => {
