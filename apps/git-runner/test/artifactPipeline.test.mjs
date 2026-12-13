@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MAX_MANIFEST_BYTES } from '../lib/artifact.mjs'
 import { GitArtifactPipeline, verifierEnvironment } from '../lib/artifactPipeline.mjs'
 import { PlaneApiError, Redactor } from 'openflare-runner-core'
 import { testDeploymentId, testJob, testToken } from './helpers.mjs'
@@ -186,6 +187,76 @@ test('validateArtifact executes the trusted verifier with exact argv and a crede
     assert.equal(JSON.stringify(env).includes(testToken), false)
     assert.equal(call?.options.cwd, undefined)
     assert.equal(typeof call?.options.timeoutMs, 'number')
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('validateArtifact rejects an oversized manifest before reading it', async () => {
+  const dirs = await makeDirs()
+  try {
+    const fixture = await writeArtifactFixture(dirs.artifactDir)
+    const manifestPath = join(dirs.artifactDir, 'manifest.json')
+    await writeFile(manifestPath, Buffer.alloc(MAX_MANIFEST_BYTES + 1))
+    await chmod(manifestPath, 0)
+    const pipeline = new GitArtifactPipeline({
+      planeClient: /** @type {never} */ (planePipelineMock()),
+      runnerId: 'runner-test',
+      ofBinary: '/usr/local/bin/of',
+      processRunner: /** @type {never} */ (processRunnerMock(verifySuccess(fixture.summary))),
+      statFile: /** @type {never} */ (executableStat),
+    })
+    await assert.rejects(
+      pipeline.validateArtifact({
+        job: /** @type {never} */ (testJob()),
+        artifactDir: dirs.artifactDir,
+        homeDir: dirs.homeDir,
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_MANIFEST_INVALID')
+        assert.match(/** @type {Error} */ (error).message, /exceeds the 1 MiB format limit/)
+        return true
+      }
+    )
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('validateArtifact rejects a symlinked or non-regular manifest before reading it', async () => {
+  const dirs = await makeDirs()
+  try {
+    const fixture = await writeArtifactFixture(dirs.artifactDir)
+    const manifestPath = join(dirs.artifactDir, 'manifest.json')
+    const pipeline = new GitArtifactPipeline({
+      planeClient: /** @type {never} */ (planePipelineMock()),
+      runnerId: 'runner-test',
+      ofBinary: '/usr/local/bin/of',
+      processRunner: /** @type {never} */ (processRunnerMock(verifySuccess(fixture.summary))),
+      statFile: /** @type {never} */ (executableStat),
+    })
+    const input = {
+      job: /** @type {never} */ (testJob()),
+      artifactDir: dirs.artifactDir,
+      homeDir: dirs.homeDir,
+    }
+
+    await rm(manifestPath)
+    await writeFile(join(dirs.artifactDir, 'manifest.real'), '{}')
+    await symlink('manifest.real', manifestPath)
+    await assert.rejects(pipeline.validateArtifact(input), (error) => {
+      assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_MANIFEST_INVALID')
+      assert.match(/** @type {Error} */ (error).message, /not a regular file/)
+      return true
+    })
+
+    await rm(manifestPath)
+    await mkdir(manifestPath)
+    await assert.rejects(pipeline.validateArtifact(input), (error) => {
+      assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_MANIFEST_INVALID')
+      assert.match(/** @type {Error} */ (error).message, /not a regular file/)
+      return true
+    })
   } finally {
     await dirs.cleanup()
   }
