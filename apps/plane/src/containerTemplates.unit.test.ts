@@ -176,6 +176,27 @@ describe('container templates', () => {
     })
   })
 
+  it('does not publish MySQL root credentials for an exposed public port', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'mysql', major: '8.4' },
+      templateInput: { database: 'shop' },
+    })
+    const connection = templateConnection(
+      'mysql',
+      'db',
+      { env: body.env!, ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+      { address: '203.0.113.10', hostPort: 20002 },
+      'secret-password'
+    )
+    expect(connection).toEqual({
+      internal: 'mysql://root:secret-password@db.internal:3306/shop',
+      public: null,
+      cli: "mysql -h db.internal -P 3306 -u root -p'secret-password' shop",
+    })
+    expect(JSON.stringify(connection)).not.toContain('203.0.113.10')
+  })
+
   it('accepts exact tags inside the major only', () => {
     expect(
       expand({ name: 'db', template: { id: 'postgres', major: '18', tag: '18.7-bookworm' } }).body

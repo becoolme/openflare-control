@@ -293,29 +293,45 @@ class Entries {
 }
 
 function parseEnv(ctx: Ctx, path: string, raw: unknown): ComposeEnvVar[] {
-  const out: ComposeEnvVar[] = []
-  const push = (name: string, value: string) => {
+  // Dedupe through a Map: delete+set moves a repeated name to the end, which
+  // is exactly the old findIndex+splice+push ordering, but every operation is
+  // O(1). The unique count never shrinks while parsing, so the moment it
+  // would cross OF_MAX_CONTAINER_ENV the final count is known to violate the
+  // cap and the remaining entries can be skipped — a 512 KiB body can no
+  // longer force quadratic scan work before the limit applies.
+  const values = new Map<string, string>()
+  /** Returns false once the cap is exceeded and parsing must stop. */
+  const push = (name: string, value: string): boolean => {
     if (!CONTAINER_ENV_NAME_RE.test(name)) {
       error(ctx, 'compose_env_name_invalid', path, `Environment name is not a valid variable name.`)
-      return
+      return true
     }
     if (Buffer.byteLength(value) > OF_MAX_CONTAINER_ENV_VALUE_BYTES) {
       error(ctx, 'compose_env_value_too_large', path, `Environment value is too large.`)
-      return
+      return true
     }
-    const existing = out.findIndex((e) => e.name === name)
-    if (existing >= 0) {
+    if (values.has(name)) {
       warn(
         ctx,
         'compose_env_duplicate',
         path,
         `Environment name '${name}' is set twice; the last value wins.`
       )
-      out.splice(existing, 1)
+      values.delete(name)
+    } else if (values.size >= OF_MAX_CONTAINER_ENV) {
+      error(
+        ctx,
+        'compose_env_too_many',
+        path,
+        `At most ${OF_MAX_CONTAINER_ENV} environment entries are supported.`
+      )
+      return false
     }
-    out.push({ name, value })
+    values.set(name, value)
+    return true
   }
-  if (raw === undefined || raw === null) return out
+  const out = () => [...values].map(([name, value]) => ({ name, value }))
+  if (raw === undefined || raw === null) return out()
   if (Array.isArray(raw)) {
     for (const entry of raw) {
       const text = scalar(entry)
@@ -333,9 +349,9 @@ function parseEnv(ctx: Ctx, path: string, raw: unknown): ComposeEnvVar[] {
         )
         continue
       }
-      push(text.slice(0, eq), text.slice(eq + 1))
+      if (!push(text.slice(0, eq), text.slice(eq + 1))) break
     }
-    return out
+    return out()
   }
   if (isRecord(raw)) {
     for (const [name, value] of Object.entries(raw)) {
@@ -344,12 +360,12 @@ function parseEnv(ctx: Ctx, path: string, raw: unknown): ComposeEnvVar[] {
         error(ctx, 'compose_env_entry_invalid', path, `Environment '${name}' must be a string.`)
         continue
       }
-      push(name, text)
+      if (!push(name, text)) break
     }
-    return out
+    return out()
   }
   error(ctx, 'compose_env_invalid', path, 'environment must be a list or a mapping.')
-  return out
+  return out()
 }
 
 interface PortParts {
@@ -467,13 +483,6 @@ function parseService(
       'compose_env_file_unsupported',
       `services.${composeName}.env_file`,
       'env_file is not supported: the plane cannot read files from the compose host (value redacted).'
-    )
-  if (env.length > OF_MAX_CONTAINER_ENV)
-    error(
-      ctx,
-      'compose_env_too_many',
-      `services.${composeName}.environment`,
-      `At most ${OF_MAX_CONTAINER_ENV} environment entries are supported.`
     )
   const secretNames = env.filter((e) => SECRET_NAME_RE.test(e.name)).map((e) => e.name)
 
@@ -660,13 +669,6 @@ function parseService(
       'compose_ports_too_many',
       `services.${composeName}.ports`,
       `At most ${OF_MAX_CONTAINER_PORTS} ports are supported.`
-    )
-  if (volumes.length > OF_MAX_CONTAINER_VOLUMES)
-    error(
-      ctx,
-      'compose_volumes_too_many',
-      `services.${composeName}.volumes`,
-      `At most ${OF_MAX_CONTAINER_VOLUMES} volumes are supported.`
     )
 
   if (healthcheck?.enabled && ports.length > 0)
@@ -914,13 +916,21 @@ function parseVolumes(
   _namedVolumes: Set<string>
 ): ComposeVolume[] {
   const out: ComposeVolume[] = []
+  // Mount targets are tracked in a Set so the duplicate check stays O(1),
+  // and the count cap is enforced the moment it is crossed: out never
+  // shrinks while parsing, so the final length is already known to violate
+  // OF_MAX_CONTAINER_VOLUMES and the remaining entries can be skipped
+  // instead of doing quadratic scan work first.
+  const targets = new Set<string>()
   const names = new Entries((n) => `-${n}`)
   if (raw === undefined || raw === null) return out
   if (!Array.isArray(raw)) {
     error(ctx, 'compose_volumes_invalid', `${prefix}.volumes`, 'volumes must be a list.')
     return out
   }
-  raw.forEach((entry, index) => {
+  let volumesOverflowing = false
+  for (const [index, entry] of raw.entries()) {
+    if (volumesOverflowing) break
     const path = `${prefix}.volumes[${index}]`
     let source = ''
     let target = ''
@@ -1003,12 +1013,12 @@ function parseVolumes(
       }
     } else {
       error(ctx, 'compose_volume_invalid', path, 'Volume entry must be a string or a mapping.')
-      return
+      continue
     }
 
     if (!target) {
       error(ctx, 'compose_volume_target_missing', path, 'Volume needs a container target path.')
-      return
+      continue
     }
     if (!validContainerMountPath(target)) {
       error(
@@ -1017,12 +1027,12 @@ function parseVolumes(
         path,
         'Volume target is not a valid container mount path.'
       )
-      return
+      continue
     }
     if (longType === 'bind') {
       if (!source) {
         error(ctx, 'compose_bind_source_missing', path, 'Bind mount needs a host source path.')
-        return
+        continue
       }
       if (!bindInsideAllowedRoot(source)) {
         error(
@@ -1031,7 +1041,7 @@ function parseVolumes(
           path,
           `Host bind mounts are only imported below ${COMPOSE_ALLOWED_BIND_ROOT}; this path is outside it (value redacted).`
         )
-        return
+        continue
       }
       source = basename(source)
       warn(
@@ -1047,21 +1057,22 @@ function parseVolumes(
         path,
         `Volume type '${longType}' is not supported; only named and anonymous volumes are imported.`
       )
-      return
+      continue
     }
 
     const isBind = longType === 'bind'
     const sourceType: ComposeVolume['source'] = !source ? 'anonymous' : isBind ? 'bind' : 'named'
     const volumeName = names.take(slug(source || 'data', 31) || 'data')
-    if (out.some((v) => v.target === target)) {
+    if (targets.has(target)) {
       error(
         ctx,
         'compose_volume_duplicate_target',
         path,
         'Two volumes mount at the same container path.'
       )
-      return
+      continue
     }
+    targets.add(target)
     out.push({
       name: volumeName,
       type: 'volume',
@@ -1070,7 +1081,16 @@ function parseVolumes(
       readOnly,
       sizeGb: COMPOSE_DEFAULT_VOLUME_GB,
     })
-  })
+    if (out.length > OF_MAX_CONTAINER_VOLUMES) {
+      error(
+        ctx,
+        'compose_volumes_too_many',
+        `${prefix}.volumes`,
+        `At most ${OF_MAX_CONTAINER_VOLUMES} volumes are supported.`
+      )
+      volumesOverflowing = true
+    }
+  }
   if (out.length)
     warn(
       ctx,
