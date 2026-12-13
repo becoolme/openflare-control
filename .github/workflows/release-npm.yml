@@ -71,6 +71,9 @@ jobs:
       # the run's exact SHA, never whatever the branch points at by the
       # time this job starts, and only from a clean tree (pnpm's own git
       # checks at publish time enforce the same again).
+      #
+      # Third-party actions run in the job that holds NPM_TOKEN, so pin
+      # every one to a reviewed full commit SHA instead of a mutable tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
