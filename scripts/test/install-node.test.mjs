@@ -130,7 +130,8 @@ test('write_once_file creates secrets with restrictive permissions at creation t
         'chown() { :; }',
         fnMatch[0],
         'write_once_file "$1" "cell-token-secret"',
-        'stat -f %Lp "$1"',
+        // GNU stat (Linux CI) first, BSD stat (macOS) as the fallback.
+        'stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"',
         'cat "$1"',
       ].join('\n'),
       'probe',
