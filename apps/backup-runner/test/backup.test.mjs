@@ -26,6 +26,12 @@ import {
 } from '../lib/backup.mjs'
 import { effectiveSettings, loadConfig, parseAgeRecipients, scheduleDue } from '../lib/config.mjs'
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
+import { pinnedFetch } from '../lib/pinnedHttp.mjs'
+
+// The signing fixtures dial loopback servers, which the production egress
+// guard refuses — they inject the real pinned transport with a permissive
+// guard so the wire path stays production-shaped.
+const loopbackFetch = pinnedFetch({ isAllowed: () => true })
 import { createServer } from 'node:http'
 
 const AGE_A = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'
@@ -560,14 +566,46 @@ test('deleteFromS3 signs a DELETE on the upload key and treats 404 as done', asy
     prefix: 'ofb',
   }
   try {
-    assert.deepEqual(await deleteFromS3(target, 'a.tar.gz.age'), { key: 'ofb/a.tar.gz.age' })
+    assert.deepEqual(await deleteFromS3(target, 'a.tar.gz.age', { fetchImpl: loopbackFetch }), {
+      key: 'ofb/a.tar.gz.age',
+    })
     status = 404
-    await deleteFromS3(target, 'a.tar.gz.age.sha256')
+    await deleteFromS3(target, 'a.tar.gz.age.sha256', { fetchImpl: loopbackFetch })
     status = 403
-    await assert.rejects(deleteFromS3(target, 'x'), /S3 delete failed: HTTP 403/)
+    await assert.rejects(
+      deleteFromS3(target, 'x', { fetchImpl: loopbackFetch }),
+      /S3 delete failed: HTTP 403/
+    )
     assert.equal(seen[0].method, 'DELETE')
     assert.equal(seen[0].url, '/bk/ofb/a.tar.gz.age')
     assert.match(seen[0].auth, /^AWS4-HMAC-SHA256 Credential=AKID\//)
+  } finally {
+    server.close()
+  }
+})
+
+test('the default S3 transport refuses loopback destinations before connect', async () => {
+  // Wiring-level regression: without any injected fetchImpl, the production
+  // default must dial through the pinned lookup — a loopback destination is
+  // refused before the server ever sees the signed request.
+  let hits = 0
+  const server = createServer((req, res) => {
+    hits++
+    res.writeHead(204)
+    res.end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const target = {
+    endpoint: `http://127.0.0.1:${server.address().port}`,
+    bucket: 'bk',
+    accessKey: 'AKID',
+    secretKey: 'secret',
+    region: 'auto',
+    prefix: 'ofb',
+  }
+  try {
+    await assert.rejects(deleteFromS3(target, 'a.tar.gz.age'), /not a permitted destination/)
+    assert.equal(hits, 0)
   } finally {
     server.close()
   }

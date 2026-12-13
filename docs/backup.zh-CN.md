@@ -48,6 +48,7 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 - **动态生效**：runner 每次执行时新鲜拉取目的地列表，增删改不需要重启任何服务
 - **加密存储**：secretKey 以 AES-256-GCM 加密存库（密钥由 `PLANE_SECRETS_KEY` 经 HKDF 派生，与 worker secrets 同一机制）；admin API 永不回传 secretKey（write-only）；唯一明文读路径是 runner 的 scoped internal 通道——与数据库本身同一信任域
 - **诚实语义**：本地产物决定 job 成败；目的地上传失败在该 job 的 uploads 里标红可见，但不会让一个备份「假装不存在」
+- **出站约束**：runner 在连接时解析目的地主机名并钉住结果，回环、链路本地与云元数据地址（`127.0.0.0/8`、`169.254.0.0/16`、`::1`、`fe80::/10`、`metadata.google.internal` 等）一律拒绝——注册后 DNS 答案再被改成这些地址也无法把签名上传引向内网；RFC-1918/CGNAT/ULA 的私有网络地址（如内网 MinIO）不受影响。重定向不被跟随，配置错误的端点会显式失败
 - path-style 寻址的手写 SigV4，AWS/R2/MinIO/Backblaze 兼容
 
 ## 加密（强烈建议开启）

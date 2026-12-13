@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { pinnedFetch } from '../lib/pinnedHttp.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -68,7 +69,10 @@ test('a live s3 endpoint that accepts the upload and never responds is timed out
         { ...target, endpoint: `http://127.0.0.1:${server.address().port}` },
         file,
         'artifact.tar.gz',
-        { timeoutMs: 40 }
+        // The fixture dials loopback, which the production guard refuses —
+        // the timeout behavior under test is transport-independent, so the
+        // permissive pinned transport keeps the wire path production-shaped.
+        { timeoutMs: 40, fetchImpl: pinnedFetch({ isAllowed: () => true }) }
       ),
       /HTTP request timed out after 40 ms/
     )

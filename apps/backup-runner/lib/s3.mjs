@@ -2,6 +2,7 @@ import { createHash, createHmac } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { fetchWithTimeout } from './fetchWithTimeout.mjs'
+import { pinnedFetch } from './pinnedHttp.mjs'
 import { readResponseTextPrefix } from './httpResponse.mjs'
 
 /**
@@ -68,6 +69,13 @@ const objectPath = (s3, key) =>
  * One SigV4-signed path-style request. `payloadHash` is the hex sha256 of
  * the body (the empty-string hash for body-less requests).
  */
+// The production default dials through the pinned lookup: DNS resolves once
+// inside the connect path and loopback/link-local/cloud-metadata answers are
+// rejected there, so a zone answer changed since registration cannot steer
+// the artifact or the SigV4 credentials at the network layer. Tests inject
+// their own fetchImpl against loopback fixtures.
+const defaultPinnedFetch = pinnedFetch()
+
 async function signedRequest(
   s3,
   method,
@@ -78,7 +86,7 @@ async function signedRequest(
     body,
     query = {},
     timeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
-    fetchImpl = fetch,
+    fetchImpl = defaultPinnedFetch,
   } = {}
 ) {
   const endpoint = new URL(s3.endpoint)
