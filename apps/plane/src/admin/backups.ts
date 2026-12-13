@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { auditHint } from '../audit.js'
-import { constants, createReadStream } from 'node:fs'
+import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -197,13 +197,12 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     c.header('content-disposition', `attachment; filename="${file}"`)
     c.header('content-length', String(size))
     c.header('cache-control', 'no-store')
-    // Stream from the already-open descriptor: ownership passes to the stream
-    // (autoClose), so nothing in this path can reopen a swapped name.
-    return c.body(
-      Readable.toWeb(
-        createReadStream(artifactPath, { fd: artifactFd.fd, autoClose: true })
-      ) as never
-    )
+    // Stream from the already-open descriptor, so nothing in this path can
+    // reopen a swapped name. The stream takes the FileHandle itself, not its
+    // raw fd number, and closes it when done: handing over only the number
+    // left the FileHandle unclosed, and garbage collection later closed the
+    // same number again — EBADF, or worse, a descriptor reused by then.
+    return c.body(Readable.toWeb(artifactFd.createReadStream()) as never)
   })
 
   app.delete('/api/v1/backups/:id', async (c) => {
