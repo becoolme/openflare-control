@@ -732,7 +732,7 @@ async function pruneVictim(
         try {
           await deleteObject(target.dest, String(row.object_key))
         } catch {
-          // The object is still stored: keep the row visible for a retry.
+          // ignore: the object is still stored; roll back so the next sweep retries the delete
           await client.query('rollback')
           return false
         }
