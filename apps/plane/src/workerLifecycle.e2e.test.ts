@@ -218,6 +218,44 @@ maybe('worker lifecycle e2e', () => {
     expect(await desiredWorkerIds()).not.toContain(id)
   })
 
+  it('refuses secret and var mutations on platform-managed and preview workers', async () => {
+    // Regression: the config routes carried no assertNotSystemWorker, so a
+    // workers:write key could overwrite the browser-run runner's token or a
+    // preview worker's seeded secrets outside their owning lifecycle. The
+    // platform provisions these workers internally, so the fixture inserts
+    // the rows directly.
+    const guardTeam = 'g-' + suffix
+    expect((await call('POST', '/api/v1/teams', { teamId: guardTeam, name: 'G' })).status).toBe(201)
+    for (const name of ['sys-browser-run-runner', 'pr-1--edge']) {
+      await pool.query(
+        `insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)
+         on conflict (team_id, cluster_id, name) do nothing`,
+        [`${guardTeam}:${name}`, guardTeam, cell, name]
+      )
+      const path = `${base}/teams/${guardTeam}/workers/${name}`
+      for (const [method, suffixPath, body] of [
+        ['PUT', '/secrets/BROWSER_RUN_TOKEN', { value: 'attacker-controlled-value' }],
+        ['DELETE', '/secrets/BROWSER_RUN_TOKEN', undefined],
+        ['PUT', '/vars/MODE', { value: 'x' }],
+        ['DELETE', '/vars/MODE', undefined],
+      ] as const) {
+        const res = await call(method, path + suffixPath, body)
+        expect(res.status, `${method} ${name}${suffixPath}`).toBe(403)
+      }
+    }
+
+    // Reads stay available (the console renders these workers), and ordinary
+    // worker mutations are unaffected — covered by the environments test.
+    const normal = 'ordinary'
+    expect(
+      (await call('POST', base + '/workers', { teamId: guardTeam, name: normal })).status
+    ).toBe(201)
+    expect(
+      (await call('PUT', `${base}/teams/${guardTeam}/workers/${normal}/vars/MODE`, { value: 'x' }))
+        .status
+    ).toBe(200)
+  })
+
   it('groups independent environments and compares public settings without returning secret values', async () => {
     const projectTeam = 'p-' + suffix
     expect((await call('POST', '/api/v1/teams', { teamId: projectTeam, name: 'Web' })).status).toBe(
