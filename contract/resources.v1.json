@@ -170,7 +170,11 @@
     {
       "id": "cli-auth",
       "owner": "cli-auth",
-      "api": ["POST /api/v1/cli-auth/approve", "POST /api/v1/cli-auth/exchange"],
+      "api": [
+        "DELETE /api/v1/cli-auth/pending",
+        "POST /api/v1/cli-auth/approve",
+        "POST /api/v1/cli-auth/exchange"
+      ],
       "bindings": [],
       "runtime": [],
       "inventory": [],
@@ -1062,7 +1066,8 @@
       "analytics-engine-datasets": ["analytics-engine"],
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
-      "installation-update": ["installation"]
+      "installation-update": ["installation"],
+      "cli-auth-pending-revoke": ["cli-auth"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

@@ -78,6 +78,12 @@ maybe('browser-run management API', () => {
       signing: resolvePlaneSigningKey('browser-run-signing-secret-0123456789abcdef'),
       secrets,
       browserRunArtifactStore: artifactStore,
+      browserRunDnsLookup: async (hostname) => {
+        if (hostname === 'private-resolution.example.com') {
+          return [{ address: '10.0.0.8', family: 4 }]
+        }
+        throw new Error(`unexpected Browser Run test lookup: ${hostname}`)
+      },
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -218,6 +224,63 @@ maybe('browser-run management API', () => {
       authorization: `Bearer ${workersOnlyCreated.body.data.key.token}`,
       'content-type': 'application/json',
     }
+
+    const browserRunOpCount = async () =>
+      Number(
+        (
+          await pool.query(
+            "select count(*)::int as count from plane_cell_ops where cell_id=$1 and kind='BROWSER_RUN'",
+            [cell]
+          )
+        ).rows[0].count
+      )
+    const opsBeforeEgressRejections = await browserRunOpCount()
+    const runnerVersion = await pool.query(
+      'select bundle_sha256 from plane_versions where worker_id=$1 and version_id=(select active_version_id from plane_workers where id=$1)',
+      [`${team}:${runner}`]
+    )
+    const originalRunnerDigest = String(runnerVersion.rows[0].bundle_sha256)
+    await pool.query('update plane_versions set bundle_sha256=$1 where worker_id=$2', [
+      'stale-runner-bundle',
+      `${team}:${runner}`,
+    ])
+    try {
+      const outdated = await call(
+        'POST',
+        `${base}/teams/${team}/browser-run/quick-actions/content`,
+        { input: { html: '<h1>Hello</h1>' } },
+        scoped
+      )
+      expect(outdated.status, JSON.stringify(outdated.body)).toBe(409)
+      expect(outdated.body.error.message).toContain('outdated; reprovision')
+      expect(await browserRunOpCount()).toBe(opsBeforeEgressRejections)
+    } finally {
+      await pool.query('update plane_versions set bundle_sha256=$1 where worker_id=$2', [
+        originalRunnerDigest,
+        `${team}:${runner}`,
+      ])
+    }
+
+    for (const [blockedUrl, expectedMessage] of [
+      ['http://127.0.0.1:8787/internal', 'host is blocked by the egress policy'],
+      ['http://10.0.0.8/internal', 'host is blocked by the egress policy'],
+      ['http://[fd00:ec2::254]/metadata', 'host is blocked by the egress policy'],
+      ['http://169.254.169.254/latest/meta-data', 'host is blocked by the egress policy'],
+      ['http://service.internal/', 'host is blocked by the egress policy'],
+      ['http://of-sql.openflare.svc:8082/', 'host is blocked by the egress policy'],
+      ['http://node-service/', 'host is blocked by the egress policy'],
+      ['https://private-resolution.example.com/', 'resolve only to public addresses'],
+    ] as const) {
+      const blocked = await call(
+        'POST',
+        `${base}/teams/${team}/browser-run/quick-actions/content`,
+        { input: { url: blockedUrl } },
+        scoped
+      )
+      expect(blocked.status, `${blockedUrl}: ${JSON.stringify(blocked.body)}`).toBe(400)
+      expect(blocked.body.error.message, blockedUrl).toContain(expectedMessage)
+    }
+    expect(await browserRunOpCount()).toBe(opsBeforeEgressRejections)
 
     expect(
       (

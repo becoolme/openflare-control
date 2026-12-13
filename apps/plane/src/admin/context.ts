@@ -127,6 +127,9 @@ export interface AdminDeps {
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Test DNS override for Browser Run admission egress checks. Production
+      uses the system resolver; the runner/browser egress revalidates at use time. */
+  browserRunDnsLookup?: import('../outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed. Absent in tests that do not exercise it;
       the route then reports a neutral 503 instead of inventing advisories. */
   advisories?: import('../advisories.js').AdvisoryService

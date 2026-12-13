@@ -836,6 +836,7 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         statuses: deployStatuses,
         action: 'deploy artifacts for',
         rejectCancelRequested: true,
+        requireActiveSource: true,
       })
       const lockedScope = jobScope(row)
       if (

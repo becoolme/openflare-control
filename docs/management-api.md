@@ -474,7 +474,9 @@ keys hold no team memberships, so a key broad enough to pass its
 
 ### CLI browser login
 
-`POST /api/v1/cli-auth/approve {challenge, label}` (master token only) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
+`POST /api/v1/cli-auth/approve {challenge, label}` (master token or admin console session) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
+
+The approval is only as live as the principal that granted it. A code approved through an admin console session is scoped to that session: at exchange the plane re-checks that the session is still unrevoked, unexpired and bound to the current console credential fingerprint, and revoking admin sessions (`revoke-others`, member/admin revocation paths) deletes the pending rows outright. A code approved directly with the master bearer token is scoped to the master credential family instead: rotating the admin token or the console password voids it at exchange. `DELETE /api/v1/cli-auth/pending` (master token or admin console session) drops every still-redeemable code at once for incident response; it is step-up exempt because, like session revocation, it only removes access. Rows approved before approver tracking existed carry no identity and fail closed — the operator simply reruns `of login`.
 
 ### Audit log
 
@@ -1647,9 +1649,19 @@ on the next retention pass. Caller-selected `expiresAt` values are capped at
 five minutes. Op API responses do not expose op payloads at all.
 
 Browser Run quick actions are navigation-capable code execution against a
-tenant browser session and can reach anything the cell network can reach. They
-are intentionally not exposed through the generic `/cell-ops` submission route;
-only the dedicated route can mint the server-derived host/token payload.
+tenant browser session, but their network access is restricted to public egress.
+The control plane rejects loopback, link-local, private/internal, cloud-metadata,
+unqualified and cluster-service URL hosts before minting an op, including hostnames
+whose DNS answers are non-public. The runner repeats the host policy before
+navigation and uses request-stage interception for redirects and page-initiated
+HTTP and WebSocket subrequests; inline HTML renders have network access disabled.
+The browser engine's public-only outbound path validates resolved addresses at
+connect time. Because this enforcement is embedded in the platform-managed runner,
+quick actions refuse a runner whose bundle predates the current control plane;
+reprovision it with the runner endpoint after an upgrade. Quick actions are
+intentionally not exposed through the generic `/cell-ops`
+submission route; only the dedicated route can mint the server-derived host/token
+payload.
 
 Queue `delivered` counts accepted ACKs committed with message deletion. DO
 `activeInstances` counts distinct stores open in the serving workerd, including

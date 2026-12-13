@@ -1885,6 +1885,60 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(expiredState.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
   })
 
+  it('does not claim a queued deployment whose binding was disabled after queueing', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    // Revoke the source binding after the commit is already queued.
+    await pool.query("update plane_git_repositories set status='DISABLED' where binding_id=$1", [
+      fixture.bindingId,
+    ])
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+    expect(claim.status).toBe(200)
+    expect(claim.body.data.job).toBeNull()
+    // Revocation pauses rather than cancelling: re-enabling the binding makes
+    // the same queued commit claimable again.
+    await pool.query("update plane_git_repositories set status='ACTIVE' where binding_id=$1", [
+      fixture.bindingId,
+    ])
+    const reclaim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(reclaim.body.data.job?.deploymentId).toBe(deploymentId)
+  })
+
+  it('does not claim a queued deployment whose GitHub installation was suspended', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    await pool.query(
+      "update plane_github_installations set status='SUSPENDED' where installation_id=$1",
+      [fixture.installationId]
+    )
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+    expect(claim.status).toBe(200)
+    expect(claim.body.data.job).toBeNull()
+    await pool.query(
+      "update plane_github_installations set status='ACTIVE' where installation_id=$1",
+      [fixture.installationId]
+    )
+    const reclaim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(reclaim.body.data.job?.deploymentId).toBe(deploymentId)
+  })
+
+  it('does not claim a queued deployment whose binding row was deleted', async () => {
+    const fixture = await createFixture()
+    await webhook(payloadFor(fixture, commitSha()))
+    // Binding deletion nulls the deployment's binding_id (on delete set null);
+    // the orphaned commit must never activate.
+    await pool.query('delete from plane_git_repositories where binding_id=$1', [fixture.bindingId])
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+    expect(claim.status).toBe(200)
+    expect(claim.body.data.job).toBeNull()
+  })
+
   it('reclaims an expired local-phase lease exactly once under concurrent claims', async () => {
     const fixture = await createFixture()
     const enqueued = await webhook(payloadFor(fixture, commitSha()))
