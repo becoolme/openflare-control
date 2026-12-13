@@ -25,6 +25,12 @@ services:
       # and the active TLS probe use the lane's authoritative CoreDNS fixture
       # rather than Docker's embedded resolver or the ACME challenge server.
       PLANE_TLS_PROBE_DNS_SERVERS: '${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}'
+      # Hermetic lane only: customer hosts resolve to the edge on this
+      # compose network's private subnet, which the probe's default
+      # globally-routable guard would refuse. The opt-out widens it to
+      # private-network addresses; loopback, link-local and metadata
+      # addresses stay blocked, and production never sets this.
+      PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES: '1'
       PLANE_TLS_PROBE_CA_FILE: /plane-tls-ca/ca.pem
     # Docker's embedded resolver still terminates compose service names and
     # uses this fixture as upstream for customer zones. The fixture forwards

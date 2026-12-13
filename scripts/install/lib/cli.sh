@@ -788,12 +788,34 @@ ofctl_backup_output_dir_or_die() {
   printf '%s' "$dir"
 }
 
+# Remove a backup staging directory created by mktemp below. The directory
+# holds only temp files this function created, so removing the current temp
+# file and then the (then empty) directory is enough; never recurse into a
+# path a caller did not just create.
+ofctl_backup_cleanup_staging() {
+  local staging=$1 tmp=${2:-}
+  [[ $staging == */.openflare-backup.* && -d $staging && ! -L $staging ]] || return 0
+  if [[ -n $tmp ]]; then
+    rm -f -- "$tmp" 2>/dev/null || true
+  fi
+  rmdir -- "$staging" 2>/dev/null || true
+}
+
 # Copy the artifact out of the read-only plane mount and verify the bytes
 # against the digest the backup job recorded. The sidecar is regenerated from
 # the verified local file, never trusted from the same volume.
+#
+# The artifact holds a database dump and the installation secrets, so its
+# bytes must never land in a predictable or world-readable temp file, not
+# even for the copy/verify window: stream them into an mkstemp-created
+# (O_EXCL, mode 0600 from creation) file inside a private mktemp staging
+# directory (mode 0700) in the output directory, verify there, and only then
+# rename into place. The unpredictable staging directory also stops a local
+# user who can write to a shared output directory from swapping the temp
+# pathname for a symlink between creation and rename.
 ofctl_backup_copy_artifact() {
   local container=$1 file=$2 sha=$3 output=$4
-  local dest="$output/$file" tmp actual sidecar
+  local dest="$output/$file" tmp='' actual='' sidecar='' staging='' rc=0
   if [[ -e $dest || -L $dest ]]; then
     [[ -f $dest && ! -L $dest ]] || \
       die_input 'E_BACKUP_OUTPUT' "refusing to overwrite a non-file at $dest"
@@ -806,42 +828,60 @@ ofctl_backup_copy_artifact() {
       "$dest already exists with a different digest; move it aside or choose another --output"
   fi
 
-  # The copy lands in a private 0700 directory inside the output, not in the
-  # output itself: docker cp applies the artifact's archived mode to the
-  # extracted file, so without the directory the plaintext bytes (encryption
-  # is opt-in) are readable to other local users for the whole copy/hash
-  # window before the chmod below. The directory closes that window no
-  # matter what mode the archive carries.
-  local partdir
-  partdir=$(mktemp -d "$output/.ofctl-copy.XXXXXX") || \
-    die_unavailable 'E_BACKUP_COPY' "unable to create a private copy directory in $output"
-  tmp="$partdir/$file"
-  if ! installer_controlled_docker cp "$container:/backups-ro/$file" "$tmp"; then
-    rm -rf -- "$partdir" 2>/dev/null || true
+  staging=$(mktemp -d "$output/.openflare-backup.XXXXXX") || \
+    die_unavailable 'E_BACKUP_COPY' "unable to create a private staging directory in $output"
+  if ! chmod 0700 "$staging"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to restrict staging directory $staging"
+  fi
+
+  tmp=$(mktemp "$staging/.$file.part.XXXXXX") || {
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to create a private temporary file in $staging"
+  }
+  if ! chmod 0600 "$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to restrict temporary backup file $tmp"
+  fi
+  if ! installer_controlled_docker exec "$container" cat "/backups-ro/$file" >"$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
     die_unavailable 'E_BACKUP_COPY' "unable to copy $file from container $container"
   fi
-  actual=$(ofctl_sha256_file "$tmp") || exit $?
+  actual=$(ofctl_sha256_file "$tmp") || {
+    rc=$?
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    exit "$rc"
+  }
   if [[ $actual != "$sha" ]]; then
-    rm -rf -- "$partdir" 2>/dev/null || true
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
     die_unavailable 'E_BACKUP_VERIFY' \
       "artifact digest mismatch: the backup job recorded $sha but the copied bytes hash to $actual"
   fi
-  if ! chmod 0600 "$tmp"; then
-    rm -rf -- "$partdir" 2>/dev/null || true
-    die_unavailable 'E_BACKUP_COPY' "unable to chmod $tmp"
-  fi
+  # The temp file has been mode 0600 since creation, so the rename below
+  # publishes the artifact without a permissive window.
   if ! mv -f -- "$tmp" "$dest"; then
-    rm -rf -- "$partdir" 2>/dev/null || true
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
     die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $dest"
   fi
-  rmdir -- "$partdir" 2>/dev/null || true
 
   sidecar="$dest.sha256"
-  tmp="$sidecar.part.$$"
-  printf '%s  %s\n' "$sha" "$file" >"$tmp" || \
-    die_unavailable 'E_BACKUP_COPY' "unable to write $tmp"
-  chmod 0600 "$tmp" || die_unavailable 'E_BACKUP_COPY' "unable to chmod $tmp"
-  mv -f -- "$tmp" "$sidecar" || die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $sidecar"
+  tmp=$(mktemp "$staging/.$file.sha256.part.XXXXXX") || {
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to create a private temporary sidecar in $staging"
+  }
+  if ! chmod 0600 "$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to restrict temporary sidecar $tmp"
+  fi
+  if ! printf '%s  %s\n' "$sha" "$file" >"$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to write $sidecar"
+  fi
+  if ! mv -f -- "$tmp" "$sidecar"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $sidecar"
+  fi
+  ofctl_backup_cleanup_staging "$staging" "$tmp"
   printf '%s' "$dest"
 }
 

@@ -135,12 +135,6 @@ export const archiveSources = (work, config) => [
   ...backupSources(config),
 ]
 
-/**
- * Run `tar -czf - …` into `age -r … -o out` without a shell: the plaintext
- * archive exists only as a pipe, never as a file on the backup volume. Both
- * exit codes must be zero — a tar failure that still let age seal a truncated
- * stream would otherwise pass as a good backup.
- */
 /** tar|gzip the sources straight into `output` — created 0600 from its
  * first byte, see privateCreateArgs. */
 export function packPlaintext({ sources, output }) {
@@ -149,6 +143,12 @@ export function packPlaintext({ sources, output }) {
   })
 }
 
+/**
+ * Run `tar -czf - …` into `age -r … -o out` without a shell pipeline: the
+ * plaintext archive exists only as a pipe, never as a file on the backup
+ * volume. Both exit codes must be zero — a tar failure that still let age
+ * seal a truncated stream would otherwise pass as a good backup.
+ */
 export function packEncrypted({ dir, sources, output, recipients, ageBin = 'age' }) {
   return new Promise((resolve, reject) => {
     const tarArgs = sources ? tarSourceArgs(sources) : ['-czf', '-', '-C', dir, '.']
