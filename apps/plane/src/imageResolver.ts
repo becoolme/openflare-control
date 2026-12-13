@@ -19,7 +19,6 @@ import { isIP } from 'node:net'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { OfControlError, validContainerImageDigestRef } from 'openflare-control'
 import type { McpDnsLookup } from './mcp/oauth.js'
-import { isIP } from 'node:net'
 import {
   createPinnedLookup,
   globallyRoutableIp,
