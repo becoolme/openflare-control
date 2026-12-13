@@ -117,9 +117,10 @@ const requiredTokens = [
   },
   {
     file: 'apps/git-runner/lib/egressGuard.mjs',
-    why: 'self-hosted forge egress validates every DNS answer and pins status connections under the private-network policy',
+    why: 'self-hosted forge egress validates every DNS answer and pins status and clone connections under the private-network policy',
     tokens: [
       'export function createPrivateNetworkPinnedLookup',
+      'export async function resolvePrivateNetworkAddress',
       'export async function resolvesUnderPrivateNetworkPolicy',
       'export function privateNetworkOrPublicIp',
       '(a === 169 && b === 254)',
@@ -418,14 +419,15 @@ const requiredTokens = [
   },
   {
     file: 'apps/git-runner/lib/gitClone.mjs',
-    why: 'git clones cannot escape the HTTPS GitHub transport or inherit credentials',
+    why: 'git clones cannot escape the HTTPS transport, inherit credentials, or reconnect to a different DNS answer than the vetted one',
     tokens: [
       "GIT_ALLOW_PROTOCOL: 'https'",
       "GIT_TERMINAL_PROMPT: '0'",
       "GIT_CONFIG_GLOBAL: '/dev/null'",
       "'http.followRedirects'",
+      "'http.curloptResolve'",
       'GIT_CLONE_HOST_BLOCKED',
-      'resolvesUnderPrivateNetworkPolicy',
+      'resolvePrivateNetworkAddress',
       'maxOutputBytes: 128 * 1024',
     ],
   },
