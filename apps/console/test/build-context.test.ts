@@ -139,6 +139,25 @@ describe('build context packer .dockerignore semantics', () => {
     expect(createDockerignoreMatcher('[!a]').ignores('b')).toBe(false)
   })
 
+  it('rejects dockerignore input beyond the matcher safety bounds instead of hanging', () => {
+    // The matcher compiles every `**` into an optional `(.*\/)?` regex
+    // group, so a pattern with many of them partitions long non-matching
+    // paths in exponential time — a frozen operator tab. Beyond the caps
+    // the file is invalid input, and the packer surfaces that instead.
+    const bomb = Array.from({ length: 12 }, (_, index) => `**/x${index}`).join('/')
+    expect(() => createDockerignoreMatcher(bomb)).toThrowError(/safety|\*\*/)
+    expect(() =>
+      createDockerignoreMatcher(`${'a'.repeat(600)}
+`)
+    ).toThrowError(/safety bound/)
+    expect(() => createDockerignoreMatcher('x\n'.repeat(600))).toThrowError(/rules/)
+    expect(() => createDockerignoreMatcher('x\n'.repeat(40 * 1024))).toThrowError(/byte/)
+    // At and under the caps the same constructs compile and match fine.
+    const legal = createDockerignoreMatcher('**/x1/**/x2\n')
+    expect(legal.ignores('a/x1/b/x2')).toBe(true)
+    expect(legal.ignores('a/x1/b/c')).toBe(false)
+  })
+
   it('keeps Dockerfile and .dockerignore available to the builder even when ignored', () => {
     const packed = packBuildContextEntries([
       file('.dockerignore', '*\n'),

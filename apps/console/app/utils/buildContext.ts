@@ -368,12 +368,51 @@ interface DockerignorePathResult {
  * negated directory such as `!util/docker/web` to expose its children even
  * when an earlier `**` matched their parent directories.
  */
+// The compiled matcher runs in the operator's browser against attacker-controlled
+// archives, and JavaScript regular expressions backtrack: every `**` compiles
+// to an optional `(.*\/)?` group, so a pattern with many `**` segments makes
+// the engine partition a long non-matching path among the groups in
+// exponential time. Within-segment wildcards cannot cross `/` and are safe,
+// and real .dockerignore files are small — a handful of rules with at most
+// one or two `**` segments — so the grammar is bounded instead of rewritten:
+// caps on the file size, the rule count, the pattern length and the number of
+// `**` groups per pattern keep the worst-case match cost polynomial with a
+// tiny constant. Anything beyond them is rejected as invalid input, which is
+// what Docker itself does with malformed files.
+export const DOCKERIGNORE_MAX_BYTES = 64 * 1024
+export const DOCKERIGNORE_MAX_RULES = 512
+export const DOCKERIGNORE_MAX_PATTERN_LENGTH = 512
+export const DOCKERIGNORE_MAX_DOUBLESTAR_PER_PATTERN = 2
+
 export function createDockerignoreMatcher(text: string): DockerignoreMatcher {
   const withoutBom = text.startsWith('\uFEFF') ? text.slice(1) : text
-  const rules = withoutBom
-    .split(/\r?\n/)
+  if (textEncoder.encode(withoutBom).byteLength > DOCKERIGNORE_MAX_BYTES) {
+    throw invalidDockerignore(
+      `dockerignore file exceeds the ${DOCKERIGNORE_MAX_BYTES}-byte safety bound`
+    )
+  }
+  const lines = withoutBom.split(/\r?\n/)
+  const rules = lines
     .map(parseDockerignoreLine)
     .filter((rule): rule is DockerignoreRule => rule !== null)
+  if (rules.length > DOCKERIGNORE_MAX_RULES) {
+    throw invalidDockerignore(`dockerignore file has more than ${DOCKERIGNORE_MAX_RULES} rules`)
+  }
+  for (const rule of rules) {
+    if (rule.pattern.length > DOCKERIGNORE_MAX_PATTERN_LENGTH) {
+      throw invalidDockerignore(
+        `dockerignore pattern exceeds the ${DOCKERIGNORE_MAX_PATTERN_LENGTH}-character safety bound`,
+        rule.pattern
+      )
+    }
+    const doubleStars = rule.pattern.split('**').length - 1
+    if (doubleStars > DOCKERIGNORE_MAX_DOUBLESTAR_PER_PATTERN) {
+      throw invalidDockerignore(
+        `dockerignore pattern uses more than ${DOCKERIGNORE_MAX_DOUBLESTAR_PER_PATTERN} ** segments, which the browser matcher cannot evaluate safely`,
+        rule.pattern
+      )
+    }
+  }
   const compiled = rules.map((rule) => ({ rule, matches: compileDockerPattern(rule.pattern) }))
 
   function evaluate(
