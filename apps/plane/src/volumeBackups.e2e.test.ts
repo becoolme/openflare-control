@@ -72,6 +72,7 @@ maybe('container volume backups e2e', () => {
   let s3Url: string
   const s3Calls: S3Call[] = []
   let s3Fail = false
+  let s3OnDelete: ((path: string) => Promise<void>) | null = null
   const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
   const cellHeaders = { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   const deps = () => ({ pool, secrets: SECRETS, backupAgeRecipients: [RECIPIENT] })
@@ -235,6 +236,15 @@ maybe('container volume backups e2e', () => {
           )
           return
         }
+        if (req.method === 'DELETE' && s3OnDelete) {
+          const hook = s3OnDelete
+          s3OnDelete = null
+          void hook(u.pathname).then(() => {
+            res.writeHead(204)
+            res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
+          })
+          return
+        }
         res.writeHead(req.method === 'DELETE' ? 204 : 200)
         res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
       })
@@ -268,6 +278,7 @@ maybe('container volume backups e2e', () => {
   beforeEach(async () => {
     s3Calls.length = 0
     s3Fail = false
+    s3OnDelete = null
     await pool.query(
       `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_container_volumes, plane_container_deployments, plane_containers,
@@ -919,6 +930,44 @@ maybe('container volume backups e2e', () => {
     expect(await pruneVolumeBackups(deps())).toBe(0)
     s3Fail = false
     expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('never prunes a backup protected mid-sweep, before its claim instant', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_keep', 1) // rn 1: never pruned
+    await insert('vbk_mid', 2) // victim, protected while the first delete is in flight
+    await insert('vbk_old', 3) // first victim (oldest first)
+    // The race the guarantee is about: the operator's protection commits
+    // while the sweep is deleting the previous victim. The atomic claim must
+    // serialize with it — the protection wins, the backup survives.
+    s3OnDelete = async () => {
+      await pool.query(`update plane_volume_backups set protected=true where id='vbk_mid'`)
+    }
+    const pruned = await pruneVolumeBackups(deps())
+    expect(pruned).toBe(1)
+    const deletes = s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)
+    expect(deletes).toEqual(['/bk/ofb/volumes/vbk_old'])
+    const { rows } = await pool.query(
+      `select id, protected, deleted_at is null as live from plane_volume_backups order by id`
+    )
+    expect(rows).toEqual([
+      { id: 'vbk_keep', protected: false, live: true },
+      { id: 'vbk_mid', protected: true, live: true },
+      { id: 'vbk_old', protected: false, live: false },
+    ])
   })
 
   it('protects only successful backups and audits both directions', async () => {

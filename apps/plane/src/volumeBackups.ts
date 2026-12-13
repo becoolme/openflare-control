@@ -657,21 +657,35 @@ export async function pruneVolumeBackups(
   )
   let pruned = 0
   for (const row of rows as Row[]) {
+    // Claim the victim atomically before touching the object: the selection
+    // above is a snapshot, and an operator protecting the backup mid-sweep
+    // must win — protected restore points are never deleted by retention.
+    // The claim itself rechecks protected (and deleted_at), so the network
+    // delete below never targets a row that became protected after the
+    // snapshot.
+    const claim = await deps.pool.query(
+      `update plane_volume_backups set deleted_at=now()
+        where id=$1 and deleted_at is null and not protected`,
+      [row.id]
+    )
+    if (!claim.rowCount) continue
     if (row.object_key && row.destination_id) {
       const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
       if (target) {
         try {
           await deleteObject(target.dest, String(row.object_key))
         } catch {
-          continue // keep the row so the next sweep retries the delete
+          // The delete failed: undo the claim so the row is visible to the
+          // next sweep (and to listings) instead of pointing at an object
+          // that still exists. A protection that landed meanwhile is not
+          // touched — the restore only reopens the tombstone.
+          await deps.pool.query('update plane_volume_backups set deleted_at=null where id=$1', [
+            row.id,
+          ])
+          continue
         }
       }
     }
-    const res = await deps.pool.query(
-      'update plane_volume_backups set deleted_at=now() where id=$1 and deleted_at is null',
-      [row.id]
-    )
-    if (!res.rowCount) continue
     pruned++
     await insertAuditEvent(deps.pool, {
       actorKind: 'system',
