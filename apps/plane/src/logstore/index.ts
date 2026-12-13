@@ -7,8 +7,12 @@ export {
   dayForTs,
   LOG_CURSOR_PATTERN,
   LogWhereError,
+  MAX_AGGREGATION_WINDOW_MS,
   MAX_LOG_DAYS_PER_BATCH,
   MAX_OPEN_LOG_DB_HANDLES,
+  MAX_STATS_BUCKETS,
+  MAX_STATS_GROUPS,
+  MAX_STATS_ROWS,
 } from './store.js'
 export { TailHub, tailMatches } from './tail.js'
 export { applyClientIpMode } from './clientIp.js'

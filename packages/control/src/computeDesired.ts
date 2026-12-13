@@ -1310,6 +1310,10 @@ export function buildComputeDesiredPayload(input: {
           bindings.push({ type: 'json', name, value: checked.encoded })
         }
 
+        // The cap applies to the final wire list: stored bindings plus the
+        // synthesized versionMetadata and json bindings appended above.
+        if (bindings.length > OF_MAX_BINDINGS_PER_WORKER) throw invalid('bindings capacity')
+
         if (worker.hostnames.length > OF_MAX_ROUTES_PER_WORKER) throw invalid('routes capacity')
         // Hostname claims commit only when the whole worker validates —
         // an excluded worker must not keep squatting on its routes.

@@ -6966,6 +6966,140 @@ EOF_FAKE_COSIGN
   return 0
 }
 
+# A restored backup or a compromised neighbouring container can plant these
+# overrides in the persisted env file. They are re-rendered into that same
+# file, which disaster-recovery flows source with bash, so every value must
+# be refused unless it is plain data (a normalized absolute path or a plain
+# URL) and must be rendered quoted so sourcing can never execute it.
+test_sigstore_override_env_safety() {
+  test_begin 'sigstore overrides are refused unless env-file-safe and render quoted'
+  local work="$TEST_TMP/sigstore-overrides"
+  local trusted_root="$work/trusted-root.json"
+  local cosign_bin="$work/cosign"
+  local pwned="$work/pwned"
+  # This test runs directly before the ofctl block, which does not call
+  # set_valid_inputs. Restore the installer mode so the leaked dry-run and
+  # reconfigure switches cannot change a later test's expected invocation.
+  local saved_installer_dry_run=${INSTALLER_DRY_RUN:-0}
+  mkdir -p "$work"
+  printf '{}\n' >"$trusted_root"
+  local content sourced malicious invalid_case
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-validate
+
+  for malicious in \
+    "$cosign_bin;touch $pwned" \
+    "$cosign_bin\$(touch $pwned)" \
+    "$cosign_bin\`touch $pwned\`" \
+    "$cosign_bin'touch $pwned" \
+    "$cosign_bin"$'\n'"touch $pwned"; do
+    OPENFLARE_COSIGN_BIN=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_BIN' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_BIN
+  done
+  OPENFLARE_COSIGN_BIN='relative/cosign'
+  expect_failure_with 'OPENFLARE_COSIGN_BIN must be absolute' validate_input_configuration || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  for malicious in \
+    "$trusted_root;touch $pwned" \
+    "$trusted_root\$(touch $pwned)" \
+    "$trusted_root\`touch $pwned\`" \
+    "$trusted_root'touch $pwned" \
+    "$trusted_root"$'\n'"touch $pwned"; do
+    OPENFLARE_SIGSTORE_TRUSTED_ROOT=$malicious
+    expect_failure_with 'OPENFLARE_SIGSTORE_TRUSTED_ROOT' validate_input_configuration || return 1
+    unset OPENFLARE_SIGSTORE_TRUSTED_ROOT
+  done
+
+  for malicious in \
+    "https://mirror.example/cosign;touch $pwned" \
+    "https://mirror.example/cosign\$(touch $pwned)" \
+    "https://mirror.example/cosign\`touch $pwned\`" \
+    "https://mirror.example/cosign'touch $pwned" \
+    "https://mirror.example/cosign"$'\n'"touch $pwned" \
+    "file://$work/cosign\$(touch $pwned)" \
+    'http://mirror.example/cosign'; do
+    OPENFLARE_COSIGN_URL=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_URL' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_URL
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a sigstore override reached a shell before validation'
+    return 1
+  }
+
+  # The supported operator forms still validate: the pin-verified pre-staged
+  # binary, an https mirror, and the file:// drill source.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-forms
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_BIN
+  OPENFLARE_COSIGN_URL='https://mirror.example/cosign?arch=amd64'
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+
+  # A validated override renders as one single-quoted line that survives bash
+  # sourcing as the exact same data.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-bin
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_COSIGN_BIN='$cosign_bin'" || return 1
+  sourced=$(printf '%s\n' "$content" | grep '^OPENFLARE_COSIGN_BIN=' | { set -a; . /dev/stdin; printf '%s' "$OPENFLARE_COSIGN_BIN"; })
+  assert_eq "$cosign_bin" "$sourced" 'rendered cosign binary survives bash sourcing' || return 1
+  printf '%s\n' "$content" >"$work/rendered.env"
+  dotenv_get "$work/rendered.env" OPENFLARE_COSIGN_BIN
+  assert_eq "$cosign_bin" "$DOTENV_VALUE" 'dotenv reader strips the protective quotes' || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-root
+  OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_SIGSTORE_TRUSTED_ROOT='$trusted_root'" || return 1
+  assert_content_line "$content" "OPENFLARE_COSIGN_URL='file://$cosign_bin'" || return 1
+
+  # The reconfigure path is the attack path from the finding: the value is
+  # loaded from the existing env file and must fail before it is rendered
+  # again, not execute when the file is sourced.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-reconfigure
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  for invalid_case in \
+    "OPENFLARE_COSIGN_BIN=$cosign_bin\$(touch $pwned)" \
+    "OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root;touch $pwned" \
+    "OPENFLARE_COSIGN_URL=https://mirror.example/cosign\$(touch $pwned)"; do
+    printf '%s\n' "$invalid_case" >"$OPENFLARE_ENV_FILE"
+    unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+    reconfigure_load_existing_nonsecrets
+    expect_failure_with "${invalid_case%%=*}" validate_input_configuration || return 1
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a stored sigstore override executed while reconfigure refused it'
+    return 1
+  }
+
+  unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+  INSTALLER_RECONFIGURE=0
+  INSTALLER_DRY_RUN=$saved_installer_dry_run
+}
+
 test_ofctl_fixture_installation() {
   local name=$1
   local config_name=${2:-config}
@@ -8897,6 +9031,7 @@ main() {
   test_postgres_volume_recovery_guard
   test_release_image_digest_enforcement
   test_sigstore_verification
+  test_sigstore_override_env_safety
   test_ofctl_version_and_shim_dispatch
   test_ofctl_config_file_replay
   test_ofctl_compose_resolution

@@ -432,6 +432,48 @@ test('traefik recreate failure is coded, redacted, and explicit about edge state
   )
 })
 
+test('compose failure output redacts R2 access-key values, not only classic secret names', () => {
+  const fixture = makeFixture()
+  const configSpawn = composeSpawn([])
+  const spawnImpl = (cmd, args, options) => {
+    if (args.includes('up')) {
+      return {
+        status: 125,
+        stdout: '',
+        stderr:
+          'interpolated failure: access_key=r2-access-key-fixture binding=r2-binding-access-fixture',
+      }
+    }
+    return configSpawn(cmd, args, options)
+  }
+
+  assert.throws(
+    () =>
+      runReconcile({
+        envFile: fixture.envFile,
+        configRoot: fixture.configRoot,
+        targetVersion: TARGET,
+        repo: fixture.repo,
+        validateScriptRepo: false,
+        spawnImpl,
+      }),
+    (error) => {
+      assert.equal(
+        error.message.includes('r2-access-key-fixture'),
+        false,
+        'OF_R2_ACCESS_KEY value leaked into the failure'
+      )
+      assert.equal(
+        error.message.includes('r2-binding-access-fixture'),
+        false,
+        'OF_R2_BINDING_ACCESS_KEY value leaked into the failure'
+      )
+      assert.match(error.message, /\[redacted\]/)
+      return true
+    }
+  )
+})
+
 test('target-version mismatch fails before any generated file is written', () => {
   const fixture = makeFixture()
   const beforeEnv = readFileSync(fixture.envFile, 'utf8')
