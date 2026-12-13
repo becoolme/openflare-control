@@ -210,6 +210,7 @@ export function registerCellOpsAckRoutes(
           continue
         }
         let volumeFailure: Record<string, unknown> | null = null
+        let droppedTransferArtifacts: string[] = []
         const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
           try {
@@ -389,6 +390,18 @@ export function registerCellOpsAckRoutes(
                       [done.resource_key, p.tenantId, cellId]
                     )
                   } else if (p.kind === 'd1') {
+                    // Export artifacts and import assets die with the
+                    // database: a signed download URL minted before the drop
+                    // must stop verifying (the download query joins the live
+                    // catalog row too — this cleanup is what retires the
+                    // bytes), and an orphaned row is a dead tenant's dump.
+                    droppedTransferArtifacts = (
+                      await tx.query(
+                        `delete from plane_d1_transfer_artifacts
+                        where cell_id=$1 and database_id=$2 returning artifact_id`,
+                        [cellId, done.resource_key]
+                      )
+                    ).rows.map((row) => String((row as { artifact_id: unknown }).artifact_id))
                     await tx.query(
                       `delete from plane_d1_databases
                       where database_id=$1 and team_id=$2 and cluster_id=$3`,
@@ -446,6 +459,17 @@ export function registerCellOpsAckRoutes(
           if (volumeFailure) await finishFailedVolumeBackup(deps, cellId, volumeFailure)
           else if (volumeRef)
             await auditVolumeBackupDone(deps, cellId, pendingLifecycle!.id, volumeRef)
+        }
+        if (written > 0 && droppedTransferArtifacts.length > 0 && deps.d1TransferArtifactStore) {
+          const store = deps.d1TransferArtifactStore
+          for (const artifactId of droppedTransferArtifacts) {
+            try {
+              await store.delete(cellId, artifactId)
+            } catch {
+              // Best-effort only — with the row gone the object is an orphan
+              // the next prune sweep collects regardless.
+            }
+          }
         }
       }
       return c.json({ data: { acked, malformed } })

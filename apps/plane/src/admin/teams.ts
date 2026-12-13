@@ -253,6 +253,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
           ).rows as { digest: string }[],
         }
       : null
+    let transferArtifactKeys: { cell_id: string; artifact_id: string }[] = []
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -261,6 +262,17 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       // team id is reused. Ops referencing those resources resurrect the
       // same way: ids are generatedId(cell:team:kind:name), so a recreated
       // same-named resource inherits the dead team's queued/resulted ops.
+      // Export artifacts and import assets are full database dumps served
+      // through bearer-capability signed URLs: they must die with the team,
+      // not ride out the artifact retention window. Rows go first because
+      // the ops deletion below cascades them — keys are captured here so
+      // the bytes can be deleted after commit.
+      transferArtifactKeys = (
+        await client.query(
+          `delete from plane_d1_transfer_artifacts where team_id=$1 returning cell_id, artifact_id`,
+          [id]
+        )
+      ).rows as { cell_id: string; artifact_id: string }[]
       // Delete ops first, while the resource rows they key on still exist.
       await client.query(
         `delete from plane_d1_ops
@@ -283,6 +295,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
                    union all select queue_id from plane_queues where team_id=$1
                    union all select hyperdrive_id from plane_hyperdrives where team_id=$1
                    union all select stream_id from plane_k2_streams where team_id=$1
+                   union all select database_id from plane_d1_databases where team_id=$1
                  ))`,
         [id]
       )
@@ -319,6 +332,17 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       throw error
     } finally {
       client.release()
+    }
+    if (transferArtifactKeys.length > 0 && deps.d1TransferArtifactStore) {
+      const transferStore = deps.d1TransferArtifactStore
+      for (const key of transferArtifactKeys) {
+        try {
+          await transferStore.delete(key.cell_id, key.artifact_id)
+        } catch {
+          // Best-effort only — with the row gone the object is an orphan
+          // the next prune sweep collects regardless.
+        }
+      }
     }
     if (assetRows && deps.assetStore) {
       for (const row of assetRows.manifests) {

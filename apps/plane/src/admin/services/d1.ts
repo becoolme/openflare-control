@@ -1096,6 +1096,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(opIdParam)) {
         throw new OfControlError(400, 'invalid op id')
       }
+      await requireDatabase(deps, cell, id)
       const [artifact] = await rows(
         deps,
         `select a.artifact_id from plane_d1_transfer_artifacts a
@@ -1156,10 +1157,17 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!store) {
         throw new OfControlError(501, 'D1 transfer artifact store is not configured')
       }
+      // The signature proves a mint happened once; it cannot prove the
+      // database still exists. Join the live catalog row so dropping the
+      // database or deleting the team retires every outstanding URL at
+      // once — the bearer of a pre-deletion link must not keep reading a
+      // dead tenant's dump until the embedded expiry.
       const [artifact] = await rows(
         deps,
-        `select cell_id, sha256, bytes from plane_d1_transfer_artifacts
-          where artifact_id=$1`,
+        `select a.cell_id, a.sha256, a.bytes from plane_d1_transfer_artifacts a
+          join plane_d1_databases d
+            on d.database_id = a.database_id and d.cluster_id = a.cell_id
+          where a.artifact_id=$1`,
         [artifactId]
       )
       if (!artifact) {

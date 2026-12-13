@@ -309,6 +309,210 @@ maybe('d1 transfer management+internal API', () => {
     expect((await app.request(expired)).status).toBe(401)
   })
 
+  it('signed download URLs die with the database drop and its bytes are collected', async () => {
+    const dropDbId = `dd${suffix}dddddddddddddddd`.slice(0, 26).padEnd(26, 'd')
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4)`,
+      [dropDbId, team, cell, 'dropdb']
+    )
+    const exportRes = await call('POST', `${base}/d1/databases/${dropDbId}/export`, {})
+    expect(exportRes.status).toBe(202)
+    const opId = exportRes.body.data.opId as string
+    const script = new TextEncoder().encode('CREATE TABLE d(id);\nINSERT INTO d VALUES (1);\n')
+    const digest = sha256(script)
+    const upload = await callBytes(
+      'PUT',
+      `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
+      script,
+      {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: digest,
+        [D1_TRANSFER_BYTES_HEADER]: String(script.byteLength),
+      }
+    )
+    expect(upload.status).toBe(200)
+    const artifactId = (await upload.json()).data.artifactId as string
+    const { rows: exportSeqRows } = await pool.query('select seq from plane_cell_ops where id=$1', [
+      opId,
+    ])
+    const exportAck = await call(
+      'POST',
+      `/api/internal/clusters/${cell}/of/cell-ops/ack`,
+      {
+        acks: [
+          {
+            seq: Number(exportSeqRows[0]!.seq),
+            status: 'DONE',
+            result: {
+              bytes: script.byteLength,
+              sha256: digest,
+              tables: 1,
+              mode: 'full',
+              artifactRef: { kind: 'plane-d1-transfer-artifact', opId },
+            },
+          },
+        ],
+      },
+      cellJson()
+    )
+    expect(exportAck.body.data.acked).toBe(1)
+
+    // The signed URL streams the dump while the database lives.
+    const mint = await call(
+      'POST',
+      `${base}/d1/databases/${dropDbId}/exports/${opId}/download-url`,
+      {}
+    )
+    expect(mint.status).toBe(200)
+    const downloadPath = mint.body.data.path as string
+    expect((await app.request(downloadPath)).status).toBe(200)
+
+    // Drop the database: the DELETE enqueues the DROP op, the cell acks it
+    // with a successful of-sql result — the moment the catalog row retires.
+    const del = await call('DELETE', `${base}/d1/databases/${dropDbId}`)
+    expect([200, 202]).toContain(del.status)
+    const { rows: dropOps } = await pool.query(
+      `select seq from plane_cell_ops
+        where resource_key=$1 and kind='DROP' and status='PENDING'`,
+      [dropDbId]
+    )
+    expect(dropOps.length).toBe(1)
+    const dropAck = await call(
+      'POST',
+      `/api/internal/clusters/${cell}/of/cell-ops/ack`,
+      { acks: [{ seq: Number(dropOps[0]!.seq), status: 'DONE', result: { success: true } }] },
+      cellJson()
+    )
+    expect(dropAck.body.data.acked).toBe(1)
+
+    // The bearer URL minted before the drop must be dead — a leaked or
+    // shared link cannot keep reading a deleted database's dump.
+    expect((await app.request(downloadPath)).status).toBe(404)
+    // Minting anew fails the same way.
+    const remint = await call(
+      'POST',
+      `${base}/d1/databases/${dropDbId}/exports/${opId}/download-url`,
+      {}
+    )
+    expect(remint.status).toBe(404)
+    // The artifact metadata and its bytes are collected with the drop.
+    const { rows: artifactRows } = await pool.query(
+      'select 1 from plane_d1_transfer_artifacts where database_id=$1',
+      [dropDbId]
+    )
+    expect(artifactRows.length).toBe(0)
+    expect(await artifactStore.stat(cell, artifactId)).toBeNull()
+  })
+
+  it('team deletion retires signed download URLs and collects the bytes', async () => {
+    // A throwaway team with one database whose export completed: the signed
+    // URL must die with the team, and the dump's bytes must leave the store.
+    const doomedTeam = `team-doomed-${suffix}`
+    const doomedDbId = `de${suffix}eeeeeeeeeeeeeeee`.slice(0, 26).padEnd(26, 'e')
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: doomedTeam, name: 'Doomed' })).status
+    ).toBe(201)
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4)`,
+      [doomedDbId, doomedTeam, cell, 'doomeddb']
+    )
+    const exportRes = await call('POST', `${base}/d1/databases/${doomedDbId}/export`, {})
+    expect(exportRes.status).toBe(202)
+    const opId = exportRes.body.data.opId as string
+    const script = new TextEncoder().encode('CREATE TABLE x(id);\n')
+    const digest = sha256(script)
+    const upload = await callBytes(
+      'PUT',
+      `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
+      script,
+      {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: digest,
+        [D1_TRANSFER_BYTES_HEADER]: String(script.byteLength),
+      }
+    )
+    expect(upload.status).toBe(200)
+    const artifactId = (await upload.json()).data.artifactId as string
+    const { rows: seqRows } = await pool.query('select seq from plane_cell_ops where id=$1', [opId])
+    await call(
+      'POST',
+      `/api/internal/clusters/${cell}/of/cell-ops/ack`,
+      {
+        acks: [
+          {
+            seq: Number(seqRows[0]!.seq),
+            status: 'DONE',
+            result: {
+              bytes: script.byteLength,
+              sha256: digest,
+              tables: 1,
+              mode: 'full',
+              artifactRef: { kind: 'plane-d1-transfer-artifact', opId },
+            },
+          },
+        ],
+      },
+      cellJson()
+    )
+    const mint = await call(
+      'POST',
+      `${base}/d1/databases/${doomedDbId}/exports/${opId}/download-url`,
+      {}
+    )
+    expect(mint.status).toBe(200)
+    const downloadPath = mint.body.data.path as string
+    expect((await app.request(downloadPath)).status).toBe(200)
+
+    expect((await call('DELETE', `/api/v1/teams/${doomedTeam}`)).status).toBe(200)
+    expect((await app.request(downloadPath)).status).toBe(404)
+    const { rows: artifactRows } = await pool.query(
+      'select 1 from plane_d1_transfer_artifacts where database_id=$1',
+      [doomedDbId]
+    )
+    expect(artifactRows.length).toBe(0)
+    expect(await artifactStore.stat(cell, artifactId)).toBeNull()
+    // A recycled team id must not inherit the dead team's export ops.
+    const { rows: opsRows } = await pool.query(
+      `select 1 from plane_cell_ops where resource_key=$1`,
+      [doomedDbId]
+    )
+    expect(opsRows.length).toBe(0)
+  })
+
+  it('a validly signed URL for an artifact whose database is gone is refused', async () => {
+    // Race stragglers and pre-fix orphans: an artifact row can outlive its
+    // database row without any cleanup path ever running for it. The join
+    // to the live catalog row is what retires those URLs — the signature
+    // only proves a mint happened once, never that the database still
+    // exists. The test mints the signature directly, exactly what a leaked
+    // pre-deletion link carries.
+    const orphanDbId = `df${suffix}ffffffffffffffff`.slice(0, 26).padEnd(26, 'f')
+    const artifactId = ('f' + suffix + 'f'.repeat(26)).slice(0, 26).padEnd(26, 'f')
+    const bytes = new TextEncoder().encode('CREATE TABLE o(id);\n')
+    const digest = sha256(bytes)
+    const { Readable } = await import('node:stream')
+    await artifactStore.putStream(cell, artifactId, Readable.from([bytes]), 1024)
+    await pool.query(
+      `insert into plane_d1_transfer_artifacts
+         (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+       values ($1,$2,$3,$4,'export',null,$5,$6)`,
+      [artifactId, cell, team, orphanDbId, digest, bytes.byteLength]
+    )
+    const exp = Math.floor(Date.now() / 1000) + 3600
+    const sig = createSecretsCipher('d1-transfer-secrets-key-00000000001').hmacSha256Hex(
+      'd1-transfer-download',
+      `${artifactId}|${exp}`
+    )
+    const res = await app.request(`/api/d1-transfer-download/${artifactId}?exp=${exp}&sig=${sig}`)
+    expect(res.status).toBe(404)
+    await pool.query('delete from plane_d1_transfer_artifacts where artifact_id=$1', [artifactId])
+    await artifactStore.delete(cell, artifactId)
+  })
+
   function cellJson() {
     return { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   }
