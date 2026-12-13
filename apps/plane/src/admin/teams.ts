@@ -309,6 +309,14 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         [id]
       )
       await client.query('delete from plane_containers where team_id=$1', [id])
+      // Logs and alert state key on the deterministic worker/team identity,
+      // not on a cascade FK: a recreated team with a same-named worker would
+      // otherwise read the deleted tenant's application logs and alert
+      // history. They are tenant data, not audit — purge them with the team.
+      // Team ids can't contain LIKE metacharacters, so the prefix pattern is
+      // exact (the ':' terminator stops sibling-team bleed either way).
+      await client.query(`delete from plane_logs where worker_id like $1 || ':%'`, [id])
+      await client.query('delete from plane_metric_alerts where team_id=$1', [id])
       // Audit events are append-only and outlive the team (retention prunes them).
       await client.query('delete from plane_projects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])

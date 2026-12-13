@@ -1182,6 +1182,76 @@ maybe('service resource API e2e', () => {
     expect((await call('DELETE', `/api/v1/teams/${team}`)).status).toBe(200)
   })
 
+  it('purges logs and metric alert state when a team is deleted', async () => {
+    const victim = `purge-${suffix}`
+    const victimCell = `purge-cell-${suffix}`
+    const outsider = `purge-outside-${suffix}`
+    await provisionCellToken(victimCell)
+    expect((await call('POST', '/api/v1/teams', { teamId: victim, name: 'Purge' })).status).toBe(
+      201
+    )
+    await pool.query(
+      'insert into plane_workers (id,team_id,cluster_id,name) values ($1,$2,$3,$4)',
+      [`${victim}:w`, victim, victimCell, 'w']
+    )
+    // Victim-team rows plus same-shaped control rows owned by another team.
+    await pool.query(
+      `insert into plane_logs (cell_id,worker_id,seq,ts_ms,level,message)
+       values ($1,$2,1,100,'info','victim log line'),($1,$3,1,100,'info','control log line')`,
+      [victimCell, `${victim}:w`, `${outsider}:w`]
+    )
+    await pool.query(
+      `insert into plane_metric_alerts (rule,subject,team_id,state,started_at)
+       values ('cpu','${victim}:w',$1,'firing',now()),('cpu','${outsider}:w',$2,'firing',now())`,
+      [victim, outsider]
+    )
+
+    // The team must be empty of workers before deletion; remove the worker row
+    // directly (worker deletion cleanup is not what this test exercises).
+    await pool.query('delete from plane_workers where id=$1', [`${victim}:w`])
+    expect((await call('DELETE', `/api/v1/teams/${victim}`)).status).toBe(200)
+
+    const victimLogs = await pool.query(
+      'select count(*)::int as n from plane_logs where worker_id=$1',
+      [`${victim}:w`]
+    )
+    expect(victimLogs.rows[0]!.n).toBe(0)
+    const controlLogs = await pool.query(
+      'select count(*)::int as n from plane_logs where worker_id=$1',
+      [`${outsider}:w`]
+    )
+    expect(controlLogs.rows[0]!.n).toBe(1)
+    const victimAlerts = await pool.query(
+      'select count(*)::int as n from plane_metric_alerts where team_id=$1',
+      [victim]
+    )
+    expect(victimAlerts.rows[0]!.n).toBe(0)
+    const controlAlerts = await pool.query(
+      'select count(*)::int as n from plane_metric_alerts where team_id=$1',
+      [outsider]
+    )
+    expect(controlAlerts.rows[0]!.n).toBe(1)
+
+    // The end-to-end exposure: a recreated team with a same-named worker must
+    // not inherit the dead tenant's log history through the query API.
+    expect((await call('POST', '/api/v1/teams', { teamId: victim, name: 'Purge 2' })).status).toBe(
+      201
+    )
+    await pool.query(
+      'insert into plane_workers (id,team_id,cluster_id,name) values ($1,$2,$3,$4)',
+      [`${victim}:w`, victim, victimCell, 'w']
+    )
+    const logs = await call('GET', `/api/v1/cells/${victimCell}/logs?workerId=${victim}:w`)
+    expect(logs.status).toBe(200)
+    expect(logs.body.data.logs).toEqual([])
+
+    // Cleanup of the recreated team state.
+    await pool.query('delete from plane_workers where id=$1', [`${victim}:w`])
+    await pool.query('delete from plane_logs where worker_id=$1', [`${outsider}:w`])
+    await pool.query('delete from plane_metric_alerts where team_id=$1', [outsider])
+    expect((await call('DELETE', `/api/v1/teams/${victim}`)).status).toBe(200)
+  })
+
   it('covers service validation, missing-resource and op-list edges', async () => {
     expect((await call('POST', '/api/v1/cells', { cellId: `${cell}-e` })).status).toBe(201)
     await provisionCellToken(`${cell}-e`)
