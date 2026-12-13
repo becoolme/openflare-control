@@ -127,6 +127,19 @@ test('job validation rejects unsafe paths', () => {
   assertInvalidJob(() => validateGitDeploymentJob(gitJob({ rootDirectory: '/etc' })))
 })
 
+test('root directory depth is bounded independently of its length', () => {
+  // Each segment costs the source provider one API call when the tree is
+  // walked, so deep chains like `a/a/a/...` must fail even though they fit
+  // the 1024-character length budget.
+  const boundary = Array.from({ length: 16 }, () => 'a').join('/')
+  assert.equal(isValidRootDirectory(boundary), true)
+  assert.equal(isValidRootDirectory(boundary + '/a'), false)
+  // Deep paths composed of realistic-length segments fail the same way.
+  const deep = Array.from({ length: 17 }, (_, index) => `module-${index}`).join('/')
+  assert.equal(isValidRootDirectory(deep), false)
+  assertInvalidJob(() => validateGitDeploymentJob(gitJob({ rootDirectory: boundary + '/a' })))
+})
+
 test('artifact deployment completion validation enforces digest and revision coordinates', () => {
   const result = validateArtifactDeploymentResult({
     versionId: 'version-1',

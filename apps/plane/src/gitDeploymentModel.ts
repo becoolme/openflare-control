@@ -442,6 +442,15 @@ export function isValidGitBranch(branch: string): boolean {
     .every((part) => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'))
 }
 
+/**
+ * Deepest accepted root directory. Every segment costs the source provider
+ * one API call when a preview or clone walks the tree, so the depth must be
+ * bounded independently of the 1024-character length — `a/a/a/...` otherwise
+ * spends hundreds of provider calls on a single request. Mirrored from
+ * openflare-runner-core so the plane and the runner enforce the same shape.
+ */
+export const MAX_ROOT_DIRECTORY_DEPTH = 16
+
 export function isValidRootDirectory(value: string): boolean {
   if (value === '.') return true
   if (
@@ -454,7 +463,11 @@ export function isValidRootDirectory(value: string): boolean {
   ) {
     return false
   }
-  return value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
+  const parts = value.split('/')
+  return (
+    parts.length <= MAX_ROOT_DIRECTORY_DEPTH &&
+    parts.every((part) => part.length > 0 && part !== '.' && part !== '..')
+  )
 }
 
 export function normalizeRootDirectory(value: string): string {

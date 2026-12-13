@@ -127,6 +127,14 @@ export function isValidCommitSha(value) {
   return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value)
 }
 
+/**
+ * Deepest accepted root directory. Every segment costs the source provider
+ * one API call when a preview or clone walks the tree, so the depth must be
+ * bounded independently of the 1024-character length — `a/a/a/...` otherwise
+ * spends hundreds of provider calls on a single request.
+ */
+export const MAX_ROOT_DIRECTORY_DEPTH = 16
+
 /** @param {unknown} value */
 export function isValidRootDirectory(value) {
   if (value === '.') return true
@@ -141,7 +149,11 @@ export function isValidRootDirectory(value) {
   ) {
     return false
   }
-  return value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
+  const parts = value.split('/')
+  return (
+    parts.length <= MAX_ROOT_DIRECTORY_DEPTH &&
+    parts.every((part) => part.length > 0 && part !== '.' && part !== '..')
+  )
 }
 
 /** @param {unknown} value */

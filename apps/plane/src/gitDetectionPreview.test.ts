@@ -432,6 +432,17 @@ describe('detection preview route', () => {
     const res = await app.request(path.replace('rootDirectory=.', 'rootDirectory=..%2Fsrc'))
     expect(res.status).toBe(400)
   })
+
+  it('rejects deep root directories before spending provider calls', async () => {
+    // `a/a/a/...` fits the 1024-character length budget easily, but every
+    // segment would cost one provider tree call in the resolution loop.
+    const deep = Array.from({ length: 17 }, () => 'a').join('/')
+    const calls: Call[] = []
+    const app = appFor({}, fakeDeps({}, {}, calls))
+    const res = await app.request(path.replace('rootDirectory=.', `rootDirectory=${deep}`))
+    expect(res.status).toBe(400)
+    expect(calls.length).toBe(0)
+  })
 })
 
 describe('app source detection preview route', () => {
