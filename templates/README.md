@@ -29,6 +29,12 @@ and image references that stay on the declared upstream repository.
   container env vars. Outputs such as `host`, `port`, `user`, `password`, the
   connection URL and `cli` are mapped to bindable environment variables under
   `outputs.environment`.
+- `outputs.*.public`: the variant rendered once a public TCP port is exposed.
+  Public TCP is a raw byte-splice without TLS termination, so a public URL may
+  not select a transport mode that silently falls back to plaintext
+  (`sslmode=disable`, `allow` or `prefer` are rejected). A template whose
+  client needs authenticated TLS, such as PostgreSQL, declares no public
+  variant and keeps the internal connection info.
 - `smoke`: commands used by the weekly multi-architecture install check. They
   run inside the container, so `$PASSWORD` variables are expanded by the
   container shell.

@@ -432,7 +432,10 @@ Implemented since the first draft of this analysis:
   (`assertTemplateImage` in `apps/plane/src/containerTemplates.ts`).
 - Internal and public connection-string rendering, with password masking and
   client command hints (`templateConnection` in
-  `apps/plane/src/containerTemplates.ts`).
+  `apps/plane/src/containerTemplates.ts`). Templates omit the public variant
+  when the raw public TCP path cannot secure the connection; PostgreSQL has no
+  public URL because it is not configured with a server certificate and a
+  public libpq URL would fall back to plaintext.
 - Raw TCP ports in the strict spec and per-cell capability gating
   (`packages/control/src/standaloneDesired.ts`,
   `apps/plane/src/store.ts`; becoolme/openflare#321).

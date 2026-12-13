@@ -1786,7 +1786,9 @@ maybe('standalone containers e2e', () => {
       409
     )
 
-    // Public access surfaces in the masked connection info.
+    // Public access surfaces the public TCP port, but the connection info must
+    // not render a PostgreSQL URL: the raw ingress has no TLS and a public URL
+    // would invite a plaintext downgrade of the superuser password.
     await pool.query(
       `update plane_cells set capabilities=jsonb_set(capabilities,
          '{standaloneContainersPublicTcp,portRange}', '[20100,20110]') where cell_id=$1`,
@@ -1797,9 +1799,14 @@ maybe('standalone containers e2e', () => {
       allowCidrs: ['198.51.100.0/24'],
     })
     expect(exposed.status).toBe(201)
-    expect(
-      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection.public
-    ).toBe('postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer')
+    const exposedConnection = (await call('GET', `${base}/tpl-db`)).body.data.container.template
+      .connection
+    expect(exposedConnection).toEqual({
+      internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://postgres:***@tpl-db.internal:5432/shop"',
+    })
+    expect(JSON.stringify(exposedConnection)).not.toContain('203.0.113.10')
 
     const redis = await call('POST', base, {
       name: 'tpl-cache',

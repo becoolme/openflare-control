@@ -223,7 +223,7 @@ describe('container templates', () => {
       )
   })
 
-  it('renders masked and public connection strings', () => {
+  it('renders masked connection strings and only safe public URLs', () => {
     const { body } = expand({
       name: 'db',
       template: { id: 'postgres', major: '18' },
@@ -238,10 +238,15 @@ describe('container templates', () => {
       public: null,
       cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
     })
+    // Raw public TCP has no TLS termination, so an exposed port must not
+    // produce a PostgreSQL URL (or a CLI that uses one).
     expect(
       templateConnection('postgres', 'db', spec, { address: '2001:db8::1', hostPort: 20003 })
-        ?.public
-    ).toBe('postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer')
+    ).toEqual({
+      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
+    })
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
       templateConnection(
@@ -256,6 +261,26 @@ describe('container templates', () => {
       public: 'redis://:pw@203.0.113.10:20001',
       cli: "redis-cli -h 203.0.113.10 -p 20001 -a 'pw'",
     })
+  })
+
+  it('never advertises a public PostgreSQL endpoint over the unencrypted TCP path', () => {
+    const postgres = containerTemplate('postgres')!
+    expect(postgres.outputs.url.public).toBeUndefined()
+    expect(postgres.outputs.cli.public).toBeUndefined()
+    expect(templateCatalogEntry(postgres).outputs.url.public).toBeUndefined()
+    expect(templateCatalogEntry(postgres).outputs.cli.public).toBeUndefined()
+
+    const { body } = expand({ name: 'db', template: { id: 'postgres', major: '18' } })
+    const connection = templateConnection(
+      'postgres',
+      'db',
+      { env: body.env!, ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+      { address: '203.0.113.10', hostPort: 20100 },
+      'superuser-password'
+    )!
+    expect(connection.public).toBeNull()
+    expect(connection.cli).not.toContain('203.0.113.10')
+    expect(JSON.stringify(connection)).not.toContain('sslmode')
   })
 
   it('hides templates whose minEngine is newer than the running plane', () => {

@@ -48,14 +48,18 @@ outputs:
   password:
     kind: password
     env: POSTGRES_PASSWORD
+  # No public URL: public TCP is a raw byte-splice with no TLS termination and
+  # the image is not configured with a server certificate, so a public libpq
+  # URL can only reach the server in plaintext. Exposing one with
+  # `sslmode=prefer` invites a silent downgrade and leaks the superuser
+  # password to any observer. Render the internal URL instead; clients that
+  # need remote access must provide their own authenticated TLS transport.
   url:
     kind: url
     internal: postgres://${user}:${password}@${host}:${port}/${database}
-    public: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer
   cli:
     kind: command
     internal: psql "${internalUrl}"
-    public: psql "${publicUrl}"
   environment:
     DATABASE_URL: url
 env:

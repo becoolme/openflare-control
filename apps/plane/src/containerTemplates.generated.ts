@@ -82,13 +82,11 @@ export const GENERATED_CONTAINER_TEMPLATES = [
       },
       "url": {
         "kind": "url",
-        "internal": "postgres://${user}:${password}@${host}:${port}/${database}",
-        "public": "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer"
+        "internal": "postgres://${user}:${password}@${host}:${port}/${database}"
       },
       "cli": {
         "kind": "command",
-        "internal": "psql \"${internalUrl}\"",
-        "public": "psql \"${publicUrl}\""
+        "internal": "psql \"${internalUrl}\""
       },
       "environment": {
         "DATABASE_URL": "url"

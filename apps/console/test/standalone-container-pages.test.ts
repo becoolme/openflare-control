@@ -726,7 +726,7 @@ describe('public TCP access card', () => {
       value: 'pw123',
       connection: {
         internal: 'postgres://postgres:pw123@db.internal:5432/app',
-        public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer',
+        public: null,
         cli: 'psql "postgres://postgres:pw123@db.internal:5432/app"',
       },
     }
@@ -742,7 +742,7 @@ describe('public TCP access card', () => {
     expect(api).toHaveBeenCalledWith(`${base}/secrets/POSTGRES_PASSWORD/reveal`, { method: 'POST' })
     expect(w.get('[data-revealed-password]').text()).toContain('pw123')
     expect(w.get('[data-connection="internal"]').text()).toContain('postgres:pw123@db.internal')
-    expect(w.get('[data-connection="public"]').text()).toContain('postgres:pw123@203.0.113.10')
+    expect(w.find('[data-connection="public"]').exists()).toBe(false)
     expect(w.get('[data-connection="cli"]').text()).toContain('psql "postgres://postgres:pw123')
     await w.get('[data-revealed-password] button').trigger('click')
     expect(copy).toHaveBeenCalledWith('pw123')

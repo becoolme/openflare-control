@@ -40,6 +40,10 @@ test('loads and orders the five migrated templates', () => {
     byId(templates, 'postgres').versions.map((version) => version.major),
     ['18', '19']
   )
+  // Public TCP is a raw byte-splice with no TLS, so PostgreSQL must not
+  // advertise a public connection URL or CLI.
+  assert.equal(byId(templates, 'postgres').outputs.url.public, undefined)
+  assert.equal(byId(templates, 'postgres').outputs.cli.public, undefined)
 })
 
 test('generated artifacts are in sync with the template files', () => {
@@ -70,6 +74,25 @@ test('rejects a retirement cycle', () => {
     mkdirSync(join(root, 'broken'))
     writeFileSync(join(root, 'broken', 'template.yaml'), YAML.stringify(template))
     assert.throws(() => loadTemplates({ templatesDir: root }), /retirement cycle/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects a public URL with a downgradable sslmode', () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-template-test-'))
+  try {
+    const template = structuredClone(byId(loadTemplates(), 'postgres'))
+    template.id = 'weak'
+    template.order = 99
+    template.outputs.url.public =
+      'postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer'
+    mkdirSync(join(root, 'weak'))
+    writeFileSync(join(root, 'weak', 'template.yaml'), YAML.stringify(template))
+    assert.throws(
+      () => loadTemplates({ templatesDir: root }),
+      /must not request a downgradable sslmode 'prefer'/
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

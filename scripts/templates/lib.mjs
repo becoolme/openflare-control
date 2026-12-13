@@ -138,6 +138,17 @@ export function loadTemplates({ templatesDir } = {}) {
 
     if (template.inputs.password.env !== template.password.env)
       errors.push(`${template.id}: inputs.password.env must equal password.env`)
+    // A public connection URL may not negotiate a transport security mode that
+    // silently falls back to plaintext. Public TCP is a raw byte-splice with no
+    // TLS termination of its own, so `sslmode=prefer` would send credentials in
+    // the clear whenever the peer does not offer TLS.
+    const publicUrl = template.outputs.url.public
+    const sslmode = publicUrl && /[?&]sslmode=([^&]+)/.exec(publicUrl)?.[1]
+    if (sslmode && ['disable', 'allow', 'prefer'].includes(sslmode))
+      errors.push(
+        `${template.id}: outputs.url.public must not request a downgradable sslmode '${sslmode}'; ` +
+          'use require, verify-ca or verify-full, or omit the public URL'
+      )
     for (const [name, target] of Object.entries(template.outputs.environment ?? {})) {
       if (!Object.hasOwn(template.outputs, target))
         errors.push(

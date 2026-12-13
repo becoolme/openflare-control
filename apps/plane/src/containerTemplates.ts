@@ -403,11 +403,13 @@ export function templateConnection(
   const render = (template: string) =>
     template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
   const internal = render(t.outputs.url.internal ?? '')
-  const publicUrl = publicEndpoint ? render(t.outputs.url.public ?? '') : null
+  // A template without a public variant renders no public URL at all: the
+  // exposed TCP port must not turn into a connection string by accident.
+  const publicUrl = publicEndpoint && t.outputs.url.public ? render(t.outputs.url.public) : null
   vars.internalUrl = internal
   if (publicUrl) vars.publicUrl = publicUrl
   const cli = render(
-    (publicEndpoint ? t.outputs.cli.public : t.outputs.cli.internal) ?? t.outputs.cli.internal ?? ''
+    (publicUrl ? t.outputs.cli.public : t.outputs.cli.internal) ?? t.outputs.cli.internal ?? ''
   )
   return { internal, public: publicUrl, cli }
 }
