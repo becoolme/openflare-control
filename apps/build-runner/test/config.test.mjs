@@ -91,6 +91,7 @@ test('cache policy settings parse caps, TTL, per-owner ceiling and interval', ()
     BUILD_CACHE_TTL_HOURS: '2',
     BUILD_CACHE_TARGET_PERCENT: '50',
     BUILD_CACHE_PER_OWNER_MAX_BYTES: '4096',
+    BUILD_CACHE_PER_OWNER_MAX_ENTRIES: '48',
     BUILD_CACHE_EVICTION_INTERVAL_MS: '15000',
   })
   assert.equal(config.cacheConfig.maxBytes, 1_048_576)
@@ -98,6 +99,7 @@ test('cache policy settings parse caps, TTL, per-owner ceiling and interval', ()
   assert.equal(config.cacheConfig.targetBytes, 524_288)
   assert.equal(config.cacheConfig.ttlMs, 2 * 3_600_000)
   assert.equal(config.cacheConfig.perOwnerMaxBytes, 4_096)
+  assert.equal(config.cacheConfig.perOwnerMaxEntries, 48)
   assert.equal(config.cacheConfig.evictionIntervalMs, 15_000)
 })
 

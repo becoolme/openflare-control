@@ -50,9 +50,9 @@ function sumBytes(states: readonly State[]): number {
  * Plan one eviction pass. Never selects an attached or queued entry.
  *
  * Order: TTL-expired oldest-first, unmeasurable idle states, the optional
- * per-owner ceiling, then global LRU down to the target. If protected state
- * alone exceeds the hard cap, the plan refuses new cache writes instead of
- * deleting it.
+ * per-owner byte and identity-count ceilings, then global LRU down to the
+ * target. If protected state alone exceeds the hard cap, the plan refuses new
+ * cache writes instead of deleting it.
  */
 export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCacheEvictionPlan {
   const now = requireNonNegativeSafeInteger(input.now, 'now')
@@ -62,6 +62,10 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
   const perOwnerMaxBytes = requireNonNegativeSafeInteger(
     input.perOwnerMaxBytes ?? 0,
     'perOwnerMaxBytes'
+  )
+  const perOwnerMaxEntries = requireNonNegativeSafeInteger(
+    input.perOwnerMaxEntries ?? 0,
+    'perOwnerMaxEntries'
   )
   if (targetBytes > capBytes) throw evictionInputError('targetBytes must not exceed capBytes')
 
@@ -116,26 +120,43 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
     .sort(olderFirst)
   for (const state of corrupt) evict(state, 'corrupt')
 
-  if (perOwnerMaxBytes > 0) {
-    const groups = new Map<string, { total: number; states: State[] }>()
+  if (perOwnerMaxBytes > 0 || perOwnerMaxEntries > 0) {
+    const groups = new Map<string, State[]>()
     for (const state of states) {
       if (state.deleted) continue
       const key = ownerKey(state.entry.owner)
-      const group = groups.get(key) ?? { total: 0, states: [] }
-      group.total += state.entry.sizeBytes
-      group.states.push(state)
-      groups.set(key, group)
+      const group = groups.get(key)
+      if (group === undefined) groups.set(key, [state])
+      else group.push(state)
     }
     for (const key of [...groups.keys()].sort()) {
       const group = groups.get(key)
       if (!group) continue
-      while (group.total > perOwnerMaxBytes) {
-        const victim = group.states
-          .filter((state) => !state.deleted && !state.protected)
-          .sort(olderFirst)[0]
-        if (!victim) break
-        evict(victim, 'lru')
-        group.total -= victim.entry.sizeBytes
+      if (perOwnerMaxBytes > 0) {
+        let total = sumBytes(group.filter((state) => !state.deleted))
+        while (total > perOwnerMaxBytes) {
+          const victim = group
+            .filter((state) => !state.deleted && !state.protected)
+            .sort(olderFirst)[0]
+          if (!victim) break
+          evict(victim, 'lru')
+          total -= victim.entry.sizeBytes
+        }
+      }
+      // A per-owner identity ceiling keeps the number of retained metadata
+      // documents finite even when each one is too small to trip a byte cap.
+      // Protected state counts as retained but is never selected.
+      if (perOwnerMaxEntries > 0) {
+        let retained = group.filter((state) => !state.deleted).length
+        if (retained > perOwnerMaxEntries) {
+          for (const victim of group
+            .filter((state) => !state.deleted && !state.protected)
+            .sort(olderFirst)) {
+            if (retained <= perOwnerMaxEntries) break
+            evict(victim, 'lru')
+            retained -= 1
+          }
+        }
       }
     }
   }
