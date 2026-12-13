@@ -42,6 +42,30 @@ export function scrubUrlCredentials(text) {
   return String(text).replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi, '$1***@')
 }
 
+/**
+ * Mask exact credential values in error text. S3 error bodies can echo the
+ * access key back (`<AWSAccessKeyId>` in XML errors, the Credential scope in
+ * signature mismatch messages), and runner errors end up in logs and the
+ * plane's backup history. Exact-match replacement is race-free by
+ * construction: it needs no destination inventory, so a destination deleted
+ * while the job was in flight is scrubbed exactly like a live one. Values
+ * shorter than 8 characters are poor anchors and never substituted — the
+ * same rule the plane-side scrubbing applies.
+ * @param {string} text
+ * @param {readonly unknown[]} values
+ */
+export function scrubCredentialValues(text, values) {
+  let out = String(text)
+  for (const value of values) {
+    if (typeof value !== 'string' || value.length < 8) continue
+    out = out.split(value).join('[redacted]')
+  }
+  return out
+}
+
+/** The access/secret key pair of an s3 target, for scrubCredentialValues. */
+const s3CredentialValues = (s3) => [s3?.accessKey, s3?.secretKey]
+
 async function hashFile(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
@@ -147,9 +171,10 @@ async function signedRequest(
  * uploads have always used, so retention finds older copies too). */
 export const s3ObjectKey = (s3, name) => `${s3.prefix}/${name}`
 
-const s3Failure = async (res, label) => {
+const s3Failure = async (res, label, s3) => {
   const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
-  return new Error(`S3 ${label} failed: HTTP ${res.status} ${text.slice(0, 300)}`)
+  const body = scrubCredentialValues(text, s3CredentialValues(s3)).slice(0, 300)
+  return new Error(`S3 ${label} failed: HTTP ${res.status} ${body}`)
 }
 
 const xmlEscape = (value) =>
@@ -167,7 +192,7 @@ async function initiateMultipart(s3, key, { fetchImpl } = {}) {
     timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
     ...(fetchImpl ? { fetchImpl } : {}),
   })
-  if (!res.ok) throw await s3Failure(res, 'multipart initiate')
+  if (!res.ok) throw await s3Failure(res, 'multipart initiate', s3)
   const text = await readResponseTextPrefix(res, 64 * 1024)
   const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(text)?.[1]
   if (!uploadId) throw new Error('S3 multipart initiate returned no UploadId')
@@ -183,7 +208,7 @@ async function uploadPart(s3, key, uploadId, number, part, { fetchImpl } = {}) {
     timeoutMs: s3UploadTimeoutMs(part.length),
     ...(fetchImpl ? { fetchImpl } : {}),
   })
-  if (!res.ok) throw await s3Failure(res, `multipart part ${number}`)
+  if (!res.ok) throw await s3Failure(res, `multipart part ${number}`, s3)
   const etag = res.headers.get('etag')
   if (!etag) throw new Error(`S3 multipart part ${number} returned no ETag`)
   return etag
@@ -208,7 +233,7 @@ async function completeMultipart(s3, key, uploadId, parts, { fetchImpl } = {}) {
     timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
     ...(fetchImpl ? { fetchImpl } : {}),
   })
-  if (!res.ok) throw await s3Failure(res, 'multipart complete')
+  if (!res.ok) throw await s3Failure(res, 'multipart complete', s3)
 }
 
 async function abortMultipart(s3, key, uploadId, { fetchImpl } = {}) {
@@ -303,7 +328,8 @@ export async function uploadToS3(
   })
   if (!res.ok) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
-    throw new Error(`S3 upload failed: HTTP ${res.status} ${text.slice(0, 300)}`)
+    const body = scrubCredentialValues(text, s3CredentialValues(s3)).slice(0, 300)
+    throw new Error(`S3 upload failed: HTTP ${res.status} ${body}`)
   }
   return { key, bytes: size }
 }
@@ -326,7 +352,8 @@ export async function deleteKeyFromS3(s3, key, { timeoutMs, fetchImpl } = {}) {
   const res = await signedRequest(s3, 'DELETE', key, { timeoutMs, fetchImpl })
   if (!res.ok && res.status !== 404) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
-    throw new Error(`S3 delete failed: HTTP ${res.status} ${text.slice(0, 300)}`)
+    const body = scrubCredentialValues(text, s3CredentialValues(s3)).slice(0, 300)
+    throw new Error(`S3 delete failed: HTTP ${res.status} ${body}`)
   }
   return { key }
 }

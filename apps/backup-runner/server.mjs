@@ -12,7 +12,7 @@ import {
   sweepRetention,
   sweepStale,
 } from './lib/backup.mjs'
-import { scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
+import { scrubCredentialValues, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
 import {
   destinationStillEnabled,
   loadRetentionSettings,
@@ -137,8 +137,15 @@ async function executeOne(job) {
             )
             return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
           } catch (error) {
-            const message = scrubUrlCredentials(
-              error instanceof Error ? error.message : String(error)
+            // Scrub with this destination's exact credentials, not only URL
+            // userinfo: the plane-side scrub list is built from rows that
+            // exist at completion time, so a destination deleted mid-job
+            // would otherwise echo its keys into backup history. Exact-match
+            // scrubbing here is race-free because the credentials in play are
+            // the ones this attempt actually used.
+            const message = scrubCredentialValues(
+              scrubUrlCredentials(error instanceof Error ? error.message : String(error)),
+              [dest.accessKey, dest.secretKey]
             ).slice(0, 500)
             console.error(
               `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
