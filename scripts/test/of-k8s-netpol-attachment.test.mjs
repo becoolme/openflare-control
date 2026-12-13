@@ -39,11 +39,32 @@ spec:
       containers:
         - name: of-host
           image: example/of-host@sha256:${'a'.repeat(64)}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop: ['ALL']
           resources:
             limits:
               ephemeral-storage: 1Gi
             requests:
               ephemeral-storage: 1Gi
+`
+
+// The whole-gate case also runs the pod-security check, which needs the
+// Namespace and its Pod Security Admission labels.
+const ns = () => `---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openflare-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 `
 
 const np = ({
@@ -337,6 +358,7 @@ test(
   { skip: !hasEgressFixture && 'egress fixture unavailable (OPENFLARE_DIR unset)' },
   () => {
     const rendered =
+      ns() +
       dep() +
       defaultDeny() +
       np({ name: 'of-host', body: `${ingress8080}\n${publicEgressBody()}` }) +
