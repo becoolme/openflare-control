@@ -14,6 +14,7 @@ import {
   maskBuildOutput,
   MAX_SECRET_MASK_VARIANT_CHARS,
   MAX_SECRET_MASK_VARIANT_COUNT,
+  MAX_SECRET_MASK_WHOLE_FORM_CHARS,
   PlaneApiError,
   Redactor,
   SpawnProcessRunner,
@@ -401,6 +402,25 @@ test('build-secret masking bounds variant collection for oversized environments'
     env
   )
   assert.equal(masked.stdout, `[redacted] ${'x'.repeat(9000)} tail`)
+})
+
+test('build-secret masking keeps every whole form of a plane-bounded environment', () => {
+  // Four secrets near the 64 KiB plane bound in total: their whole forms
+  // exceed the derived-fragment budget, but the URL-encoded form of the last
+  // one must still be masked.
+  assert.ok(MAX_SECRET_MASK_WHOLE_FORM_CHARS >= 64 * 1024 * 48)
+  const env = Array.from({ length: 4 }, (_, i) => ({
+    name: `PEM_${i}`,
+    secret: true,
+    value: `${i}/+=` + 'k+/='.repeat(3750),
+  }))
+  const leaked = encodeURIComponent(env[3].value)
+  assert.ok(env.reduce((n, e) => n + e.value.length, 0) <= 64 * 1024)
+  const masked = maskBuildOutput(
+    { stdout: `before ${leaked} after`, stderr: '', outputTruncated: false },
+    env
+  )
+  assert.equal(masked.stdout, 'before [redacted] after')
 })
 
 test('stage-log masking builds no regex from secret variants', () => {

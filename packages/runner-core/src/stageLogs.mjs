@@ -33,15 +33,25 @@ const MIN_FRAGMENT = 8
 const BASE64_LINE = 76
 
 /**
- * Caps on the total secret-masking variant set. The plane bounds a build
- * environment to 64 variables and 64 KiB in total, but the runner does not
- * trust a claim blindly: variants are collected whole forms first, then
- * derived fragments, so for a plane-bounded environment exceeding a cap
- * drops only derived fragments, and the automaton can never grow without
- * bound even for an oversized environment.
+ * Caps on the derived-fragment part of the secret-masking variant set
+ * (lines, trailing-newline encodings, embedded-blob cores, wrapped chunks).
+ * Exceeding them drops only derived fragments.
  */
 export const MAX_SECRET_MASK_VARIANT_COUNT = 8192
 export const MAX_SECRET_MASK_VARIANT_CHARS = 256 * 1024
+
+/**
+ * Separate budget for whole forms of each secret (raw, shell-quoted,
+ * URI-encoded, JSON-escaped, base64), which derived fragments never consume.
+ * The plane bounds a build environment to 64 variables and 64 KiB in total;
+ * the worst-case expansion of that across all whole forms (URI-encoding a
+ * non-ASCII code unit is 9 characters, shell-quoting `'` is 4, JSON-escaping
+ * a control character is 6, base64 of 3 UTF-8 bytes is 4, each possibly in
+ * two normalizations) stays under this cap, so every whole form of a
+ * plane-bounded environment is always masked. The cap only bounds the
+ * automaton for an environment the plane should never have sent.
+ */
+export const MAX_SECRET_MASK_WHOLE_FORM_CHARS = 4 * 1024 * 1024
 
 /**
  * The lines of a multiline value: util.inspect and similar pretty-printers
@@ -223,31 +233,43 @@ export function maskBuildOutput(result, env) {
   }
   if (!secretValues.length) return result
   const variants = new Set()
-  let variantChars = 0
+  let wholeChars = 0
+  let derivedCount = 0
+  let derivedChars = 0
+  /** @param {string} form */
+  const addWholeForm = (form) => {
+    for (const variant of [stripAnsiSequences(form), normalizedLogText(form)]) {
+      if (!variant || variants.has(variant)) continue
+      if (wholeChars + variant.length > MAX_SECRET_MASK_WHOLE_FORM_CHARS) continue
+      variants.add(variant)
+      wholeChars += variant.length
+    }
+  }
   /** @param {string} form */
   const addVariantForm = (form) => {
     for (const variant of [stripAnsiSequences(form), normalizedLogText(form)]) {
       if (!variant || variants.has(variant)) continue
       if (
-        variants.size >= MAX_SECRET_MASK_VARIANT_COUNT ||
-        variantChars + variant.length > MAX_SECRET_MASK_VARIANT_CHARS
+        derivedCount >= MAX_SECRET_MASK_VARIANT_COUNT ||
+        derivedChars + variant.length > MAX_SECRET_MASK_VARIANT_CHARS
       ) {
         continue
       }
       variants.add(variant)
-      variantChars += variant.length
+      derivedCount += 1
+      derivedChars += variant.length
     }
   }
-  // Collect whole forms for every secret before any derived fragment, so
-  // for a plane-bounded environment the caps above can only drop derived
-  // forms (lines, the trailing-newline encoding, embedded-blob cores,
-  // wrapped chunks), in that order, and never a whole secret.
-  for (const value of secretValues) addVariantForm(value)
+  // Whole forms use their own budget, sized for any plane-bounded
+  // environment, so derived fragments (lines, the trailing-newline
+  // encoding, embedded-blob cores, wrapped chunks) can never crowd out a
+  // whole secret. Raw values go first, then the encoded whole forms.
+  for (const value of secretValues) addWholeForm(value)
   for (const value of secretValues) {
-    addVariantForm(shellQuote(value))
-    addVariantForm(encodeURIComponent(value))
-    addVariantForm(JSON.stringify(value).slice(1, -1))
-    addVariantForm(Buffer.from(value).toString('base64'))
+    addWholeForm(shellQuote(value))
+    addWholeForm(encodeURIComponent(value))
+    addWholeForm(JSON.stringify(value).slice(1, -1))
+    addWholeForm(Buffer.from(value).toString('base64'))
   }
   for (const value of secretValues) {
     for (const form of secretLineVariants(value)) addVariantForm(form)
