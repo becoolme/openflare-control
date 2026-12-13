@@ -461,12 +461,28 @@ installer_system_ca_bundle_path() {
   return 1
 }
 
-# Build the installer TLS trust bundle from system roots plus the exact staged
-# ACME CA PEM bytes accepted during validation. Never reference mutable
-# operator paths here: preflight and edge checks may run long after input
-# validation, and a mutable CA path would re-open the validation/use gap.
+# Build the installer TLS trust bundles with strict scope separation:
+#
+#   installer-ca-bundle.pem       system roots only — every public-internet
+#                                 download (Docker repository key, sigstore
+#                                 material, release digests, GitHub/GHCR/
+#                                 Cloudflare probes) verifies against this
+#                                 bundle and nothing else.
+#   installer-acme-ca-bundle.pem  system roots plus the exact staged ACME CA
+#                                 PEM bytes accepted during validation — used
+#                                 exclusively to verify certificates the ACME
+#                                 CA legitimately vouches for: the ACME server
+#                                 probe and the edge certificates that CA
+#                                 minted.
+#
+# A staged private CA must never extend trust for public downloads: whoever
+# plants it (or holds its key) could otherwise mint certificates for
+# download.docker.com and interpose on installer fetches. Never reference
+# mutable operator paths here either way: preflight and edge checks may run
+# long after input validation, and a mutable CA path would re-open the
+# validation/use gap.
 installer_prepare_tls_ca_bundle_or_die() {
-  local system_bundle bundle tmp pem
+  local system_bundle bundle acme_bundle tmp pem
 
   [[ -n ${INSTALLER_TMPDIR:-} && -d ${INSTALLER_TMPDIR:-} ]] || \
     die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'installer temporary directory is unavailable for TLS CA bundle preparation'
@@ -475,6 +491,17 @@ installer_prepare_tls_ca_bundle_or_die() {
 
   bundle="$INSTALLER_TMPDIR/installer-ca-bundle.pem"
   tmp="$bundle.tmp.$$"
+  if ! cat "$system_bundle" >"$tmp" 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' "unable to read system CA bundle: $system_bundle"
+  fi
+  chmod 600 "$tmp" 2>/dev/null || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to chmod TLS CA bundle: $tmp"
+  mv -f -- "$tmp" "$bundle" 2>/dev/null || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to publish TLS CA bundle: $bundle"
+
+  acme_bundle="$INSTALLER_TMPDIR/installer-acme-ca-bundle.pem"
+  tmp="$acme_bundle.tmp.$$"
   if ! cat "$system_bundle" >"$tmp" 2>/dev/null; then
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_PREFLIGHT_DEPENDENCY' "unable to read system CA bundle: $system_bundle"
@@ -488,13 +515,16 @@ installer_prepare_tls_ca_bundle_or_die() {
     fi
   done
   chmod 600 "$tmp" 2>/dev/null || \
-    die_unavailable 'E_CONFIG_WRITE' "unable to chmod TLS CA bundle: $tmp"
-  mv -f -- "$tmp" "$bundle" 2>/dev/null || \
-    die_unavailable 'E_CONFIG_WRITE' "unable to publish TLS CA bundle: $bundle"
+    die_unavailable 'E_CONFIG_WRITE' "unable to chmod ACME TLS CA bundle: $tmp"
+  mv -f -- "$tmp" "$acme_bundle" 2>/dev/null || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to publish ACME TLS CA bundle: $acme_bundle"
 
   INSTALLER_TLS_CA_BUNDLE=$bundle
   INSTALLER_CURL_CA_ARGS=(--cacert "$bundle")
   INSTALLER_OPENSSL_CA_ARGS=(-CAfile "$bundle")
+  INSTALLER_ACME_TLS_CA_BUNDLE=$acme_bundle
+  INSTALLER_ACME_CURL_CA_ARGS=(--cacert "$acme_bundle")
+  INSTALLER_ACME_OPENSSL_CA_ARGS=(-CAfile "$acme_bundle")
 }
 
 # Resolve Traefik/lego caServerName semantics for a curl probe: connect to the

@@ -104,12 +104,19 @@ preflight_http_connectivity() {
   local name=$1
   local url=$2
   local server_name=${3:-}
+  # Trust scope: 'system' (default) verifies against system roots only;
+  # 'acme' adds the staged ACME CA and is reserved for the ACME server probe.
+  local ca_scope=${4:-system}
   local err="$INSTALLER_TMPDIR/http-connectivity.err"
   local status=''
   local -a curl_args=()
 
   installer_prepare_tls_ca_bundle_or_die
-  curl_args=("${INSTALLER_CURL_CA_ARGS[@]}")
+  if [[ $ca_scope == acme ]]; then
+    curl_args=("${INSTALLER_ACME_CURL_CA_ARGS[@]}")
+  else
+    curl_args=("${INSTALLER_CURL_CA_ARGS[@]}")
+  fi
   if [[ -n $server_name ]]; then
     installer_acme_ca_curl_target_or_die "$url" "$server_name"
     url=$INSTALLER_ACME_CURL_URL
@@ -133,7 +140,7 @@ preflight_network_endpoints() {
   preflight_http_connectivity GitHub 'https://github.com/'
   preflight_http_connectivity GHCR 'https://ghcr.io/v2/'
   preflight_http_connectivity 'Cloudflare API' 'https://api.cloudflare.com/client/v4/'
-  preflight_http_connectivity 'ACME CA' "$OPENFLARE_ACME_CA_SERVER" "${OPENFLARE_ACME_CA_SERVER_NAME:-}"
+  preflight_http_connectivity 'ACME CA' "$OPENFLARE_ACME_CA_SERVER" "${OPENFLARE_ACME_CA_SERVER_NAME:-}" acme
   if [[ ! -x $(command -v docker 2>/dev/null) && $OPENFLARE_INSTALL_DOCKER == 1 ]]; then
     preflight_http_connectivity Docker 'https://download.docker.com/'
   fi
