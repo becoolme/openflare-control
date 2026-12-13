@@ -339,6 +339,7 @@ describe('cell telemetry metrics report validation', () => {
   it('derives an owned container team instead of trusting the report label', async () => {
     const sampledAtMs = Date.now()
     const report = scopingReport(sampledAtMs)
+    report.containers[0]!.containerId = 'ctr-derived'
     report.containers[0]!.teamId = 'team-victim'
     const res = await post(
       report,
@@ -346,7 +347,7 @@ describe('cell telemetry metrics report validation', () => {
         ownedWorkers: ['team-a:api'],
         ownedTeams: ['team-a'],
         ownedDatabases: [OWNED_D1],
-        ownedContainers: [{ container_id: 'ctr-owned', team_id: 'team-a' }],
+        ownedContainers: [{ container_id: 'ctr-derived', team_id: 'team-a' }],
       })
     )
     expect(res.status).toBe(200)
@@ -354,14 +355,14 @@ describe('cell telemetry metrics report validation', () => {
     expect(
       res.metrics.latestTs('container', {
         cell: CELL,
-        container_id: 'ctr-owned',
+        container_id: 'ctr-derived',
         team_id: 'team-victim',
       })
     ).toBeNull()
     expect(
       res.metrics.latestTs('container', {
         cell: CELL,
-        container_id: 'ctr-owned',
+        container_id: 'ctr-derived',
         team_id: 'team-a',
       })
     ).toBe(sampledAtMs)
