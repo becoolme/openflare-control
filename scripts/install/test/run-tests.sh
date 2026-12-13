@@ -594,10 +594,22 @@ test_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_CONTAINERS=1' || return 1
-  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
+  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE='$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE'" || return 1
   assert_content_line "$content" 'OF_CONTAINER_RUNTIME=runsc' || return 1
   assert_content_line "$content" 'OF_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
   assert_content_line "$content" 'OF_DOCKER_SOCKET_GID=998' || return 1
+  # Sourcing the rendered line (what bash-sourcing consumers do) yields the
+  # clean reference without the quotes — the same value compose interpolates.
+  local line
+  line=$(printf '%s\n' "$content" | grep -F 'OF_CONTAINER_INTERCEPTOR_IMAGE=')
+  (
+    # shellcheck disable=SC1090
+    source /dev/stdin <<<"$line"
+    [[ $OF_CONTAINER_INTERCEPTOR_IMAGE == "$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" ]]
+  ) || {
+    test_fail 'sourcing the rendered interceptor line must yield the clean reference'
+    return 1
+  }
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
 
   # compose_command layers the overlay + profile only when enabled, and
