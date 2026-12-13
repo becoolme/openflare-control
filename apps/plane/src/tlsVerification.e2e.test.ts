@@ -18,6 +18,7 @@ import { createApp } from './routes.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { probeAndPersistTlsState, runTlsVerificationSweep } from './tlsVerification.js'
+import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
 import type { TlsProbeResult } from './tlsProbe.js'
 
 const url = process.env.DATABASE_URL
@@ -54,6 +55,9 @@ maybe('TLS verification lifecycle', () => {
   let probeCalls: string[] = []
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  // Two on-demand probe slots: enough for the sequential checks these tests
+  // run, small enough that a test can hold them and force a refusal.
+  const probeLimiter = createTlsProbeLimiter({ maxConcurrent: 2 })
   const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`
     .replace(/[^a-z0-9]/g, '')
     .slice(0, 18)
@@ -179,6 +183,7 @@ maybe('TLS verification lifecycle', () => {
         probeConfig: { timeoutMs: 1000, port: 443 },
         pendingWindowMs: 30 * 60_000,
         intervalMs: 600_000,
+        limiter: probeLimiter,
       },
     })
     await pool.query(
@@ -451,6 +456,33 @@ maybe('TLS verification lifecycle', () => {
         `openflare/tls-probe/${host}`,
       ])
       holder.release()
+    }
+    const res = await tlsCheck(name, host)
+    expect(res.status).toBe(200)
+    expect(res.body.data.tlsStatus).toBe('ACTIVE')
+  })
+
+  it('answers 429 before probing when every on-demand probe slot is in use', async () => {
+    const name = `capacity${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, okResult())
+    // Simulate two checks already in flight for other tenants: the limiter is
+    // process-wide, so the next on-demand check must be refused, not queued.
+    const leases = [await probeLimiter.acquire(), await probeLimiter.acquire()]
+    try {
+      const before = probeCalls.length
+      const res = await tlsCheck(name, host)
+      expect(res.status).toBe(429)
+      expect(res.body.error.code).toBe('OF_TLS_CHECK_THROTTLED')
+      expect(probeCalls.length).toBe(before)
+      const stored = await pool.query(
+        'select tls_status, tls_checked_at from plane_hostnames where hostname=$1',
+        [host]
+      )
+      expect(stored.rows[0]).toEqual({ tls_status: null, tls_checked_at: null })
+      expect(probeLimiter.queued).toBe(0)
+    } finally {
+      for (const lease of leases) lease?.release()
     }
     const res = await tlsCheck(name, host)
     expect(res.status).toBe(200)

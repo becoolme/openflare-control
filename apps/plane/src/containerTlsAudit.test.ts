@@ -115,6 +115,26 @@ describe('summarizeContainerTlsAudit with skipped probes', () => {
     })
   })
 
+  it('records a probe refused for capacity as unknown, not failed', () => {
+    const audit = summarizeContainerTlsAudit(
+      [
+        {
+          outcome: 'throttled',
+          hostname: 'app.example.com',
+          error: 'probe capacity is busy: 4 TLS handshakes are already in flight',
+          checkedAt,
+        },
+      ],
+      now
+    )
+    expect(audit.status).toBe('unknown')
+    expect(audit.hostnames[0]).toMatchObject({
+      status: 'UNKNOWN',
+      actionRequired: false,
+      error: expect.stringContaining('capacity'),
+    })
+  })
+
   it('uses a recently stored verdict as evidence', () => {
     const audit = summarizeContainerTlsAudit(
       [
