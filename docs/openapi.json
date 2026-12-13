@@ -16100,7 +16100,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/resume": {
@@ -21339,6 +21340,7 @@
                     ]
                   },
                   "exportedClassNames": {
+                    "maxItems": 64,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -25817,6 +25819,7 @@
                     ]
                   },
                   "exportedClassNames": {
+                    "maxItems": 64,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -31845,6 +31848,33 @@
         "x-openflare-master-only": true,
         "x-openflare-typed": false,
         "x-mcp": true
+      }
+    },
+    "/api/v1/system/update/start": {
+      "post": {
+        "operationId": "post_system_update_start",
+        "summary": "Create start",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/teams": {

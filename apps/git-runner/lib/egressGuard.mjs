@@ -181,9 +181,45 @@ export function privateNetworkOrPublicIp(address) {
 }
 
 /**
+ * Resolve a forge host once and return the single address a connection may
+ * use. Every answer must satisfy the private-network policy, and DNS failure
+ * is fail-closed because the runner cannot distinguish it from a
+ * policy-evasion attempt before connecting. IPv4 is preferred, matching the
+ * family order libcurl uses when a host has both kinds of record.
+ *
+ * Callers that can force a connection to an address (for example git via
+ * `http.curloptResolve`) use the returned value, so a later DNS answer cannot
+ * redirect the connection after this check.
+ *
+ * @param {string} hostname
+ * @param {DnsLookup} [resolve]
+ * @returns {Promise<DnsLookupAddress | null>}
+ */
+export async function resolvePrivateNetworkAddress(
+  hostname,
+  resolve = /** @type {DnsLookup} */ (systemDnsLookup)
+) {
+  const literal = unbracketIpLiteral(hostname)
+  if (!literal || loopbackOrMetadataHostname(literal)) return null
+  const literalVersion = isIP(literal)
+  if (literalVersion) {
+    return privateNetworkOrPublicIp(literal) ? { address: literal, family: literalVersion } : null
+  }
+  if (literal.includes(':') || literal.includes('%')) return null
+  let addresses
+  try {
+    addresses = await resolve(literal, { all: true, verbatim: true })
+  } catch {
+    return null
+  }
+  if (addresses.length === 0) return null
+  if (!addresses.every((entry) => privateNetworkOrPublicIp(entry.address))) return null
+  return addresses.find((entry) => entry.family === 4) ?? addresses[0] ?? null
+}
+
+/**
  * Resolve a forge host and require every answer to satisfy the
- * private-network policy. DNS failure is fail-closed because the runner cannot
- * distinguish it from a policy-evasion attempt before connecting.
+ * private-network policy. Used where a connection cannot pin the address.
  *
  * @param {string} hostname
  * @param {DnsLookup} [resolve]
@@ -192,18 +228,7 @@ export async function resolvesUnderPrivateNetworkPolicy(
   hostname,
   resolve = /** @type {DnsLookup} */ (systemDnsLookup)
 ) {
-  const literal = unbracketIpLiteral(hostname)
-  if (!literal || loopbackOrMetadataHostname(literal)) return false
-  if (isIP(literal)) return privateNetworkOrPublicIp(literal)
-  if (literal.includes(':') || literal.includes('%')) return false
-  try {
-    const addresses = await resolve(literal, { all: true, verbatim: true })
-    return (
-      addresses.length > 0 && addresses.every((entry) => privateNetworkOrPublicIp(entry.address))
-    )
-  } catch {
-    return false
-  }
+  return (await resolvePrivateNetworkAddress(hostname, resolve)) !== null
 }
 
 /**
