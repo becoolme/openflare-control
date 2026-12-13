@@ -2033,13 +2033,17 @@ export function tenantEgressNetpolFailures(rendered) {
   return out
 }
 
-/// M4/L12: kubelet health probes originate from the node, so pod/namespace
-/// selectors can never match them — a probe rule either ships bare (any
-/// source, the documented template default awaiting the operator's node
-/// CIDR) or carries ipBlock scope. In a deployable render a bare probe rule
-/// is a fail-closed finding: the operator must scope it consciously instead
-/// of applying an any-source rule by accident.
-export function probeIngressNetpolFailures(rendered, { template = false } = {}) {
+/// M4/L12: data-plane probe ingress outside the of-host :9090 rule that
+/// `probeIngressNetpolFailures` owns. Kubelet health probes originate from
+/// the node, so pod/namespace selectors can never match them — a probe rule
+/// either ships bare (any source, the documented template default awaiting
+/// the operator's node CIDR, e.g. of-sql :8082) or carries ipBlock scope. In
+/// a deployable render a bare rule on a probe port (8082/9090) of any
+/// NetworkPolicy is a fail-closed finding: the operator must scope it
+/// consciously instead of applying an any-source rule by accident. of-host
+/// rules that reach :9090 are skipped here so they are reported once, by the
+/// stricter of-host check.
+export function dataPlaneProbeIngressNetpolFailures(rendered, { template = false } = {}) {
   const out = []
   if (template) return out // the shipped overlay documents the bare default
   let docs
@@ -2049,10 +2053,22 @@ export function probeIngressNetpolFailures(rendered, { template = false } = {}) 
     return out // unparsable text is reported by the other checks
   }
   const probePorts = new Set([9090, 8082])
+  // Same coverage notion as probeIngressNetpolFailures (named `health`
+  // port, endPort ranges): those of-host rules are already its findings.
+  const reachesHostProbe = (p) => {
+    if (p?.port === 'health') return true
+    const port = Number(p?.port)
+    if (!Number.isFinite(port)) return false
+    const end = p?.endPort === undefined ? port : Number(p.endPort)
+    return port <= 9090 && 9090 <= end
+  }
   for (const np of docs.filter((d) => d.kind === 'NetworkPolicy')) {
-    const tag = `NetworkPolicy ${np.metadata?.name}`
+    const name = np.metadata?.name
+    const tag = `NetworkPolicy ${name}`
     for (const r of np.spec?.ingress ?? []) {
-      const ports = new Set((r?.ports ?? []).map((p) => Number(p?.port)))
+      const rulePorts = Array.isArray(r?.ports) ? r.ports : []
+      if (name === 'of-host' && rulePorts.some(reachesHostProbe)) continue
+      const ports = new Set(rulePorts.map((p) => Number(p?.port)))
       if (![...ports].some((p) => probePorts.has(p))) continue
       if (!Array.isArray(r.from) || !r.from.length) {
         out.push(
@@ -2151,7 +2167,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...tenantIngressNetpolFailures(rendered),
     ...probeIngressNetpolFailures(rendered, { template }),
     ...tenantEgressNetpolFailures(rendered),
-    ...probeIngressNetpolFailures(rendered, { template }),
+    ...dataPlaneProbeIngressNetpolFailures(rendered, { template }),
     ...networkPolicyAttachmentFailures(rendered),
     ...portNameFailures(rendered),
     ...portNameFormatFailures(rendered),

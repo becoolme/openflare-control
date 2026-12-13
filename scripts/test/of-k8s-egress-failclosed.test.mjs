@@ -1,10 +1,15 @@
 // of-k8s-check fail-closed regression tests (#1015): an overlay that drops
-// or retargets the of-host egress policy must not pass the gate, and probe
-// ingress rules in a deployable render must carry ipBlock scope.
+// or retargets the of-host egress policy must not pass the gate, and
+// data-plane probe ingress rules (of-sql :8082, probe ports outside the
+// of-host :9090 rule) in a deployable render must carry ipBlock scope.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tenantEgressNetpolFailures, probeIngressNetpolFailures } from '../of-k8s-check.mjs'
+import {
+  tenantEgressNetpolFailures,
+  probeIngressNetpolFailures,
+  dataPlaneProbeIngressNetpolFailures,
+} from '../of-k8s-check.mjs'
 
 const hasOpenflare = Boolean(process.env.OPENFLARE_DIR)
 const fixture = hasOpenflare
@@ -104,19 +109,48 @@ test(
   }
 )
 
-test('deployable renders reject bare probe ingress rules', () => {
+test('deployable renders reject bare data-plane probe ingress rules', () => {
   const rendered = `${HOST_DEPLOYMENT}
+---
+${policyDoc({
+  name: 'of-sql',
+  selector: 'of-sql',
+  ingress: ['ports:\n        - { port: 8082, protocol: TCP }'],
+})}
+---
+${policyDoc({
+  name: 'of-other',
+  selector: 'of-other',
+  ingress: ['ports:\n        - { port: 9090, protocol: TCP }'],
+})}`
+  const failures = dataPlaneProbeIngressNetpolFailures(rendered)
+  assert.ok(
+    failures.some((f) => /NetworkPolicy of-sql probe ingress rule.*no `from:`/.test(f)),
+    `expected a bare of-sql probe finding, got: ${JSON.stringify(failures)}`
+  )
+  assert.ok(
+    failures.some((f) => /NetworkPolicy of-other probe ingress rule.*no `from:`/.test(f)),
+    `expected a bare non-of-host :9090 finding, got: ${JSON.stringify(failures)}`
+  )
+})
+
+test('a bare of-host :9090 rule is reported once, by the of-host probe check', () => {
+  for (const port of ['9090', 'health', '9000, endPort: 9100']) {
+    const rendered = `${HOST_DEPLOYMENT}
 ---
 ${policyDoc({
   name: 'of-host',
   selector: 'of-host',
-  ingress: ['ports:\n        - { port: 9090, protocol: TCP }'],
+  ingress: [`ports:\n        - { port: ${port}, protocol: TCP }`],
 })}`
-  const failures = probeIngressNetpolFailures(rendered)
-  assert.ok(
-    failures.some((f) => /probe ingress rule.*no `from:`/.test(f)),
-    `expected a bare-probe finding, got: ${JSON.stringify(failures)}`
-  )
+    assert.deepEqual(dataPlaneProbeIngressNetpolFailures(rendered), [], `port ${port}`)
+    assert.ok(
+      probeIngressNetpolFailures(rendered).some((f) =>
+        /of-host :9090 probe ingress has no `from:`/.test(f)
+      ),
+      `port ${port}: expected the of-host check to report it`
+    )
+  }
 })
 
 test('selector-scoped rules on a probe port are pod traffic, not probe findings', () => {
@@ -134,29 +168,29 @@ ${policyDoc({
         - { port: 8082, protocol: TCP }`,
   ],
 })}`
-  assert.deepEqual(probeIngressNetpolFailures(rendered), [])
+  assert.deepEqual(dataPlaneProbeIngressNetpolFailures(rendered), [])
 })
 
-test('ipBlock-scoped probe rules pass deployable mode, and template mode keeps the documented default', () => {
+test('ipBlock-scoped data-plane probe rules pass deployable mode, and template mode keeps the documented default', () => {
   const bare = `${HOST_DEPLOYMENT}
 ---
 ${policyDoc({
-  name: 'of-host',
-  selector: 'of-host',
-  ingress: ['ports:\n        - { port: 9090, protocol: TCP }'],
+  name: 'of-sql',
+  selector: 'of-sql',
+  ingress: ['ports:\n        - { port: 8082, protocol: TCP }'],
 })}`
-  assert.deepEqual(probeIngressNetpolFailures(bare, { template: true }), [])
+  assert.deepEqual(dataPlaneProbeIngressNetpolFailures(bare, { template: true }), [])
   const scoped = `${HOST_DEPLOYMENT}
 ---
 ${policyDoc({
-  name: 'of-host',
-  selector: 'of-host',
+  name: 'of-sql',
+  selector: 'of-sql',
   ingress: [
     `from:
         - ipBlock: { cidr: 10.42.0.0/16 }
       ports:
-        - { port: 9090, protocol: TCP }`,
+        - { port: 8082, protocol: TCP }`,
   ],
 })}`
-  assert.deepEqual(probeIngressNetpolFailures(scoped), [])
+  assert.deepEqual(dataPlaneProbeIngressNetpolFailures(scoped), [])
 })
