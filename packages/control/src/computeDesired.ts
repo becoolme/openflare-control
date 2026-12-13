@@ -1385,13 +1385,19 @@ export function buildComputeDesiredPayload(input: {
         if (queueConsumers.length > OF_MAX_QUEUE_CONSUMERS_PER_WORKER) {
           throw invalid('queueConsumers capacity')
         }
+        // Claims commit only when the whole worker validates (the commit
+        // point with workerIds/candidateIds below): recording them here
+        // would leak the claim when a later validation step throws, and
+        // the catch would exclude this worker while its queue claim keeps
+        // blocking the legitimate consumer.
+        const pendingQueueClaims: string[] = []
         const seenConsumerQueues = new Set<string>()
         for (const c of queueConsumers) {
           if (seenConsumerQueues.has(c.queueId)) throw invalid('queueConsumers.queueId')
           seenConsumerQueues.add(c.queueId)
           const claimKey = `${worker.teamId}:${c.queueId}`
           if (queueConsumerClaims.has(claimKey)) throw invalid('queueConsumers.queueId')
-          queueConsumerClaims.set(claimKey, worker.workerId)
+          pendingQueueClaims.push(claimKey)
         }
 
         // Tail Workers: stored consumer workerIds must all be members of
@@ -1621,6 +1627,8 @@ export function buildComputeDesiredPayload(input: {
           ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
         })
+        for (const claimKey of pendingQueueClaims)
+          queueConsumerClaims.set(claimKey, worker.workerId)
         workerIds.add(worker.workerId)
         candidateIds.add(worker.workerId)
         workerNames.add(worker.name)

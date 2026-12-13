@@ -559,7 +559,13 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     // presenting credential now and re-prove it on every heartbeat below.
     const snapshot = captureTailPrincipal(c, scope.teamIds)
     const deadlineMs = snapshot.memberKeyExpiresAtMs ?? snapshot.apiKeyExpiresAtMs ?? null
-    const teamKey = scope.teamIds?.join(',') || (c.get('workerToken')?.workerId ?? '*')
+    // The quota key must be canonical: the raw list keeps duplicates and
+    // caller order, so spellings like team=a vs team=a,a vs team=b,a would
+    // each mint an independent five-stream budget for what is semantically
+    // the same team set.
+    const teamKey = scope.teamIds
+      ? [...new Set(scope.teamIds)].sort().join(',')
+      : (c.get('workerToken')?.workerId ?? '*')
     const counts = tailConnectionCounts
     if ((counts.get(teamKey) ?? 0) >= 5)
       throw new OfControlError(429, 'Too many concurrent tails for this team')

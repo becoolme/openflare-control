@@ -510,4 +510,40 @@ describe('containers wire emission', () => {
       expect(rejected.excluded).toHaveLength(1)
     }
   })
+
+  it('releases the queue-consumer claim when a later validation step excludes the worker', () => {
+    const queueId = 'q'.repeat(26).replace(/q/g, 'a')
+    const consumer = {
+      queueId,
+      queueName: 'jobs',
+      deadLetterQueueId: null,
+      maxBatchSize: null,
+      maxBatchTimeoutMs: null,
+      maxRetries: null,
+      retryDelaySeconds: null,
+      maxConcurrency: null,
+    }
+    // The earlier-sorting worker claims the queue mid-validation but then
+    // throws on an invalid tail consumer; the legitimate consumer of the
+    // same queue must still serve — the claim must die with the exclusion.
+    const poisoned = view({
+      workerId: 'aa-poisoned',
+      name: 'aa-poisoned',
+      queueConsumers: [consumer],
+      tailConsumers: ['no-such-worker'],
+      hostnames: [],
+    })
+    const legitimate = view({
+      workerId: 'zz-legit',
+      name: 'zz-legit',
+      queueConsumers: [consumer],
+      hostnames: [],
+    })
+    const built = build([poisoned, legitimate])
+    expect(built.excluded.map((e) => e.workerId)).toEqual(['aa-poisoned'])
+    const tenant = built.payload.tenants.find((t) => t.tenantId === 't1')
+    const serving = tenant?.workers.map((w) => w.workerId) ?? []
+    expect(serving).toEqual(['zz-legit'])
+    expect(tenant?.workers[0]?.queueConsumers).toHaveLength(1)
+  })
 })
