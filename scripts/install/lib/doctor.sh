@@ -187,6 +187,8 @@ doctor_load_config() {
 doctor_prepare_ca() {
   INSTALLER_CURL_CA_ARGS=()
   INSTALLER_OPENSSL_CA_ARGS=()
+  INSTALLER_ACME_CURL_CA_ARGS=()
+  INSTALLER_ACME_OPENSSL_CA_ARGS=()
   if (installer_prepare_tls_ca_bundle_or_die) >/dev/null 2>&1; then
     installer_prepare_tls_ca_bundle_or_die
     return 0
@@ -563,7 +565,7 @@ doctor_check_tls() {
     # The origin certificate is the one doctor can act on, so connect to the
     # local listener with the real SNI, independent of DNS and Cloudflare.
     if ! edge_openssl s_client -connect 127.0.0.1:443 -servername "$host" -verify_return_error \
-        -verify_hostname "$host" "${INSTALLER_OPENSSL_CA_ARGS[@]}" </dev/null >"$scan" 2>"$err"; then
+        -verify_hostname "$host" "${INSTALLER_ACME_OPENSSL_CA_ARGS[@]}" </dev/null >"$scan" 2>"$err"; then
       first=$(grep -m 1 -iE 'verify error|error|refused|unable' "$err" 2>/dev/null || head -n 1 "$err" 2>/dev/null || true)
       doctor_report FAIL tls "$label $host: TLS handshake or verification failed on 127.0.0.1:443 (${first:0:140})" \
         'check ACME errors with docker logs --tail 200 on the traefik container; DNS and ports 80/443 must reach this host, and the Cloudflare DNS token must still be valid'

@@ -2917,17 +2917,22 @@ test_acme_ca_pem_copy_pipeline() {
   installer_prepare_tls_ca_bundle_or_die
   local staged_cert_marker
   staged_cert_marker=$(sed -n '2p' "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}")
-  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
-    test_fail 'installer TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_ACME_TLS_CA_BUNDLE" || {
+    test_fail 'ACME TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
+  if grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE"; then
+    test_fail 'staged ACME CA leaked into the system-only TLS bundle used for public downloads'
+    return 1
+  fi
   assert_eq 600 "$(file_mode "$INSTALLER_TLS_CA_BUNDLE")" 'installer TLS bundle mode' || return 1
+  assert_eq 600 "$(file_mode "$INSTALLER_ACME_TLS_CA_BUNDLE")" 'installer ACME TLS bundle mode' || return 1
 
   # The operator path is validation/input only. Mutating or deleting it after
   # validation must not change the bytes later published into the config root.
   printf 'mutated after validation\n' >"$pem_one"
   rm -f -- "$pem_two"
   installer_prepare_tls_ca_bundle_or_die
-  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
-    test_fail 'TLS bundle changed after operator PEM mutation/deletion'; return 1; }
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_ACME_TLS_CA_BUNDLE" || {
+    test_fail 'ACME TLS bundle changed after operator PEM mutation/deletion'; return 1; }
   prepare_config_layout
   write_env_configuration
 
@@ -3058,14 +3063,75 @@ test_acme_ca_server_name_tls_rewrite() {
       printf '%s\n' "$rendered" >"$curl_args_log"
       printf '200'
     }
-    preflight_http_connectivity 'ACME CA' 'https://127.0.0.1:1443/dir' pebble
+    preflight_http_connectivity 'ACME CA' 'https://127.0.0.1:1443/dir' pebble acme
   )
-  grep -Fq -- '--cacert ' "$curl_args_log" || {
-    test_fail 'ACME preflight probe did not use the installer CA bundle'; return 1; }
+  grep -Eq -- '--cacert .*/installer-acme-ca-bundle.pem' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use the ACME-augmented CA bundle'; return 1; }
   grep -Fq -- '--connect-to pebble:1443:127.0.0.1:1443' "$curl_args_log" || {
     test_fail 'ACME preflight probe did not use the caServerName connect-to mapping'; return 1; }
   grep -Fq -- 'https://pebble:1443/dir' "$curl_args_log" || {
     test_fail 'ACME preflight probe did not use caServerName as URL/SNI/verification host'; return 1; }
+
+  # Scope separation: a non-ACME probe — even one aimed at the very same
+  # private-CA host — must verify against the system-only bundle, so a staged
+  # private CA can never extend trust to public-internet downloads.
+  (
+    curl() {
+      local rendered='' arg
+      for arg in "$@"; do
+        if [[ -z $rendered ]]; then
+          rendered=$arg
+        else
+          rendered+=" $arg"
+        fi
+      done
+      printf '%s
+' "$rendered" >"$curl_args_log"
+      printf '200'
+    }
+    preflight_http_connectivity Docker 'https://download.docker.com/'
+  )
+  grep -Eq -- '--cacert .*/installer-ca-bundle.pem' "$curl_args_log" || {
+    test_fail 'non-ACME preflight probe did not use the system-only CA bundle'; return 1; }
+  if grep -Eq -- '--cacert .*/installer-acme-ca-bundle.pem' "$curl_args_log"; then
+    test_fail 'non-ACME preflight probe trusted the ACME-augmented CA bundle'
+    return 1
+  fi
+}
+
+test_preflight_network_endpoint_trust_scopes() {
+  test_begin 'network probes use the ACME-augmented bundle only for the ACME server'
+  set_valid_inputs
+  OPENFLARE_ACME_CA_SERVER='https://ca.example.test/directory'
+  local curl_log="$TEST_TMP/preflight-endpoints.log"
+  (
+    curl() {
+      local url='' cacert='' prev='' arg
+      for arg in "$@"; do
+        case $prev in
+          --cacert) cacert=$arg ;;
+        esac
+        case $arg in
+          http*) url=$arg ;;
+        esac
+        prev=$arg
+      done
+      printf '%s cacert=%s\n' "$url" "$cacert" >>"$curl_log"
+      printf '200'
+    }
+    preflight_network_endpoints
+  )
+  local url
+  for url in 'https://github.com/' 'https://ghcr.io/v2/' 'https://api.cloudflare.com/client/v4/'; do
+    grep -Fqx "$url cacert=$INSTALLER_TMPDIR/installer-ca-bundle.pem" "$curl_log" || {
+      test_fail "public endpoint probe did not use the system-only bundle: $url"; return 1; }
+  done
+  grep -Fqx "https://ca.example.test/directory cacert=$INSTALLER_TMPDIR/installer-acme-ca-bundle.pem" "$curl_log" || {
+    test_fail 'ACME server probe did not use the ACME-augmented bundle'; return 1; }
+  if grep -q 'installer-acme-ca-bundle' < <(grep -v '^https://ca.example.test' "$curl_log"); then
+    test_fail 'a non-ACME probe trusted the ACME-augmented bundle'
+    return 1
+  fi
 }
 
 test_edge_certificate_structural_san_matching() {
@@ -5535,8 +5601,8 @@ setup_edge_postcheck_mocks() {
           ;;
       esac
     done
-    if [[ $url == https://* && $cacert != */installer-ca-bundle.pem ]]; then
-      printf 'HTTPS edge probe missing installer CA bundle: %s\n' "$url" >&2
+    if [[ $url == https://* && $cacert != */installer-acme-ca-bundle.pem ]]; then
+      printf 'HTTPS edge probe missing installer ACME CA bundle: %s\n' "$url" >&2
       return 2
     fi
     printf '%s %s resolve=%s\n' "$method" "$url" "${resolve:-none}" >>"$EDGE_MOCK_LOG"
@@ -5651,8 +5717,8 @@ test_edge_postcheck_success_and_cleanup() {
     test_fail 'unknown-host HTTPS probe missing'; return 1; }
   grep -Eq '^GET https://api\.example\.com/api/v1/workers resolve=none$' "$log" || {
     test_fail 'plane management API exposure probe missing'; return 1; }
-  grep -Eq '^openssl-sclient sni=install-probe-unknown-[^ ]+ verify=install-probe-unknown-[^ ]+ cafile=.*/installer-ca-bundle.pem$' "$log" || {
-    test_fail 'origin certificate check did not use verify_hostname plus the installer CA bundle'; return 1; }
+  grep -Eq '^openssl-sclient sni=install-probe-unknown-[^ ]+ verify=install-probe-unknown-[^ ]+ cafile=.*/installer-acme-ca-bundle.pem$' "$log" || {
+    test_fail 'origin certificate check did not use verify_hostname plus the installer ACME CA bundle'; return 1; }
   local worker_deletes team_deletes
   worker_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/install-probe-[0-9a-f]+/workers/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
   team_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/teams/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
@@ -9040,6 +9106,7 @@ main() {
   test_acme_ca_pem_managed_reference_reconfigure
   test_acme_ca_pem_fail_closed
   test_acme_ca_server_name_tls_rewrite
+  test_preflight_network_endpoint_trust_scopes
   test_edge_certificate_structural_san_matching
   test_acme_ca_renderer_rejects_non_managed_paths
   test_preflight_ports_repeat_install_idempotency
