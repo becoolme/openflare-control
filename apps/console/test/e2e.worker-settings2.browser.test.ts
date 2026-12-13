@@ -498,7 +498,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       await limits.getByRole('alert').filter({ hasText: 'injected outage' }).waitFor()
       healLimits()
       await limits.getByRole('button', { name: 'Refresh' }).click()
-      await limits.getByRole('cell', { name: 'CPU (ms)' }).waitFor()
+      await limits.getByRole('rowheader', { name: 'CPU (ms)' }).waitFor()
       expect(await limits.getByRole('alert').count()).toBe(0)
 
       const cache = page.locator('section.cache-purge')
