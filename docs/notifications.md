@@ -366,7 +366,8 @@ fenced block and the event context), which Mattermost renders natively.
 
 ## Email
 
-Email channels need SMTP. Without `PLANE_SMTP_HOST`, the API refuses to
+Email channels need SMTP. Configure **Settings → System settings → Outgoing mail**.
+Environment values below serve as defaults until the first save. Without an enabled relay, the API refuses to
 create or test an email channel with `400` / `OF_SMTP_NOT_CONFIGURED`.
 
 | Variable                                           | Default                 | Meaning                                |

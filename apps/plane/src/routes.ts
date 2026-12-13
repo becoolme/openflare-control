@@ -42,6 +42,7 @@ import { StepUpRequiredError } from './stepUp/enforce.js'
 import { isDatabaseBusyError } from './dbPool.js'
 
 export interface AppDeps {
+  runtimeSettings?: import('./runtimeSettings.js').RuntimeSettings
   store: OfControlStore
   pool: Pool
   /** Bound on contended advisory-lock waits (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). */

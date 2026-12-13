@@ -811,6 +811,15 @@
       "runtimeSchemas": []
     },
     {
+      "id": "runtime-settings",
+      "owner": "runtime-settings",
+      "api": ["GET /api/v1/system/settings", "PUT /api/v1/system/settings"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "system-advisories",
       "owner": "system-advisories",
       "api": [
@@ -1058,6 +1067,7 @@
       "git-detection-preview": ["git-deploy"],
       "git-source-discovery": ["containers"],
       "github-app-setup": ["git-deploy"],
+      "runtime-settings": ["runtime-settings"],
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],

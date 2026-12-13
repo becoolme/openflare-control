@@ -194,7 +194,7 @@ function assertSmtp(deps: AdminDeps): void {
   if (!smtpConfigured(deps)) {
     throw new OfControlError(
       400,
-      'SMTP is not configured on this plane: set PLANE_SMTP_HOST and PLANE_SMTP_FROM (see docs/notifications.md)',
+      'Configure SMTP in Settings → Outgoing mail',
       'OF_SMTP_NOT_CONFIGURED'
     )
   }

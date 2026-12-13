@@ -1,3 +1,6 @@
+import { RuntimeSettings } from './runtimeSettings.js'
+import { settingGroups } from './settingGroups.js'
+import { logStoreConfigFromEnv } from './logstore/config.js'
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
@@ -643,7 +646,36 @@ const certExpiryWarnDays = intEnv(
   90
 )
 const advisories = new AdvisoryService(pool, advisoryConfigFromEnv())
+const alerts = { ...alertConfigFromEnv(process.env), certExpiryWarnDays }
+const runtimeSettings = new RuntimeSettings(
+  pool,
+  secrets,
+  settingGroups({
+    metrics,
+    logs: logstore,
+    logDefaults: logStoreConfigFromEnv(),
+    retention,
+    alerts,
+    sessions: consoleSessions,
+    notifications: notificationsConfig,
+  })
+)
+await runtimeSettings.refresh()
+let refreshingSettings = false
+const settingsTimer = setInterval(async () => {
+  if (refreshingSettings) return
+  refreshingSettings = true
+  try {
+    await runtimeSettings.refresh()
+  } catch {
+    console.error('Failed to refresh system settings')
+  } finally {
+    refreshingSettings = false
+  }
+}, 5000)
+settingsTimer.unref()
 const app = createApp({
+  runtimeSettings,
   metrics,
   logstore,
   tailHub,
@@ -780,7 +812,7 @@ const metricsRunner = startMetricsRunner({
         logNotify(event)
         await notifyAlert(event)
       },
-      alertConfigFromEnv(process.env),
+      alerts,
       () => evaluateUserRules(metrics, pool, Date.now())
     )
   },
@@ -1123,7 +1155,7 @@ if (notificationsCheckMs > 0) {
       'notification-state-checks',
       async () => {
         try {
-          await checkCertificateExpiry(pool, certExpiryWarnDays)
+          await checkCertificateExpiry(pool, alerts.certExpiryWarnDays)
         } catch (error) {
           reportError(error, { exporter: errorExporter })
         }
@@ -1171,6 +1203,7 @@ const shutdown = async (signal: string): Promise<void> => {
   hostSampler?.stop()
   tableGrowthSampler?.stop()
   imageBuildQueueSampler.stop()
+  clearInterval(settingsTimer)
   retentionSweeper.stop()
   jobSweeper.stop()
   advisories.stop()

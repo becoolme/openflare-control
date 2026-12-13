@@ -359,6 +359,14 @@ export class LogStore {
     }
   }
 
+  updatePolicy(policy: {
+    clientIpMode?: ClientIpMode
+    requestBodyMode?: RequestBodyMode
+    retentionDays?: number
+  }) {
+    Object.assign(this.opts, policy)
+  }
+
   /** Read-only instance observability settings surfaced to the console. */
   observabilitySettings(): { requestBody: RequestBodyMode; logRetentionDays: number } {
     return {

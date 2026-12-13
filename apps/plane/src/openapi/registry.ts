@@ -1,3 +1,4 @@
+import { settingsInput, settingsResponse } from '../runtimeSettings.js'
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
 import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/memberApiKeys.js'
@@ -1840,13 +1841,22 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/observability/settings': {
     summary: 'Get read-only instance observability settings',
     description:
-      'Instance-wide settings that shape log capture: `requestBody` is the `PLANE_LOGS_REQUEST_BODY` kill switch (`allow` honours the per-worker setting, `off` strips captured request bodies at ingest) and `logRetentionDays` is the `PLANE_LOG_RETENTION_DAYS` store retention (0 means keep forever).',
+      'Instance-wide settings that shape log capture: `requestBody` is the effective capture policy (`allow` honours the per-worker setting, `off` strips captured request bodies at ingest) and `logRetentionDays` is the effective store retention in days (0 means keep forever).',
     response: z.looseObject({
       requestBody: z.enum(['allow', 'off']),
       logRetentionDays: z.number().int(),
     }),
   },
   // ------------------------------------------------------------- backups
+  'GET /api/v1/system/settings': {
+    summary: 'Read system settings (admin only)',
+    response: settingsResponse,
+  },
+  'PUT /api/v1/system/settings': {
+    summary: 'Update a system settings group (admin only)',
+    body: settingsInput,
+    response: settingsResponse,
+  },
   'GET /api/v1/backups/settings': {
     summary: 'Get system backup settings',
     response: z.looseObject({ settings: BackupSettings }),
