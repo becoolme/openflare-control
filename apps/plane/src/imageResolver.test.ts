@@ -76,6 +76,42 @@ describe('image resolver credential scope', () => {
     )
   })
 
+  it('rejects non-globally-routable IP-literal registries before connecting', async () => {
+    // Node skips the pinned custom lookup for IP literals, so without a
+    // pre-connect check these dial the literal directly. The lookup here is
+    // unreachable on purpose: anything but the fast literal rejection proves
+    // the connection was attempted. IPv6 literals never reach resolution —
+    // the reference grammar rejects them at parse time.
+    const resolve = createImageDigestResolver({
+      timeoutMs: 300,
+      resolve: async () => {
+        throw new Error('lookup must not run for a rejected literal')
+      },
+    })
+    for (const image of [
+      '127.0.0.1:5000/acme/api:1',
+      '10.0.0.5/acme/api:1',
+      '192.168.1.7/acme/api:1',
+      '169.254.169.254/acme/api:1',
+    ]) {
+      await expect(resolve(image)).rejects.toMatchObject({
+        errorCode: 'OF_IMAGE_UNRESOLVED',
+        message: expect.stringContaining('registry address is not permitted'),
+      })
+    }
+    // The same private literal is rejected even when an unrelated host is
+    // allowlisted — the private-network guard applies only to the exact
+    // first-party registry host.
+    const strict = createImageDigestResolver({
+      timeoutMs: 300,
+      allowedPrivateRegistryHosts: ['registry.example.test'],
+    })
+    await expect(strict('10.0.0.5:5000/acme/api:1')).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_UNRESOLVED',
+      message: expect.stringContaining('registry address is not permitted'),
+    })
+  })
+
   it('checks scope before short-circuiting digest-pinned images', async () => {
     const resolve = createImageDigestResolver()
     await expect(resolve(`ghcr.io/acme/api@${DIGEST}`, { credential })).resolves.toBe(

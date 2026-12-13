@@ -13,6 +13,7 @@ import { loadStepUpPolicy } from '../stepUp/enforce.js'
 import { requiredStepUp } from '../stepUp/policy.js'
 import {
   createPinnedLookup,
+  globallyRoutableIp,
   resolvesGloballyRoutable,
   unbracketIpLiteral,
   type OutboundDnsLookup,
@@ -318,6 +319,8 @@ function validClientMetadataDocumentUrl(clientId: string): boolean {
       url.pathname === '/'
     )
       return false
+    const literal = unbracketIpLiteral(url.hostname)
+    if (isIP(literal) && !globallyRoutableIp(literal)) return false
     // Dot segments are forbidden in the unparsed Client Identifier URL. The
     // WHATWG parser normalizes them away, so inspect the raw path as well.
     const rawPath = /^https:\/\/[^/?#]+(\/[^?#]*)$/i.exec(clientId)?.[1] ?? '/'

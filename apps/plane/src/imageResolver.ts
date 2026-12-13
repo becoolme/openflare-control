@@ -18,10 +18,12 @@ import { request as httpsRequest } from 'node:https'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { OfControlError, validContainerImageDigestRef } from 'openflare-control'
 import type { McpDnsLookup } from './mcp/oauth.js'
+import { isIP } from 'node:net'
 import {
   createPinnedLookup,
   globallyRoutableIp,
   privateNetworkOrPublicIp,
+  unbracketIpLiteral,
   type AddressGuard,
 } from './outboundUrl.js'
 
@@ -171,6 +173,15 @@ function pinnedHttps(
   return new Promise((done, fail) => {
     if (url.protocol !== 'https:') {
       fail(new Error('registry must be https'))
+      return
+    }
+    // Node skips the custom lookup for IP literals, so the pinned guard never
+    // runs for them — vet the literal against the same per-target guard here.
+    // Covers the registry host in the image reference and the token realm a
+    // malicious registry names in its bearer challenge alike.
+    const literal = unbracketIpLiteral(url.hostname)
+    if (isIP(literal) && !addressGuard(literal)) {
+      fail(new Error('registry address is not permitted'))
       return
     }
     const req = httpsRequest(
