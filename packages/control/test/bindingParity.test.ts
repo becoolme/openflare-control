@@ -135,6 +135,80 @@ describe('flagship model', () => {
     ).toThrow(/defaultVariant/)
   })
 
+  it('rejects inherited prototype members as variant names', () => {
+    // `in` walks the prototype chain: a defaultVariant or serve_variation of
+    // `toString`/`constructor`/`__proto__` passed validation even though the
+    // author never defined such a variant, breaking the mirror invariant the
+    // Rust cell relies on. Membership must be an own-property test.
+    for (const inherited of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+      expect(() =>
+        validateFlagshipConfig('app-1', {
+          flags: {
+            x: {
+              enabled: true,
+              type: 'boolean',
+              variants: { on: true },
+              defaultVariant: inherited,
+            },
+          },
+        })
+      ).toThrow(/defaultVariant/)
+
+      expect(() =>
+        validateFlagshipConfig('app-1', {
+          flags: {
+            x: {
+              enabled: true,
+              type: 'boolean',
+              variants: { on: true },
+              defaultVariant: 'on',
+              rules: [{ serve_variation: inherited }],
+            },
+          },
+        })
+      ).toThrow(/serveVariation/)
+    }
+
+    // A stored config smuggled past the write path must fail the
+    // compute.desired trust boundary too.
+    const smuggled = JSON.stringify({
+      appId: 'app-1',
+      flags: {
+        x: {
+          enabled: true,
+          type: 'boolean',
+          variants: { on: true },
+          defaultVariant: 'toString',
+        },
+      },
+    })
+    expect(flagshipConfigIsValid(smuggled)).toBe(false)
+  })
+
+  it('still accepts variant names that shadow prototype members when defined', () => {
+    // `toString` is a legal variant name when the author genuinely defines
+    // it: the own-property test must not over-reject. (`__proto__` needs
+    // JSON.parse to exist as an own key rather than the prototype setter.)
+    expect(() =>
+      validateFlagshipConfig('app-1', {
+        flags: {
+          x: {
+            enabled: true,
+            type: 'boolean',
+            variants: { on: true, toString: false },
+            defaultVariant: 'toString',
+            rules: [{ serve_variation: 'toString' }],
+          },
+        },
+      })
+    ).not.toThrow()
+
+    const parsed = JSON.parse(
+      '{"x":{"enabled":true,"type":"boolean","variants":{"on":true,"__proto__":false},"defaultVariant":"__proto__"}}'
+    )
+    expect(() => validateFlagshipConfig('app-1', { flags: { x: parsed.x } })).not.toThrow()
+  })
+
   it('a FLAGSHIP binding must name one of the tenant apps; apps ride the tenant', () => {
     const withBinding = (appId: string) =>
       worker({
@@ -370,5 +444,6 @@ describe('capability gating for the new binding kinds', () => {
     expect(types('WORKER_LOADER')).toEqual(['workerLoader'])
     expect(types('BROWSER')).toEqual(['browser'])
     expect(types('AI')).toEqual(['ai'])
+    expect(types('R2')).toEqual(['r2'])
   })
 })

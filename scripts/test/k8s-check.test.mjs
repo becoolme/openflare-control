@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { parse } from 'smol-toml'
 
 const script = new URL('../of-k8s-check.mjs', import.meta.url).pathname
@@ -13,6 +15,32 @@ function run(args) {
     env: process.env,
   })
 }
+
+// The gate used to compare import.meta.url (realpath-resolved and
+// percent-encoded) with the literal `file://${argv[1]}`: invoking through a
+// symlink or a path carrying spaces mismatched, main() never ran, and the
+// process exited 0 — a silent pass for a gate that never executed.
+test('the entrypoint guard still runs the gate through symlinked and space-carrying paths', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-k8s-entry-'))
+  try {
+    const fileLink = join(dir, 'linked-check.mjs')
+    symlinkSync(script, fileLink)
+    const spaced = join(dir, 'dir with space')
+    mkdirSync(spaced)
+    symlinkSync(dirname(script), join(spaced, 'scripts'))
+
+    for (const invoked of [fileLink, join(spaced, 'scripts', 'of-k8s-check.mjs')]) {
+      const result = spawnSync(process.execPath, [invoked, '--help'], {
+        encoding: 'utf8',
+        env: process.env,
+      })
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /Usage: node /)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 const hasOpenflare = Boolean(process.env.OPENFLARE_DIR)
 

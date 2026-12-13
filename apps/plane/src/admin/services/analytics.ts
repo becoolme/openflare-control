@@ -57,6 +57,37 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 
+  // Datasets the team's Workers declare through ANALYTICS_ENGINE bindings
+  // on their active version. There is still no dataset catalog: this lists
+  // declared names (a declared dataset may hold no data yet), which is what
+  // the console offers as query targets.
+  app.get('/api/v1/cells/:cellId/analytics/datasets', async (c) => {
+    const team = parse(teamId, c.req.query('teamId'))
+    await requireTeam(deps, team)
+    const list = await rows(
+      deps,
+      `select binding->>'resourceId' as dataset,
+              array_agg(distinct w.name order by w.name) as workers
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and w.team_id=$2
+          and binding->>'type'='ANALYTICS_ENGINE'
+          and coalesce(binding->>'resourceId','') <> ''
+        group by 1
+        order by 1`,
+      [c.req.param('cellId'), team]
+    )
+    return c.json({
+      data: {
+        datasets: list.map((r) => ({ dataset: String(r.dataset), workers: r.workers as string[] })),
+      },
+    })
+  })
+
   app.get('/api/v1/cells/:cellId/analytics/ops/:opId', async (c) => {
     const [op] = await rows(
       deps,

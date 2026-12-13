@@ -7,6 +7,7 @@ import {
   type AppPackageManager,
 } from './types.js'
 import { findRootFile, hasDirectory, hasRootFile, normalizeAppFiles } from './files.js'
+import { validAppRelativePath } from './validate.js'
 
 const MAX_READ_CHARS = 256 * 1024
 const DEFAULT_NODE_VERSION = '22'
@@ -263,6 +264,20 @@ function parseGoVersion(raw: string | null): string | null {
   return GO_VERSIONS.has(match[1]!) ? match[1]! : null
 }
 
+/**
+ * Return the normalized output directory only when it is a safe relative path
+ * inside the app root. Repo-controlled values such as a newline-bearing
+ * `outputPath` can otherwise break out of the generated Dockerfile line that
+ * copies the build output, so anything else is rejected and the caller falls
+ * back to the framework default.
+ */
+function validAngularOutputDir(value: string): string | null {
+  let normalized = value
+  while (normalized.startsWith('./')) normalized = normalized.slice(2)
+  normalized = normalized.replace(/\/+$/, '')
+  return validAppRelativePath(normalized) ? normalized : null
+}
+
 function parseAngularOutputDir(text: string | null): string | null {
   if (text === null) return null
   try {
@@ -282,18 +297,25 @@ function parseAngularOutputDir(text: string | null): string | null {
       if (typeof outputPath === 'string' && outputPath.length > 0) {
         const builder = (build as { builder?: unknown }).builder
         const applicationBuilder = typeof builder === 'string' && builder.includes('application')
-        return applicationBuilder ? `${outputPath.replace(/\/$/, '')}/browser` : outputPath
+        const candidate = applicationBuilder
+          ? `${outputPath.replace(/\/+$/, '')}/browser`
+          : outputPath
+        return validAngularOutputDir(candidate)
       }
       if (outputPath && typeof outputPath === 'object') {
         const base = (outputPath as { base?: unknown }).base
         const browser = (outputPath as { browser?: unknown }).browser
         if (typeof base === 'string' && base.length > 0) {
-          const normalized = base.replace(/\/$/, '')
-          return typeof browser === 'string' && browser.length > 0
-            ? `${normalized}/${browser.replace(/^\/|\/$/g, '')}`
-            : normalized
+          const normalizedBase = base.replace(/\/+$/, '')
+          if (typeof browser === 'string' && browser.length > 0) {
+            const browserPath = browser.replace(/^\/+|\/+$/g, '')
+            return validAngularOutputDir(
+              browserPath ? `${normalizedBase}/${browserPath}` : normalizedBase
+            )
+          }
+          return validAngularOutputDir(normalizedBase)
         }
-        if (typeof browser === 'string' && browser.length > 0) return browser
+        if (typeof browser === 'string' && browser.length > 0) return validAngularOutputDir(browser)
       }
       continue
     }

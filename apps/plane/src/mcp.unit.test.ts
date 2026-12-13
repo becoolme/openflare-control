@@ -1,3 +1,4 @@
+import { createServer, type AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
@@ -284,6 +285,38 @@ describe('MCP operation access policy', () => {
     }
   })
 
+  it('refuses the volume backup history whose rows carry presigned download URLs', () => {
+    // Regression: the history response presigns a bearer downloadUrl for
+    // every DONE backup — an archive export capability — while the route was
+    // classified as reviewed bookkeeping and dispatchable via MCP.
+    const concrete = resolveManagementRoute(
+      policy.routes,
+      'GET',
+      '/api/v1/backups/volumes/vol-1/history'
+    )
+    expect(concrete).toEqual({
+      method: 'GET',
+      path: '/api/v1/backups/volumes/:volumeId/history',
+    })
+    expect(isMcpOperationDenied(policy, concrete!.method, concrete!.path)).toBe(true)
+  })
+
+  it('refuses the container preview link that decrypts the access token', () => {
+    // Regression: the Worker sibling preview-link was denied while the
+    // container twin stayed dispatchable, handing the agent the decrypted
+    // preview bearer token inside accessUrl.
+    const concrete = resolveManagementRoute(
+      policy.routes,
+      'POST',
+      '/api/v1/cells/cell-1/teams/team-1/containers/app-1/git-deploy/previews/prev-1/link'
+    )
+    expect(concrete).toEqual({
+      method: 'POST',
+      path: '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link',
+    })
+    expect(isMcpOperationDenied(policy, concrete!.method, concrete!.path)).toBe(true)
+  })
+
   it('fails closed for excluded operations without x-mcp: true and for undocumented routes', () => {
     const synthetic = mcpAccessPolicyFromOpenApi(app, {
       openapi: '3.1.0',
@@ -484,6 +517,32 @@ describe('OAuth client ID metadata documents', () => {
     }) as typeof fetch)
     const response = await oversized.request(`/oauth/authorize?${authorizationQuery()}`)
     expect(response.status).toBe(400)
+  })
+
+  it('rejects a loopback IP literal before the production transport connects', async () => {
+    let connections = 0
+    const server = createServer((socket) => {
+      connections += 1
+      socket.destroy()
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => resolve())
+    })
+    try {
+      const port = (server.address() as AddressInfo).port
+      const app = createOAuthApp(
+        { pool: pool as never, adminToken: 'x'.repeat(32), secrets },
+        config
+      )
+      const response = await app.request(
+        `/oauth/authorize?${authorizationQuery(`https://127.0.0.1:${port}/oauth/client.json`)}`
+      )
+      expect(response.status).toBe(400)
+      expect(connections).toBe(0)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 
   it('rejects private DNS answers before fetching client metadata', async () => {

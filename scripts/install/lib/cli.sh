@@ -788,12 +788,34 @@ ofctl_backup_output_dir_or_die() {
   printf '%s' "$dir"
 }
 
+# Remove a backup staging directory created by mktemp below. The directory
+# holds only temp files this function created, so removing the current temp
+# file and then the (then empty) directory is enough; never recurse into a
+# path a caller did not just create.
+ofctl_backup_cleanup_staging() {
+  local staging=$1 tmp=${2:-}
+  [[ $staging == */.openflare-backup.* && -d $staging && ! -L $staging ]] || return 0
+  if [[ -n $tmp ]]; then
+    rm -f -- "$tmp" 2>/dev/null || true
+  fi
+  rmdir -- "$staging" 2>/dev/null || true
+}
+
 # Copy the artifact out of the read-only plane mount and verify the bytes
 # against the digest the backup job recorded. The sidecar is regenerated from
 # the verified local file, never trusted from the same volume.
+#
+# The artifact holds a database dump and the installation secrets, so its
+# bytes must never land in a predictable or world-readable temp file, not
+# even for the copy/verify window: stream them into an mkstemp-created
+# (O_EXCL, mode 0600 from creation) file inside a private mktemp staging
+# directory (mode 0700) in the output directory, verify there, and only then
+# rename into place. The unpredictable staging directory also stops a local
+# user who can write to a shared output directory from swapping the temp
+# pathname for a symlink between creation and rename.
 ofctl_backup_copy_artifact() {
   local container=$1 file=$2 sha=$3 output=$4
-  local dest="$output/$file" tmp actual sidecar
+  local dest="$output/$file" tmp='' actual='' sidecar='' staging='' rc=0
   if [[ -e $dest || -L $dest ]]; then
     [[ -f $dest && ! -L $dest ]] || \
       die_input 'E_BACKUP_OUTPUT' "refusing to overwrite a non-file at $dest"
@@ -806,26 +828,60 @@ ofctl_backup_copy_artifact() {
       "$dest already exists with a different digest; move it aside or choose another --output"
   fi
 
-  tmp="$output/.$file.part.$$"
-  if ! installer_controlled_docker cp "$container:/backups-ro/$file" "$tmp"; then
-    rm -f -- "$tmp" 2>/dev/null || true
+  staging=$(mktemp -d "$output/.openflare-backup.XXXXXX") || \
+    die_unavailable 'E_BACKUP_COPY' "unable to create a private staging directory in $output"
+  if ! chmod 0700 "$staging"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to restrict staging directory $staging"
+  fi
+
+  tmp=$(mktemp "$staging/.$file.part.XXXXXX") || {
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to create a private temporary file in $staging"
+  }
+  if ! chmod 0600 "$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to restrict temporary backup file $tmp"
+  fi
+  if ! installer_controlled_docker exec "$container" cat "/backups-ro/$file" >"$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
     die_unavailable 'E_BACKUP_COPY' "unable to copy $file from container $container"
   fi
-  actual=$(ofctl_sha256_file "$tmp") || exit $?
+  actual=$(ofctl_sha256_file "$tmp") || {
+    rc=$?
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    exit "$rc"
+  }
   if [[ $actual != "$sha" ]]; then
-    rm -f -- "$tmp" 2>/dev/null || true
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
     die_unavailable 'E_BACKUP_VERIFY' \
       "artifact digest mismatch: the backup job recorded $sha but the copied bytes hash to $actual"
   fi
-  chmod 0600 "$tmp" || die_unavailable 'E_BACKUP_COPY' "unable to chmod $tmp"
-  mv -f -- "$tmp" "$dest" || die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $dest"
+  # The temp file has been mode 0600 since creation, so the rename below
+  # publishes the artifact without a permissive window.
+  if ! mv -f -- "$tmp" "$dest"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $dest"
+  fi
 
   sidecar="$dest.sha256"
-  tmp="$sidecar.part.$$"
-  printf '%s  %s\n' "$sha" "$file" >"$tmp" || \
-    die_unavailable 'E_BACKUP_COPY' "unable to write $tmp"
-  chmod 0600 "$tmp" || die_unavailable 'E_BACKUP_COPY' "unable to chmod $tmp"
-  mv -f -- "$tmp" "$sidecar" || die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $sidecar"
+  tmp=$(mktemp "$staging/.$file.sha256.part.XXXXXX") || {
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to create a private temporary sidecar in $staging"
+  }
+  if ! chmod 0600 "$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to restrict temporary sidecar $tmp"
+  fi
+  if ! printf '%s  %s\n' "$sha" "$file" >"$tmp"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to write $sidecar"
+  fi
+  if ! mv -f -- "$tmp" "$sidecar"; then
+    ofctl_backup_cleanup_staging "$staging" "$tmp"
+    die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $sidecar"
+  fi
+  ofctl_backup_cleanup_staging "$staging" "$tmp"
   printf '%s' "$dest"
 }
 
@@ -1174,7 +1230,7 @@ EOF
 }
 
 ofctl_restore_script_or_die() {
-  local candidate
+  local candidate install_dir
   if [[ -n ${OPENFLARE_RESTORE_SCRIPT:-} ]]; then
     candidate=$(ofctl_abs_path "$OPENFLARE_RESTORE_SCRIPT")
     [[ -f $candidate && -r $candidate ]] || \
@@ -1182,16 +1238,18 @@ ofctl_restore_script_or_die() {
     printf '%s' "$candidate"
     return 0
   fi
-  for candidate in \
-    "${OPENFLARE_INSTALL_DIR:-}/scripts/restore.sh" \
-    "$PWD/scripts/restore.sh" \
-    "/opt/openflare/scripts/restore.sh"; do
-    [[ -n $candidate && -f $candidate && -r $candidate ]] || continue
+  # A restore script grants root code execution. Resolve it only from the
+  # configured release checkout (default /opt/openflare), never from the
+  # operator's current directory: a planted $PWD/scripts/restore.sh must not
+  # be picked up on a fresh recovery host that has no release checkout yet.
+  install_dir=${OPENFLARE_INSTALL_DIR:-/opt/openflare}
+  candidate="$install_dir/scripts/restore.sh"
+  if [[ -f $candidate && -r $candidate ]]; then
     printf '%s' "$candidate"
     return 0
-  done
+  fi
   die_unavailable 'E_RESTORE_SCRIPT' \
-    'scripts/restore.sh was not found; run ofctl from a release checkout (or set OPENFLARE_RESTORE_SCRIPT) so the existing restore procedure can be applied'
+    "scripts/restore.sh was not found under the release checkout ($install_dir); install the release there or set OPENFLARE_INSTALL_DIR or OPENFLARE_RESTORE_SCRIPT to a trusted copy"
 }
 
 ofctl_restore_exec_or_die() {

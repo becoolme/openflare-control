@@ -58,6 +58,32 @@ const HOST_OWNER_JOINS = `
     on e.environment_id = coalesce(w.environment_id, c.environment_id)
 `
 
+/** Resolve every cell that legitimately owns a hostname through its
+ * worker or container. A hostname absent from plane_hostnames — or whose
+ * owner row dangles — cannot be serving anywhere, so a report naming it is
+ * forged by construction (#986/#994). */
+async function hostOwnerCells(
+  client: Pool | PoolClient,
+  hostnames: string[]
+): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>()
+  if (hostnames.length === 0) return out
+  const { rows } = await client.query(
+    `select h.hostname, coalesce(w.cluster_id, c.cluster_id) as cluster_id
+       from plane_hostnames h
+       ${HOST_OWNER_JOINS}
+      where h.hostname = any($1::text[])`,
+    [hostnames]
+  )
+  for (const row of rows as { hostname: string; cluster_id: string | null }[]) {
+    if (row.cluster_id === null) continue
+    const cells = out.get(row.hostname) ?? new Set<string>()
+    cells.add(row.cluster_id)
+    out.set(row.hostname, cells)
+  }
+  return out
+}
+
 async function hostSettings(
   client: Pool | PoolClient,
   hostnames: string[]
@@ -150,6 +176,7 @@ function dedupeCountries(window: TrafficWindow): Array<{ country: string; reques
 
 export interface IngestResult {
   windows: number
+  windowsDropped: number
   pathsStored: number
   pathsDropped: number
   visitors: number
@@ -172,13 +199,21 @@ export async function ingestTraffic(
   const client = await pool.connect()
   try {
     await client.query('begin')
-    const settings = await hostSettings(client, [
-      ...new Set(report.windows.map((window) => window.hostname)),
+    const distinctHosts = [...new Set(report.windows.map((window) => window.hostname))]
+    const [settings, ownerCells] = await Promise.all([
+      hostSettings(client, distinctHosts),
+      hostOwnerCells(client, distinctHosts),
     ])
+    // Drop — never store — windows whose hostname the authenticated cell
+    // does not own. Reads aggregate by hostname alone, so writing a
+    // foreign hostname here would poison that tenant's analytics even
+    // though the rows carry this cell's id.
+    const windows = report.windows.filter((window) => ownerCells.get(window.hostname)?.has(cellId))
+    const windowsDropped = report.windows.length - windows.length
     let pathsStored = 0
     let pathsDropped = 0
     let visitors = 0
-    for (const window of report.windows) {
+    for (const window of windows) {
       const bucket = new Date(window.bucketStartMs)
       const hashes = [...new Set(window.visitors)]
       visitors += hashes.length
@@ -297,7 +332,7 @@ export async function ingestTraffic(
       }
     }
     await client.query('commit')
-    return { windows: report.windows.length, pathsStored, pathsDropped, visitors }
+    return { windows: windows.length, windowsDropped, pathsStored, pathsDropped, visitors }
   } catch (error) {
     await client.query('rollback').catch(() => {})
     throw error
