@@ -186,6 +186,19 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.match(plan.command?.[2] ?? '', /touch "\$PGDATA\/\.openflare-application-role"/)
   assert.match(plan.command?.[2] ?? '', /exec docker-entrypoint\.sh postgres/)
 
+  const mysql = byId(templates, 'mysql')
+  const mysqlPlan = smokePlan(mysql, mysql.versions[0], { suffix: 'sql', password: 'pw' })
+  assert.equal(mysqlPlan.env.MYSQL_PASSWORD, 'pw')
+  assert.equal(mysqlPlan.env.MYSQL_USER, 'app')
+  assert.equal(mysqlPlan.env.MYSQL_RANDOM_ROOT_PASSWORD, 'yes')
+  assert.equal(mysqlPlan.env.MYSQL_ROOT_HOST, 'localhost')
+  assert.equal('MYSQL_ROOT_PASSWORD' in mysqlPlan.env, false)
+  assert.equal(
+    mysqlPlan.health,
+    'mysqladmin ping -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" --silent'
+  )
+  assert.equal(mysqlPlan.check, 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e "SELECT 1"')
+
   const redis = byId(templates, 'redis')
   const redisPlan = smokePlan(redis, redis.versions[0], { suffix: 'cache', password: 'pw' })
   assert.deepEqual(redisPlan.command, [

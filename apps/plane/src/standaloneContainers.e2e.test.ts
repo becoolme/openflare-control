@@ -2131,21 +2131,30 @@ maybe('standalone containers e2e', () => {
       templateInput: { database: 'shop' },
     })
     expect(mysql.status).toBe(201)
-    expect(mysql.body.data.generatedSecrets[0].name).toBe('MYSQL_ROOT_PASSWORD')
+    expect(mysql.body.data.generatedSecrets[0].name).toBe('MYSQL_PASSWORD')
     expect(mysql.body.data.container.spec.image).toBe('mysql:8.4')
+    expect(mysql.body.data.container.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'MYSQL_DATABASE', value: 'shop' },
+        { name: 'MYSQL_USER', value: 'app' },
+        { name: 'MYSQL_RANDOM_ROOT_PASSWORD', value: 'yes' },
+        { name: 'MYSQL_ROOT_HOST', value: 'localhost' },
+      ])
+    )
+    expect(mysql.body.data.container.secrets).toEqual(['MYSQL_PASSWORD'])
     expect(mysql.body.data.container.spec.volumes).toMatchObject([
       { name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 },
     ])
     const mysqlPw = mysql.body.data.generatedSecrets[0].value
     expect(mysql.body.data.connection.internal).toBe(
-      `mysql://root:${mysqlPw}@tpl-mysql.internal:3306/shop`
+      `mysql://app:${mysqlPw}@tpl-mysql.internal:3306/shop`
     )
     expect(mysql.body.data.container.template.connection.cli).toBe(
-      "mysql -h tpl-mysql.internal -P 3306 -u root -p'***' shop"
+      "mysql -h tpl-mysql.internal -P 3306 -u app -p'***' shop"
     )
     expect(JSON.stringify(mysql.body.data.container)).not.toContain(mysqlPw)
     // Public TCP carries no verified TLS identity, so an exposed MySQL port
-    // must not produce a public URL or CLI that hands out the root password.
+    // must not produce a public URL or CLI that hands out the database password.
     const mysqlExposed = await call('POST', `${base}/tpl-mysql/public-ports`, {
       portName: 'mysql',
       showUnverifiedConnection: true,
@@ -2155,7 +2164,7 @@ maybe('standalone containers e2e', () => {
     const enabled = (await call('GET', `${base}/tpl-mysql`)).body.data.container
     expect(enabled.template.unverifiedConnectionPort).toBe('mysql')
     expect(enabled.publicPorts[0].showUnverifiedConnection).toBe(true)
-    expect(enabled.template.connection.public).toContain('mysql://root:***@203.0.113.10:')
+    expect(enabled.template.connection.public).toContain('mysql://app:***@203.0.113.10:')
     expect(
       (
         await call('PATCH', `${base}/tpl-mysql/public-ports/mysql`, {
@@ -2166,9 +2175,9 @@ maybe('standalone containers e2e', () => {
     ).toBe(200)
     const mysqlPublic = await call('GET', `${base}/tpl-mysql`)
     expect(mysqlPublic.body.data.container.template.connection).toEqual({
-      internal: `mysql://root:***@tpl-mysql.internal:3306/shop`,
+      internal: `mysql://app:***@tpl-mysql.internal:3306/shop`,
       public: null,
-      cli: "mysql -h tpl-mysql.internal -P 3306 -u root -p'***' shop",
+      cli: "mysql -h tpl-mysql.internal -P 3306 -u app -p'***' shop",
     })
     expect(JSON.stringify(mysqlPublic.body.data.container.template.connection)).not.toContain(
       '203.0.113.10'

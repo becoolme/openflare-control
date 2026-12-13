@@ -66,7 +66,7 @@ describe('container templates', () => {
     expect(cache.command?.[2]).toContain('--appendonly no')
   })
 
-  it('pins MySQL defaults: 8.4 LTS, root reachable in-cell, /var/lib/mysql', () => {
+  it('pins MySQL defaults: 8.4 LTS, scoped app user, local-only root, /var/lib/mysql', () => {
     const t = CONTAINER_TEMPLATES.find((x) => x.id === 'mysql')!
     expect(t.versions.find((v) => v.default)?.major).toBe('8.4')
     const { body } = expand({
@@ -77,9 +77,11 @@ describe('container templates', () => {
     expect(body.image).toBe('mysql:8.4')
     expect(body.env).toEqual([
       { name: 'MYSQL_DATABASE', value: 'shop' },
-      { name: 'MYSQL_ROOT_HOST', value: '%' },
+      { name: 'MYSQL_USER', value: 'app' },
+      { name: 'MYSQL_RANDOM_ROOT_PASSWORD', value: 'yes' },
+      { name: 'MYSQL_ROOT_HOST', value: 'localhost' },
     ])
-    expect(body.secrets).toEqual([{ name: 'MYSQL_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.secrets).toEqual([{ name: 'MYSQL_PASSWORD', value: 'p'.repeat(32) }])
     expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
     expect(body.ports).toEqual([{ name: 'mysql', containerPort: 3306, protocol: 'tcp' }])
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', startPeriodSecs: 30 })
@@ -144,9 +146,9 @@ describe('container templates', () => {
       ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(templateConnection('mysql', 'db', spec, null)).toEqual({
-      internal: 'mysql://root:***@db.internal:3306/shop',
+      internal: 'mysql://app:***@db.internal:3306/shop',
       public: null,
-      cli: "mysql -h db.internal -P 3306 -u root -p'***' shop",
+      cli: "mysql -h db.internal -P 3306 -u app -p'***' shop",
     })
     const mariadbSpec = {
       env: [
@@ -178,7 +180,7 @@ describe('container templates', () => {
     })
   })
 
-  it('does not publish MySQL root credentials for an exposed public port', () => {
+  it('does not publish MySQL credentials for an exposed public port', () => {
     const { body } = expand({
       name: 'db',
       template: { id: 'mysql', major: '8.4' },
@@ -192,9 +194,9 @@ describe('container templates', () => {
       'secret-password'
     )
     expect(connection).toEqual({
-      internal: 'mysql://root:secret-password@db.internal:3306/shop',
+      internal: 'mysql://app:secret-password@db.internal:3306/shop',
       public: null,
-      cli: "mysql -h db.internal -P 3306 -u root -p'secret-password' shop",
+      cli: "mysql -h db.internal -P 3306 -u app -p'secret-password' shop",
     })
     expect(JSON.stringify(connection)).not.toContain('203.0.113.10')
   })
@@ -267,8 +269,8 @@ describe('container templates', () => {
       templateConnection('postgres', 'db', spec, null)
     )
     expect(templateConnection('mysql', 'db', spec, endpoint, 'pw', true)).toMatchObject({
-      public: 'mysql://root:pw@[2001:db8::1]:20003/app',
-      cli: 'mysql -h 2001:db8::1 -P 20003 -u root -p app',
+      public: 'mysql://app:pw@[2001:db8::1]:20003/app',
+      cli: 'mysql -h 2001:db8::1 -P 20003 -u app -p app',
     })
     expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
       'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=prefer'
