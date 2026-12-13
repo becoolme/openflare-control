@@ -5,7 +5,7 @@
 // are not covered here.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod } from 'node:fs/promises'
+import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod, stat } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -19,6 +19,8 @@ import {
   checkAgeRecipients,
   checksumSidecarContent,
   checksumSidecarName,
+  assertPrivateMode,
+  createPrivateOutput,
   packEncrypted,
   sweepRetention,
   sweepStale,
@@ -570,5 +572,42 @@ test('deleteFromS3 signs a DELETE on the upload key and treats 404 as done', asy
     assert.match(seen[0].auth, /^AWS4-HMAC-SHA256 Credential=AKID\//)
   } finally {
     server.close()
+  }
+})
+
+test('artifact outputs are private from creation and stay private through the tar write', async (t) => {
+  const version = execFileSync('tar', ['--version'], { encoding: 'utf8' })
+  if (!/GNU tar/.test(version)) {
+    t.skip('GNU tar is required for the archive write path')
+    return
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'br-private-'))
+  try {
+    // Pre-creation: the file is 0600 from its first instant, exclusively.
+    const out = join(dir, 'artifact.tar.gz.tmp')
+    await createPrivateOutput(out)
+    const created = await stat(out)
+    assert.equal(created.mode & 0o777, 0o600)
+    await assert.rejects(createPrivateOutput(out), /EEXIST|exists/)
+
+    // The archiver write keeps the pre-created mode — tar opens
+    // O_CREAT|O_TRUNC, so the plaintext bytes never exist at a permissive
+    // mode, not even mid-write. Run with a permissive umask to prove the
+    // mode comes from the pre-creation, not the environment.
+    const srcDir = join(dir, 'work')
+    await mkdir(srcDir)
+    await writeFile(join(srcDir, 'state.env'), 'PLANE_SECRETS_KEY=x')
+    execFileSync('sh', ['-c', `umask 022; tar -czf '${out}' -C '${srcDir}' .`])
+    const after = await stat(out)
+    assert.equal(after.mode & 0o777, 0o600)
+    assert.ok(after.size > 0)
+    await assertPrivateMode(out, 'artifact.tar.gz')
+
+    // The verifier catches a permissive artifact before publication.
+    const loose = join(dir, 'loose.tar.gz')
+    await writeFile(loose, 'x', { mode: 0o644 })
+    await assert.rejects(assertPrivateMode(loose, 'loose.tar.gz'), /lost its private mode/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })

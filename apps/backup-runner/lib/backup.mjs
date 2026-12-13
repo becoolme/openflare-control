@@ -65,6 +65,26 @@ const ageArgs = (recipients, output) => [
   output,
 ]
 
+/**
+ * Pre-create an artifact output file at mode 0600, exclusively. tar and age
+ * open their output O_CREAT|O_TRUNC, so a pre-existing file keeps its mode
+ * through the write — the plaintext artifact never exists at a permissive
+ * mode, not even mid-write. `wx` makes a same-name leftover a fail-stop
+ * instead of an overwrite of something a local user pre-planted.
+ */
+export const createPrivateOutput = (path) => writeFile(path, '', { mode: 0o600, flag: 'wx' })
+
+/**
+ * Verify the mode survived the write; a platform or archiver that reset it
+ * mid-write must not publish the artifact.
+ */
+export const assertPrivateMode = async (path, file) => {
+  const written = await stat(path)
+  if (written.mode & 0o077)
+    throw new Error(`artifact ${file} lost its private mode during the write`)
+  return written
+}
+
 /** Escape a literal directory name for GNU tar's `--transform` regex. */
 const tarRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -269,6 +289,10 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     const file = artifactName(kind, jobId, started, { encrypted })
     const finalPath = join(config.backupDir, file)
     tmpPath = `${finalPath}.tmp`
+    // The artifact holds PLANE_SECRETS_KEY and every stored credential, and
+    // encryption is opt-in — it must never exist at a permissive mode, not
+    // even during the write.
+    await createPrivateOutput(tmpPath)
     if (encrypted) {
       await packEncrypted({
         sources,
@@ -279,7 +303,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     } else {
       await run('tar', tarSourceArgs(sources, tmpPath), { maxBuffer: 1024 * 1024 })
     }
-    const bytes = (await stat(tmpPath)).size
+    const bytes = (await assertPrivateMode(tmpPath, file)).size
     const sha256 = await sha256File(tmpPath)
     // Sidecar lands before the artifact (tmp + rename, like the artifact):
     // a visible artifact always has its checksum next to it.
