@@ -190,6 +190,11 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'apps/plane/src/tlsProbe.ts',
+    why: 'TLS probe dials only guard-approved resolved addresses, so tenant-controlled DNS cannot steer its handshake to private, loopback, link-local or metadata services',
+    tokens: ['globallyRoutableIp', 'addressGuard', "kind: 'blocked'", 'filterProbeAddresses'],
+  },
+  {
     file: 'apps/plane/src/notifications/outbox.ts',
     why: 'notification payloads are secret-redacted before they are persisted or sent',
     tokens: ['redactJson(event.data'],
