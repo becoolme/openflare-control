@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({
-  nav: 'Metrics',
+  nav: 'Analytics',
   crumbs: () => [{ label: 'observability' }, { label: 'analytics engine' }],
 })
 const { activeCell } = useCellSelection()
