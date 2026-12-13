@@ -603,4 +603,38 @@ maybe('backup module e2e', () => {
       await cleanup()
     }
   })
+
+  it('refuses composition when the backup token collapses into a runner token', () => {
+    // A build/git runner host executes untrusted tenant builds; giving its
+    // bearer the backup queue means the plaintext offsite credentials and
+    // the full-plane artifact flow. Equality is a composition-time throw,
+    // not a startup-only check, because embedded planes wire deps directly.
+    const base = {
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: ADMIN,
+      secrets: TEST_SECRETS_CIPHER,
+      signing: resolvePlaneSigningKey('backup-signing-secret-0123456789abcdef'),
+      backupDir,
+    }
+    const shared = 'shared-runner-token-0123456789abcdef0123456789'
+    expect(() => createApp({ ...base, backupToken: shared, gitRunnerToken: shared })).toThrow(
+      'PLANE_BACKUP_TOKEN must be distinct from PLANE_GIT_RUNNER_TOKEN'
+    )
+    expect(() => createApp({ ...base, backupToken: shared, buildRunnerToken: shared })).toThrow(
+      'PLANE_BACKUP_TOKEN must be distinct from PLANE_BUILD_RUNNER_TOKEN'
+    )
+    // Distinct tokens compose — and an unset backup token never trips the gate.
+    expect(() =>
+      createApp({
+        ...base,
+        backupToken: RUNNER,
+        gitRunnerToken: shared,
+        buildRunnerToken: `${shared}-b`,
+      })
+    ).not.toThrow()
+    expect(() => createApp({ ...base, gitRunnerToken: shared })).not.toThrow()
+  })
 })

@@ -339,6 +339,16 @@ if (backupToken) {
   if (backupToken === adminToken) {
     throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
   }
+  // The backup queue hands out plaintext offsite-destination credentials and
+  // the full-plane artifact flow — a different trust domain from the runners
+  // executing untrusted tenant builds. A shared bearer must never collapse
+  // the two, mirroring the git/build distinctness check above.
+  if (backupToken === gitRunnerToken) {
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_GIT_RUNNER_TOKEN')
+  }
+  if (backupToken === buildRunnerToken) {
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_BUILD_RUNNER_TOKEN')
+  }
 }
 const backupDir = process.env.PLANE_BACKUP_DIR
 // Container volume archives are sealed on the cell to these age recipients;

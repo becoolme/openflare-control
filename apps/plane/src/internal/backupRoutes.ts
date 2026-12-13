@@ -18,6 +18,8 @@ export interface BackupRouteDeps {
   pool: Pool
   backupToken?: string
   secrets: SecretsCipher
+  gitRunnerToken?: string
+  buildRunnerToken?: string
 }
 
 const backupJobCreateSchema = z
@@ -68,7 +70,25 @@ function scrubBackupError(text: string, secrets: readonly string[]): string {
   return out
 }
 
+/**
+ * Composition-time fail-stop mirroring the startup checks in main.ts, which
+ * are one path to this registration, not the only one — tests and embedded
+ * planes wire deps directly. A backup bearer equal to either runner token
+ * would hand the build/git trust domain (hosts executing untrusted tenant
+ * builds) the backup queue, the plaintext offsite-destination credentials
+ * and the full-plane artifact flow, so equality is refused wherever the
+ * routes are composed.
+ */
+export function assertBackupTokenIsDistinct(deps: BackupRouteDeps): void {
+  if (!deps.backupToken) return
+  if (deps.gitRunnerToken && deps.backupToken === deps.gitRunnerToken)
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_GIT_RUNNER_TOKEN')
+  if (deps.buildRunnerToken && deps.backupToken === deps.buildRunnerToken)
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_BUILD_RUNNER_TOKEN')
+}
+
 export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): void {
+  assertBackupTokenIsDistinct(deps)
   // Backup-runner channel. One scoped bearer credential (shared-secret
   // provisioning like the git-runner token) because exactly one consumer
   // exists; the runner pulls work instead of the plane dialing out, same
