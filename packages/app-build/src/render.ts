@@ -1,3 +1,4 @@
+import { validAppRelativePath } from './validate.js'
 import {
   APP_BUILD_TEMPLATE_VERSION,
   type AppBuildDetection,
@@ -376,7 +377,9 @@ export function renderAppDockerfile(
     install: overrides.install ?? detection.install,
     build: overrides.build ?? detection.build,
     start: overrides.start ?? detection.start,
-    outputDir: overrides.outputDir ?? detection.outputDir ?? DEFAULT_OUTPUT_DIRS[framework],
+    outputDir: validAppRelativePath(overrides.outputDir ?? detection.outputDir, true)
+      ? (overrides.outputDir ?? detection.outputDir)!
+      : DEFAULT_OUTPUT_DIRS[framework],
     packageManager: detection.packageManager,
     packageManagerVersion: detection.packageManagerVersion,
     manifestFiles: detection.manifestFiles,

@@ -130,6 +130,60 @@ describe('framework detection', () => {
     expect(objectPath.outputDir).toBe('dist/app/browser')
   })
 
+  it('refuses repo-controlled Angular output paths outside the app root (#1025)', async () => {
+    const angularWith = (outputPath: unknown) => async (path: string) =>
+      path === 'package.json'
+        ? JSON.stringify({ dependencies: { '@angular/core': '^18.0.0' } })
+        : path === 'angular.json'
+          ? JSON.stringify({
+              projects: {
+                app: {
+                  architect: {
+                    build: {
+                      builder: '@angular-devkit/build-angular:application',
+                      options: { outputPath },
+                    },
+                  },
+                },
+              },
+            })
+          : null
+    const files = ['package.json', 'angular.json']
+
+    // Traversal, absolute paths, shell metacharacters and empty segments all
+    // fall back to the framework default instead of entering the template.
+    for (const malicious of [
+      '../../etc',
+      '/etc/passwd',
+      'dist/../../secrets',
+      'dist/$(cat /run/secrets/token)',
+      'dist/`id`',
+      'dist//app',
+      'dist/./app',
+      'dist with spaces/x',
+    ]) {
+      const detection = await detectApp({ files, read: angularWith(malicious) })
+      expect(detection.framework).toBe('angular')
+      expect(detection.outputDir, `outputPath ${malicious}`).not.toContain(malicious)
+    }
+
+    // The composed base/browser object form is validated as a whole.
+    const composed = await detectApp({
+      files,
+      read: angularWith({ base: 'dist/app', browser: '../../../escape' }),
+    })
+    expect(composed.outputDir ?? 'dist').toBe('dist')
+
+    // Legitimate paths keep working, including nested object-form segments.
+    const legit = await detectApp({
+      files,
+      read: angularWith({ base: 'dist/app', browser: 'browser' }),
+    })
+    expect(legit.outputDir).toBe('dist/app/browser')
+    const plain = await detectApp({ files, read: angularWith('dist/plain') })
+    expect(plain.outputDir).toBe('dist/plain/browser')
+  })
+
   it('detects Python flavors and their server command', async () => {
     const fastapi = await detectApp({
       files: ['main.py', 'requirements.txt', 'pyproject.toml'],

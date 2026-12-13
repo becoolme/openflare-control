@@ -1,3 +1,4 @@
+import { validAppRelativePath } from './validate.js'
 import {
   APP_BUILD_TEMPLATE_VERSION,
   type AppBuildDetection,
@@ -279,21 +280,36 @@ function parseAngularOutputDir(text: string | null): string | null {
       const options = (build as { options?: unknown }).options
       if (!options || typeof options !== 'object') continue
       const outputPath = (options as { outputPath?: unknown }).outputPath
+      // Repo-controlled text lands in the trusted generated Dockerfile
+      // verbatim (COPY sources, shell start commands). Anything that is not
+      // a normalized relative path inside the app root is refused here —
+      // detection falls back to the framework default — and re-validated at
+      // render time.
       if (typeof outputPath === 'string' && outputPath.length > 0) {
         const builder = (build as { builder?: unknown }).builder
         const applicationBuilder = typeof builder === 'string' && builder.includes('application')
-        return applicationBuilder ? `${outputPath.replace(/\/$/, '')}/browser` : outputPath
+        const candidate = applicationBuilder
+          ? `${outputPath.replace(/\/$/, '')}/browser`
+          : outputPath
+        if (validAppRelativePath(candidate, true)) return candidate
+        return null
       }
       if (outputPath && typeof outputPath === 'object') {
         const base = (outputPath as { base?: unknown }).base
         const browser = (outputPath as { browser?: unknown }).browser
         if (typeof base === 'string' && base.length > 0) {
           const normalized = base.replace(/\/$/, '')
-          return typeof browser === 'string' && browser.length > 0
-            ? `${normalized}/${browser.replace(/^\/|\/$/g, '')}`
-            : normalized
+          const candidate =
+            typeof browser === 'string' && browser.length > 0
+              ? `${normalized}/${browser.replace(/^\/|\/$/g, '')}`
+              : normalized
+          if (validAppRelativePath(candidate, true)) return candidate
+          return null
         }
-        if (typeof browser === 'string' && browser.length > 0) return browser
+        if (typeof browser === 'string' && browser.length > 0) {
+          if (validAppRelativePath(browser, true)) return browser
+          return null
+        }
       }
       continue
     }

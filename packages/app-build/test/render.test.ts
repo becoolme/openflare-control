@@ -108,6 +108,32 @@ describe('overrides', () => {
     expect(first.port).toBe(4000)
   })
 
+  it('re-validates a detection outputDir before trusting it in the template (#1025)', async () => {
+    const item = SCENARIOS.find((scenario) => scenario.name === 'nuxt')!
+    const { context } = readContext(item.contents)
+    const detection = await planAppBuild({ files: item.files, read: context.read })
+    if (!detection.ok || !detection.plan.detection) throw new Error('plan failed')
+
+    // A detection-layer regression or a hand-constructed detection must not
+    // reach the COPY/shell lines: the renderer falls back to the framework
+    // default rather than emitting attacker-controlled template text.
+    const poisoned = {
+      ...detection.plan.detection,
+      outputDir: '../../run/secrets',
+    } as AppBuildDetection
+    const rendered = renderAppDockerfile(poisoned, {})
+    expect(rendered.dockerfile).not.toContain('/run/secrets')
+    expect(rendered.dockerfile).not.toContain('../')
+    expect(rendered.dockerfile).toContain('/app/.output')
+
+    const shellPoisoned = {
+      ...detection.plan.detection,
+      outputDir: 'dist/$(cat /run/secrets/token)',
+    } as AppBuildDetection
+    const shellRendered = renderAppDockerfile(shellPoisoned, {})
+    expect(shellRendered.dockerfile).not.toContain('$(cat')
+  })
+
   it('applies a framework override to a repository with no manifest', async () => {
     const result = await planAppBuild(
       { files: ['index.html'], read: async () => null },
