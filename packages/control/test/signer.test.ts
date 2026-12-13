@@ -78,4 +78,22 @@ describe('snapshot signer', () => {
     const signed = signSnapshotProtocolEnvelope({ ...input, signing: ctx })
     expect(Buffer.byteLength(signed.canonical, 'utf8')).toBeLessThan(SNAPSHOT_MAX_BYTES)
   })
+
+  it('refuses an oversized payload before any envelope or signing work', () => {
+    const ctx = signing()
+    const oversized = {
+      ...input,
+      payload: { ...input.payload, tenants: [{ filler: 'x'.repeat(SNAPSHOT_MAX_BYTES) }] },
+    }
+    // The canonical payload alone exceeds the bound, so the size error must
+    // surface even when the signing key is unusable: proof the check runs
+    // before the parse, envelope canonicalizations and signature it protects.
+    const brokenKey = { ...ctx, privateKey: null as never }
+    expect(() => signSnapshotProtocolEnvelope({ ...oversized, signing: brokenKey })).toThrow(
+      /exceeds the protocol size bound/
+    )
+    expect(() => signSnapshotProtocolEnvelope({ ...oversized, signing: ctx })).toThrow(
+      /exceeds the protocol size bound/
+    )
+  })
 })
