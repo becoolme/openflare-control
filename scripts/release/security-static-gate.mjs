@@ -507,6 +507,16 @@ const requiredTokens = [
     tokens: ['readBoundedResponseJson'],
   },
   {
+    file: 'packages/advisory-feed/index.mjs',
+    why: 'advisory feed redirects are validated as credential-free HTTPS before another request is issued',
+    tokens: [
+      "redirect: 'manual'",
+      'advisory feed redirected to a non-https URL',
+      'advisory feed redirect target must not embed credentials',
+      'maxRedirects',
+    ],
+  },
+  {
     file: 'apps/updater/server.mjs',
     why: 'the Docker-bearing updater is a fixed, token-authenticated, small-JSON control surface',
     tokens: [

@@ -93,7 +93,9 @@ Both the plane and the updater reject a feed when any of these checks fail:
 - `issuedAt` more than five minutes in the future;
 - `revision` lower than the highest revision previously accepted;
 - `revision` equal to the highest revision previously accepted but with a
-  different payload. A changed document always needs a higher revision.
+  different payload. A changed document always needs a higher revision;
+- every redirect target is credential-free HTTPS before the client follows it,
+  and redirect chains are bounded.
 
 When validation fails, the surface reports **advisory feed unavailable** and
 carries on with normal operations. The previous revision floor is retained so
