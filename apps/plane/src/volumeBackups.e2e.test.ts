@@ -947,10 +947,12 @@ maybe('container volume backups e2e', () => {
     await insert('vbk_keep', 0) // rank 1: never pruned
     await insert('vbk_victim', 1) // rank 2 > retention 1: a prune victim
     // The operator protects the victim exactly while its object delete is
-    // in flight — the race the retention guarantee has to survive.
+    // in flight — the race the retention guarantee has to survive. The
+    // protection blocks on the prune's row lock, so it is not awaited here.
+    let protecting: Promise<unknown> | null = null
     s3DeleteHook = async (path) => {
       if (!path.includes('vbk_victim')) return
-      await setVolumeBackupProtected(deps(), {
+      protecting = setVolumeBackupProtected(deps(), {
         backupId: 'vbk_victim',
         volumeId: 'vol_pg',
         teamId: 'vbteam',
@@ -960,6 +962,9 @@ maybe('container volume backups e2e', () => {
     }
     const pruned = await pruneVolumeBackups(deps())
     expect(pruned).toBe(1)
+    // Once the prune commits, the protection sees the tombstone and no-matches.
+    expect(protecting).not.toBeNull()
+    expect(await protecting).toBeNull()
     expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
       '/bk/ofb/volumes/vbk_victim',
     ])
@@ -972,6 +977,43 @@ maybe('container volume backups e2e', () => {
     )
     expect(rows[0].deleted_at).not.toBeNull()
     expect(rows[0].protected).toBe(false)
+  })
+
+  it('keeps a victim visible for retry when the plane dies mid-delete', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_keep', 0)
+    await insert('vbk_victim', 1)
+    // Kill the prune's database session while its object delete is in
+    // flight, as a plane crash or connection loss would.
+    s3DeleteHook = async (path) => {
+      if (!path.includes('vbk_victim')) return
+      await pool.query(
+        `select pg_terminate_backend(pid) from pg_stat_activity
+          where datname=current_database() and pid<>pg_backend_pid()
+            and state like 'idle in transaction%'`
+      )
+    }
+    await expect(pruneVolumeBackups(deps())).rejects.toThrow()
+    const { rows } = await pool.query(
+      `select deleted_at from plane_volume_backups where id='vbk_victim'`
+    )
+    // The tombstone never committed, so the next sweep retries the delete.
+    expect(rows[0].deleted_at).toBeNull()
+    s3DeleteHook = null
+    expect(await pruneVolumeBackups(deps())).toBe(1)
   })
 
   it('re-reads the retention policy for every victim instead of pruning a stale snapshot', async () => {

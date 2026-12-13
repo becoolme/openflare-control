@@ -664,41 +664,7 @@ export async function pruneVolumeBackups(
            or (newer.created_at = victim.created_at and newer.id > victim.id))`
   let pruned = 0
   for (const row of rows as Row[]) {
-    // Claim the victim atomically before touching the object store. The
-    // snapshot above is stale by now: the operator may have protected the
-    // backup, relaxed or removed the policy, or newer rows may have been
-    // deleted — each of which makes the victim ineligible. Protection
-    // updates in turn require deleted_at is null, so whichever update
-    // commits first decides the race and the loser no-matches; a backup
-    // can never end up both protected and pruned.
-    const claimed = await deps.pool.query(
-      `update plane_volume_backups victim
-          set deleted_at=now()
-         from plane_volume_backup_policies p
-        where victim.id=$1 and victim.deleted_at is null and not victim.protected
-          and p.volume_id=victim.volume_id
-          and (${rankAhead}) + 1 > 1
-          and ((${rankAhead}) + 1 > p.retention_count
-               or (p.retention_days > 0
-                   and victim.created_at < $2::timestamptz - make_interval(days => p.retention_days)))`,
-      [row.id, now]
-    )
-    if (!claimed.rowCount) continue
-    if (row.object_key && row.destination_id) {
-      const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
-      if (target) {
-        try {
-          await deleteObject(target.dest, String(row.object_key))
-        } catch {
-          // Undo the claim: the object is still stored, so the row must
-          // stay visible for the next sweep to retry the delete.
-          await deps.pool.query('update plane_volume_backups set deleted_at=null where id=$1', [
-            row.id,
-          ])
-          continue
-        }
-      }
-    }
+    if (!(await pruneVictim(deps, row, now, rankAhead))) continue
     pruned++
     await insertAuditEvent(deps.pool, {
       actorKind: 'system',
@@ -711,6 +677,76 @@ export async function pruneVolumeBackups(
     })
   }
   return pruned
+}
+
+/**
+ * Claim and delete one retention victim inside a single transaction.
+ *
+ * The snapshot the sweep selected from is stale by now: the operator may
+ * have protected the backup, relaxed or removed the policy, or newer rows
+ * may have been deleted, each of which makes the victim ineligible. The
+ * claim re-checks all of that and takes the row lock; protection updates
+ * require `deleted_at is null`, so they block on that lock and then
+ * no-match, and a backup can never end up both protected and pruned.
+ *
+ * The tombstone only commits after the object is gone. If the delete
+ * fails, the plane crashes, or the connection drops mid-delete, the
+ * transaction rolls back and the row stays visible for the next sweep to
+ * retry, so a stored object is never left behind a tombstoned row.
+ */
+async function pruneVictim(
+  deps: VolumeBackupDeps,
+  row: Row,
+  now: Date,
+  rankAhead: string
+): Promise<boolean> {
+  const client = await deps.pool.connect()
+  // The connection is held across the object-store call; losing it there
+  // must surface as a failed query, not an unhandled client error.
+  let broken: Error | undefined
+  const onError = (error: Error) => {
+    broken = error
+  }
+  client.on('error', onError)
+  try {
+    await client.query('begin')
+    const claimed = await client.query(
+      `update plane_volume_backups victim
+          set deleted_at=now()
+         from plane_volume_backup_policies p
+        where victim.id=$1 and victim.deleted_at is null and not victim.protected
+          and p.volume_id=victim.volume_id
+          and (${rankAhead}) + 1 > 1
+          and ((${rankAhead}) + 1 > p.retention_count
+               or (p.retention_days > 0
+                   and victim.created_at < $2::timestamptz - make_interval(days => p.retention_days)))`,
+      [row.id, now]
+    )
+    if (!claimed.rowCount) {
+      await client.query('rollback')
+      return false
+    }
+    if (row.object_key && row.destination_id) {
+      const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+      if (target) {
+        try {
+          await deleteObject(target.dest, String(row.object_key))
+        } catch {
+          // The object is still stored: keep the row visible for a retry.
+          await client.query('rollback')
+          return false
+        }
+      }
+    }
+    await client.query('commit')
+    return true
+  } catch (error) {
+    await client.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    client.removeListener('error', onError)
+    client.release(broken)
+  }
 }
 
 export async function runVolumeBackupTick(
