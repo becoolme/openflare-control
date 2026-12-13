@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { auditHint, recordAudit } from '../audit.js'
+import { auditHint, recordAudit, viaMcp } from '../audit.js'
 import { presignGetObject } from '../s3Client.js'
 import {
   VOLUME_BACKUP_CAPABILITY,
@@ -392,9 +392,14 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     }
     const destinations = new Map<string, LoadedDestination | null>()
     const backups = []
+    // A presigned download URL is a bearer capability usable outside the
+    // session that minted it — the same export surface as the download
+    // endpoint, which MCP classifies exportUnavailable. An MCP-mediated
+    // history read therefore never carries one; the metadata stays visible.
+    const exportable = !viaMcp(c)
     for (const r of history) {
       let downloadUrl: string | null = null
-      if (r.status === 'DONE' && !r.deleted_at && r.object_key && r.destination_id) {
+      if (exportable && r.status === 'DONE' && !r.deleted_at && r.object_key && r.destination_id) {
         const destId = String(r.destination_id)
         if (!destinations.has(destId)) {
           destinations.set(destId, await loadDestination(deps.pool, deps.secrets, destId))

@@ -675,6 +675,19 @@ maybe('container volume backups e2e', () => {
       objectKey: again.body.data.objectKey,
     })
     expect(done.downloadUrl).toContain('X-Amz-Signature=')
+    // The same history read mediated by MCP must not carry the presigned
+    // URL: it is a bearer export capability, and backup archives are
+    // exportUnavailable for agents. The row metadata stays visible.
+    const viaMcpRes = await app.request(
+      '/api/v1/backups/volumes/vol_pg/history',
+      { headers: json },
+      { auditVia: { kind: 'mcp', clientId: 'agent-fixture', principal: 'member:test' } }
+    )
+    expect(viaMcpRes.status).toBe(200)
+    const [doneViaMcp] = (await viaMcpRes.json()).data.backups
+    expect(doneViaMcp.id).toBe(done.id)
+    expect(doneViaMcp.status).toBe('DONE')
+    expect(doneViaMcp.downloadUrl).toBeNull()
     expect((await call('GET', '/api/v1/backups/volumes/vol_nothing/history')).status).toBe(404)
     // Once finished the op channel is closed.
     expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(409)

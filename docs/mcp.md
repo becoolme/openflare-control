@@ -162,7 +162,11 @@ exports and their signed download links) or change where backup data is sent
 (backup destinations, volume backup policies) are hard-denied before dispatch
 with `OF_MCP_OPERATION_DENIED`. The
 decision is made on the resolved route template, so percent-encoding or a
-tenant-controlled path parameter cannot bypass it. Unresolvable `/api/v1`
+tenant-controlled path parameter cannot bypass it. Routes that stay available
+nevertheless never leak an export capability: the volume-backup history read
+omits its presigned `downloadUrl` for MCP-mediated calls because the
+signature is a bearer credential usable outside the session, so agents see
+the backup metadata but cannot export the archive. Unresolvable `/api/v1`
 paths, routes deliberately excluded from the public OpenAPI document that lack
 an explicit `x-mcp: true`, and dispatchable routes absent from the generated
 document all fail closed instead of reaching the normal router through the MCP
