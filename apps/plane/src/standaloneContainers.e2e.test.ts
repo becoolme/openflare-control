@@ -1629,7 +1629,19 @@ maybe('standalone containers e2e', () => {
         'acknowledge this by sending confirmOpenToInternet: true in the request body'
     )
 
+    expect(
+      (await call('POST', `${base}/pg/public-ports`, { ...expose, showUnverifiedConnection: true }))
+        .status
+    ).toBe(400)
     const ok = await call('POST', `${base}/pg/public-ports`, expose)
+    expect(
+      (
+        await call('PATCH', `${base}/pg/public-ports/pg`, {
+          allowCidrs: expose.allowCidrs,
+          showUnverifiedConnection: true,
+        })
+      ).status
+    ).toBe(400)
     expect(ok.status).toBe(201)
     expect(ok.body.data.publicPort).toMatchObject({
       portName: 'pg',
@@ -1851,6 +1863,14 @@ maybe('standalone containers e2e', () => {
   })
 
   it('creates database containers from templates', async () => {
+    await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
+      cell,
+      JSON.stringify({
+        standaloneContainers: true,
+        containerTcpPorts: true,
+        standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20100, 20110] },
+      }),
+    ])
     const tplBase = `/api/v1/cells/${cell}/teams/${team}/container-templates`
     const catalog = await call('GET', tplBase)
     expect(catalog.status).toBe(200)
@@ -1897,6 +1917,7 @@ maybe('standalone containers e2e', () => {
     expect(ctr.template).toEqual({
       id: 'postgres',
       major: '18',
+      unverifiedConnectionPort: 'pg',
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
@@ -1937,20 +1958,25 @@ maybe('standalone containers e2e', () => {
       409
     )
 
-    // Public access surfaces in the masked connection info.
-    await pool.query(
-      `update plane_cells set capabilities=jsonb_set(capabilities,
-         '{standaloneContainersPublicTcp,portRange}', '[20100,20110]') where cell_id=$1`,
-      [cell]
-    )
     const exposed = await call('POST', `${base}/tpl-db/public-ports`, {
       portName: 'pg',
       allowCidrs: ['198.51.100.0/24'],
     })
     expect(exposed.status).toBe(201)
-    expect(
-      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection.public
-    ).toBe('postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer')
+    const connection = async () =>
+      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection
+    expect((await connection()).public).toBeNull()
+    const editPort = (showUnverifiedConnection?: boolean) =>
+      call('PATCH', `${base}/tpl-db/public-ports/pg`, {
+        allowCidrs: ['198.51.100.0/24'],
+        showUnverifiedConnection,
+      })
+    expect((await editPort(true)).status).toBe(200)
+    expect((await editPort()).status).toBe(200)
+    const publicUrl = 'postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer'
+    expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
+    expect((await editPort(false)).status).toBe(200)
+    expect((await connection()).public).toBeNull()
 
     const redis = await call('POST', base, {
       name: 'tpl-cache',
@@ -1985,9 +2011,22 @@ maybe('standalone containers e2e', () => {
     // must not produce a public URL or CLI that hands out the root password.
     const mysqlExposed = await call('POST', `${base}/tpl-mysql/public-ports`, {
       portName: 'mysql',
+      showUnverifiedConnection: true,
       allowCidrs: ['198.51.100.0/24'],
     })
     expect(mysqlExposed.status).toBe(201)
+    const enabled = (await call('GET', `${base}/tpl-mysql`)).body.data.container
+    expect(enabled.template.unverifiedConnectionPort).toBe('mysql')
+    expect(enabled.publicPorts[0].showUnverifiedConnection).toBe(true)
+    expect(enabled.template.connection.public).toContain('mysql://root:***@203.0.113.10:')
+    expect(
+      (
+        await call('PATCH', `${base}/tpl-mysql/public-ports/mysql`, {
+          allowCidrs: ['198.51.100.0/24'],
+          showUnverifiedConnection: false,
+        })
+      ).status
+    ).toBe(200)
     const mysqlPublic = await call('GET', `${base}/tpl-mysql`)
     expect(mysqlPublic.body.data.container.template.connection).toEqual({
       internal: `mysql://root:***@tpl-mysql.internal:3306/shop`,

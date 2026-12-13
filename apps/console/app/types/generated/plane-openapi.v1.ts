@@ -396,6 +396,7 @@ export type Container = {
   template: {
     id: string
     major: string
+    unverifiedConnectionPort?: string | null
     passwordEnv: string | null
     connection: {
       internal: string
@@ -1006,6 +1007,7 @@ export type ContainerPublicPort = {
   hostPort: number
   address: string | null
   allowCidrs: Array<string>
+  showUnverifiedConnection?: boolean
   openToInternet: boolean
   status: 'ACTIVE' | 'SUSPENDED'
   listener: {

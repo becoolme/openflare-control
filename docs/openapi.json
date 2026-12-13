@@ -17190,6 +17190,9 @@
                       "maxLength": 64
                     }
                   },
+                  "showUnverifiedConnection": {
+                    "type": "boolean"
+                  },
                   "confirmOpenToInternet": {
                     "type": "boolean"
                   }
@@ -17426,6 +17429,9 @@
                       "minLength": 1,
                       "maxLength": 64
                     }
+                  },
+                  "showUnverifiedConnection": {
+                    "type": "boolean"
                   },
                   "confirmOpenToInternet": {
                     "type": "boolean"
@@ -37028,6 +37034,12 @@
                   "major": {
                     "type": "string"
                   },
+                  "unverifiedConnectionPort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "passwordEnv": {
                     "type": [
                       "string",
@@ -40193,6 +40205,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "showUnverifiedConnection": {
+            "type": "boolean"
           },
           "openToInternet": {
             "type": "boolean"
