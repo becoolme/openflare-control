@@ -28,6 +28,7 @@ import { RunnerError } from 'openflare-runner-core'
 
 const TAR_BLOCK = 512
 const MAX_PAX_BYTES = 64 * 1024
+const MAX_PAX_GLOBAL_KEYS = 256
 
 export const DEFAULT_CONTEXT_LIMITS = Object.freeze({
   maxCompressedBytes: 100 * 1024 * 1024,
@@ -312,6 +313,11 @@ class TarExtractor {
     this.paddingRemaining = 0
     this.extractedBytes = 0
     this.entries = 0
+    // Budget-side object count: file entries plus metadata headers plus
+    // implicitly created ancestor directories. Reporting stays `entries`
+    // (real extracted entries); the cap applies to everything the archive
+    // makes us allocate (#980).
+    this.budgetedObjects = 0
     this.zeroBlocks = 0
     this.sawEnd = false
     /** @type {Map<string, 'file' | 'dir' | 'symlink'>} */
@@ -446,6 +452,16 @@ class TarExtractor {
     }
 
     if (header.type === 'x' || header.type === 'g' || header.type === 'L' || header.type === 'K') {
+      // Metadata headers are tar entries too: they decompress to attacker-
+      // controlled bytes and grow in-memory state, so they count against
+      // the same entry and byte budgets as file entries (#980).
+      this.budgetObject()
+      this.extractedBytes += header.size
+      if (this.extractedBytes > this.limits.maxExtractedBytes) {
+        throw limitExceeded(
+          `build context exceeds the ${this.limits.maxExtractedBytes}-byte extracted cap`
+        )
+      }
       if (header.size > MAX_PAX_BYTES) {
         throw invalidContext('tar metadata header exceeds its size cap')
       }
@@ -479,6 +495,15 @@ class TarExtractor {
     await this.processEntry(header.type, rawName, linkname, header.mode, header.size)
   }
 
+  /** Charge one allocated object (entry, metadata header or created
+   *  directory) against the entry budget. */
+  budgetObject() {
+    this.budgetedObjects += 1
+    if (this.budgetedObjects > this.limits.maxEntries) {
+      throw limitExceeded(`build context exceeds the ${this.limits.maxEntries}-entry cap`)
+    }
+  }
+
   /**
    * @param {string} type
    * @param {string} rawName
@@ -488,9 +513,7 @@ class TarExtractor {
    */
   async processEntry(type, rawName, linkname, mode, size) {
     this.entries += 1
-    if (this.entries > this.limits.maxEntries) {
-      throw limitExceeded(`build context exceeds the ${this.limits.maxEntries}-entry cap`)
-    }
+    this.budgetObject()
     const { relative, parts } = normalizeArchivePath(rawName, this.limits.maxPathBytes)
     const existing = this.existing.get(relative)
     const kind = type === '5' ? 'dir' : type === '2' ? 'symlink' : 'file'
@@ -551,6 +574,10 @@ class TarExtractor {
     for (let index = 1; index < parts.length; index += 1) {
       const relative = parts.slice(0, index).join('/')
       if (this.existing.has(relative)) continue
+      // Every ancestor directory is a host inode the archive never counts
+      // as an entry; deep crafted paths otherwise create filesystem objects
+      // far beyond the entry cap (#980).
+      this.budgetObject()
       const path = join(this.destination, ...parts.slice(0, index))
       await mkdir(path, { mode: 0o755 })
       await chmod(path, 0o755)
@@ -575,6 +602,14 @@ class TarExtractor {
       this.paxNext = parsePaxRecords(data)
     } else if (meta.type === 'g') {
       for (const [key, value] of parsePaxRecords(data)) this.paxGlobal.set(key, value)
+      // Global records never expire, so without an aggregate bound a stream
+      // of small 'g' headers grows the map — and the per-entry copy of it —
+      // without ever tripping the single-header cap (#980).
+      let globalBytes = 0
+      for (const [key, value] of this.paxGlobal) globalBytes += key.length + value.length
+      if (this.paxGlobal.size > MAX_PAX_GLOBAL_KEYS || globalBytes > MAX_PAX_BYTES) {
+        throw invalidContext('tar global pax records exceed their aggregate cap')
+      }
     } else if (meta.type === 'L') {
       this.longName = Buffer.from(data).toString('utf8').replace(/\0.*$/s, '')
     } else if (meta.type === 'K') {

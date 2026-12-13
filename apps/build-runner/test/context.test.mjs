@@ -283,3 +283,55 @@ test('rejects a highly compressible decompression bomb', async () => {
     await assert.rejects(() => stat(destination))
   })
 })
+
+test('metadata headers count against the entry and byte budgets', async () => {
+  // #980: x/g/L/K headers used to bypass both caps, so a crafted archive of
+  // metadata-only entries grew memory without ever tripping maxEntries.
+  await withDestination(async (destination) => {
+    const entries = []
+    for (let i = 0; i < 40; i += 1) {
+      entries.push(tarEntry({ name: `PaxHeaders/${i}`, type: 'x' }, paxRecord('path', `f${i}`)))
+      entries.push(tarEntry({ name: `f${i}` }, Buffer.from('x')))
+    }
+    const archive = gzipContext(tar(entries))
+    await assert.rejects(
+      extract(destination, archive, { maxEntries: 40 }),
+      (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED'),
+      'metadata headers must consume the entry budget like file entries do'
+    )
+  })
+})
+
+test('global pax records are bounded in aggregate', async () => {
+  // #980: one 'g' header is byte-capped, but a stream of small ones merged
+  // into paxGlobal without limit — and every later entry copied the map.
+  await withDestination(async (destination) => {
+    const entries = []
+    for (let i = 0; i < 40; i += 1) {
+      entries.push(
+        tarEntry({ name: `PaxHeaders/g${i}`, type: 'g' }, paxRecord(`k${i}`, 'v'.repeat(2048)))
+      )
+    }
+    entries.push(tarEntry({ name: 'file' }, Buffer.from('x')))
+    const archive = gzipContext(tar(entries))
+    await assert.rejects(
+      extract(destination, archive),
+      (error) => isRunnerError(error, 'BUILD_CONTEXT_INVALID'),
+      'global pax records must be bounded in aggregate, not only per header'
+    )
+  })
+})
+
+test('implicit ancestor directories count against the entry cap', async () => {
+  // #980: ensureParents created host directories for deep crafted paths
+  // without counting anything, exhausting inodes beyond maxEntries.
+  await withDestination(async (destination) => {
+    const deep = Array.from({ length: 60 }, (_, i) => `d${i}`).join('/')
+    const archive = gzipContext(tar([tarEntry({ name: `${deep}/file` }, Buffer.from('x'))]))
+    await assert.rejects(
+      extract(destination, archive, { maxEntries: 20 }),
+      (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED'),
+      'created ancestor directories must consume the entry budget'
+    )
+  })
+})
