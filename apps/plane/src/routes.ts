@@ -14,6 +14,8 @@ import {
   routeIndexEtag,
 } from './edgeRouteIndex.js'
 import { createPreviewHandler, teardownPreviews, wakeAppPreviews } from './gitPreviews.js'
+import { authorizePreviewLabelActor } from './gitProviders/previewApproval.js'
+import type { GitWebhookEvent } from './gitProviders/types.js'
 import { ifNoneMatchMatches } from './httpCache.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
@@ -327,6 +329,12 @@ export function createApp(deps: AppDeps): Hono {
   // bearer-authenticated management API; the edge proxy is expected to expose
   // only this exact path on hooks.<base-domain> when gitdeploy is enabled.
   const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain
+  const authorizePreviewLabel = (event: GitWebhookEvent) =>
+    authorizePreviewLabelActor(event, {
+      pool: deps.pool,
+      secrets: deps.secrets,
+      ...(deps.gitBinding ?? {}),
+    })
   const previews = {
     handler: createPreviewHandler({
       ...(previewDomain ? { previewDomain } : {}),
@@ -344,6 +352,7 @@ export function createApp(deps: AppDeps): Hono {
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
     secrets: deps.secrets,
     previews,
+    authorizePreviewLabel,
     ...(deps.gitCompare ? { compare: { ...deps.gitCompare, secrets: deps.secrets } } : {}),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
@@ -355,6 +364,7 @@ export function createApp(deps: AppDeps): Hono {
         pool: deps.pool,
         secrets: deps.secrets,
         previews,
+        authorizePreviewLabel,
         ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
       })
     }

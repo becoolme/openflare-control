@@ -16,6 +16,7 @@ import {
   shaHex,
   summarizePullRequest,
 } from './shared.js'
+import { boundedLogin } from './forge.js'
 import type {
   GitProvider,
   GitWebhookDelivery,
@@ -161,6 +162,7 @@ function lenientWebhookEvent(
         ? rawInstallationId
         : null
   const pullRequest = eventType === 'pull_request' ? pullRequestSummary(payload) : undefined
+  const sender = objectOrNull(payload.sender)
   return {
     provider: 'github',
     deliveryId,
@@ -171,6 +173,7 @@ function lenientWebhookEvent(
     ref: typeof payload.ref === 'string' ? payload.ref.slice(0, 512) : null,
     branch: null,
     commitSha: typeof payload.after === 'string' ? payload.after.slice(0, 40) : null,
+    actorLogin: boundedLogin(sender?.login),
     ...(pullRequest ? { pullRequest } : {}),
   }
 }
