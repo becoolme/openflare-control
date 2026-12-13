@@ -279,37 +279,83 @@ for (const [label, entry, pattern] of [
   })
 }
 
-test('archive member count beyond the bound is rejected before extraction', () => {
-  const f = fixture()
-  try {
-    const sha = f.writeArchive()
-    // The honest fixture carries ten members; a bound below that must refuse
-    // the archive before a single byte is written, and nothing may extract.
-    const result = f.run([f.archive, '--sha256', sha], { RESTORE_ARCHIVE_MAX_MEMBERS: '5' })
-    assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /exceeds the member count bound of 5/)
-    assert.match(result.stderr, /not a valid or safe backup archive/)
-    assert.equal(existsSync(f.configRoot), false)
-  } finally {
-    f.cleanup()
-  }
-})
+for (const [label, env, entry, pattern] of [
+  ['member count', { OPENFLARE_RESTORE_MAX_MEMBERS: '3' }, {}, /more than 3 members/],
+  [
+    'single member size',
+    { OPENFLARE_RESTORE_MAX_MEMBER_BYTES: '1024' },
+    { extraEntries: [{ name: 'assets/oversized', content: Buffer.alloc(2048) }] },
+    /per-member limit/,
+  ],
+  ['expanded size', { OPENFLARE_RESTORE_MAX_TOTAL_BYTES: '120' }, {}, /restore limit/],
+  [
+    'implicit directory count',
+    { OPENFLARE_RESTORE_MAX_MEMBERS: '12' },
+    { extraEntries: [{ name: 'state/deep/a/b/c/file', content: 'x' }] },
+    /more than 12 filesystem entries/,
+  ],
+  [
+    'filesystem quota',
+    { OPENFLARE_RESTORE_MIN_FREE_BYTES: '999999999999999999' },
+    {},
+    /extraction must leave at least 999999999999999999 bytes free/,
+  ],
+]) {
+  test(`archive ${label} limit is enforced before extraction writes as root`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive(backupBytes(entry))
+      const result = f.run([f.archive, '--sha256', sha], env)
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, pattern)
+      assert.match(result.stderr, /not a valid or safe backup archive/)
+      assert.equal(existsSync(f.configRoot), false)
+      const calls = existsSync(f.dockerLog) ? readFileSync(f.dockerLog, 'utf8') : ''
+      assert.doesNotMatch(calls, /docker compose/)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
 
-test('archive inflation beyond the uncompressed size bound is rejected before extraction', () => {
-  const f = fixture()
-  try {
-    const sha = f.writeArchive()
-    // The fixture payload inflates well past 100 uncompressed bytes while
-    // its gzip stream stays small — the compression ratio is the attack.
-    const result = f.run([f.archive, '--sha256', sha], { RESTORE_ARCHIVE_MAX_BYTES: '100' })
-    assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /inflates beyond the uncompressed size bound of 100 bytes/)
-    assert.match(result.stderr, /not a valid or safe backup archive/)
-    assert.equal(existsSync(f.configRoot), false)
-  } finally {
-    f.cleanup()
-  }
-})
+for (const [name, value] of [
+  ['OPENFLARE_RESTORE_MAX_MEMBERS', '0'],
+  ['OPENFLARE_RESTORE_MAX_MEMBER_BYTES', 'not-a-number'],
+  ['OPENFLARE_RESTORE_MAX_TOTAL_BYTES', '-1'],
+  ['OPENFLARE_RESTORE_MIN_FREE_BYTES', '0'],
+]) {
+  test(`invalid ${name} fails closed before extraction`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive()
+      const result = f.run([f.archive, '--sha256', sha], { [name]: value })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, new RegExp(name))
+      assert.equal(existsSync(f.configRoot), false)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+for (const [name, value, pattern] of [
+  ['RESTORE_ARCHIVE_MAX_MEMBERS', '5', /more than 5 members/],
+  ['RESTORE_ARCHIVE_MAX_BYTES', '100', /restore limit/],
+]) {
+  test(`legacy ${name} still bounds extraction`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive()
+      const result = f.run([f.archive, '--sha256', sha], { [name]: value })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, pattern)
+      assert.match(result.stderr, /not a valid or safe backup archive/)
+      assert.equal(existsSync(f.configRoot), false)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
 
 test('honest archives pass the default extraction bounds', () => {
   const f = fixture()
