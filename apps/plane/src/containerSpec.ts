@@ -118,6 +118,7 @@ export const containerImageRef = z
       parseImageReference(v)
       return true
     } catch {
+      // ignore: the parser's rejection is the validation verdict; zod reports the issue
       return false
     }
   }, 'invalid image reference')
