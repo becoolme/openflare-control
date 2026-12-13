@@ -261,7 +261,12 @@ export function verifySignedAdvisoryFeed(
   if (!isPlainObject(raw)) fail('ADVISORY_FEED_INVALID', 'signed feed must be an object')
   if (raw.schemaVersion !== 1) fail('ADVISORY_FEED_INVALID', 'unsupported envelope schemaVersion')
   if (raw.algorithm !== 'ed25519') fail('ADVISORY_FEED_INVALID', 'unsupported signature algorithm')
-  if (typeof raw.keyId !== 'string' || !raw.keyId) fail('ADVISORY_FEED_INVALID', 'missing keyId')
+  // The keyId is embedded in error messages that updaters log verbatim, so
+  // it must never carry control characters — this allowlist matches the
+  // shape the signing tooling already enforces when issuing feeds.
+  if (typeof raw.keyId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(raw.keyId)) {
+    fail('ADVISORY_FEED_INVALID', 'missing or malformed keyId')
+  }
   const trusted = trustedKeys?.[raw.keyId]
   if (typeof trusted !== 'string' || !trusted) {
     fail('ADVISORY_FEED_UNKNOWN_KEY', `feed is signed by an untrusted key: ${raw.keyId}`)

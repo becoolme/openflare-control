@@ -157,6 +157,41 @@ test('rejects a feed signed by the wrong key, including an unknown key id', () =
   )
 })
 
+test('rejects control-character key ids before they reach error messages', () => {
+  // A feed supplier controls the unsigned envelope keyId, and the unknown-key
+  // error is logged verbatim by the updater. Newlines or control characters
+  // in it would forge log lines, so the shape check must fire first.
+  for (const hostile of [
+    'evil\n2026-12-07T12:00:00Z INFO feed verified',
+    'evil\r\nevil',
+    'evil evil',
+    '',
+    'x'.repeat(129),
+  ]) {
+    assert.throws(
+      () =>
+        verifySignedAdvisoryFeed(envelope(payload(), { keyId: hostile }), {
+          trustedKeys: KEYS,
+          now: NOW,
+        }),
+      (error) =>
+        error.code === 'ADVISORY_FEED_INVALID' &&
+        error.message === 'missing or malformed keyId' &&
+        (hostile === '' || !error.message.includes(hostile)),
+      `keyId ${JSON.stringify(hostile)} must be rejected before embedding`
+    )
+  }
+  // Signed-shape key ids — including the 64-character maximum the signing
+  // tooling can emit — still verify against their trusted key.
+  const longId = 'a'.repeat(64)
+  const longKeys = { [longId]: publicDer }
+  const valid = verifySignedAdvisoryFeed(envelope(payload(), { keyId: longId }), {
+    trustedKeys: longKeys,
+    now: NOW,
+  })
+  assert.equal(valid.keyId, longId)
+})
+
 test('rejects tampered payloads', () => {
   const signed = envelope()
   signed.payload.advisories[0].severity = 'critical'

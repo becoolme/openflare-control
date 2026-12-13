@@ -497,6 +497,18 @@ const requiredTokens = [
     tokens: ['readBoundedResponseJson'],
   },
   {
+    file: 'scripts/release/lib/installer-release.mjs',
+    why: 'release verification downloads are time-bounded and byte-capped while streaming',
+    tokens: [
+      'RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS',
+      'RELEASE_ASSET_MAX_BYTES',
+      'signal: AbortSignal.timeout(timeoutMs)',
+      'readBoundedAssetText',
+      'total > maxBytes',
+      'reader.cancel',
+    ],
+  },
+  {
     file: 'apps/updater/lib/cloudflareDns.mjs',
     why: 'Cloudflare API responses are byte-capped before JSON parsing',
     tokens: ['readBoundedResponseJson'],
