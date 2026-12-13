@@ -182,6 +182,35 @@ maybe('backup module e2e', () => {
     await rm(outside, { force: true })
   })
 
+  it('refuses a symlinked artifact even when it resolves inside the backup directory', async () => {
+    // The download open must be atomic with the check (O_NOFOLLOW): a symlink
+    // is refused outright, not merely when it escapes. Otherwise the runner —
+    // which can write the shared directory — can pass containment with a
+    // regular file and swap in a symlink before the stream open, and the
+    // plane streams any file it can read. A static inside-pointing symlink is
+    // the deterministic probe of the same invariant: if the open follows
+    // symlinks at all, this download succeeds.
+    const target = `openflare-backup-inside-target-${Date.now()}.bin`
+    await writeFile(join(backupDir, target), 'inside-target-content')
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const file = `openflare-backup-2026-01-05T00-00-00Z-insymlink-${jobId}.tar.gz`
+    await symlink(target, join(backupDir, file))
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      { outcome: 'done', artifact: { file, bytes: 21, sha256: 'd'.repeat(64) } },
+      runner
+    )
+    expect(done.status).toBe(200)
+    const res = await app.request(`/api/v1/backups/${jobId}/download`, { headers: auth })
+    expect(res.status).toBe(409)
+    expect(await res.text()).not.toContain('inside-target-content')
+    await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+    await rm(join(backupDir, target), { force: true })
+  })
+
   it('rejects malformed completion reports honestly', async () => {
     const created = await call('POST', '/api/v1/backups', {})
     const jobId = created.body.data.id as string
