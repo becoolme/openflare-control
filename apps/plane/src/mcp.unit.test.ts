@@ -1,3 +1,4 @@
+import { createServer, type AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
@@ -484,6 +485,32 @@ describe('OAuth client ID metadata documents', () => {
     }) as typeof fetch)
     const response = await oversized.request(`/oauth/authorize?${authorizationQuery()}`)
     expect(response.status).toBe(400)
+  })
+
+  it('rejects a loopback IP literal before the production transport connects', async () => {
+    let connections = 0
+    const server = createServer((socket) => {
+      connections += 1
+      socket.destroy()
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => resolve())
+    })
+    try {
+      const port = (server.address() as AddressInfo).port
+      const app = createOAuthApp(
+        { pool: pool as never, adminToken: 'x'.repeat(32), secrets },
+        config
+      )
+      const response = await app.request(
+        `/oauth/authorize?${authorizationQuery(`https://127.0.0.1:${port}/oauth/client.json`)}`
+      )
+      expect(response.status).toBe(400)
+      expect(connections).toBe(0)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 
   it('rejects private DNS answers before fetching client metadata', async () => {
