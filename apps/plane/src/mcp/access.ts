@@ -151,11 +151,13 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   // Data archives and backup data flow. A backup archive is a full plane dump;
   // a D1 export produces a whole-database archive and its download link is a
   // bearer capability (the signature is the credential) usable outside the MCP
-  // session; destinations and volume
-  // policies decide where backup data is copied; triggering a backup produces
-  // an archive that leaves the plane through those destinations.
+  // session, as is the presigned downloadUrl on each successful entry of the
+  // volume-backup history; destinations and volume policies decide where
+  // backup data is copied; triggering a backup produces an archive that
+  // leaves the plane through those destinations.
   'POST /api/v1/backups': exportUnavailable,
   'GET /api/v1/backups/:id/download': exportUnavailable,
+  'GET /api/v1/backups/volumes/:volumeId/history': exportUnavailable,
   'POST /api/v1/backup-destinations': exportUnavailable,
   'PATCH /api/v1/backup-destinations/:id': exportUnavailable,
   'DELETE /api/v1/backup-destinations/:id': exportUnavailable,
@@ -167,9 +169,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url':
     exportUnavailable,
 
-  // Reviewed backup bookkeeping: history/status reads, schedule/retention
-  // settings and removal of history rows or volume policies. None returns
-  // archive bytes or secret material (destination secret keys are write-only).
+  // Reviewed backup bookkeeping: status reads, schedule/retention settings
+  // and removal of history rows or volume policies. None returns archive
+  // bytes, a presigned download link or secret material (destination secret
+  // keys are write-only). The volume history read is denied above because
+  // its entries carry presigned download URLs.
   'GET /api/v1/backups': reviewedAllowed,
   'GET /api/v1/backups/:id': reviewedAllowed,
   'DELETE /api/v1/backups/:id': reviewedAllowed,
@@ -178,7 +182,6 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/backups/volumes': reviewedAllowed,
   'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': reviewedAllowed,
   'DELETE /api/v1/backups/volumes/policies': reviewedAllowed,
-  'GET /api/v1/backups/volumes/:volumeId/history': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/restores': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': reviewedAllowed,
   'GET /api/v1/backup-destinations': reviewedAllowed,

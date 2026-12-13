@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { auditHint, recordAudit } from '../audit.js'
+import { auditHint, recordAudit, viaMcp } from '../audit.js'
 import { presignGetObject } from '../s3Client.js'
 import {
   VOLUME_BACKUP_CAPABILITY,
@@ -390,11 +390,22 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
       )
       if (!exists) throw new OfControlError(404, 'Volume not found', 'OF_VOLUME_NOT_FOUND')
     }
+    // The MCP policy denies this route before dispatch; this guard is
+    // defense in depth so an MCP-dispatched request never receives the
+    // presigned bearer download URL (or loads destination secrets) even if
+    // the policy classification changes.
+    const includeDownloadUrl = !viaMcp(c)
     const destinations = new Map<string, LoadedDestination | null>()
     const backups = []
     for (const r of history) {
       let downloadUrl: string | null = null
-      if (r.status === 'DONE' && !r.deleted_at && r.object_key && r.destination_id) {
+      if (
+        includeDownloadUrl &&
+        r.status === 'DONE' &&
+        !r.deleted_at &&
+        r.object_key &&
+        r.destination_id
+      ) {
         const destId = String(r.destination_id)
         if (!destinations.has(destId)) {
           destinations.set(destId, await loadDestination(deps.pool, deps.secrets, destId))

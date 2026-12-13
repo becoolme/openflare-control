@@ -157,7 +157,8 @@ rotate, reveal or revoke control-plane credentials; manage sign-in, sessions,
 multi-factor authentication, step-up policy, member API keys or team membership; exchange CLI
 credentials; expose render inputs; return persistent generated application
 secrets; change team authorization settings; write or export the audit log; or
-create, return or link to data archives (backup triggers and downloads, D1
+create, return or link to data archives (backup triggers and downloads, the
+volume-backup history whose entries carry presigned download links, D1
 exports and their signed download links) or change where backup data is sent
 (backup destinations, volume backup policies) are hard-denied before dispatch
 with `OF_MCP_OPERATION_DENIED`. The

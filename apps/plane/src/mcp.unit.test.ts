@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { Hono } from 'hono'
 import { createAdminApp } from './admin/index.js'
+import { registerVolumeBackups } from './admin/volumeBackups.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { classifyManagementCredential } from './mcp/principal.js'
 import {
@@ -244,6 +246,7 @@ describe('MCP operation access policy', () => {
       ['POST', '/api/v1/cli-auth/exchange'],
       ['GET', '/api/v1/cells/:cellId/render-inputs'],
       ['GET', '/api/v1/backups/:id/download'],
+      ['GET', '/api/v1/backups/volumes/:volumeId/history'],
       ['POST', '/api/v1/backups'],
       ['POST', '/api/v1/backup-destinations'],
       ['PATCH', '/api/v1/backup-destinations/:id'],
@@ -256,6 +259,89 @@ describe('MCP operation access policy', () => {
     expect(isMcpOperationDenied(policy, 'POST', '/api/v1/cells')).toBe(false)
     expect(isMcpOperationDenied(policy, 'GET', '/api/v1/cells')).toBe(false)
     expect(isMcpOperationDenied(policy, 'GET', '/api/v1/backups')).toBe(false)
+  })
+
+  it('never presigns a volume-backup download URL for an MCP-dispatched history request', async () => {
+    // Defense in depth behind the route-level MCP denial above: even if a
+    // history request is dispatched into the management app as an MCP call,
+    // the handler must not mint the presigned bearer download URL (and must
+    // not load the destination secrets needed to sign one).
+    const queries: string[] = []
+    const created = new Date('2026-01-01T00:00:00Z')
+    const pool = {
+      query: async (text: string) => {
+        queries.push(text)
+        if (text.includes('from plane_volume_backups')) {
+          return {
+            rows: [
+              {
+                id: 'vbk_dummy1',
+                volume_id: 'vol_dummy1',
+                team_id: 'dummy-team',
+                cluster_id: 'dummy-cell',
+                container_id: 'dummy-container',
+                volume_name: 'data',
+                container_name: 'app',
+                op_id: 'dummy-op',
+                kind: 'manual',
+                status: 'DONE',
+                destination_id: 'dummy-destination',
+                object_key: 'prefix/volumes/dummy-team/vol_dummy1/backup.tar.zst.age',
+                bytes: 123,
+                sha256: 'a'.repeat(64),
+                stopped_container: false,
+                error: null,
+                created_at: created,
+                started_at: created,
+                finished_at: created,
+                deleted_at: null,
+                protected: false,
+                protected_at: null,
+                protected_by: null,
+              },
+            ],
+          }
+        }
+        if (text.includes('from plane_backup_destinations')) {
+          return {
+            rows: [
+              {
+                id: 'dummy-destination',
+                name: 'dummy',
+                endpoint: 'https://s3.example.invalid',
+                bucket: 'dummy-bucket',
+                access_key: 'dummy-access-key',
+                secret_key: 'dummy-secret-key',
+                region: 'auto',
+                prefix: 'prefix',
+              },
+            ],
+          }
+        }
+        return { rows: [] }
+      },
+    }
+    const app = new Hono()
+    registerVolumeBackups(app, {
+      pool,
+      secrets: { encrypt: (v: string) => v, decrypt: (v: string) => v },
+    } as never)
+
+    const historyBody = (body: unknown) =>
+      body as { data: { backups: { status: string; downloadUrl: string | null }[] } }
+    const direct = await app.request('/api/v1/backups/volumes/vol_dummy1/history')
+    expect(direct.status).toBe(200)
+    const directBody = historyBody(await direct.json())
+    expect(directBody.data.backups[0]!.downloadUrl).toContain('X-Amz-Signature=')
+
+    queries.length = 0
+    const viaMcp = await app.request('/api/v1/backups/volumes/vol_dummy1/history', undefined, {
+      auditVia: { kind: 'mcp', clientId: 'dummy-client', principal: 'api-key:dummy' },
+    })
+    expect(viaMcp.status).toBe(200)
+    const viaMcpBody = historyBody(await viaMcp.json())
+    expect(viaMcpBody.data.backups[0]).toMatchObject({ status: 'DONE', downloadUrl: null })
+    expect(queries.some((text) => text.includes('plane_backup_destinations'))).toBe(false)
   })
 
   it('enforces every available:false decision at runtime, with no silent drops', () => {
