@@ -157,3 +157,9 @@ same change. Read the current settings with
 `gh api repos/<repo>/branches/main/protection` and write them with
 `gh api -X PUT .../protection`. Otherwise PRs wait forever for a check that no
 longer exists, or the new job is not enforced.
+
+Two CI jobs are deliberately not required checks. `changes` only picks which
+lanes run, and every lane falls back to running when it fails. `installer`
+runs the installer harness only when its inputs change; the required `image`
+job fails unless `installer` passed or was skipped. A required check that open
+PRs never report would block all of them.
