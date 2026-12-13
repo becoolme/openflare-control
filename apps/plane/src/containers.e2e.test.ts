@@ -12,6 +12,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { collectRenderInputs } from './renderInputs.js'
 import type { BundleStore } from 'openflare-control'
 import { TEMPLATE_CONTAINER_IMAGE } from './workerTemplates.js'
 import { testMetricsStore } from './metrics/testing.js'
@@ -44,6 +45,7 @@ maybe('containers API e2e', () => {
     `export class Sandbox {}\nexport default { fetch: () => new Response('ctr') }`
   )
   const digest = createHash('sha256').update(bundle).digest('hex')
+  const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
 
   async function call(method: string, path: string, body?: unknown): Promise<any> {
     const res = await app.request(path, {
@@ -121,7 +123,7 @@ maybe('containers API e2e', () => {
       pool,
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
-      secrets: createSecretsCipher('test-secrets-cipher-key-0001'),
+      secrets: cipher,
       signing: resolvePlaneSigningKey('containers-signing-secret-0123456789abcdef'),
     })
     await provisionCell(cell)
@@ -547,6 +549,79 @@ maybe('containers API e2e', () => {
     expect(JSON.stringify(gated.body)).not.toMatch(/rc_[0-9a-f]{24}/)
     const listed = await call('GET', detailPath)
     expect(JSON.stringify(listed.body)).not.toMatch(/rc_[0-9a-f]{24}/)
+  })
+
+  it('projects worker container registry credentials with their owning tenant', async () => {
+    const renderCell = `ctr-render-${suffix}`
+    await provisionCell(renderCell)
+    await setCapabilities(renderCell, { ...BASE_CAPS, containerRegistryCredentials: true })
+    await createWorker(renderCell, team, 'rendercred')
+    const credential = async (name: string, password: string) => {
+      const created = await call('POST', `/api/v1/teams/${team}/registry-credentials`, {
+        name,
+        registry: 'registry.example.com',
+        username: 'bot',
+        password,
+        repositoryPrefix: 'team/',
+      })
+      expect(created.status).toBe(201)
+      return created.body.data.credentialRef as string
+    }
+    const directRef = await credential('render-direct', 'pat-direct')
+    const namedRef = await credential('render-named', 'pat-named')
+    const path = versionsPath(renderCell, team, 'rendercred')
+    const version = `rendercred-${suffix}`
+    const created = await call(
+      'POST',
+      path,
+      containerVersion(
+        version,
+        [
+          {
+            className: 'Sandbox',
+            schedulingPolicy: 'default',
+            imageName: IMAGE,
+            imageCredentialRef: directRef,
+          },
+          {
+            className: 'Legacy',
+            schedulingPolicy: 'durable_object',
+            namedImages: [{ name: 'runner', image: IMAGE, credentialRef: namedRef }],
+          },
+        ],
+        {
+          durableObjectClasses: [
+            { className: 'Sandbox', enableSql: true },
+            { className: 'Legacy', enableSql: true },
+          ],
+        }
+      )
+    )
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const activated = await call('POST', `${path}/${version}/activate`, {})
+    expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+
+    const render = await collectRenderInputs(pool, renderCell, cipher)
+    expect(render.containerRegistry).toEqual({
+      [directRef]: {
+        schema: 'of-container-registry-credential/v1',
+        tenantId: team,
+        registry: 'registry.example.com',
+        username: 'bot',
+        password: 'pat-direct',
+        repositoryPrefix: 'team/',
+        credentialRevision: 1,
+      },
+      [namedRef]: {
+        schema: 'of-container-registry-credential/v1',
+        tenantId: team,
+        registry: 'registry.example.com',
+        username: 'bot',
+        password: 'pat-named',
+        repositoryPrefix: 'team/',
+        credentialRevision: 1,
+      },
+    })
   })
 
   it('deploys the container template on a cell with the containers capability', async () => {
