@@ -954,7 +954,11 @@ the logical `namespace_id` or `bucket_name` in a Worker binding. Each new
 version pins the matching physical address used by cell operations in the
 same team and cell. Recreating a resource allocates a fresh physical ID.
 Deleting a resource referenced by a selected version or reactivating a
-version pinned to a retired resource returns 409.
+version pinned to a retired resource returns 409. Version creation carrying
+an R2 binding requires the cell's `r2` capability bit — the bit is reported
+only when the cell has an R2 backend wired — and returns
+`409 OF_CELL_CAPABILITY_MISSING` otherwise, the same gate KV (`kv`) and D1
+(`d1`) bindings already apply.
 
 Legacy rows return `shared_storage: false`. Existing versions keep their
 original addresses. A name-based R2 binding or a logical KV binding can
