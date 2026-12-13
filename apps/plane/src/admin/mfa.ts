@@ -1582,7 +1582,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
         recoveryCodes: cleared.recoveryCodes,
         sessionsRevoked,
         mcpGrantsRevoked,
-        memberApiKeysRevoked: memberApiKeysRevoked ?? 0,
+        revokedApiKeyCount: memberApiKeysRevoked ?? 0,
       },
     })
     if (cleared.totp || cleared.passkeys > 0)

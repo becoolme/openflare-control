@@ -531,6 +531,50 @@ maybe('member api keys e2e', () => {
     ).toBe(401)
   })
 
+  it('rotation revokes keys minted under the previous member credential', async () => {
+    const member = await createMember('rotate')
+    const signed = await signIn(member.login, member.credential)
+    const expiresAt = new Date(Date.now() + 2 * 86_400_000).toISOString()
+    const stale = await createKey(signed.token, {
+      label: 'before rotation',
+      expiresAt,
+      password: member.credential,
+    })
+    const staleToken = stale.body.data.key.token as string
+    expect((await call('GET', '/api/v1/identity', bearer(staleToken))).status).toBe(200)
+
+    const rotated = await master('POST', `/api/v1/members/${member.login}/rotate`)
+    const newCredential = rotated.data.credential as string
+    expect(newCredential).toMatch(/^ofm_[0-9a-f]{64}$/)
+    expect(rotated.data.memberApiKeysRevoked).toBe(1)
+
+    // The pre-rotation key is dead instead of re-binding to the new
+    // credential, and the session it was minted from ended with the rotation.
+    expect((await call('GET', '/api/v1/identity', bearer(staleToken))).status).toBe(401)
+    expect((await call('GET', '/api/v1/auth/member-api-keys', session(signed.token))).status).toBe(
+      401
+    )
+
+    // The rotated credential still mints usable keys.
+    const fresh = await signIn(member.login, newCredential)
+    const replacement = await createKey(fresh.token, {
+      label: 'after rotation',
+      expiresAt,
+      password: newCredential,
+    })
+    expect(
+      (await call('GET', '/api/v1/identity', bearer(replacement.body.data.key.token))).status
+    ).toBe(200)
+
+    const audit = await pool.query(
+      `select details from plane_audit_events
+        where action='member.rotate' and resource_id=$1 and outcome='success'
+        order by occurred_at desc limit 1`,
+      [member.login]
+    )
+    expect(audit.rows[0]?.details?.revokedApiKeyCount).toBe(1)
+  })
+
   it('enforces the operator policy for minting, use, maximum expiry and active-key count', async () => {
     const member = await createMember('policy')
     const signed = await signIn(member.login, member.credential)

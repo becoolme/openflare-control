@@ -384,10 +384,29 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       [c.req.param('login'), sha256(credential)]
     )
     if (!account) throw new OfControlError(404, 'Active member not found')
-    // A rotated credential ends every console session it opened.
+    // A rotated credential ends every console session it opened and every
+    // member API key minted from it. Rotating is the remedy for a leaked
+    // credential: a key created before the rotation must not re-bind to the
+    // new credential and keep the member's access.
     const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
-    if (revoked) auditHint(c, { details: { sessionsRevoked: revoked } })
-    return c.json({ data: { login: account.login, credential } })
+    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
+      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+      [account.login]
+    )
+    if (revoked || memberApiKeysRevoked)
+      auditHint(c, {
+        details: {
+          ...(revoked ? { sessionsRevoked: revoked } : {}),
+          ...(memberApiKeysRevoked ? { revokedApiKeyCount: memberApiKeysRevoked } : {}),
+        },
+      })
+    return c.json({
+      data: {
+        login: account.login,
+        credential,
+        memberApiKeysRevoked: memberApiKeysRevoked ?? 0,
+      },
+    })
   })
   app.delete(base + '/:login', async (c) => {
     const [account] = await rows(
@@ -405,7 +424,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       auditHint(c, {
         details: {
           ...(revoked ? { sessionsRevoked: revoked } : {}),
-          ...(memberApiKeysRevoked ? { memberApiKeysRevoked } : {}),
+          ...(memberApiKeysRevoked ? { revokedApiKeyCount: memberApiKeysRevoked } : {}),
         },
       })
     return c.json({
