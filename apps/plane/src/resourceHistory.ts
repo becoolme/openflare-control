@@ -5,6 +5,11 @@ import type { CellReport, CellReportResources } from './cellReport.js'
 import { DO_USAGE_FIELDS, ingestCellReport } from './metrics/ingest.js'
 import type { MetricsStore } from './metrics/store.js'
 
+/** Same placement-match skew the meter batch route applies — a cell may
+ * attribute usage slightly outside a worker's exact tenure, never arbitrarily
+ * far. */
+const METER_PLACEMENT_SKEW_MS = 120_000
+
 const fiveMinutes = 300_000
 const hour = 3_600_000
 const periods = new Map([
@@ -149,10 +154,62 @@ export async function storeCellReport(
   report: CellReport,
   sampledAt: Date
 ) {
-  const { deduped } = ingestCellReport(store, report)
-  const { resources } = report
   const connection = await pool.connect()
   try {
+    // #999: the report's team/tenant labels are cell-controlled input, but
+    // they end up in series labels that user alert rules match by team and
+    // in the billing CPU write. The plane's own records are the only
+    // source of truth: derive each container's team from plane_containers
+    // and drop tenant usage for teams with nothing serving on this cell —
+    // before any store or Postgres write, so every downstream consumer
+    // (metrics labels and the plane_usage_report_cpu billing insert alike)
+    // sees only honest attribution.
+    const ownership = await connection.query(
+      `select container_id, team_id from plane_containers where cluster_id=$1`,
+      [report.cellId]
+    )
+    const containerTeams = new Map(
+      ownership.rows.map((row) => [String(row.container_id), String(row.team_id)])
+    )
+    // Tenant validity is time-aware: usage for window [start,end] is honest
+    // only when a worker of the team was placed on this cell for that whole
+    // window (within the same skew allowance the meter route applies), per
+    // the trigger-maintained placement history. plane_workers.cluster_id
+    // alone would both forgive forgery after a move and drop honest usage
+    // reported just after one.
+    const validTeams = new Set<string>()
+    for (const row of (
+      await connection.query(
+        // Derivation mirrors the meter rollup: the worker id embeds the
+        // team before its first colon, and the placement row survives the
+        // worker's move or deletion — joining plane_workers here would drop
+        // exactly the honest end-of-tenure usage placements exist to cover.
+        `select distinct split_part(p.worker_id, ':', 1) as team_id
+           from plane_worker_placements p
+          where p.cell_id = $1
+            and strpos(p.worker_id, ':') > 1
+            and p.placed_at <= $2
+            and (p.removed_at is null or p.removed_at >= $3)`,
+        [
+          report.cellId,
+          new Date(report.sampledAtMs - (report.windowMs || 0) + METER_PLACEMENT_SKEW_MS),
+          new Date(report.sampledAtMs - METER_PLACEMENT_SKEW_MS),
+        ]
+      )
+    ).rows) {
+      validTeams.add(String(row.team_id))
+    }
+    for (const pod of report.pods) {
+      pod.tenants = pod.tenants.filter((tenant) => validTeams.has(tenant.tenantId))
+    }
+    if (report.containers) {
+      report.containers = report.containers.flatMap((container) => {
+        const teamId = containerTeams.get(container.containerId)
+        return teamId === undefined ? [] : [{ ...container, teamId }]
+      })
+    }
+    const { deduped } = ingestCellReport(store, report)
+    const { resources } = report
     await connection.query('begin')
     await connection.query(
       `insert into plane_team_cpu_usage(team_id,sampled_at,cell_id,cpu_ms)

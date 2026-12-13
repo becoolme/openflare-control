@@ -1049,4 +1049,80 @@ maybe('cell report e2e', () => {
     })
     expect((await call('DELETE', `/api/v1/cells/${other}`)).status).toBe(200)
   })
+  it('strips team labels and tenant usage the reporting cell does not own', async () => {
+    // The victim team exists in the plane but has nothing serving on this
+    // cell; the forged container belongs to the real team. Every poisoned
+    // label must be dropped or re-derived before the metrics store and the
+    // billing write see the report.
+    const victim = `victim-${suffix}`
+    const ctrId = `ctr-${suffix}`
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [victim, victim])
+    await pool.query(`insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)`, [
+      `prj_${suffix}`,
+      team,
+      'metrics-fixture',
+    ])
+    await pool.query(
+      `insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)`,
+      [`env_${suffix}`, `prj_${suffix}`, 'production']
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [ctrId, team, cell, `env_${suffix}`, 'fixture']
+    )
+    try {
+      const report = await fixtureReport()
+      report.pods[0].tenants.push({
+        tenantId: victim,
+        cpuSeconds: 42,
+        memoryRssBytes: 1024,
+        doStorage: [],
+      })
+      report.containers = [
+        {
+          containerId: ctrId,
+          teamId: victim,
+          instance: 'i-1',
+          sampledAtMs: report.sampledAtMs,
+          cpuSeconds: 3,
+        },
+        {
+          containerId: 'ctr-never-existed',
+          teamId: victim,
+          instance: 'i-2',
+          sampledAtMs: report.sampledAtMs,
+          cpuSeconds: 3,
+        },
+      ]
+      expect((await call('POST', `/api/internal/clusters/${cell}/of/metrics`, report)).status).toBe(
+        200
+      )
+
+      // Tenant series: honest team present, victim absent.
+      expect(metricsStore.latestTs('tenant', { cell, tenant_id: victim })).toBeNull()
+      expect(metricsStore.latestTs('tenant', { cell, tenant_id: team })).not.toBeNull()
+      // Container series: the known container carries the plane-derived team,
+      // never the forged victim label; the unknown container is dropped.
+      expect(
+        metricsStore.latestTs('container', { cell, container_id: ctrId, team_id: victim })
+      ).toBeNull()
+      expect(
+        metricsStore.latestTs('container', { cell, container_id: ctrId, team_id: team })
+      ).not.toBeNull()
+      expect(
+        metricsStore.latestTs('container', { cell, container_id: 'ctr-never-existed' })
+      ).toBeNull()
+      // Billing CPU must not attribute the forged tenant either.
+      const billing = await pool.query(
+        'select count(*)::int as n from plane_team_cpu_usage where team_id=$1 and cell_id=$2',
+        [victim, cell]
+      )
+      expect(billing.rows[0].n).toBe(0)
+    } finally {
+      await pool.query('delete from plane_containers where container_id=$1', [ctrId])
+      await pool.query('delete from plane_projects where project_id=$1', [`prj_${suffix}`])
+      await pool.query('delete from plane_teams where team_id=$1', [victim])
+    }
+  })
 })
