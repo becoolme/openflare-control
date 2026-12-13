@@ -150,6 +150,34 @@ maybe('d1 op serialization', () => {
     expect(await pendingOpCount(databaseId)).toBe(1)
   })
 
+  it('blocks queries while a restore or export op is pending', async () => {
+    const databaseId = await createDatabase()
+    const query = () =>
+      call('POST', `${base}/d1/databases/${databaseId}/query`, { sql: 'select 1' })
+    // A query racing a restore/promote/import would run against a
+    // half-restored tenant database, so it serializes like every other
+    // mutation. First without pending work: accepted.
+    expect((await query()).status).toBe(202)
+    await pool.query(
+      `update plane_d1_ops set status='DONE'
+        where cell_id=$1 and database_id=$2 and status='PENDING'`,
+      [cell, databaseId]
+    )
+    // With a time-travel pending: refused.
+    expect((await timeTravel(databaseId)).status).toBe(202)
+    expect((await query()).status).toBe(409)
+    expect(await pendingOpCount(databaseId)).toBe(1)
+    await pool.query(
+      `update plane_d1_ops set status='DONE'
+        where cell_id=$1 and database_id=$2 and status='PENDING'`,
+      [cell, databaseId]
+    )
+    // Concurrent query + restore: exactly one wins.
+    const responses = await Promise.all([query(), timeTravel(databaseId)])
+    expect(responses.map((response) => response.status).sort((a, b) => a - b)).toEqual([202, 409])
+    expect(await pendingOpCount(databaseId)).toBe(1)
+  })
+
   it('blocks migrations while a time-travel op is pending', async () => {
     const databaseId = await createDatabase()
     expect((await timeTravel(databaseId)).status).toBe(202)

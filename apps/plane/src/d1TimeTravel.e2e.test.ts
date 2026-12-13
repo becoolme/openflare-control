@@ -178,6 +178,20 @@ maybe('d1 time travel e2e', () => {
       after.body.data.opId,
     ])
     expect(row2.rows[0].payload).toEqual({ bookmark: 'pb' })
+    // clean up: never leave a PENDING op behind — with EXECUTE serialized
+    // against pending work it would 409 the next test's query too.
+    const dispatch2 = await call('GET', `/api/internal/clusters/${cell}/of/d1-ops`)
+    const seq2 = dispatch2.body.data.ops.find((o: any) => o.id === after.body.data.opId)?.seq
+    expect(seq2).toBeGreaterThan(0)
+    await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
+      acks: [
+        {
+          seq: seq2,
+          status: 'DONE',
+          result: { newEpoch: 3, newLsn: 6, previousBookmark: 'pb', newBookmark: 'nb2' },
+        },
+      ],
+    })
   })
 
   it('keeps user-SQL op payloads out of the ops listing', async () => {

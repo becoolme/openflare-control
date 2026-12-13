@@ -420,17 +420,24 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     await requireDatabase(deps, c.req.param('cellId'), id)
     const body = parse(d1QueryInput, await readJson(c))
     const opId = randomUUID()
-    await deps.pool.query(
-      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-       values ($1,$2,$3,'EXECUTE',$4,to_timestamp($5::double precision))`,
-      [
-        opId,
-        c.req.param('cellId'),
-        id,
-        { sql: body.sql, ...(body.params ? { params: body.params } : {}) },
-        body.expiresAt ?? null,
-      ]
-    )
+    // An EXECUTE against a database whose restore/promote/import is still
+    // pending would run concurrently with — or against — a half-restored
+    // tenant database, so it takes the same serialization every other D1
+    // mutation takes.
+    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client) => {
+      await assertNoPendingD1Work(client, c.req.param('cellId'), id)
+      await client.query(
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+         values ($1,$2,$3,'EXECUTE',$4,to_timestamp($5::double precision))`,
+        [
+          opId,
+          c.req.param('cellId'),
+          id,
+          { sql: body.sql, ...(body.params ? { params: body.params } : {}) },
+          body.expiresAt ?? null,
+        ]
+      )
+    })
     return c.json({ data: { opId, channel: 'd1' } }, 202)
   })
 
