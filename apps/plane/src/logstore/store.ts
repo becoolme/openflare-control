@@ -707,6 +707,26 @@ export class LogStore {
     }
   }
 
+  /**
+   * Delete every stored row belonging to one team across all day files.
+   * Rows carry the owning team resolved at ingest, so this covers worker
+   * and container logs alike. Used when the team is deleted: log rows are
+   * keyed by deterministic worker ids (`team:name`), and without a purge a
+   * recreated team with a same-named worker would reattach the dead team's
+   * log history. Best-effort by contract — anything missed still ages out
+   * with retention.
+   */
+  deleteTeamRows(teamId: string): number {
+    let deleted = 0
+    for (const file of this.dayFiles()) {
+      const db = this.existing(file.day)
+      if (!db) continue
+      const result = db.prepare('delete from logs where team_id=?').run(teamId)
+      deleted += Number(result.changes)
+    }
+    return deleted
+  }
+
   close(): void {
     for (const db of this.dbs.values()) db.close()
     this.dbs.clear()

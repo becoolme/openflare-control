@@ -343,6 +343,96 @@ maybe('member api keys e2e', () => {
     expect(sessionRead.text).toContain('obs-beta-message')
   })
 
+  it('purges a deleted team’s logs so a recreated same-named worker cannot reattach them', async () => {
+    const team = `mk-purge-${suffix}`.slice(0, 40)
+    const workerName = 'echo'
+    const workerId = `${team}:${workerName}`
+    await master('POST', '/api/v1/teams', { teamId: team, name: team })
+    const member = await createMember('purge', 'viewer')
+    await master('PUT', `/api/v1/teams/${team}/members/${member.login}`, { role: 'viewer' })
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/workers`, admin, {
+          teamId: team,
+          name: workerName,
+        })
+      ).status
+    ).toBe(201)
+
+    // One row in the log store (the primary) and one in the legacy SQL
+    // fallback — both keyed by the deterministic worker id.
+    logstore.writeBatch(cell, 'boot-purge', [
+      {
+        workerId,
+        teamId: team,
+        bootId: 'boot-purge',
+        seq: 1,
+        tsMs: Date.now(),
+        level: 'info',
+        kind: 'outcome',
+        message: 'purge-me-logstore',
+        outcome: 'ok',
+        status: 200,
+        code: null,
+        truncated: false,
+        invocationId: null,
+        meta: null,
+        fields: null,
+      } as never,
+    ])
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'boot-purge',1,$3,'purge-me-sql')`,
+      [cell, workerId, Date.now()]
+    )
+
+    // Positive control: the team's member reads both rows before teardown.
+    const firstSignIn = await signIn(member.login, member.credential)
+    const before = await call(
+      'GET',
+      `/api/v1/observability/logs?team=${team}`,
+      session(firstSignIn.token)
+    )
+    expect(before.status, before.text).toBe(200)
+    expect(before.text).toContain('purge-me-logstore')
+
+    // The original tenant tears everything down.
+    expect(
+      (await call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/${workerName}`, admin))
+        .status
+    ).toBe(200)
+    expect((await call('DELETE', `/api/v1/teams/${team}`, admin)).status).toBe(200)
+    expect(
+      (await pool.query('select count(*)::int as n from plane_logs where worker_id=$1', [workerId]))
+        .rows[0]!.n
+    ).toBe(0)
+    expect(logstore.query({ teamIds: [team], limit: 10 }).logs).toEqual([])
+
+    // The team id is recycled with a same-named worker: nothing may leak.
+    await master('POST', '/api/v1/teams', { teamId: team, name: team })
+    await master('PUT', `/api/v1/teams/${team}/members/${member.login}`, { role: 'viewer' })
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/workers`, admin, {
+          teamId: team,
+          name: workerName,
+        })
+      ).status
+    ).toBe(201)
+    const secondSignIn = await signIn(member.login, member.credential)
+    const after = await call(
+      'GET',
+      `/api/v1/observability/logs?team=${team}`,
+      session(secondSignIn.token)
+    )
+    expect(after.status, after.text).toBe(200)
+    expect(after.text).not.toContain('purge-me-logstore')
+    expect(after.body.data.logs).toEqual([])
+
+    await call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/${workerName}`, admin)
+    await call('DELETE', `/api/v1/teams/${team}`, admin)
+  })
+
   it('throttles member key last-used writes within one minute', async () => {
     const member = await createMember('touch')
     const signed = await signIn(member.login, member.credential)

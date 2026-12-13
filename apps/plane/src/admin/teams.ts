@@ -308,6 +308,16 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
           where v.team_id=$1 and v.purged_at is null`,
         [id]
       )
+      // Legacy plane_logs rows key on the deterministic worker id
+      // (`team:name`) and `ctr:<containerId>`: left behind, a recreated team
+      // with same-named workers reattaches the dead team's log history.
+      // Container ids must be resolved before their rows go away.
+      await client.query(
+        `delete from plane_logs
+          where worker_id like $1 || ':%'
+             or worker_id in (select 'ctr:' || container_id from plane_containers where team_id=$1)`,
+        [id]
+      )
       await client.query('delete from plane_containers where team_id=$1', [id])
       // Audit events are append-only and outlive the team (retention prunes them).
       await client.query('delete from plane_projects where team_id=$1', [id])
@@ -319,6 +329,18 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       throw error
     } finally {
       client.release()
+    }
+    // The log store lives outside PostgreSQL (per-day SQLite files) and
+    // cannot join the transaction; its rows carry the ingested team_id, so
+    // one sweep removes the dead team's worker and container logs alike.
+    // Best-effort like the asset payloads — anything missed still ages out
+    // with log retention.
+    if (deps.logstore) {
+      try {
+        deps.logstore.deleteTeamRows(id)
+      } catch {
+        // ignore: a failed sweep leaves rows to the retention window only
+      }
     }
     if (assetRows && deps.assetStore) {
       for (const row of assetRows.manifests) {

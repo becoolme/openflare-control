@@ -1139,7 +1139,9 @@ not in the control-plane PostgreSQL database. The store writes one database
 per UTC day under `PLANE_LOGS_DIR` (default
 `/var/lib/openflare/plane-logs`), uses write-ahead logging, and is deliberately
 outside the system backup set like the metrics store. Rows are idempotent on
-`(cell, worker, boot, seq)` and carry the owning `team_id` resolved at ingest.
+`(cell, worker, boot, seq)` and carry the owning `team_id` resolved at ingest;
+deleting a team purges its rows in both the log store and the legacy SQL
+fallback, so a recycled team id never reattaches the previous owner's history.
 `PLANE_LOG_RETENTION_DAYS` (default 7, maximum 365) deletes expired day files;
 `PLANE_LOGS_MAX_BYTES` (default 1 GiB, `0` disables the cap) deletes the
 oldest day files when the store exceeds the cap. `PLANE_LOGS_MAINTAIN_MS`
