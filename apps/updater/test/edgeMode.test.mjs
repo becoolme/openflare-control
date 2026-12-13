@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { edgeModeState, performEdgeModeSwitch } from '../lib/edgeMode.mjs'
+import { edgeModeState, performEdgeModeSwitch, timedFetch } from '../lib/edgeMode.mjs'
 import { CLOUDFLARE_EDGE_IPV4_CIDRS, CLOUDFLARE_EDGE_IPV6_CIDRS } from '../lib/cloudflareDns.mjs'
+import http from 'node:http'
 
 test('edgeModeState parses mode, trusted IPs and base domain', () => {
   const state = edgeModeState(
@@ -339,4 +340,46 @@ test('edge-mode failure redacts env-file secret values from the log and stored e
     fx.job.log.every((line) => !line.includes(secret)),
     'no log line contains the env-file secret'
   )
+})
+
+test('timedFetch aborts an in-flight body read at the overall deadline', async () => {
+  // The peer controls body timing independently of the header phase: headers
+  // arrive promptly, then the body stalls forever. The fetch deadline must
+  // cover the body read, or a stalled peer holds the edge-mode job
+  // non-terminal and every later mutating updater request 409s behind it.
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.write('{"stall":') // headers and a partial body arrive promptly…
+    // …then nothing ever again: no end, no further chunks.
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const started = Date.now()
+    const response = await timedFetch(`http://127.0.0.1:${server.address().port}/x`, {}, 150)
+    // the header phase resolved well inside the deadline — the failure mode
+    // being pinned is exactly what happens next
+    assert.equal(response.status, 200)
+    await assert.rejects(response.text(), /abort|terminated|TimeoutError/i)
+    assert.ok(
+      Date.now() - started < 2_000,
+      'the body read must die at the deadline, not hang behind a stalled peer'
+    )
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('timedFetch positive control: a complete response reads fine inside the deadline', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{"ok":true}')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const response = await timedFetch(`http://127.0.0.1:${server.address().port}/x`, {}, 150)
+    assert.equal(await response.text(), '{"ok":true}')
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
 })

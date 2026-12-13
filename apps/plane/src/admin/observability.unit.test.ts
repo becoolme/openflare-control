@@ -11,7 +11,13 @@ import { OfControlError } from 'openflare-control'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { registerObservability } from './observability.js'
 import type { AdminDeps } from './context.js'
-import { TailHub, testLogStore, type LogStore, type LogWriteRecord } from '../logstore/index.js'
+import {
+  MAX_STATS_GROUPS,
+  TailHub,
+  testLogStore,
+  type LogStore,
+  type LogWriteRecord,
+} from '../logstore/index.js'
 
 const TEAM_A = 'team-a'
 const TEAM_B = 'team-b'
@@ -168,6 +174,39 @@ describe('observability member API key team scope', () => {
     expect(teamB.status).toBe(200)
   })
 
+  it('rejects aggregation windows older than the maximum', async () => {
+    for (const path of [
+      `/api/v1/observability/invocations?team=${TEAM_A}&since=0`,
+      `/api/v1/observability/logs/stats?team=${TEAM_A}&since=0&until=${Date.now()}&groupBy=level`,
+      `/api/v1/observability/logs/stats?team=${TEAM_A}&since=${Date.now() - 1000}&until=${Date.now() + 8 * 24 * 60 * 60 * 1000}&groupBy=level&interval=86400000`,
+    ]) {
+      const res = await call(path)
+      expect(res.status, path).toBe(400)
+      expect(res.body.error.message, path).toMatch(/maximum of 7 days/)
+    }
+  })
+
+  it('rejects stats aggregation with too many distinct groups', async () => {
+    logstore.writeBatch(
+      'cell-1',
+      'boot-1',
+      Array.from({ length: MAX_STATS_GROUPS + 5 }, (_, i) => ({
+        ...record(TEAM_A, 'a'),
+        workerId: `${TEAM_A}:flood`,
+        seq: 10_000 + i,
+        message: `flood-${i}`,
+        invocationId: `inv-flood-${i}`,
+      }))
+    )
+    const res = await call(`/api/v1/observability/logs/stats?team=${TEAM_A}&groupBy=message`)
+    expect(res.status).toBe(400)
+    expect(res.body.error.message).toMatch(/groups/)
+    // The bounded invocation listing still serves a page afterwards.
+    const invocations = await call(`/api/v1/observability/invocations?team=${TEAM_A}&limit=5`)
+    expect(invocations.status).toBe(200)
+    expect(invocations.body.data.invocations).toHaveLength(5)
+  })
+
   it('denies when the key subset grants no member team', async () => {
     for (const keyTeams of ['', 'team-c']) {
       const logs = await call('/api/v1/observability/logs', keyTeams)
@@ -175,6 +214,68 @@ describe('observability member API key team scope', () => {
       expect(logs.body.error.code).toBe('OF_MEMBER_API_KEY_SCOPE')
       const named = await call(`/api/v1/observability/logs?team=${TEAM_A}`, keyTeams)
       expect(named.status).toBe(403)
+    }
+  })
+})
+
+describe('observability client IP privacy', () => {
+  it('does not return the raw client IP from stored log meta', async () => {
+    const logstore = testLogStore({ clientIpMode: 'truncate' })
+    try {
+      logstore.writeBatch('cell-1', 'boot-1', [
+        {
+          ...record(TEAM_A, 'a'),
+          meta: {
+            clientIp: '203.0.113.99',
+            headers: {
+              'cf-connecting-ip': '203.0.113.99',
+              'x-forwarded-for': '203.0.113.99, 198.51.100.7',
+              'user-agent': 'vitest',
+            },
+          },
+        },
+      ])
+      const pool = {
+        query: async (sql: string) => {
+          if (sql.includes('plane_team_members')) return { rows: [{ team_id: TEAM_A }] }
+          return { rows: [] }
+        },
+      }
+      const app = new Hono()
+      app.onError((error, c) => {
+        if (!(error instanceof OfControlError)) throw error
+        return c.json(
+          { data: null, error: { code: error.errorCode, message: error.message } },
+          error.status as 400
+        )
+      })
+      app.use('*', async (c, next) => {
+        c.set('member', { login: 'alice', credentialHash: 'hash' })
+        await next()
+      })
+      registerObservability(app, {
+        pool,
+        logstore,
+        tailHub: new TailHub(),
+      } as unknown as AdminDeps)
+
+      const res = await app.request(`/api/v1/observability/logs?team=${TEAM_A}`)
+      const text = await res.text()
+      expect(res.status).toBe(200)
+      expect(text).not.toContain('203.0.113.99')
+      expect(text).not.toContain('198.51.100.7')
+      const body = JSON.parse(text) as {
+        data: { logs: Array<{ clientIp: string; meta: Record<string, unknown> }> }
+      }
+      expect(body.data.logs[0]!.clientIp).toBe('203.0.113.0')
+      expect(body.data.logs[0]!.meta.clientIp).toBe('203.0.113.0')
+      expect(body.data.logs[0]!.meta.headers).toEqual({
+        'cf-connecting-ip': '203.0.113.0',
+        'x-forwarded-for': '203.0.113.0, 198.51.100.0',
+        'user-agent': 'vitest',
+      })
+    } finally {
+      logstore.close()
     }
   })
 })

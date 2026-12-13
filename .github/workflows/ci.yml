@@ -18,6 +18,94 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides which lanes a run needs. Every job that reads these outputs
+  # compares with `!= 'false'`, so a failed or missing `changes` run leaves
+  # the outputs empty and every lane runs (fail open to more testing).
+  #
+  # - pull_request: `installer` is true when a path the installer harness
+  #   reads changed. `e2e` and `cache_e2e` are false when only prose
+  #   Markdown changed (docs/ and the repo root, minus files tests read);
+  #   quality, control, plane and console still run on those PRs.
+  # - merge_group / workflow_dispatch: everything runs, so the queue tests
+  #   the combined result before it lands.
+  # - push to main: the queue already ran every lane on this exact tree.
+  #   Only the jobs that save caches PR runs read (pnpm, rust-cache, the
+  #   type=gha layer cache) run: quality, control and the cache_e2e lanes.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      installer: ${{ steps.filter.outputs.installer }}
+      checks: ${{ steps.filter.outputs.checks }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+      cache_e2e: ${{ steps.filter.outputs.cache_e2e }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          emit() {
+            printf 'installer=%s\nchecks=%s\ne2e=%s\ncache_e2e=%s\n' "$@" | tee -a "$GITHUB_OUTPUT"
+          }
+          case "$EVENT" in
+            pull_request) ;;
+            push) emit false false false true; exit 0 ;;
+            *) emit true true true true; exit 0 ;;
+          esac
+          # Both sides of a rename count, so renaming code to .md still runs CI.
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          if [ -z "$files" ]; then
+            echo "no changed files reported for PR $PR" >&2
+            exit 1
+          fi
+          installer=false
+          code=false
+          while IFS= read -r f; do
+            # Paths scripts/install/test/run-tests.sh reads: the installer
+            # tree, the all-in-one Traefik templates and compose files, the
+            # updater compose helper, and the yaml dependency.
+            case "$f" in
+              scripts/* | deploy/docker/all-in-one/* | docker-compose*.yml | \
+                apps/updater/* | package.json | pnpm-lock.yaml | \
+                .github/workflows/ci.yml) installer=true ;;
+            esac
+            case "$f" in
+              README.md | CONTRIBUTING.md) code=true ;;
+              apps/* | packages/* | templates/* | contract/* | deploy/* | \
+                tests/* | security/* | integrations/* | scripts/* | contrib/*) code=true ;;
+              *.md) ;;
+              *) code=true ;;
+            esac
+          done <<< "$files"
+          emit "$installer" true "$code" "$code"
+
+  # Installer harness (Bash, mocked Cloudflare/Docker; node --test does not
+  # discover it). It takes ~13 minutes, so it runs beside quality instead of
+  # inside it, and only when its inputs changed. Its result is enforced by
+  # the required `image` job, which fails unless this job passed or was
+  # skipped.
+  installer:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.installer != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/install/test/run-tests.sh
+
   quality:
     runs-on: ubuntu-24.04
     steps:
@@ -90,9 +178,6 @@ jobs:
       - run: pnpm --filter openflare-backup-runner test
       - run: pnpm --filter openflare-app-build test
       - run: pnpm --filter openflare-build-cache test
-      # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
-      # harness must run explicitly because node --test does not discover it.
-      - run: bash scripts/install/test/run-tests.sh
       # Repo script tests (compose statics, installer release packaging, k8s
       # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
       - run: pnpm test:scripts
@@ -141,7 +226,8 @@ jobs:
       - run: pnpm run check:package-consumption
 
   plane:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.checks != 'false' }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -174,14 +260,23 @@ jobs:
         run: pnpm test:contract-matrix:missing-write
 
   image:
-    needs: quality
+    needs: [changes, quality, installer]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.checks != 'false' }}
     runs-on: ubuntu-24.04
     steps:
+      # `installer` is not a required check itself; this job carries it.
+      - name: Installer harness result
+        env:
+          RESULT: ${{ needs.installer.result }}
+        run: |
+          echo "installer: $RESULT"
+          [ "$RESULT" = success ] || [ "$RESULT" = skipped ]
       - uses: actions/checkout@v7
       - run: docker build -f apps/plane/Dockerfile -t openflare-plane:ci .
 
   console:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.checks != 'false' }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -218,7 +313,8 @@ jobs:
       - run: pnpm --filter openflare-console typecheck
 
   updater-drill:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -230,7 +326,8 @@ jobs:
       - run: bash scripts/updater-drill.sh
 
   e2e-docker:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     env:
       PLANE_ADMIN_TOKEN: docker-e2e-admin-token-0123456789ab
@@ -250,7 +347,8 @@ jobs:
         run: docker compose down -v
 
   e2e-kind:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -275,7 +373,8 @@ jobs:
   # is asserted to return v1; a second deploy must serve v2. The runtime is
   # checked out at OPENFLARE_CONTRACT_REV (the same pin the contract gate uses).
   e2e-fullstack:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -342,7 +441,8 @@ jobs:
   # data path — independent pull, per-cell ack, router resolution, direct
   # ingress serving — is exercised on one docker host.
   e2e-multi-node:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -355,6 +455,10 @@ jobs:
       OF_CACHE_PURGE_TOKEN: mn-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: mn-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: mn-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly instead of relying on
+      # the removed insecure default.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: mn-e2e-r2-access-key
       OF_R2_SECRET_KEY: mn-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: mn-e2e-r2-binding-access
@@ -401,7 +505,8 @@ jobs:
   # the Container template and requires nginx's answer through the cell
   # ingress. The default lanes above prove the feature-off install unchanged.
   e2e-all-in-one-containers:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -414,6 +519,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: ctr-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: ctr-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: ctr-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: ctr-e2e-r2-access-key
       OF_R2_SECRET_KEY: ctr-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: ctr-e2e-r2-binding-access
@@ -492,7 +600,8 @@ jobs:
   # surface. The lane uses the source-build override because it tests current
   # edge semantics, not release-image packaging (the prebuilt lane covers that).
   e2e-tls-edge:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -505,6 +614,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: tls-edge-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: tls-edge-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: tls-edge-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: tls-edge-r2-access-key
       OF_R2_SECRET_KEY: tls-edge-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: tls-edge-r2-binding-access
@@ -600,7 +712,8 @@ jobs:
   # Runtime verification is deliberately smoke-only; the full data-plane
   # matrix remains in e2e-all-in-one above.
   e2e-all-in-one-prebuilt:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -613,6 +726,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: prebuilt-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: prebuilt-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: prebuilt-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: prebuilt-e2e-r2-access-key
       OF_R2_SECRET_KEY: prebuilt-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: prebuilt-e2e-r2-binding-access
@@ -726,7 +842,8 @@ jobs:
         run: docker compose -f docker-compose.all-in-one.yml down -v
 
   k8s:
-    needs: quality
+    needs: [changes, quality]
+    if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

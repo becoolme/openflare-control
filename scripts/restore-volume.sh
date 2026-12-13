@@ -320,13 +320,6 @@ acquire_apply_lock() {
   LOCK_DIR="$candidate"
 }
 
-json_string() {
-  sed -n "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\"\\(.*\\)\"[,]*[[:space:]]*$/\\1/p" "$1" | head -n 1
-}
-json_number() {
-  sed -n "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\)[,]*[[:space:]]*$/\\1/p" "$1" | head -n 1
-}
-
 # ----------------------------------------------------------------- prepare
 prepare() {
   [ -n "$SOURCE" ] || die "$USAGE"
@@ -374,16 +367,83 @@ PLAN
 }
 
 # ------------------------------------------------------------------- apply
+# Parse one scalar string/int field of a restore plan with a strict JSON
+# parser. Line-based sed cannot tell a scalar from crafted text with embedded
+# quotes or duplicate keys, and the plan decides which live volume gets
+# cleared. python3 is required: the same dependency the installer already
+# takes for backup archive validation.
+plan_field() {
+  python3 - "$PLAN_IN" "$1" <<'PLANJSON'
+import json
+import re
+import sys
+
+path, key = sys.argv[1], sys.argv[2]
+try:
+    with open(path, "r", encoding="utf-8") as handle:
+        plan = json.load(handle)
+except (OSError, ValueError) as error:
+    sys.stderr.write(f"restore-volume: error: plan is not valid JSON: {error}\n")
+    sys.exit(1)
+if not isinstance(plan, dict):
+    sys.stderr.write("restore-volume: error: plan is not a JSON object\n")
+    sys.exit(1)
+value = plan.get(key)
+if key == "version":
+    if not isinstance(value, int) or isinstance(value, bool):
+        sys.stderr.write("restore-volume: error: plan version is not an integer\n")
+        sys.exit(1)
+else:
+    if value is not None and not isinstance(value, str):
+        sys.stderr.write(f"restore-volume: error: plan field {key} is not a string\n")
+        sys.exit(1)
+    if key in ("dockerVolume", "stageVolume") and value is not None:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value):
+            sys.stderr.write(f"restore-volume: error: plan field {key} is not a valid volume name\n")
+            sys.exit(1)
+if value is None:
+    sys.exit(2)
+sys.stdout.write(str(value))
+PLANJSON
+}
+
+# The plan file is the authority for which live volume is cleared. A plan
+# another local user could have written or modified must never reach apply:
+# require the file owned by the invoking user (or root) with no group or
+# other access, or the trust chain from prepare's checksum verification is
+# broken by whoever can write in between.
+assert_plan_file_trusted() {
+  local owner mode euid
+  euid=$(id -u)
+  owner=$(stat -c %u "$PLAN_IN" 2>/dev/null || stat -f %u "$PLAN_IN" 2>/dev/null) \
+    || die "cannot inspect plan ownership: $PLAN_IN"
+  if [ "$owner" != "$euid" ] && [ "$owner" != 0 ]; then
+    die "plan is owned by uid ${owner}, not by the invoking user or root — refusing to trust it: ${PLAN_IN}"
+  fi
+  mode=$(stat -c %a "$PLAN_IN" 2>/dev/null || stat -f %Lp "$PLAN_IN" 2>/dev/null) \
+    || die "cannot inspect plan permissions: $PLAN_IN"
+  # strip leading zeros; reject any group/other permission bit
+  mode=$((8#$mode))
+  if [ $((mode & 077)) -ne 0 ]; then
+    die "plan permissions $(printf '%o' "$mode") grant group/other access — chmod 600 the plan or discard it: ${PLAN_IN}"
+  fi
+  [ ! -L "$PLAN_IN" ] || die "plan is a symlink — refusing to trust it: ${PLAN_IN}"
+}
+
 apply() {
   [ "$CONFIRM" = 1 ] || die 'apply requires --confirm: it writes the target volume'
   [ -n "$PLAN_IN" ] || die '--apply requires --plan FILE (written by --prepare)'
   [ -f "$PLAN_IN" ] || die "plan not found: $PLAN_IN"
-  [ "$(json_number "$PLAN_IN" version)" = 1 ] || die 'unsupported restore plan version'
-  local sha target stage validation
-  sha="$(json_string "$PLAN_IN" sha256)"
-  target="$(json_string "$PLAN_IN" dockerVolume)"
-  stage="$(json_string "$PLAN_IN" stageVolume)"
-  validation="$(json_string "$PLAN_IN" validation)"
+  command -v python3 >/dev/null 2>&1 \
+    || die 'python3 is required to parse a restore plan before modifying a live volume'
+  assert_plan_file_trusted
+  [ "$(plan_field version)" = 1 ] || die 'unsupported restore plan version'
+  local sha target stage validation volume_id
+  sha="$(plan_field sha256)"
+  target="$(plan_field dockerVolume)"
+  stage="$(plan_field stageVolume)"
+  validation="$(plan_field validation)"
+  volume_id="$(plan_field volumeId || true)"
   printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$' || die 'plan has no valid archive sha256'
   [ -n "$target" ] || die 'plan names no target docker volume'
   [ -n "$stage" ] || die 'plan names no staging volume'
@@ -397,6 +457,18 @@ apply() {
   acquire_apply_lock
   docker volume inspect "$stage" >/dev/null 2>&1 \
     || die "staging volume ${stage} no longer exists — run prepare again"
+  # Bind the plan to prepare's own attestation: prepare labels the staging
+  # volume with the archive sha256 and the target identity at creation time.
+  # Without this check a hand-written plan could pair any staged payload with
+  # any live target volume and apply would clear it.
+  local stage_sha stage_of expect_of
+  stage_sha=$(docker volume inspect -f '{{index .Labels "openflare.restore.sha256"}}' "$stage" 2>/dev/null || true)
+  stage_of=$(docker volume inspect -f '{{index .Labels "openflare.restore.of"}}' "$stage" 2>/dev/null || true)
+  expect_of="${volume_id:-$target}"
+  [ "$stage_sha" = "$sha" ] \
+    || die "staging volume ${stage} does not carry the plan's archive sha256 label — it was not staged by prepare for this plan; refusing to apply"
+  [ "$stage_of" = "$expect_of" ] \
+    || die "staging volume ${stage} is labelled for '${stage_of}', not '${expect_of}' — refusing to apply a mismatched plan"
   volume_has_data "$stage" || die "staging volume ${stage} is empty — run prepare again"
   info "applying restore plan ${PLAN_IN} to ${target} (validation: ${validation})"
 

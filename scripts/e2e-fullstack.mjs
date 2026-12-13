@@ -533,15 +533,28 @@ enabled = false
     { mode: 0o600 }
   )
 
-  // v1: upload + deploy/publish, then start the cell controller. The
-  // controller writes the envelope/assignment; of-host starts once both exist.
-  const v1 = bundle('v1')
-  await uploadBundle(v1)
-  const rev1 = await deploy(v1, `v1-${suffix}`, assetsBinding)
-
+  // Start the cell controller first: a fresh cell has no capability
+  // inventory until its controller acks a publication (the plane signs a
+  // bootstrap one on the first desired pull), and version creation fails
+  // closed on a null inventory for anything gated, like the ASSETS binding
+  // below (#911). Wait for the report, then deploy v1. The controller writes
+  // the envelope/assignment; of-host starts once both exist.
   start('cell-controller', CELL_CONTROLLER_BIN, [cellControllerConfigPath], {
     env: { RUST_LOG: 'info' },
   })
+  await waitFor(
+    async () => {
+      const result = await api('GET', `/api/v1/cells/${cell}`)
+      return result.status === 200 && result.body?.data?.capabilities?.assets === true
+    },
+    'cell capability report',
+    60_000,
+    250
+  )
+
+  const v1 = bundle('v1')
+  await uploadBundle(v1)
+  const rev1 = await deploy(v1, `v1-${suffix}`, assetsBinding)
   await waitFor(
     async () =>
       existsSync(join(delivery, 'envelope.json')) && existsSync(join(delivery, 'assignment.json')),
