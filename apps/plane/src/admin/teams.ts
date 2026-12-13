@@ -254,6 +254,15 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
           ).rows as { digest: string }[],
         }
       : null
+    // D1 transfer artifacts are team-scoped too: collect their bytes before
+    // the rows go so the store copies can be removed after commit (the
+    // signed-download revocation itself is the row + live-catalog join).
+    const d1TransferArtifacts = (
+      await deps.pool.query(
+        'select cell_id, artifact_id from plane_d1_transfer_artifacts where team_id=$1',
+        [id]
+      )
+    ).rows as { cell_id: string; artifact_id: string }[]
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -310,13 +319,29 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
                    union all select queue_id from plane_queues where team_id=$1
                    union all select hyperdrive_id from plane_hyperdrives where team_id=$1
                    union all select stream_id from plane_k2_streams where team_id=$1
+                   union all select database_id from plane_d1_databases where team_id=$1
                  ))`,
         [id]
       )
+      // Log rows key on the deterministic worker id (`team:name`), not on any
+      // live worker row — the workers are long deleted by the time the team
+      // can be. Left behind, a recreated team re-attaching a same-named
+      // worker would inherit the dead tenant's retained logs.
+      await client.query("delete from plane_logs where worker_id like $1 || ':%'", [id])
+      // Alert state rows carry team_id for every team-scoped rule (user
+      // rules copy the rule's team, container_mem copies the series label);
+      // the rules themselves cascade with the team, but their state rows
+      // have no foreign key. A recreated team id would otherwise inherit the
+      // dead tenant's firing/resolved history.
+      await client.query('delete from plane_metric_alerts where team_id=$1', [id])
       await client.query('delete from plane_flagship_apps where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
+      // Bound artifacts already cascaded with their cell ops above; this
+      // removes unbound import assets, which carry no op to cascade from.
+      // Either way no signed download can outlive the team.
+      await client.query('delete from plane_d1_transfer_artifacts where team_id=$1', [id])
       await client.query('delete from plane_d1_databases where team_id=$1', [id])
       // Mount rows carry the encrypted remote credentials and the namespace
       // reservation; orphaned they would reattach to a recreated same-id
@@ -353,6 +378,21 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
+    // The logstore is a separate SQLite store, so it cannot join the
+    // postgres transaction; purge it best-effort after commit. A failure
+    // here leaves rows a recreated team could read — surface it loudly
+    // rather than swallowing it like the payload-file best-effort above,
+    // because unlike those files these rows stay queryable through the API.
+    if (deps.logstore) {
+      try {
+        deps.logstore.deleteTeamRows(id)
+      } catch (error) {
+        console.error(
+          `team ${id} deleted but its logstore rows survive: ` +
+            (error instanceof Error ? error.message : String(error))
+        )
+      }
+    }
     if (assetRows && deps.assetStore) {
       for (const row of assetRows.manifests) {
         try {
@@ -368,6 +408,17 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         } catch {
           // Best-effort only — with the row gone, retention can't see a
           // leaked file either; a failed delete leaves it on disk.
+        }
+      }
+    }
+    if (deps.d1TransferArtifactStore) {
+      for (const row of d1TransferArtifacts) {
+        try {
+          await deps.d1TransferArtifactStore.delete(String(row.cell_id), String(row.artifact_id))
+        } catch {
+          // ignore: best-effort byte cleanup after the row is gone; the
+          // prune scan collects orphaned bytes, so a failed delete only
+          // leaves them unreachable on disk until then.
         }
       }
     }

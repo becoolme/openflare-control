@@ -32,9 +32,9 @@ restore_archive_validate_members() {
     return 69
   fi
   python3 - "$archive" "$dest" \
-    "${OPENFLARE_RESTORE_MAX_MEMBERS:-}" \
+    "${OPENFLARE_RESTORE_MAX_MEMBERS:-${RESTORE_ARCHIVE_MAX_MEMBERS:-}}" \
     "${OPENFLARE_RESTORE_MAX_MEMBER_BYTES:-}" \
-    "${OPENFLARE_RESTORE_MAX_TOTAL_BYTES:-}" \
+    "${OPENFLARE_RESTORE_MAX_TOTAL_BYTES:-${RESTORE_ARCHIVE_MAX_BYTES:-}}" \
     "${OPENFLARE_RESTORE_MIN_FREE_BYTES:-}" <<'PY'
 import os
 import sys

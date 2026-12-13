@@ -103,9 +103,12 @@ watch([name, activeCell, () => route.query.team], () => { editorGeneration++; de
 const deployError = ref<string | null>(null)
 const DEFAULT_SOURCE =
   'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n'
-async function openDeploy() {
+/** Version-settings section to open first (e.g. `?configure=observability` from the logs drawer). */
+const deployField = ref<string | undefined>()
+async function openDeploy(field?: string) {
   const w = worker.value
   if (!w) return
+  deployField.value = typeof field === 'string' ? field : undefined
   const generation = ++editorGeneration
   modules.value = []
   currentConfig.value = {}
@@ -131,6 +134,17 @@ async function openDeploy() {
     if (generation === editorGeneration) deployError.value = error instanceof Error ? error.message : String(error)
   } finally { if (generation === editorGeneration) loadingSource.value = false }
 }
+/* deep link: `?configure=<field>` opens the deploy dialog on that version setting, then drops the query */
+watch(
+  [worker, () => route.query.configure],
+  ([w, configure]) => {
+    if (!w || typeof configure !== 'string' || !configure) return
+    const { configure: _drop, ...query } = route.query
+    void navigateTo({ path: route.path, query }, { replace: true })
+    void openDeploy(configure)
+  },
+  { immediate: true }
+)
 async function submitDeploy() {
   deployError.value = null
   const w = worker.value
@@ -228,7 +242,7 @@ async function submitDelete() {
       </div>
       <div style="display: flex; gap: 8px; flex: none">
         <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />{{ t('worker.visit') }}</UiButton>
-        <UiButton variant="primary" @click="openDeploy"><UiIcon name="upload" :size="13" />{{ t('worker.deploy') }}</UiButton>
+        <UiButton variant="primary" @click="openDeploy()"><UiIcon name="upload" :size="13" />{{ t('worker.deploy') }}</UiButton>
         <UiIconButton icon="more" :size="15" :label="t('worker.more')" style="width: 34px; height: 34px; border-color: var(--b2)" @click="toggleMenu" />
       </div>
     </div>
@@ -275,7 +289,7 @@ async function submitDelete() {
             </label>
             <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">{{ t('worker.binaryModule', { name: selectedModule.name }) }}</span>
             <WorkerModules v-if="modules.length" v-model="modules" v-model:main="mainModule" v-model:selected="selectedFile" v-model:loading="loadingModule" />
-            <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" />
+            <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" />
             <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" />
             <p v-if="unsupportedJson" role="status" class="pnl-note">{{ t('worker.jsonCandidate') }}</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>

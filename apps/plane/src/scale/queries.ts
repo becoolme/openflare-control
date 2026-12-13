@@ -181,7 +181,11 @@ export const REQUIRED_INDEXES = [
   'plane_notification_deliveries_due',
   'plane_publications_cell_rev',
   'plane_publications_worker_rev',
+  'plane_traffic_country_day_claim',
+  'plane_traffic_day_claim',
   'plane_traffic_minute_bucket',
+  'plane_traffic_minute_claim',
   'plane_traffic_minute_host_bucket',
+  'plane_traffic_path_day_claim',
   'plane_workers_team_id_cluster_id_name_key',
 ] as const

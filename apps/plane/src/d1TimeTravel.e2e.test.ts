@@ -178,6 +178,22 @@ maybe('d1 time travel e2e', () => {
       after.body.data.opId,
     ])
     expect(row2.rows[0].payload).toEqual({ bookmark: 'pb' })
+
+    // Ack the follow-up restore too: a pending structural op also blocks
+    // queries (#883), and the next test runs one against this database.
+    const dispatch2 = await call('GET', `/api/internal/clusters/${cell}/of/d1-ops`)
+    const seq2 = dispatch2.body.data.ops.find((o: any) => o.id === after.body.data.opId)?.seq
+    expect(seq2).toBeGreaterThan(0)
+    const ack2 = await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
+      acks: [
+        {
+          seq: seq2,
+          status: 'DONE',
+          result: { newEpoch: 3, newLsn: 6, previousBookmark: 'nb', newBookmark: 'pb2' },
+        },
+      ],
+    })
+    expect(ack2.status).toBe(200)
   })
 
   it('keeps user-SQL op payloads out of the ops listing', async () => {

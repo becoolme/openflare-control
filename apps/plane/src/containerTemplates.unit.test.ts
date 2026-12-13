@@ -45,6 +45,8 @@ describe('container templates', () => {
       { name: 'POSTGRES_USER', value: 'postgres' },
       { name: 'POSTGRES_DB', value: 'app' },
     ])
+    expect(body.command?.[2]).toContain('CREATE ROLE app LOGIN NOSUPERUSER')
+    expect(body.command?.[2]).toContain('ALTER ROLE postgres PASSWORD NULL')
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', portName: 'pg', startPeriodSecs: 30 })
     expect(body.instance).toBe('basic')
   })
@@ -64,7 +66,7 @@ describe('container templates', () => {
     expect(cache.command?.[2]).toContain('--appendonly no')
   })
 
-  it('pins MySQL defaults: 8.4 LTS, root reachable in-cell, /var/lib/mysql', () => {
+  it('pins MySQL defaults: 8.4 LTS, scoped app user, local-only root, /var/lib/mysql', () => {
     const t = CONTAINER_TEMPLATES.find((x) => x.id === 'mysql')!
     expect(t.versions.find((v) => v.default)?.major).toBe('8.4')
     const { body } = expand({
@@ -75,9 +77,11 @@ describe('container templates', () => {
     expect(body.image).toBe('mysql:8.4')
     expect(body.env).toEqual([
       { name: 'MYSQL_DATABASE', value: 'shop' },
-      { name: 'MYSQL_ROOT_HOST', value: '%' },
+      { name: 'MYSQL_USER', value: 'app' },
+      { name: 'MYSQL_RANDOM_ROOT_PASSWORD', value: 'yes' },
+      { name: 'MYSQL_ROOT_HOST', value: 'localhost' },
     ])
-    expect(body.secrets).toEqual([{ name: 'MYSQL_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.secrets).toEqual([{ name: 'MYSQL_PASSWORD', value: 'p'.repeat(32) }])
     expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
     expect(body.ports).toEqual([{ name: 'mysql', containerPort: 3306, protocol: 'tcp' }])
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', startPeriodSecs: 30 })
@@ -142,9 +146,9 @@ describe('container templates', () => {
       ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(templateConnection('mysql', 'db', spec, null)).toEqual({
-      internal: 'mysql://root:***@db.internal:3306/shop',
+      internal: 'mysql://app:***@db.internal:3306/shop',
       public: null,
-      cli: "mysql -h db.internal -P 3306 -u root -p'***' shop",
+      cli: "mysql -h db.internal -P 3306 -u app -p'***' shop",
     })
     const mariadbSpec = {
       env: [
@@ -176,7 +180,7 @@ describe('container templates', () => {
     })
   })
 
-  it('does not publish MySQL root credentials for an exposed public port', () => {
+  it('does not publish MySQL credentials for an exposed public port', () => {
     const { body } = expand({
       name: 'db',
       template: { id: 'mysql', major: '8.4' },
@@ -190,9 +194,9 @@ describe('container templates', () => {
       'secret-password'
     )
     expect(connection).toEqual({
-      internal: 'mysql://root:secret-password@db.internal:3306/shop',
+      internal: 'mysql://app:secret-password@db.internal:3306/shop',
       public: null,
-      cli: "mysql -h db.internal -P 3306 -u root -p'secret-password' shop",
+      cli: "mysql -h db.internal -P 3306 -u app -p'secret-password' shop",
     })
     expect(JSON.stringify(connection)).not.toContain('203.0.113.10')
   })
@@ -252,23 +256,24 @@ describe('container templates', () => {
     })
     const spec = {
       env: body.env!,
+      ...(body.command ? { command: body.command } : {}),
       ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(templateConnection('postgres', 'db', spec, null)).toEqual({
-      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      internal: 'postgres://app:***@db.internal:5432/shop',
       public: null,
-      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
+      cli: 'psql "postgres://app:***@db.internal:5432/shop"',
     })
     const endpoint = { address: '2001:db8::1', hostPort: 20003 }
     expect(templateConnection('postgres', 'db', spec, endpoint)).toEqual(
       templateConnection('postgres', 'db', spec, null)
     )
     expect(templateConnection('mysql', 'db', spec, endpoint, 'pw', true)).toMatchObject({
-      public: 'mysql://root:pw@[2001:db8::1]:20003/app',
-      cli: 'mysql -h 2001:db8::1 -P 20003 -u root -p app',
+      public: 'mysql://app:pw@[2001:db8::1]:20003/app',
+      cli: 'mysql -h 2001:db8::1 -P 20003 -u app -p app',
     })
     expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
-      'postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer'
+      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=prefer'
     )
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
@@ -283,6 +288,23 @@ describe('container templates', () => {
       internal: 'redis://:pw@cache.internal:6379',
       public: null,
       cli: "redis-cli -h cache.internal -p 6379 -a 'pw'",
+    })
+  })
+
+  it('keeps legacy PostgreSQL containers on the postgres user in connection strings', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    const legacySpec = {
+      env: body.env!,
+      ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templateConnection('postgres', 'db', legacySpec, null)).toEqual({
+      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
     })
   })
 
@@ -366,6 +388,7 @@ describe('container templates', () => {
       env: 'POSTGRES_PASSWORD',
     })
     expect(postgres.outputs.host).toMatchObject({ kind: 'host' })
+    expect(postgres.outputs.user).toMatchObject({ kind: 'value', value: 'app' })
     expect(postgres.outputs.url).toMatchObject({ kind: 'url' })
     expect(postgres.outputs.environment).toEqual({ DATABASE_URL: 'url' })
     const redis = templateCatalogEntry(containerTemplate('redis')!)

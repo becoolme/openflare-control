@@ -99,21 +99,29 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/backups', async (c) => {
     const list = await rows(
       deps,
-      'select * from plane_backup_jobs order by requested_at desc limit 200'
+      `select * from plane_backup_jobs where status<>'deleted' order by requested_at desc limit 200`
     )
     return c.json({ data: { backups: list.map(mapBackupJob) } })
   })
 
   app.get('/api/v1/backups/:id', async (c) => {
     const id = parse(jobId, c.req.param('id'))
-    const [job] = await rows(deps, 'select * from plane_backup_jobs where id=$1', [id])
+    const [job] = await rows(
+      deps,
+      `select * from plane_backup_jobs where id=$1 and status<>'deleted'`,
+      [id]
+    )
     if (!job) throw new OfControlError(404, 'Backup not found', 'OF_BACKUP_NOT_FOUND')
     return c.json({ data: { backup: mapBackupJob(job) } })
   })
 
   app.get('/api/v1/backups/:id/download', async (c) => {
     const id = parse(jobId, c.req.param('id'))
-    const [job] = await rows(deps, 'select * from plane_backup_jobs where id=$1', [id])
+    const [job] = await rows(
+      deps,
+      `select * from plane_backup_jobs where id=$1 and status<>'deleted'`,
+      [id]
+    )
     if (!job) throw new OfControlError(404, 'Backup not found', 'OF_BACKUP_NOT_FOUND')
     const file = job.artifact_file ? String(job.artifact_file) : ''
     if (!file || !ARTIFACT_SHAPE.test(file)) {
@@ -200,7 +208,11 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
 
   app.delete('/api/v1/backups/:id', async (c) => {
     const id = parse(jobId, c.req.param('id'))
-    const [job] = await rows(deps, 'select status from plane_backup_jobs where id=$1', [id])
+    const [job] = await rows(
+      deps,
+      'select status, artifact_file from plane_backup_jobs where id=$1',
+      [id]
+    )
     if (!job) throw new OfControlError(404, 'Backup not found', 'OF_BACKUP_NOT_FOUND')
     if (job.status === 'running' || job.status === 'pending') {
       throw new OfControlError(
@@ -209,10 +221,21 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
         'OF_BACKUP_ACTIVE'
       )
     }
-    await deps.pool.query('delete from plane_backup_jobs where id=$1', [id])
-    // The artifact file itself is the runner's lifecycle: it owns the backup
-    // directory write access and sweeps orphans on every pass — the plane
-    // mount is read-only by design, so nothing here can unlink.
+    // A job without an artifact has nothing to propagate — hard-delete it.
+    // Otherwise the row becomes a tombstone the runner consumes on its next
+    // sweep: it unlinks the artifact and its offsite copies, then drops the
+    // row through the internal channel. The plane mount is read-only by
+    // design, so nothing here can unlink — and a hard delete would strand
+    // the file forever, because retention reconciles nothing.
+    if (!job.artifact_file) {
+      await deps.pool.query('delete from plane_backup_jobs where id=$1', [id])
+    } else {
+      await deps.pool.query(
+        `update plane_backup_jobs set status='deleted', finished_at=coalesce(finished_at, now())
+          where id=$1`,
+        [id]
+      )
+    }
     return c.json({ data: { deleted: true } })
   })
 

@@ -14,6 +14,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'hyperdrive-credentials-e2e-token'
 const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+const hyperdriveDnsLookup = async () => [{ address: '93.184.215.14', family: 4 }]
 
 class NoBundles implements BundleStore {
   async put() {
@@ -47,6 +48,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      hyperdriveDnsLookup,
       signing: resolvePlaneSigningKey('hyperdrive-signing-secret-0123456789abcdef'),
     })
     await pool.query(

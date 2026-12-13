@@ -6,6 +6,8 @@ const props = defineProps<{
   worker: string
   workerId: string
   current: Record<string, unknown>
+  /** open the section expanded on this configuration field (deep link from elsewhere) */
+  initialField?: string
 }>()
 const edits = defineModel<Record<string, unknown>>({ required: true })
 const invalid = defineModel<boolean>('invalid', { required: true })
@@ -24,7 +26,15 @@ const fields = [
   ['streamingTailConsumers', 'Streaming tail Workers'],
   ['bindings', 'Binding definitions'],
 ] as const
-const field = ref<string>('crons')
+const field = ref<string>(
+  fields.some(([key]) => key === props.initialField) ? props.initialField! : 'crons'
+)
+const openedFor = fields.some(([key]) => key === props.initialField)
+const root = useTemplateRef<HTMLDetailsElement>('root')
+onMounted(() => {
+  if (openedFor)
+    nextTick(() => root.value?.querySelector('.vs-field')?.scrollIntoView({ block: 'center' }))
+})
 const input = ref('')
 const error = ref('')
 const defaults: Record<string, unknown> = {
@@ -354,7 +364,7 @@ function addBinding() {
 </script>
 
 <template>
-  <details class="fsec version-settings">
+  <details ref="root" class="fsec version-settings" :open="openedFor || undefined">
     <summary>Version settings</summary>
     <div class="fsec-b">
       <div class="vs-grid">

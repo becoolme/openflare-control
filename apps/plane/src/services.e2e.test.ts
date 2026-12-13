@@ -19,6 +19,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'services-e2e-token'
 const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+const hyperdriveDnsLookup = async () => [{ address: '93.184.215.14', family: 4 }]
 
 class NoBundles implements BundleStore {
   async put() {
@@ -62,6 +63,7 @@ maybe('service resource API e2e', () => {
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      hyperdriveDnsLookup,
       signing: resolvePlaneSigningKey('services-signing-secret-0123456789abcdef'),
     })
     await provisionCellToken(cell)

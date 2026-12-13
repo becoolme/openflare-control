@@ -169,13 +169,35 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.equal(plan.name, 'of-template-smoke-postgres-abc')
   assert.equal(plan.env.POSTGRES_PASSWORD, 'pw')
   assert.equal(plan.env.POSTGRES_DB, 'app')
-  assert.equal(plan.health, 'pg_isready -U postgres -d app')
-  assert.equal(plan.check, 'psql -U postgres -d app -c "SELECT 1"')
+  assert.equal(plan.health, 'pg_isready -U app -d app')
+  assert.equal(
+    plan.check,
+    'test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -Atc \'SELECT rolsuper FROM pg_roles WHERE rolname=current_user\')" = f && PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -c \'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke\' >/dev/null && ! PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U postgres -d app -c \'SELECT 1\' >/dev/null 2>&1'
+  )
   const args = dockerRunArgs(plan)
   assert.ok(args.includes('postgres:18'))
   assert.ok(args.includes('POSTGRES_PASSWORD=pw'))
   assert.ok(args.includes('127.0.0.1::5432'))
-  assert.equal(plan.command, undefined)
+  assert.deepEqual(plan.command?.slice(0, 2), ['sh', '-c'])
+  assert.match(plan.command?.[2] ?? '', /CREATE ROLE app LOGIN NOSUPERUSER/)
+  assert.match(plan.command?.[2] ?? '', /ALTER DATABASE :"app_database" OWNER TO app/)
+  assert.match(plan.command?.[2] ?? '', /ALTER ROLE postgres PASSWORD NULL/)
+  assert.match(plan.command?.[2] ?? '', /PG_VERSION.*openflare-application-role/s)
+  assert.match(plan.command?.[2] ?? '', /touch "\$PGDATA\/\.openflare-application-role"/)
+  assert.match(plan.command?.[2] ?? '', /exec docker-entrypoint\.sh postgres/)
+
+  const mysql = byId(templates, 'mysql')
+  const mysqlPlan = smokePlan(mysql, mysql.versions[0], { suffix: 'sql', password: 'pw' })
+  assert.equal(mysqlPlan.env.MYSQL_PASSWORD, 'pw')
+  assert.equal(mysqlPlan.env.MYSQL_USER, 'app')
+  assert.equal(mysqlPlan.env.MYSQL_RANDOM_ROOT_PASSWORD, 'yes')
+  assert.equal(mysqlPlan.env.MYSQL_ROOT_HOST, 'localhost')
+  assert.equal('MYSQL_ROOT_PASSWORD' in mysqlPlan.env, false)
+  assert.equal(
+    mysqlPlan.health,
+    'mysqladmin ping -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" --silent'
+  )
+  assert.equal(mysqlPlan.check, 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e "SELECT 1"')
 
   const redis = byId(templates, 'redis')
   const redisPlan = smokePlan(redis, redis.versions[0], { suffix: 'cache', password: 'pw' })

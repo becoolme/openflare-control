@@ -70,8 +70,8 @@ const WORKER_FIELDS: Array<[string, Kind, (w: Worker) => number]> = [
   ['inflight', 'gauge', (w) => w.inflight],
 ]
 
-function workerPoints(report: CellReport): Point[] {
-  const out = new Points(report.sampledAtMs)
+function workerPoints(report: CellReport, ceiling: number): Point[] {
+  const out = new Points(Math.min(report.sampledAtMs, ceiling))
   const byWorker = new Map<string, { sums: number[]; duration: HistogramSum }>()
   for (const pod of report.pods) {
     for (const w of pod.workers) {
@@ -93,8 +93,8 @@ function workerPoints(report: CellReport): Point[] {
   return out.points
 }
 
-function tenantPoints(report: CellReport): Point[] {
-  const out = new Points(report.sampledAtMs)
+function tenantPoints(report: CellReport, ceiling: number): Point[] {
+  const out = new Points(Math.min(report.sampledAtMs, ceiling))
   const byTenant = new Map<string, { cpu: number; rss: number; hibernated: number | null }>()
   for (const pod of report.pods) {
     for (const t of pod.tenants) {
@@ -118,8 +118,8 @@ function tenantPoints(report: CellReport): Point[] {
 /** Written for every report, zeros included and pods or not, so
  * `latestTs({cell})` tracks report liveness. `hibernated_tenants` needs a pod
  * that reports hibernation. */
-function cellPoints(report: CellReport): Point[] {
-  const out = new Points(report.sampledAtMs)
+function cellPoints(report: CellReport, ceiling: number): Point[] {
+  const out = new Points(Math.min(report.sampledAtMs, ceiling))
   const labels = { cell: report.cellId }
   const wake = new HistogramSum()
   let ready = 0,
@@ -152,11 +152,11 @@ function cellPoints(report: CellReport): Point[] {
  * workflow entries are `<owner worker id>/<name>`. Each gauge carries its
  * observation time (a DO/workflow set has its own `sampledAtMs`), which the
  * history API returns as `sampledAtMs`. */
-function resourcePoints(report: CellReport): Point[] {
+function resourcePoints(report: CellReport, ceiling: number): Point[] {
   if (!report.resources) return []
   const points: Point[] = []
   for (const o of observations(report.resources)) {
-    const out = new Points(o.ms)
+    const out = new Points(Math.min(o.ms, ceiling))
     const labels = {
       cell: report.cellId,
       kind: o.kind,
@@ -176,9 +176,9 @@ function resourcePoints(report: CellReport): Point[] {
  * never produce a negative rate. The latency histogram mirrors the worker
  * `request_duration` pattern: `_sum`/`_count` plus cumulative `le` buckets
  * and the implicit `+Inf` total. */
-function d1QueryPoints(report: CellReport): Point[] {
+function d1QueryPoints(report: CellReport, ceiling: number): Point[] {
   if (!report.resources) return []
-  const out = new Points(report.resources.sampledAtMs)
+  const out = new Points(Math.min(report.resources.sampledAtMs, ceiling))
   for (const [id, stats] of Object.entries(report.resources.d1)) {
     const q = stats.queries
     if (!q) continue
@@ -225,14 +225,14 @@ export const DO_USAGE_FIELDS: Array<[string, (u: DoUsage) => number]> = [
  * time, so the history read lines them up in one slot. Window deltas the cell
  * already differenced, written like the D1 query counters. A class the host
  * did not meter writes nothing, never zero. */
-function doUsagePoints(report: CellReport): Point[] {
+function doUsagePoints(report: CellReport, ceiling: number): Point[] {
   if (!report.resources) return []
   const points: Point[] = []
   for (const [owner, classes] of Object.entries(report.resources.durableObjects)) {
     for (const [name, set] of Object.entries(classes)) {
       const u = set.usage
       if (!u || !Number.isFinite(new Date(set.sampledAtMs).getTime())) continue
-      const out = new Points(set.sampledAtMs)
+      const out = new Points(Math.min(set.sampledAtMs, ceiling))
       const labels = { cell: report.cellId, kind: 'do', id: `${owner}/${name}` }
       for (const [metric, read] of DO_USAGE_FIELDS) out.add(metric, 'counter', labels, read(u))
       points.push(...out.points)
@@ -280,19 +280,27 @@ function containerPoints(report: CellReport, now: number): Point[] {
   return out.points
 }
 
-/** Non-empty buckets only. `now` is the plane's clock, used to clamp
- * host/container timestamps. */
+/** Non-empty buckets only. `now` is the plane's clock; every cell-supplied
+ * timestamp is clamped to it plus MAX_CLOCK_SKEW_MS before storage. */
 export function reportToPoints(report: CellReport, now = Date.now()): BucketPoints[] {
+  // Every timestamp a cell supplies is untrusted input: clamped to the same
+  // ceiling the host/container samplers already use, so a future-dated report
+  // can neither pin `latestTs` (suppressing cell_silent) nor escape retention.
+  const ceiling = now + MAX_CLOCK_SKEW_MS
   const all: BucketPoints[] = [
-    { bucket: 'worker', points: workerPoints(report) },
-    { bucket: 'tenant', points: tenantPoints(report) },
-    { bucket: 'cell', points: cellPoints(report) },
+    { bucket: 'worker', points: workerPoints(report, ceiling) },
+    { bucket: 'tenant', points: tenantPoints(report, ceiling) },
+    { bucket: 'cell', points: cellPoints(report, ceiling) },
     // One write per bucket per report (the dedupe key is per write), so the
     // D1 query and DO usage counters fold into the resource bucket's single
     // point list.
     {
       bucket: 'resource',
-      points: [...resourcePoints(report), ...d1QueryPoints(report), ...doUsagePoints(report)],
+      points: [
+        ...resourcePoints(report, ceiling),
+        ...d1QueryPoints(report, ceiling),
+        ...doUsagePoints(report, ceiling),
+      ],
     },
     { bucket: 'host', points: hostPoints(report, now) },
     { bucket: 'container', points: containerPoints(report, now) },

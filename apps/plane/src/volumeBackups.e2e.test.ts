@@ -1315,6 +1315,11 @@ maybe('container volume backups e2e', () => {
     await pool.query(
       `update plane_container_volumes set deleted_at=now() where volume_id='vol_old'`
     )
+    // plane_audit_events is shared by every file on this database and is not
+    // truncated, so only count events written by this test.
+    const {
+      rows: [{ id: auditFloor }],
+    } = await pool.query(`select coalesce(max(id), 0) as id from plane_audit_events`)
 
     const pending = takeHostChangeBackups({
       deps: deps(),
@@ -1370,7 +1375,9 @@ maybe('container volume backups e2e', () => {
       `select action, details from plane_audit_events
         where action in ('backup.volume.host_change','backup.volume.protect')
           and details->>'reason'='host-change'
-        order by id`
+          and id > $1
+        order by id`,
+      [auditFloor]
     )
     expect(audit.map((row) => row.action)).toEqual([
       'backup.volume.host_change',

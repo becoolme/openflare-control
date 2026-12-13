@@ -20,6 +20,7 @@ export interface BucketOptions {
   retention: Retention
   maxSeries: number
   overflowLabel: string
+  overflowKeepLabels?: string[]
   maxBytes?: number
 }
 

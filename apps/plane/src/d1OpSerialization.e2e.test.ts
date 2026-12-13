@@ -119,6 +119,28 @@ maybe('d1 op serialization', () => {
     expect(await pendingOpCount(databaseId)).toBe(1)
   })
 
+  it('rejects queries while structural work is pending but not for sibling queries (#883)', async () => {
+    const databaseId = await createDatabase()
+    const query = (sql: string) => call('POST', `${base}/d1/databases/${databaseId}/query`, { sql })
+    // Concurrent queries are the normal case and must not conflict.
+    const concurrent = await Promise.all([query('select 1'), query('select 2')])
+    expect(concurrent.map((response) => response.status)).toEqual([202, 202])
+
+    // Structural ops serialize against in-flight queries by design; consume
+    // them the way the cell would before the export can proceed.
+    await pool.query(
+      `update plane_d1_ops set status='DONE'
+        where cell_id=$1 and database_id=$2 and kind='EXECUTE'`,
+      [cell, databaseId]
+    )
+    expect((await exportDatabase(databaseId)).status).toBe(202)
+    const blocked = await query('select 3')
+    expect(blocked.status).toBe(409)
+    expect((blocked.body as { error: { message?: string } }).error.message ?? '').toContain(
+      'OF_D1_OPS_PENDING'
+    )
+  })
+
   it('serializes concurrent import and export requests across op channels', async () => {
     const databaseId = await createDatabase()
     const assetId = randomBytes(13).toString('hex')

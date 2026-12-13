@@ -338,6 +338,36 @@ for (const [name, value] of [
   })
 }
 
+for (const [name, value, pattern] of [
+  ['RESTORE_ARCHIVE_MAX_MEMBERS', '5', /more than 5 members/],
+  ['RESTORE_ARCHIVE_MAX_BYTES', '100', /restore limit/],
+]) {
+  test(`legacy ${name} still bounds extraction`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive()
+      const result = f.run([f.archive, '--sha256', sha], { [name]: value })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, pattern)
+      assert.match(result.stderr, /not a valid or safe backup archive/)
+      assert.equal(existsSync(f.configRoot), false)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+test('honest archives pass the default extraction bounds', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.equal(result.status, 0, result.stderr)
+  } finally {
+    f.cleanup()
+  }
+})
+
 function checksumPairFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-restore-checksum-'))
   const archive = join(dir, 'backup.tar.gz')

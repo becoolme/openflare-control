@@ -18,10 +18,13 @@ import {
   parseReleaseImageDigestRecord,
   validateReleaseImageDigestTrainCompleteness,
 } from '../../apps/updater/lib/releaseImageDigests.mjs'
+import { readBoundedResponseText } from '../../apps/updater/lib/httpResponse.mjs'
 
 export const FIXTURE_SCHEMA_VERSION = 1
 export const COMPOSE_PATH = 'docker-compose.all-in-one.yml'
 export const REQUIREMENTS_PATH = 'apps/updater/release-requirements.json'
+export const UPGRADE_FIXTURE_MAX_BYTES = 1024 * 1024
+export const IMAGE_DIGEST_RECORD_MAX_BYTES = 64 * 1024
 
 const RELEASE_TAG = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.(0|[1-9][0-9]*))?$/
 const PLACEHOLDER = /^__([A-Z0-9_]+)__$/
@@ -373,7 +376,12 @@ export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template } =
       `unable to download upgrade fixture for ${tag}: HTTP ${response?.status ?? 'no response'}`
     )
   }
-  return readReleaseFixture(await response.text(), url)
+  const text = await readBoundedResponseText(
+    response,
+    UPGRADE_FIXTURE_MAX_BYTES,
+    `upgrade fixture for ${tag}`
+  )
+  return readReleaseFixture(text, url)
 }
 
 export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, template } = {}) {
@@ -391,7 +399,11 @@ export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, templat
   if (!response.ok) {
     throw new Error(`unable to download image-digest evidence for ${tag}: HTTP ${response.status}`)
   }
-  return response.text()
+  return readBoundedResponseText(
+    response,
+    IMAGE_DIGEST_RECORD_MAX_BYTES,
+    `image-digest evidence for ${tag}`
+  )
 }
 
 /** CLI entry point used by the release workflow and by local fixture capture.

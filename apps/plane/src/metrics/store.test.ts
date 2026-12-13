@@ -484,6 +484,58 @@ describe('MetricsStore', () => {
     expect(logs.filter((m) => m.includes('overflow'))).toHaveLength(1)
   })
 
+  it('overflow strips co-varying labels and keeps stable grouping labels', () => {
+    store.close()
+    store = new MetricsStore(dir, { now: () => NOW, log: (msg) => logs.push(msg) })
+    store.registerBucket(
+      'container',
+      opts({ maxSeries: 1, overflowLabel: 'container_id', overflowKeepLabels: ['cell'] })
+    )
+    const ts = NOW - MIN
+    const point = (n: number) =>
+      counter(
+        { cell: 'cell-1', container_id: `c${n}`, team_id: `t${n}`, instance: `i${n}` },
+        ts,
+        1,
+        'cpu_seconds'
+      )
+    expect(
+      store.write(
+        'container',
+        Array.from({ length: 50 }, (_, n) => point(n))
+      )
+    ).toEqual({
+      written: 50,
+      deduped: false,
+      overflowed: 49,
+    })
+    expect(
+      store.write(
+        'container',
+        Array.from({ length: 25 }, (_, n) => point(n + 50))
+      )
+    ).toEqual({ written: 25, deduped: false, overflowed: 25 })
+
+    const rows = store
+      .bucketHandle('container')
+      .db.prepare('select labels from series order by id')
+      .all() as Array<{ labels: string }>
+    expect(rows.map((row) => JSON.parse(row.labels))).toEqual([
+      { cell: 'cell-1', container_id: 'c0', instance: 'i0', team_id: 't0' },
+      { cell: 'cell-1', container_id: '_overflow' },
+    ])
+
+    const grouped = store.query('container', {
+      metric: 'cpu_seconds',
+      match: { cell: 'cell-1' },
+      from: ts,
+      to: NOW,
+      groupBy: ['container_id'],
+    })
+    const overflow = grouped.find((s) => s.labels.container_id === '_overflow')
+    expect(overflow?.points[0]?.v).toBe(74)
+  })
+
   it('latestTs returns the newest sample of matching series', () => {
     expect(store.latestTs('worker', { worker_id: 'a' })).toBeNull()
     store.write('worker', [
@@ -731,6 +783,7 @@ describe('bucketDefaults', () => {
       retention: { rawHours: 12, fiveMinDays: 30, hourDays: 365 },
       maxSeries: 200_000,
       overflowLabel: 'worker_id',
+      overflowKeepLabels: ['cell'],
     })
     expect(d.host.retention.fiveMinDays).toBe(7)
     expect(d.tenant.retention.hourDays).toBe(90)
@@ -744,6 +797,16 @@ describe('bucketDefaults', () => {
       resource: 'id',
       host: 'node',
       container: 'container_id',
+    })
+    expect(
+      Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.overflowKeepLabels]))
+    ).toEqual({
+      worker: ['cell'],
+      tenant: ['cell'],
+      cell: [],
+      resource: ['cell'],
+      host: ['cell'],
+      container: ['cell'],
     })
     expect(() => bucketDefaults({ PLANE_METRICS_WORKER_RAW_HOURS: 'abc' })).toThrow()
   })

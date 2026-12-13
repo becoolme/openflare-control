@@ -45,6 +45,17 @@ interface HostSettingRow {
   hostname: string
   project_id: string | null
   top_paths_enabled: unknown
+  status: string
+  claim_id: string
+  traffic_start: Date | string
+}
+
+interface HostSetting {
+  projectId: string | null
+  topPathsEnabled: boolean
+  status: string
+  claimId: string
+  trafficStartMs: number
 }
 
 interface HostOwnerRow {
@@ -87,11 +98,13 @@ async function hostOwnerCells(
 async function hostSettings(
   client: Pool | PoolClient,
   hostnames: string[]
-): Promise<Map<string, { projectId: string | null; topPathsEnabled: boolean }>> {
+): Promise<Map<string, HostSetting>> {
   if (hostnames.length === 0) return new Map()
   const { rows } = await client.query(
     `select h.hostname, e.project_id as project_id,
-            coalesce(s.top_paths_enabled, false) as top_paths_enabled
+            coalesce(s.top_paths_enabled, false) as top_paths_enabled,
+            h.status, h.id as claim_id,
+            greatest(h.claimed_at, coalesce(h.verified_at, h.claimed_at)) as traffic_start
        from plane_hostnames h
        ${HOST_OWNER_JOINS}
        left join plane_traffic_settings s on s.project_id = e.project_id
@@ -104,6 +117,9 @@ async function hostSettings(
       {
         projectId: row.project_id ?? null,
         topPathsEnabled: bool(row.top_paths_enabled),
+        status: row.status,
+        claimId: row.claim_id,
+        trafficStartMs: new Date(row.traffic_start).getTime(),
       },
     ])
   )
@@ -208,12 +224,23 @@ export async function ingestTraffic(
     // does not own. Reads aggregate by hostname alone, so writing a
     // foreign hostname here would poison that tenant's analytics even
     // though the rows carry this cell's id.
-    const windows = report.windows.filter((window) => ownerCells.get(window.hostname)?.has(cellId))
-    const windowsDropped = report.windows.length - windows.length
+    const owned = report.windows.filter((window) => ownerCells.get(window.hostname)?.has(cellId))
+    let windows = 0
+    let windowsDropped = report.windows.length - owned.length
     let pathsStored = 0
     let pathsDropped = 0
     let visitors = 0
-    for (const window of windows) {
+    for (const window of owned) {
+      const setting = settings.get(window.hostname)
+      if (
+        !setting ||
+        setting.status !== 'VERIFIED' ||
+        window.bucketStartMs < setting.trafficStartMs
+      ) {
+        windowsDropped += 1
+        continue
+      }
+      windows += 1
       const bucket = new Date(window.bucketStartMs)
       const hashes = [...new Set(window.visitors)]
       visitors += hashes.length
@@ -224,8 +251,8 @@ export async function ingestTraffic(
            (cell_id, hostname, bucket, requests, bytes_in, bytes_out,
             status_1xx, status_2xx, status_3xx, status_4xx, status_5xx,
             method_get, method_head, method_post, method_put, method_patch,
-            method_delete, method_options, method_other, visitors, approximate, received_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,now())
+            method_delete, method_options, method_other, visitors, approximate, claim_id, received_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,now())
          on conflict (cell_id, hostname, bucket) do update set
            requests=excluded.requests, bytes_in=excluded.bytes_in,
            bytes_out=excluded.bytes_out,
@@ -237,7 +264,7 @@ export async function ingestTraffic(
            method_patch=excluded.method_patch, method_delete=excluded.method_delete,
            method_options=excluded.method_options, method_other=excluded.method_other,
            visitors=excluded.visitors, approximate=excluded.approximate,
-           received_at=now()`,
+           claim_id=excluded.claim_id, received_at=now()`,
         [
           cellId,
           window.hostname,
@@ -260,6 +287,7 @@ export async function ingestTraffic(
           methods.OTHER,
           hashes.length,
           window.approximate,
+          setting.claimId,
         ]
       )
       // Replace the optional dimensions, not append: the snapshot is the
@@ -295,7 +323,7 @@ export async function ingestTraffic(
         )
       }
 
-      const enabled = settings.get(window.hostname)?.topPathsEnabled === true
+      const enabled = setting.topPathsEnabled
       if (!enabled) {
         // A setting may have been turned off between ingest requests. Delete
         // any path rows previously collected for this host so "off" cannot
@@ -332,7 +360,7 @@ export async function ingestTraffic(
       }
     }
     await client.query('commit')
-    return { windows: windows.length, windowsDropped, pathsStored, pathsDropped, visitors }
+    return { windows, windowsDropped, pathsStored, pathsDropped, visitors }
   } catch (error) {
     await client.query('rollback').catch(() => {})
     throw error
@@ -414,12 +442,12 @@ export async function rollupTrafficDay(
   }
   try {
     const { rows } = await client.query(
-      `select distinct cell_id, hostname
+      `select distinct cell_id, hostname, claim_id
          from plane_traffic_minute
         where bucket >= $1 and bucket < $2`,
       [start, end]
     )
-    const hosts = rows as Array<{ cell_id: string; hostname: string }>
+    const hosts = rows as Array<{ cell_id: string; hostname: string; claim_id: string }>
     let paths = 0
     let countries = 0
     for (let offset = 0; offset < hosts.length; offset += batchSize) {
@@ -435,7 +463,7 @@ export async function rollupTrafficDay(
            (cell_id, hostname, day, requests, bytes_in, bytes_out,
             status_1xx, status_2xx, status_3xx, status_4xx, status_5xx,
             method_get, method_head, method_post, method_put, method_patch,
-            method_delete, method_options, method_other, visitors, approximate)
+            method_delete, method_options, method_other, visitors, approximate, claim_id)
          select $1,$2,$3::date, sum(requests), sum(bytes_in), sum(bytes_out),
                 sum(status_1xx), sum(status_2xx), sum(status_3xx),
                 sum(status_4xx), sum(status_5xx),
@@ -445,10 +473,10 @@ export async function rollupTrafficDay(
                 (select count(distinct visitor_hash)
                    from plane_traffic_visitor_minute v
                   where v.cell_id=$1 and v.hostname=$2 and v.bucket >= $4 and v.bucket < $5),
-                bool_or(approximate)
+                bool_or(approximate), $6
            from plane_traffic_minute
           where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5`,
-            [row.cell_id, row.hostname, day, start, end]
+            [row.cell_id, row.hostname, day, start, end, row.claim_id]
           )
           await client.query(
             'delete from plane_traffic_path_day where cell_id=$1 and hostname=$2 and day=$3',
@@ -456,12 +484,12 @@ export async function rollupTrafficDay(
           )
           const pathRows = await client.query(
             `insert into plane_traffic_path_day
-           (cell_id, hostname, day, path, requests, bytes_out)
-         select $1,$2,$3::date, path, sum(requests), sum(bytes_out)
+           (cell_id, hostname, day, path, requests, bytes_out, claim_id)
+         select $1,$2,$3::date, path, sum(requests), sum(bytes_out), $6
            from plane_traffic_path_minute
           where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5
           group by path`,
-            [row.cell_id, row.hostname, day, start, end]
+            [row.cell_id, row.hostname, day, start, end, row.claim_id]
           )
           paths += pathRows.rowCount ?? 0
           await client.query(
@@ -469,12 +497,13 @@ export async function rollupTrafficDay(
             [row.cell_id, row.hostname, day]
           )
           const countryRows = await client.query(
-            `insert into plane_traffic_country_day (cell_id, hostname, day, country, requests)
-         select $1,$2,$3::date, country, sum(requests)
+            `insert into plane_traffic_country_day
+           (cell_id, hostname, day, country, requests, claim_id)
+         select $1,$2,$3::date, country, sum(requests), $6
            from plane_traffic_country_minute
           where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5
           group by country`,
-            [row.cell_id, row.hostname, day, start, end]
+            [row.cell_id, row.hostname, day, start, end, row.claim_id]
           )
           countries += countryRows.rowCount ?? 0
         }

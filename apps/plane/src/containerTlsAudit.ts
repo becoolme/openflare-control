@@ -44,7 +44,11 @@ export interface ContainerTlsAudit {
 }
 
 function auditHostname(outcome: TlsProbeRunState, now: Date): ContainerTlsAuditHost {
-  if (outcome.outcome === 'unknown' || outcome.outcome === 'busy') {
+  if (
+    outcome.outcome === 'unknown' ||
+    outcome.outcome === 'busy' ||
+    outcome.outcome === 'throttled'
+  ) {
     return {
       hostname: outcome.hostname,
       status: 'UNKNOWN',
@@ -104,14 +108,16 @@ export function summarizeContainerTlsAudit(
  * no verified custom hostname to audit; the deployment then honestly has no
  * TLS evidence because no custom TLS edge exists for it. A hostname whose
  * lock is held by another probe is recorded as UNKNOWN rather than waited
- * for; one probed inside the minimum interval contributes its stored verdict. */
+ * for; one probed inside the minimum interval contributes its stored verdict.
+ * The audit queue (below) and the shared probe limiter bound how many
+ * handshakes run, so a burst of deploys cannot fan out into unbounded probes. */
 export async function auditContainerTls(
   deps: TlsProbeDeps & { pool: Pool },
   containerId: string,
   deploymentId: string
 ): Promise<ContainerTlsAudit | null> {
   const { rows } = await deps.pool.query<HostnameTlsRow>(
-    `select id, hostname, verified_at, tls_status
+    `select id, hostname, verified_at, tls_status, team_id
        from plane_hostnames
       where container_id=$1 and kind='CUSTOM' and status='VERIFIED' and route_enabled
       order by hostname`,
