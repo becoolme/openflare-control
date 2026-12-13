@@ -272,6 +272,87 @@ describe('reportToPoints', () => {
     expect(new Set(bucket(inSkew, 'container').map((p) => p.ts))).toEqual(new Set([TS]))
   })
 
+  it('clamps future report and resource timestamps on every bucket', () => {
+    const now = TS
+    const future = now + 60 * 60_000
+    const limit = now + 5 * 60_000
+    const out = reportToPoints(
+      report({
+        sampledAtMs: future,
+        pods: [
+          pod('a', {
+            workers: [worker({ requests: 1 })],
+            tenants: [
+              {
+                tenantId: 't1',
+                cpuSeconds: 1,
+                memoryRssBytes: 2,
+                doStorage: [],
+                hibernatedSeconds: 0,
+              },
+            ],
+          }),
+        ],
+        resources: {
+          sampledAtMs: future,
+          d1: {
+            '01jqqm3b4y6zq8f0v2w5x7k9ae': {
+              sizeBytes: 16384,
+              pageCount: 4,
+              pageSize: 4096,
+              tableCount: 1,
+              tables: ['t'],
+              indexCount: 0,
+              userVersion: 0,
+              queries: {
+                reads: 1,
+                writes: 2,
+                rowsRead: 3,
+                rowsWritten: 4,
+                errors: { constraint: 0, syntax: 0, timeout: 0, busy: 0, other: 0 },
+                latency: { count: 1, sumSeconds: 0.1, buckets: [] },
+              },
+            },
+          },
+          queues: {},
+          workflows: {},
+          durableObjects: {
+            'team:api': {
+              Counter: {
+                declared: true,
+                instances: [],
+                instanceCount: 1,
+                storageBytes: 1,
+                truncated: false,
+                sampledAtMs: future,
+                usage: {
+                  rowsRead: 1,
+                  rowsWritten: 1,
+                  kvRowsReadEstimated: 0,
+                  kvRowsWrittenEstimated: 0,
+                  deleteAllCalls: 0,
+                  requests: { http: 1, rpc: 0, alarm: 0, wsUpgrade: 0, wsMessagesIn: 0 },
+                  activeSeconds: 1,
+                  complete: true,
+                },
+              },
+            },
+          },
+          errors: [],
+        },
+      }),
+      now
+    )
+    for (const name of ['worker', 'tenant', 'cell', 'resource'] as const) {
+      const pts = bucket(out, name)
+      expect(pts.length).toBeGreaterThan(0)
+      expect(
+        new Set(pts.map((p) => p.ts)),
+        `bucket ${name} must clamp every point to the skew ceiling`
+      ).toEqual(new Set([limit]))
+    }
+  })
+
   it('omits absent optional host and container fields', () => {
     const out = reportToPoints(
       report({
