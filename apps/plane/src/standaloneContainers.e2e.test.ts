@@ -648,6 +648,71 @@ maybe('standalone containers e2e', () => {
     expect(taken.status).toBe(400)
   })
 
+  it('caps custom domains per container and per team on incremental binds', async () => {
+    // Regression: the incremental bind route carried no count cap, so one
+    // deployer could mint unbounded verified hostnames — each a row, a
+    // publication and a recurring plane-side TLS probe. A separate team
+    // keeps the shared fixture's budget untouched.
+    const digits = suffix.replace(/\D/g, '')
+    const capTeam = `cap-${digits}`
+    expect((await call('POST', '/api/v1/teams', { teamId: capTeam, name: 'Caps' })).status).toBe(
+      201
+    )
+    const capBase = `/api/v1/cells/${cell}/teams/${capTeam}/containers`
+    const mk = async (name: string): Promise<string> => {
+      expect((await call('POST', capBase, createBody(name))).status).toBe(201)
+      const [row] = (
+        await pool.query('select container_id from plane_containers where team_id=$1 and name=$2', [
+          capTeam,
+          name,
+        ])
+      ).rows
+      return row.container_id as string
+    }
+    const seed = async (containerId: string, prefix: string, count: number) => {
+      const values = Array.from({ length: count }, (_, i) => {
+        const host = `${prefix}h${i}-${digits}.example.test`
+        return `('seed-${prefix}-${i}-${digits}', '${host}', '${containerId}', 'http', 'CUSTOM', 'PENDING', '${capTeam}')`
+      }).join(',')
+      await pool.query(
+        `insert into plane_hostnames (id, hostname, container_id, container_port, kind, status, team_id) values ${values}`
+      )
+    }
+
+    // Container cap 32 — the create-time array cap: at 31 rows one more bind
+    // succeeds exactly at the cap, the one after is refused.
+    const first = `cappa${digits}`.slice(0, 60)
+    const firstId = await mk(first)
+    await seed(firstId, 'a', 31)
+    const thirtySecond = await call('POST', `${capBase}/${first}/domains`, {
+      hostname: `direct-${digits}.example.test`,
+      portName: 'http',
+    })
+    expect(thirtySecond.status).toBe(201)
+    const overContainer = await call('POST', `${capBase}/${first}/domains`, {
+      hostname: `over-${digits}.example.test`,
+      portName: 'http',
+    })
+    expect(overContainer.status).toBe(409)
+    expect(overContainer.body.error.message).toMatch(/at most 32 custom domains/)
+
+    // Team cap 128 per cell: the first container holds 32, seed three more
+    // containers to 32 each — 128 in total — and a fresh container's very
+    // first bind trips the team ceiling even though its own count is zero.
+    for (const prefix of ['b', 'c', 'd'] as const) {
+      const id = await mk(`capp${prefix}${digits}`.slice(0, 60))
+      await seed(id, prefix, 32)
+    }
+    const fresh = `cappz${digits}`.slice(0, 60)
+    await mk(fresh)
+    const overTeam = await call('POST', `${capBase}/${fresh}/domains`, {
+      hostname: `team-over-${digits}.example.test`,
+      portName: 'http',
+    })
+    expect(overTeam.status).toBe(409)
+    expect(overTeam.body.error.message).toMatch(/at most 128 custom container domains per cell/)
+  })
+
   it('returns a signed Domain Connect apply URL for a container custom domain', async () => {
     const name = `dc${suffix.replace(/\D/g, '')}`
     expect((await call('POST', base, createBody(name, { autoDomain: true }))).status).toBe(201)

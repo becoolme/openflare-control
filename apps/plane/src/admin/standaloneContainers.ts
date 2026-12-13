@@ -232,6 +232,15 @@ const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAI
 /** Public TCP exposures (containers-public-tcp-design §4.3, §6.1). */
 export const MAX_PUBLIC_PORTS_PER_CONTAINER = 4
 export const MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL = 16
+/** Custom hostnames one container may hold through every path. The create
+ * schema caps the initial `domains` array at the same value; the incremental
+ * bind route counts under the container lock so it cannot be outrun. Every
+ * verified row costs a recurring plane-side TLS probe, so the totals bound
+ * the shared sweep. */
+export const MAX_CUSTOM_DOMAINS_PER_CONTAINER = 32
+/** Custom container hostnames a team may hold per cell — the same 4× ratio
+ * as the public-port caps. */
+export const MAX_CUSTOM_DOMAINS_PER_TEAM_PER_CELL = 128
 /** A released host port is not handed to anyone for this long, so stale
  * clients never reach another tenant's database. */
 export const PUBLIC_PORT_COOLDOWN_MS = DAY_MS
@@ -3539,6 +3548,27 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(
           400,
           `Invalid request: portName '${body.portName}' must name an http port`
+        )
+      const [domainCounts] = await rows(
+        client,
+        `select count(*) filter (where h.container_id=$1)::int as per_container,
+                count(*)::int as per_team
+           from plane_hostnames h
+           join plane_containers ct on ct.container_id=h.container_id
+          where ct.team_id=$2 and ct.cluster_id=$3 and h.kind='CUSTOM'`,
+        [id, team, c.req.param('cellId')]
+      )
+      if (Number(domainCounts?.per_container ?? 0) >= MAX_CUSTOM_DOMAINS_PER_CONTAINER)
+        throw new OfControlError(
+          409,
+          `A container may hold at most ${MAX_CUSTOM_DOMAINS_PER_CONTAINER} custom domains`,
+          'OF_CONTAINER_DOMAIN_LIMIT'
+        )
+      if (Number(domainCounts?.per_team ?? 0) >= MAX_CUSTOM_DOMAINS_PER_TEAM_PER_CELL)
+        throw new OfControlError(
+          409,
+          `A team may hold at most ${MAX_CUSTOM_DOMAINS_PER_TEAM_PER_CELL} custom container domains per cell`,
+          'OF_CONTAINER_DOMAIN_LIMIT'
         )
       const claim = await claimHostname(client, {
         containerId: id,
