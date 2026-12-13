@@ -89,6 +89,7 @@ export function validContainerMountPath(value: unknown): value is string {
 const DIGEST_REPOSITORY =
   /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$/
 const DIGEST_REGISTRY = /^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/
+const IMAGE_TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/
 
 export function validContainerImageDigestRef(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > 512)
@@ -108,6 +109,15 @@ export function validContainerImageDigestRef(value: unknown): value is string {
     if (!DIGEST_REGISTRY.test(parts[0]!)) return false
     parts.shift()
     if (parts.length === 0) return false
+  }
+  // `name:tag@sha256:…` is a valid reference (the digest wins, the tag is
+  // informational) and existing specs such as `postgres:16@sha256:…` rely on
+  // it, so a tag on the last path component is allowed but must be well formed.
+  const last = parts[parts.length - 1]!
+  const colon = last.indexOf(':')
+  if (colon >= 0) {
+    if (!IMAGE_TAG.test(last.slice(colon + 1))) return false
+    parts[parts.length - 1] = last.slice(0, colon)
   }
   return DIGEST_REPOSITORY.test(parts.join('/'))
 }

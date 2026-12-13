@@ -117,6 +117,8 @@ describe('digest-pinned image classification (#982)', () => {
     await expect(resolve(`1.2.3.4:5000/acme/api@${DIGEST}`)).resolves.toBe(
       `1.2.3.4:5000/acme/api@${DIGEST}`
     )
+    // name:tag@digest is still a digest pin; the tag is informational.
+    await expect(resolve(`postgres:16@${DIGEST}`)).resolves.toBe(`postgres:16@${DIGEST}`)
   })
 
   it('honours the first-party private registry widening for digest refs', async () => {

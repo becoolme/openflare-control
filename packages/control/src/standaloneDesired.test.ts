@@ -14,6 +14,11 @@ describe('validContainerImageDigestRef', () => {
     expect(validContainerImageDigestRef(`ghcr.io/acme/api@${DIGEST}`)).toBe(true)
     expect(validContainerImageDigestRef(`registry.example.com:5000/acme/api@${DIGEST}`)).toBe(true)
     expect(validContainerImageDigestRef(`localhost:5000/x@${DIGEST}`)).toBe(true)
+    // name:tag@digest — the digest wins; existing specs (postgres:16@…) rely on it.
+    expect(validContainerImageDigestRef(`postgres:16@${DIGEST}`)).toBe(true)
+    expect(validContainerImageDigestRef(`registry.example.com:5000/acme/api:v1.2@${DIGEST}`)).toBe(
+      true
+    )
   })
 
   it('rejects names that fail the strict repository grammar', () => {
@@ -23,6 +28,9 @@ describe('validContainerImageDigestRef', () => {
     expect(validContainerImageDigestRef(`ghcr.io/-bad/api@${DIGEST}`)).toBe(false)
     expect(validContainerImageDigestRef(`ghcr.io/@${DIGEST}`)).toBe(false)
     expect(validContainerImageDigestRef(`reg istry/x@${DIGEST}`)).toBe(false)
+    expect(validContainerImageDigestRef(`postgres:-bad@${DIGEST}`)).toBe(false)
+    expect(validContainerImageDigestRef(`postgres:@${DIGEST}`)).toBe(false)
+    expect(validContainerImageDigestRef(`Postgres:16@${DIGEST}`)).toBe(false)
   })
 
   it('rejects malformed registries and digests', () => {

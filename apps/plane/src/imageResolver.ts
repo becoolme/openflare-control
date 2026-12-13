@@ -60,6 +60,13 @@ export function parseImageReference(image: string): ParsedImage {
   if (at >= 0) {
     reference = rest.slice(at + 1)
     rest = rest.slice(0, at)
+    // `name:tag@digest`: the digest is the reference; the tag is informational
+    // but must still be well formed.
+    const colon = rest.lastIndexOf(':')
+    if (colon > rest.lastIndexOf('/')) {
+      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(rest.slice(colon + 1))) throw bad()
+      rest = rest.slice(0, colon)
+    }
   } else {
     const slash = rest.lastIndexOf('/')
     const colon = rest.lastIndexOf(':')
