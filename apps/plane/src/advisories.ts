@@ -281,6 +281,15 @@ export class AdvisoryService {
           acceptedPayloadDigest: storedPayloadDigest(stored),
         })
         const envelope = JSON.parse(text)
+        // Compare-and-set: the floor was read before the fetch, so a racing
+        // replica may already have stored a newer revision by the time this
+        // upsert lands. The conditional keeps the persisted revision maximal
+        // — without it the later writer wins even when it serves an older
+        // (still validly signed) envelope replayed inside its freshness window.
+        // `>=` rather than `>` so re-fetching the unchanged feed still advances
+        // fetched_at — maybeRefresh throttles on it, and a strict `>` would
+        // re-fetch on every read once the refresh interval elapses. Verification
+        // independently refuses a different document at the same revision.
         await this.pool.query(
           `insert into plane_advisory_feed_state
              (id, revision, envelope, issued_at, expires_at, fetched_at)
@@ -288,7 +297,8 @@ export class AdvisoryService {
            on conflict (id) do update set
              revision=excluded.revision, envelope=excluded.envelope,
              issued_at=excluded.issued_at, expires_at=excluded.expires_at,
-             fetched_at=excluded.fetched_at`,
+             fetched_at=excluded.fetched_at
+           where excluded.revision >= plane_advisory_feed_state.revision`,
           [
             verified.revision,
             JSON.stringify(envelope),
