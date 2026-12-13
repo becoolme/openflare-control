@@ -1325,39 +1325,77 @@ function ipBlockIsSingleAddress(ipBlock) {
 
 /// MIG-9: trusted TCP-peer CIDRs from the rendered of-host.toml —
 /// `forwardedProtoTrusted` and `clientIp.trustedCidrs` are the two
-/// peer-trust lists the ingress honors; the NP `from` set must stay
-/// inside their union (NP is authoritative on disagreement — a source
-/// it admits but the toml does NOT trust is drift, fail closed).
-function trustedIngressCidrs(docs) {
-  const out = []
+/// peer-trust lists the ingress honors. When either list is nonempty,
+/// ipBlock peers must stay inside their union (NP is authoritative on
+/// disagreement — a source it admits but the toml does NOT trust is
+/// drift, fail closed). Each entry keeps its field name so
+/// reverse-containment failures say which trust list is too broad.
+function ingressTrustState(docs) {
+  const entries = []
+  let requiresForwardedProtoTrusted = false
+  let requiresClientIpTrusted = false
   for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
     for (const [k, v] of Object.entries(d.data ?? {})) {
       if (k !== 'of-host.toml') continue
       try {
         const toml = parseToml(String(v))
-        for (const c of toml?.ingress?.forwardedProtoTrusted ?? []) out.push(c)
-        for (const c of toml?.ingress?.clientIp?.trustedCidrs ?? []) out.push(c)
+        const ingress = toml?.ingress ?? {}
+        if (ingress.forwardedProto === 'trusted-proxy-header') {
+          requiresForwardedProtoTrusted = true
+        }
+        if (['trusted-xff', 'cloudflare'].includes(ingress.clientIp?.mode)) {
+          requiresClientIpTrusted = true
+        }
+        for (const c of ingress.forwardedProtoTrusted ?? []) {
+          entries.push({ cidr: String(c), field: 'ingress.forwardedProtoTrusted' })
+        }
+        for (const c of ingress.clientIp?.trustedCidrs ?? []) {
+          entries.push({ cidr: String(c), field: 'ingress.clientIp.trustedCidrs' })
+        }
       } catch {
         // unparseable toml is configContractFailures' business — here
         // an unresolvable trust set simply admits nothing.
       }
     }
   }
-  return out
+  return { entries, requiresForwardedProtoTrusted, requiresClientIpTrusted }
+}
+
+/// True when a CIDR string names exactly one IP address.
+function cidrIsSingleAddress(cidr) {
+  return ipBlockIsSingleAddress({ cidr })
+}
+
+/// True when two CIDR strings name the same single-address network.
+/// Comparison goes through parseIp rather than string equality so v6
+/// canonicalization and IPv4-mapped forms cannot bypass containment.
+function cidrSameAddress(a, b) {
+  return cidrContainedBy(a, b) && cidrContainedBy(b, a)
+}
+
+/// True when a single-address ipBlock's admitted set still contains the
+/// exact trusted address (a matching `except` would make it empty).
+function ipBlockAdmitsExactAddress(ipBlock, cidr) {
+  return (
+    cidrSameAddress(ipBlock.cidr, cidr) &&
+    !(ipBlock.except ?? []).some((ex) => cidrSameAddress(ex, cidr))
+  )
 }
 
 /// MIG-8: tenant port :8080 must only be reachable from the front
 /// proxy. Without a `from:` any pod in the cluster could hit :8080 and
-/// forge the x-forwarded-* headers that of-host's forwardedProtoTrusted
-/// honors (trusted CIDRs = exactly the range this rule admits; the
-/// NetworkPolicy is authoritative on disagreement). Checked on parsed
-/// YAML only when the of-host policy renders — policy-only fixtures
-/// and renders without the policy are other checks' business. A
-/// Deployment of-host rendered with NetworkPolicies but NOT the
-/// of-host one means an overlay deleted it — fail closed.
+/// forge the x-forwarded-* headers that trusted ingress modes honor.
+/// Checked on parsed YAML only when the of-host policy renders —
+/// policy-only fixtures and renders without the policy are other
+/// checks' business. A Deployment of-host rendered with
+/// NetworkPolicies but NOT the of-host one means an overlay deleted it
+/// — fail closed.
 /// MIG-9: ipBlock peers are allowed for hostNetwork proxies (pod
 /// selectors never match host-network traffic) — each must be a single
-/// /32 or /128 address inside the toml's trusted CIDR set.
+/// /32 or /128 address inside the toml's trusted CIDR set. Reverse
+/// containment also applies: every trusted CIDR must itself be a
+/// single address exactly admitted by one of those ipBlocks, so a
+/// whole pod CIDR can never become a trusted-proxy set.
 export function tenantIngressNetpolFailures(rendered) {
   const out = []
   let docs
@@ -1381,6 +1419,8 @@ export function tenantIngressNetpolFailures(rendered) {
     out.push('NetworkPolicy of-host has no ingress rule covering tenant port 8080')
     return out
   }
+  const trust = ingressTrustState(docs)
+  const admittedProxyBlocks = []
   for (const r of covering) {
     const tag = 'NetworkPolicy of-host :8080 ingress'
     if (!Array.isArray(r.from) || !r.from.length) {
@@ -1397,18 +1437,18 @@ export function tenantIngressNetpolFailures(rendered) {
     // openflare-system pods, a bare namespaceSelector = every pod in that
     // namespace, and a broad ipBlock = a whole CIDR — none of those is
     // a pinned proxy.
-    const trusted = trustedIngressCidrs(docs)
     for (const peer of r.from) {
       if (peer?.ipBlock) {
-        if (!ipBlockIsSingleAddress(peer.ipBlock)) {
+        const singleAddress = ipBlockIsSingleAddress(peer.ipBlock)
+        if (singleAddress) admittedProxyBlocks.push(peer.ipBlock)
+        if (!singleAddress) {
           out.push(
             `${tag} ipBlock must be a single address (/32 or /128, single-address except only) — ${JSON.stringify(peer.ipBlock)}`
           )
-        } else if (!trusted.length) {
-          out.push(
-            `${tag} ipBlock ${peer.ipBlock.cidr} cannot be verified — of-host.toml carries no trusted ingress CIDRs`
-          )
-        } else if (!trusted.some((t) => cidrContainedBy(peer.ipBlock.cidr, t))) {
+        } else if (
+          trust.entries.length &&
+          !trust.entries.some((t) => cidrContainedBy(peer.ipBlock.cidr, t.cidr))
+        ) {
           out.push(
             `${tag} ipBlock ${peer.ipBlock.cidr} is outside the trusted CIDRs of of-host.toml (forwardedProtoTrusted ∪ clientIp.trustedCidrs) — NP/toml drift`
           )
@@ -1420,6 +1460,42 @@ export function tenantIngressNetpolFailures(rendered) {
           `${tag} \`from:\` peers must be namespaceSelector+podSelector pairs or single-address ipBlocks — no bare selectors or broad CIDRs`
         )
       }
+    }
+  }
+  // Reverse containment: trusting a whole pod CIDR would let every pod
+  // that can reach :8080 choose trusted-proxy headers, while a selector
+  // peer cannot prove which dynamic pod IPs the static toml meant.
+  // Trusted entries therefore must be single addresses exactly mirrored
+  // by single-address ipBlock peers in the admission set.
+  if (
+    trust.requiresForwardedProtoTrusted &&
+    !trust.entries.some((t) => t.field === 'ingress.forwardedProtoTrusted')
+  ) {
+    out.push(
+      'of-host.toml enables trusted-proxy-header but carries no trusted ingress CIDRs in ingress.forwardedProtoTrusted'
+    )
+  }
+  if (
+    trust.requiresClientIpTrusted &&
+    !trust.entries.some((t) => t.field === 'ingress.clientIp.trustedCidrs')
+  ) {
+    out.push(
+      'of-host.toml enables client-IP trust but carries no trusted ingress CIDRs in ingress.clientIp.trustedCidrs'
+    )
+  }
+  const seenTrusted = new Set()
+  for (const { cidr, field } of trust.entries) {
+    const key = `${field}\0${cidr}`
+    if (seenTrusted.has(key)) continue
+    seenTrusted.add(key)
+    if (!cidrIsSingleAddress(cidr)) {
+      out.push(
+        `of-host.toml ${field} entry ${cidr} fails reverse containment — trusted ingress CIDRs must be single addresses (/32 or /128) exactly admitted by NetworkPolicy of-host :8080 ipBlock peers`
+      )
+    } else if (!admittedProxyBlocks.some((block) => ipBlockAdmitsExactAddress(block, cidr))) {
+      out.push(
+        `of-host.toml ${field} entry ${cidr} fails reverse containment — NetworkPolicy of-host :8080 has no exactly matching single-address ipBlock peer`
+      )
     }
   }
   return out

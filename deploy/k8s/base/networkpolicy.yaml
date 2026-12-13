@@ -26,21 +26,21 @@ spec:
   policyTypes: ['Ingress', 'Egress']
   ingress:
     # tenant ingress — ONLY the front proxy (k3s Traefik). Anything else
-    # in the pod CIDR is denied so an arbitrary pod cannot reach :8080
-    # and forge the `x-forwarded-proto`/`x-forwarded-for`/`cf-*` headers
-    # that [ingress] forwardedProtoTrusted / [ingress.clientIp]
-    # trustedCidrs honor (see of-host.toml: the trusted CIDR list must
-    # cover exactly the source range this rule admits — on disagreement
-    # THIS policy is authoritative). A peer is
-    # namespaceSelector+podSelector so overlays can retarget the proxy
-    # (e.g. ingress-nginx) in one patch without touching other rules.
+    # in the pod CIDR is denied so an arbitrary pod cannot reach :8080.
+    # of-host fixes the tenant-visible scheme to https and does not derive
+    # client IPs from proxy headers by default, so no static pod-CIDR trust is
+    # needed here. A peer is namespaceSelector+podSelector so overlays
+    # can retarget the proxy (e.g. ingress-nginx) in one patch without
+    # touching other rules.
     # MIG-9: when the proxy runs hostNetwork (k3s Traefik DaemonSet)
     # pod selectors NEVER match its traffic — the source is the node IP
     # cross-node or the node's flannel/cni0 gateway (10.42.x.1) on the
     # same node. Such overlays must patch `from:` to additionally carry
     # /32 (or /128) ipBlock entries for the node IPs and gateway IPs —
-    # single addresses only, each inside the toml trusted CIDRs
-    # (of-k8s-check enforces both).
+    # single addresses only. If the overlay also enables trusted-proxy
+    # headers or client-IP trust, every trusted toml entry must be one
+    # of these exact single addresses (of-k8s-check enforces both
+    # containment directions).
     - from:
         - namespaceSelector:
             matchLabels:
