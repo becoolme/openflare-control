@@ -209,99 +209,106 @@ maybe('containers API e2e', () => {
   })
 
   it('refuses container images outside their registry credential scope (#912)', async () => {
-    await createWorker(cell, team, 'scoped')
-    const path = versionsPath(cell, team, 'scoped')
-    const created = await call('POST', `/api/v1/teams/${team}/registry-credentials`, {
-      name: 'hub',
-      registry: 'registry.example.com',
-      username: 'bot',
-      password: 'pat-1',
-      repositoryPrefix: 'team/',
-    })
-    expect(created.status).toBe(201)
-    const ref = created.body.data.credentialRef as string
+    // Null capabilities fail closed (#911): credential-carrying images also
+    // need the containerRegistryCredentials bit before scope is checked.
+    await setCapabilities(cell, { ...BASE_CAPS, containerRegistryCredentials: true })
+    try {
+      await createWorker(cell, team, 'scoped')
+      const path = versionsPath(cell, team, 'scoped')
+      const created = await call('POST', `/api/v1/teams/${team}/registry-credentials`, {
+        name: 'hub',
+        registry: 'registry.example.com',
+        username: 'bot',
+        password: 'pat-1',
+        repositoryPrefix: 'team/',
+      })
+      expect(created.status).toBe(201)
+      const ref = created.body.data.credentialRef as string
 
-    // Out-of-prefix image naming the credential: refused at admission.
-    const escaped = await call(
-      'POST',
-      path,
-      containerVersion(`sc-escape-${suffix}`, [
-        {
-          className: 'Sandbox',
-          schedulingPolicy: 'default',
-          imageName: `registry.example.com/other/app@sha256:${'a'.repeat(64)}`,
-          imageCredentialRef: ref,
-        },
-      ])
-    )
-    expect(escaped.status).toBe(422)
-    expect(escaped.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+      // Out-of-prefix image naming the credential: refused at admission.
+      const escaped = await call(
+        'POST',
+        path,
+        containerVersion(`sc-escape-${suffix}`, [
+          {
+            className: 'Sandbox',
+            schedulingPolicy: 'default',
+            imageName: `registry.example.com/other/app@sha256:${'a'.repeat(64)}`,
+            imageCredentialRef: ref,
+          },
+        ])
+      )
+      expect(escaped.status).toBe(422)
+      expect(escaped.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
 
-    // Unknown refs are refused rather than silently carried unsigned.
-    const unknown = await call(
-      'POST',
-      path,
-      containerVersion(`sc-unknown-${suffix}`, [
-        {
-          className: 'Sandbox',
-          schedulingPolicy: 'default',
-          imageName: IMAGE,
-          imageCredentialRef: 'rc_000000000000000000000000',
-        },
-      ])
-    )
-    expect(unknown.status).toBe(422)
-    expect(unknown.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_NOT_FOUND')
+      // Unknown refs are refused rather than silently carried unsigned.
+      const unknown = await call(
+        'POST',
+        path,
+        containerVersion(`sc-unknown-${suffix}`, [
+          {
+            className: 'Sandbox',
+            schedulingPolicy: 'default',
+            imageName: IMAGE,
+            imageCredentialRef: 'rc_000000000000000000000000',
+          },
+        ])
+      )
+      expect(unknown.status).toBe(422)
+      expect(unknown.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_NOT_FOUND')
 
-    // namedImages on the durable_object policy go through the same gate.
-    const named = await call(
-      'POST',
-      path,
-      containerVersion(`sc-named-${suffix}`, [
-        {
-          className: 'Sandbox',
-          schedulingPolicy: 'durable_object',
-          namedImages: [
-            {
-              name: 'sidecar',
-              image: `registry.example.com/other/sidecar@sha256:${'b'.repeat(64)}`,
-              credentialRef: ref,
-            },
-          ],
-        },
-      ])
-    )
-    expect(named.status).toBe(422)
-    expect(named.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+      // namedImages on the durable_object policy go through the same gate.
+      const named = await call(
+        'POST',
+        path,
+        containerVersion(`sc-named-${suffix}`, [
+          {
+            className: 'Sandbox',
+            schedulingPolicy: 'durable_object',
+            namedImages: [
+              {
+                name: 'sidecar',
+                image: `registry.example.com/other/sidecar@sha256:${'b'.repeat(64)}`,
+                credentialRef: ref,
+              },
+            ],
+          },
+        ])
+      )
+      expect(named.status).toBe(422)
+      expect(named.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
 
-    // In-scope images pass admission with the credential attached.
-    const admitted = await call(
-      'POST',
-      path,
-      containerVersion(`sc-ok-${suffix}`, [
-        {
-          className: 'Sandbox',
-          schedulingPolicy: 'default',
-          imageName: IMAGE,
-          imageCredentialRef: ref,
-        },
-      ])
-    )
-    expect(admitted.status).toBe(201)
+      // In-scope images pass admission with the credential attached.
+      const admitted = await call(
+        'POST',
+        path,
+        containerVersion(`sc-ok-${suffix}`, [
+          {
+            className: 'Sandbox',
+            schedulingPolicy: 'default',
+            imageName: IMAGE,
+            imageCredentialRef: ref,
+          },
+        ])
+      )
+      expect(admitted.status).toBe(201)
 
-    // Activation revalidates: narrow the credential scope after admission and
-    // the stored version can no longer activate.
-    await pool.query(
-      `update plane_registry_credentials set repository_prefix='team/sub/' where credential_ref=$1`,
-      [ref]
-    )
-    const activate = await call(
-      'POST',
-      `/api/v1/cells/${cell}/teams/${team}/workers/scoped/versions/sc-ok-${suffix}/activate`,
-      {}
-    )
-    expect(activate.status).toBe(422)
-    expect(activate.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+      // Activation revalidates: narrow the credential scope after admission and
+      // the stored version can no longer activate.
+      await pool.query(
+        `update plane_registry_credentials set repository_prefix='team/sub/' where credential_ref=$1`,
+        [ref]
+      )
+      const activate = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/workers/scoped/versions/sc-ok-${suffix}/activate`,
+        {}
+      )
+      expect(activate.status).toBe(422)
+      expect(activate.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+    } finally {
+      await setCapabilities(cell, BASE_CAPS)
+    }
   })
 
   it('stores, publishes and lists an active version’s containers', async () => {
