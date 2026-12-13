@@ -242,6 +242,31 @@ test_cli_precedence() {
   unset OPENFLARE_BASE_DOMAIN OPENFLARE_API_HOST
 }
 
+test_cli_token_refusal_never_echoes_value() {
+  test_begin 'cloudflare token refusals never echo the supplied token value'
+  installer_init_defaults
+  expect_failure_with '--cloudflare-zone-api-token is refused' \
+    installer_parse_args --cloudflare-zone-api-token=CFSECRETVALUE-xyz || return 1
+  if grep -Fq 'CFSECRETVALUE-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  expect_failure_with '--cloudflare-dns-api-token is refused' \
+    installer_parse_args --cloudflare-dns-api-token=CFDNSSECRET-xyz || return 1
+  if grep -Fq 'CFDNSSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'dns token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  # A misspelled secret flag lands in the unknown-option branch, which must
+  # strip the value the same way instead of copying it into scrollback.
+  expect_failure_with 'unknown option: --cloudflare-zone-api-tokn' \
+    installer_parse_args --cloudflare-zone-api-tokn=CFTYPOSECRET-xyz || return 1
+  if grep -Fq 'CFTYPOSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'unknown-option refusal echoed the misspelled token value to stderr'
+    return 1
+  fi
+}
+
 test_validation_and_normalization() {
   test_begin 'input validation normalizes hostnames and rejects unsafe values'
   set_valid_inputs
@@ -8772,6 +8797,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 
 main() {
   test_cli_precedence
+  test_cli_token_refusal_never_echoes_value
   test_validation_and_normalization
   test_gitdeploy_input_validation
   test_env_rendering
