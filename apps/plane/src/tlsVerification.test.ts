@@ -71,6 +71,12 @@ describe('classifyProbeOutcome', () => {
     }
   })
 
+  it('fails a blocked non-public resolution immediately — it is not issuance still in flight', () => {
+    const verdict = classify(failure('blocked'), recentVerify)
+    expect(verdict.status).toBe('FAILED')
+    expect(verdict.errorKind).toBe('blocked')
+  })
+
   it('treats a missing verified_at as outside the grace window', () => {
     expect(classify(failure('no-cert'), null).status).toBe('FAILED')
   })

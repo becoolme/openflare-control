@@ -5691,6 +5691,46 @@
     },
     {
       "schemaVersion": 1,
+      "id": "installation-update",
+      "version": 1,
+      "owner": "installation",
+      "operations": [
+        {
+          "id": "installation-update.start",
+          "method": "POST",
+          "path": "/api/v1/system/update/start",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "installation-update.start",
+          "method": "POST",
+          "path": "/api/v1/system/update/start",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        }
+      ],
+      "file": "installation-update.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "integrated-metrics",
       "version": 1,
       "owner": "metrics",
@@ -9849,6 +9889,22 @@
         "apps/plane/src/tlsMaterializer.test.ts"
       ],
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    },
+    {
+      "id": "installation-update.start",
+      "method": "POST",
+      "path": "/api/v1/system/update/start",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
     },
     {
       "id": "member-api-keys.self.list",
@@ -72353,7 +72409,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72429,7 +72486,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72504,7 +72562,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72577,7 +72636,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72650,7 +72710,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -72726,7 +72787,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -124891,7 +124953,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -125337,7 +125400,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -125780,7 +125844,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -126221,7 +126286,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -128613,7 +128679,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128690,7 +128757,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128766,7 +128834,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128840,7 +128909,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128914,7 +128984,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -128991,7 +129062,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -140984,7 +141056,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -141630,7 +141703,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -142145,7 +142219,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -142794,7 +142869,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -143440,7 +143516,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -143955,7 +144032,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -144600,7 +144678,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -145246,7 +145325,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -145761,7 +145841,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -146398,7 +146479,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -147044,7 +147126,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -147559,7 +147642,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -148209,7 +148293,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -148855,7 +148940,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -149370,7 +149456,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -150011,7 +150098,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -150657,7 +150745,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -151172,7 +151261,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -151818,7 +151908,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -152464,7 +152555,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -152979,7 +153071,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -153620,7 +153713,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -154266,7 +154360,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -154781,7 +154876,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -155422,7 +155518,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -156068,7 +156165,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -156583,7 +156681,8 @@
               "constraints": {
                 "maxLength": 1024,
                 "stringFormat": "regex",
-                "pattern": "^\\/[\\x21-\\x7e]*$"
+                "pattern": "^\\/[\\x21-\\x7e]*$",
+                "check:custom": true
               }
             },
             {
@@ -161622,7 +161721,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161724,7 +161824,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161825,7 +161926,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -161924,7 +162026,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -162023,7 +162126,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -162125,7 +162229,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184343,7 +184448,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184461,7 +184567,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184578,7 +184685,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184693,7 +184801,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184808,7 +184917,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -184926,7 +185036,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -207709,7 +207820,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -207836,7 +207948,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -207962,7 +208075,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208086,7 +208200,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208210,7 +208325,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -208337,7 +208453,8 @@
         "constraints": {
           "maxLength": 1024,
           "stringFormat": "regex",
-          "pattern": "^\\/[\\x21-\\x7e]*$"
+          "pattern": "^\\/[\\x21-\\x7e]*$",
+          "check:custom": true
         }
       },
       "base": {
@@ -347961,6 +348078,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "346d2b5b57d0d588e486680985f54ab0786db64ab59353f61128dd0c178c7308",
-  "planDigest": "6c7bc45b42dbb545a786172b191ff6582856186916f8e6204dabfb5d82040141"
+  "definitionsDigest": "44995a9146da9881450b8b8379f0a2a00ddb6d8ab63f1bb3bacdf19d69de6332",
+  "planDigest": "2e2b2732e3939c300c58d16e435ea8e1143cee2d27365484e75c32dbc2c94769"
 }
