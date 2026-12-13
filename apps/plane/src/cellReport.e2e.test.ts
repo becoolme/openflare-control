@@ -1122,7 +1122,6 @@ maybe('cell report e2e', () => {
     const victim = `victim-${suffix}`
     const ctrId = `ctr-${suffix}`
     const scopedWorker = `${team}:scope-${suffix}`
-    const sampledAtMs = Date.now()
     const emptyHistogram = { count: 0, sumSeconds: 0, buckets: [] }
     await provisionCellToken(scopedCell)
     await pool.query(
@@ -1149,6 +1148,7 @@ maybe('cell report e2e', () => {
       [ctrId, team, scopedCell, `env_${suffix}`, 'fixture']
     )
     try {
+      const sampledAtMs = Date.now()
       const report = {
         schemaVersion: 1,
         cellId: scopedCell,
@@ -1202,7 +1202,16 @@ maybe('cell report e2e', () => {
       }
       const ingested = await call('POST', `/api/internal/clusters/${scopedCell}/of/metrics`, report)
       expect(ingested.status).toBe(200)
-      expect(ingested.body.data.dropped).toMatchObject({ tenants: 1, containers: 1 })
+      expect(ingested.body.data.stored).toBe(true)
+      expect(ingested.body.data.dropped).toEqual({
+        workers: 0,
+        tenants: 1,
+        doStorage: 0,
+        d1: 0,
+        durableObjects: 0,
+        workflows: 0,
+        containers: 1,
+      })
 
       expect(metricsStore.latestTs('tenant', { cell: scopedCell, tenant_id: victim })).toBeNull()
       expect(metricsStore.latestTs('tenant', { cell: scopedCell, tenant_id: team })).toBe(
