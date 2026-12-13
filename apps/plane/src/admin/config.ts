@@ -26,6 +26,7 @@ import {
 import { runPlaneCellClientTransaction } from '../store.js'
 import {
   assertHostnameWritesSafe,
+  assertReleaseCooldownClear,
   hostnameSquattableByOthers,
   issueHostnameChallenge,
   preemptHostnameClaim,
@@ -457,7 +458,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       const host = normalizeHostname(c.req.param('hostname'))
       const [challenge] = await rows(
         deps,
-        `select id, verification_token from plane_hostnames
+        `select id, verification_token, team_id from plane_hostnames
       where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
         [id, host]
       )
@@ -497,10 +498,20 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
         },
         async (client) => {
           if (!challenge) {
+            // A preempting challenger becomes routable here too, so the
+            // release cooldown bites before the squatting claim is replaced.
+            await assertReleaseCooldownClear(client, host, c.req.param('teamId') ?? null)
             const won = await preemptHostnameClaim(client, { hostname: host, workerId: id })
             if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
             return
           }
+          // The claim was PENDING at insert, so it never faced the release
+          // cooldown: becoming routable is the moment the window must bite.
+          await assertReleaseCooldownClear(
+            client,
+            host,
+            (challenge.team_id as string | null) ?? null
+          )
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
         last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,

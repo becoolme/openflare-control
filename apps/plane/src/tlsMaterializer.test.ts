@@ -106,7 +106,7 @@ describe('tlsMaterializer', () => {
       `# openflare-managed: custom-tls
 http:
   routers:
-    custom-tls-www-example-com:
+    custom-tls-80fc0fb9266db7b8:
       rule: 'Host(\`www.example.com\`)'
       entryPoints:
         - websecure
@@ -115,6 +115,25 @@ http:
         certResolver: le-http
 `
     )
+  })
+
+  it('never collides router keys for hostnames whose sanitized spellings coincide', async () => {
+    // 'foo-bar.example.com' and 'foo.bar.example.com' sanitize to the same
+    // dashed spelling; their router keys must differ or Traefik merges the
+    // two definitions and one tenant shadows the other's exact-host route.
+    const dir = tempDir()
+    stubFetch(hostnamesResponse(['foo-bar.example.com', 'foo.bar.example.com']))
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 2, removed: 0 })
+
+    const first = readFileSync(routePath(dir, 'foo-bar.example.com'), 'utf8')
+    const second = readFileSync(routePath(dir, 'foo.bar.example.com'), 'utf8')
+    const keyOf = (doc: string) => doc.match(/routers:\n {4}(custom-tls-[0-9a-f]+):/)?.[1]
+    expect(keyOf(first)).toBeDefined()
+    expect(keyOf(second)).toBeDefined()
+    expect(keyOf(first)).not.toBe(keyOf(second))
+    expect(first).toContain('Host(`foo-bar.example.com`)')
+    expect(second).toContain('Host(`foo.bar.example.com`)')
   })
 
   it('fetches every hostname page before converging routes', async () => {

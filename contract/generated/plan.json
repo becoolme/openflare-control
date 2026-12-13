@@ -3,6 +3,62 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "analytics-engine-datasets",
+      "version": 1,
+      "owner": "analytics-engine",
+      "operations": [
+        {
+          "id": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "source": "admin/services/analytics.ts#registerAnalyticsService",
+          "input": [],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/analyticsQuery.e2e.test.ts"
+          ],
+          "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "io": "query",
+          "fields": [
+            "teamId"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The route parses teamId with the shared team id schema; the e2e suite covers a valid team, an unknown team (404) and a missing teamId (400)."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "fields": [
+            "datasets[].dataset",
+            "datasets[].workers"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/analyticsQuery.e2e.test.ts seeds active, inactive and other-team worker versions and asserts the exact list."
+        }
+      ],
+      "file": "analytics-engine-datasets.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "app-catalog",
       "version": 1,
       "owner": "containers",
@@ -1418,6 +1474,45 @@
         }
       ],
       "file": "binding-examples.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "cli-auth-pending-revoke",
+      "version": 1,
+      "owner": "cli-auth",
+      "operations": [
+        {
+          "id": "cli-auth.pending.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/cli-auth/pending",
+          "source": "admin/cliAuth.ts#registerCliAuth",
+          "input": [],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/cliAuth.e2e.test.ts"
+          ],
+          "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "cli-auth.pending.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/cli-auth/pending",
+          "fields": [
+            "revoked"
+          ],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/cliAuth.e2e.test.ts asserts the revoked count returned by the master revoke-all call."
+        }
+      ],
+      "file": "cli-auth-pending-revoke.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -9687,6 +9782,21 @@
   ],
   "operations": [
     {
+      "id": "analytics.datasets.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/datasets",
+      "source": "admin/services/analytics.ts#registerAnalyticsService",
+      "input": [],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/analyticsQuery.e2e.test.ts"
+      ],
+      "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+    },
+    {
       "id": "app-catalog.list",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog",
@@ -9825,6 +9935,21 @@
         "kind": "status-quo"
       },
       "owner": "teams"
+    },
+    {
+      "id": "cli-auth.pending.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/cli-auth/pending",
+      "source": "admin/cliAuth.ts#registerCliAuth",
+      "input": [],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/cliAuth.e2e.test.ts"
+      ],
+      "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
     },
     {
       "id": "d1.import-assets.csv",
@@ -348078,6 +348203,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "44995a9146da9881450b8b8379f0a2a00ddb6d8ab63f1bb3bacdf19d69de6332",
-  "planDigest": "2e2b2732e3939c300c58d16e435ea8e1143cee2d27365484e75c32dbc2c94769"
+  "definitionsDigest": "9216c8c41ce2addee58649b1c4009927cae6f066ec35fa9832343fdfb2701b88",
+  "planDigest": "2cc893363e840c0dba9c66662a498cc0ebc514245455fce62aafc6c3c8a9692b"
 }

@@ -290,7 +290,7 @@ const hostnameCoolingDown = (): OfControlError =>
  * claimant's team row was created after the release, i.e. a deleted team id
  * was recreated, which is a different tenant under the same id.
  */
-async function assertReleaseCooldownClear(
+export async function assertReleaseCooldownClear(
   client: PoolClient,
   hostname: string,
   claimantTeam: string | null

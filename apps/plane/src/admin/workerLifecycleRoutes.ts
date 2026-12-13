@@ -22,6 +22,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { assertWorkerCompatibility, OfControlError, missingCapabilities } from 'openflare-control'
 import { isPreviewWorkerName } from '../gitPreviews.js'
+import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
@@ -46,7 +47,7 @@ import {
   isWorkflowTarget,
   lockWorkerEnvAndKeysBeforeCell,
 } from './workerVersions.js'
-import { assertNotPreviewWorker, assertNotSystemWorker } from './workerGuards.js'
+import { assertNotSystemWorker } from './workerGuards.js'
 
 export const createWorkerInput = z
   .object({
@@ -132,14 +133,8 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       // Refuse before any row exists: deploying the template would fail the
       // same check later and leave an empty Worker behind.
       const caps = await deps.store.cellCapabilities(cell)
-      const missing =
-        caps === null ? [] : missingCapabilities(templateRequiredCapabilities(template), caps)
-      if (missing.length > 0)
-        throw new OfControlError(
-          409,
-          `Cell lacks capabilities: ${missing.join(', ')}`,
-          'OF_CELL_CAPABILITY_MISSING'
-        )
+      const missing = missingCapabilities(templateRequiredCapabilities(template), caps)
+      if (missing.length > 0) throw cellCapabilityMissingError(missing, caps)
     }
     if (body.git && !body.creationKey)
       throw new OfControlError(400, 'A creation key is required for Git import')
@@ -182,6 +177,17 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       // insert. An existing id is a retry or conflict, not a new placement, so
       // it skips the quota check and keeps its idempotent response.
       await lockTeamWorkerQuota(client, body.teamId)
+      // requireTeam ran before this transaction began; a team deletion that
+      // committed in between must not leave this insert orphaned into a
+      // team id a different owner can later recreate. The deletion holds
+      // this same advisory lock while it recounts and removes the team, so
+      // under the lock the team either still exists or never will again.
+      const [teamStillThere] = (
+        await client.query('select 1 as one from plane_teams where team_id=$1', [body.teamId])
+      ).rows
+      if (teamStillThere === undefined) {
+        throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+      }
       const alreadyExists = await client.query('select 1 from plane_workers where id=$1', [id])
       if ((alreadyExists.rowCount ?? 0) === 0) await assertTeamWorkerQuota(client, body.teamId)
       const inserted = await client.query(
@@ -427,7 +433,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
 
   app.patch('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    assertNotPreviewWorker(name)
+    assertNotSystemWorker(name)
     const id = workerId(team, name)
     const body = parse(patchWorkerInput, await readJson(c))
     if (body.compatibilityDate !== undefined) assertWorkerCompatibility(body.compatibilityDate, [])

@@ -24,6 +24,7 @@ import {
 } from '../appBuildSchemas.js'
 export { containerBuildArgs, containerDockerfilePath }
 import { recordAudit, type AuditActor } from '../audit.js'
+import { assertReleaseCooldownClear } from '../hostnames.js'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
@@ -80,9 +81,12 @@ import {
 } from '../imageBuilds.js'
 import {
   CONTAINER_VOLUME_RETENTION_MS,
+  CUSTOM_DOMAIN_RATE_LIMIT_CODE,
+  CustomDomainBindRateLimiter,
   type ContainerSpec,
   type CreateContainerInput,
   assertContainerSpec,
+  assertCustomDomainCapacity,
   containerImageRef,
   createContainerInput,
   domainEntry,
@@ -528,6 +532,83 @@ async function hostnamesOf(db: Db, containerIds: string[]): Promise<Map<string, 
     out.set(id, [...(out.get(id) ?? []), r])
   }
   return out
+}
+
+/**
+ * Serialize custom-domain allocation for one team. The per-container lock
+ * alone cannot enforce the per-team budget: two containers of the same team
+ * could both observe headroom and both insert. Every path that allocates a
+ * CUSTOM container hostname takes this transaction-scoped lock — always
+ * after the container lock, never before it — then counts, then claims.
+ */
+async function lockTeamCustomDomainQuota(client: PoolClient, team: string): Promise<void> {
+  await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+    `plane-container-custom-domains:${team}`,
+  ])
+}
+
+async function customDomainCounts(
+  db: Db,
+  team: string,
+  containerId: string
+): Promise<{ perContainer: number; perTeam: number }> {
+  const [row] = await rows(
+    db,
+    `select (select count(*)::int from plane_hostnames
+              where container_id=$1 and kind='CUSTOM') as per_container,
+            (select count(*)::int from plane_hostnames h
+               join plane_containers c on c.container_id=h.container_id
+              where c.team_id=$2 and h.kind='CUSTOM' and c.deleted_at is null) as per_team`,
+    [containerId, team]
+  )
+  return {
+    perContainer: Number(row?.per_container ?? 0),
+    perTeam: Number(row?.per_team ?? 0),
+  }
+}
+
+/**
+ * Gate for the incremental bind route, called under the container lock
+ * before `claimHostname`. Re-claiming a hostname this container already
+ * owns allocates no row, so it stays allowed at the cap and keeps the
+ * existing idempotent semantics (port move, taken-by-another-owner 409).
+ * Any genuinely new hostname must fit both budgets.
+ */
+async function assertCanBindCustomDomain(
+  client: PoolClient,
+  team: string,
+  containerId: string,
+  hostname: string
+): Promise<void> {
+  await lockTeamCustomDomainQuota(client, team)
+  const [existing] = await rows(
+    client,
+    'select 1 from plane_hostnames where container_id=$1 and hostname=$2',
+    [containerId, hostname]
+  )
+  if (existing) return
+  assertCustomDomainCapacity(await customDomainCounts(client, team, containerId), 1)
+}
+
+/**
+ * Gate for the create paths, which allocate a batch of custom domains for a
+ * container that has none yet. The create schema already caps the batch at
+ * the per-container budget; this enforces the per-team budget against the
+ * stored rows (counting distinct hostnames, since a repeated entry claims
+ * one row) under the same team lock as the incremental route.
+ */
+async function assertCanCreateCustomDomains(
+  client: PoolClient,
+  team: string,
+  containerId: string,
+  hostnames: readonly string[]
+): Promise<void> {
+  if (hostnames.length === 0) return
+  await lockTeamCustomDomainQuota(client, team)
+  assertCustomDomainCapacity(
+    await customDomainCounts(client, team, containerId),
+    new Set(hostnames).size
+  )
 }
 
 async function publicPortsOf(db: Db, containerIds: string[]): Promise<Map<string, Row[]>> {
@@ -1162,7 +1243,21 @@ async function insertContainerForBuild(
   name: string,
   create: CreateContainerWithBuild
 ): Promise<void> {
+  // Callers hold the per-team project lock, which the team deletion also
+  // takes before recounting and removing the team — so under the lock the
+  // team either still exists or never will again. Re-prove it here: the
+  // route-level requireTeam ran before this transaction began, and without
+  // the recheck a creation whose critical section starts after a committed
+  // deletion would orphan the container into the reusable team id.
+  const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
+  if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
   await assertTcpPortsSupported(client, cell, create.spec)
+  await assertCanCreateCustomDomains(
+    client,
+    team,
+    create.containerId,
+    create.domains.map((domain) => domain.hostname)
+  )
   const [worker] = await rows(
     client,
     `select 1 from plane_workers where id=$1 and cluster_id=$2 and status<>'DELETED'`,
@@ -1643,6 +1738,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       reservedWorkerLabels: deps.reservedWorkerLabels,
       previewDomain: deps.previewDomain,
     })
+  /** Per-team attempt budget for the incremental domain bind route. */
+  const customDomainBindLimiter = new CustomDomainBindRateLimiter()
 
   const scheduleTlsAudit = (containerId: string, deploymentId: string) => {
     const tls = deps.tlsVerification
@@ -1912,8 +2009,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           beforeCellLock: containerLock(team, cell, body.name),
         },
         async (client) => {
+          // Same team-deletion race proof as insertContainerForBuild: this
+          // runs under the per-team project lock the deletion holds while
+          // recounting, so a committed deletion must surface here instead of
+          // leaving an orphaned container behind.
+          const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
+          if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
           await assertCapability(client, cell)
           await assertTcpPortsSupported(client, cell, spec)
+          await assertCanCreateCustomDomains(
+            client,
+            team,
+            containerId,
+            domains.map((domain) => domain.hostname)
+          )
           const [worker] = await rows(
             client,
             `select 1 from plane_workers where id=$1 and cluster_id=$2 and status<>'DELETED'`,
@@ -3537,6 +3646,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const team = c.req.param('teamId')
     const body = parse(domainEntry, await readJson(c))
     const host = customHost(body.hostname)
+    const retryAfter = customDomainBindLimiter.take(team)
+    if (retryAfter > 0) {
+      return c.json(
+        {
+          data: null,
+          error: {
+            code: CUSTOM_DOMAIN_RATE_LIMIT_CODE,
+            message: 'Too many custom domain requests for this team; try again later',
+          },
+        },
+        429,
+        { 'Retry-After': String(retryAfter) }
+      )
+    }
     const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
       const id = s(row.container_id)
       const spec = row.spec as ContainerSpec
@@ -3545,6 +3668,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           400,
           `Invalid request: portName '${body.portName}' must name an http port`
         )
+      // Under the container lock (taken by mutateContainer): enforce the
+      // per-container and per-team custom-domain budgets before any row is
+      // allocated, so the incremental route cannot outgrow the create cap.
+      await assertCanBindCustomDomain(client, team, id, host)
       let claim
       try {
         claim = await claimHostname(client, {
@@ -3618,7 +3745,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const row = await loadContainer(deps, team, cell, name)
     const [challenge] = await rows(
       deps,
-      `select id, verification_token from plane_hostnames
+      `select id, verification_token, team_id from plane_hostnames
         where container_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
       [row.container_id, host]
     )
@@ -3650,6 +3777,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(409, 'TXT record does not match')
     const mutation = await mutateContainer(c, 'CONFIG', async (client, locked) => {
       if (!challenge) {
+        // A preempting challenger becomes routable here too, so the release
+        // cooldown bites before the squatting claim is replaced.
+        await assertReleaseCooldownClear(client, host, team)
         const won = await preemptHostnameClaim(client, {
           hostname: host,
           containerId: s(locked.container_id),
@@ -3657,6 +3787,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
         return
       }
+      // The claim was PENDING at insert, so it never faced the release
+      // cooldown: becoming routable is the moment the window must bite.
+      await assertReleaseCooldownClear(client, host, (challenge.team_id as string | null) ?? null)
       const updated = await client.query(
         `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
                 verification_error=null, verification_token=null, verification_expires_at=null,

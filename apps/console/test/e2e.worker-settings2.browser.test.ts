@@ -561,7 +561,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
 
       // path prefix: Cancel first, then Confirm
       await mode.selectOption('pathPrefix')
-      expect(await cache.getByRole('textbox', { name: 'tags' }).count()).toBe(0)
+      await expect.poll(() => cache.getByRole('textbox', { name: 'tags' }).count()).toBe(0)
       await cache.getByRole('textbox', { name: 'pathPrefix' }).fill('/assets/')
       const beforeCancel = seen()
       await purgeButton.click()
@@ -585,8 +585,9 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
 
       // all entries: no input, enabled immediately
       await mode.selectOption('all')
-      expect(await cache.locator('input').count()).toBe(0)
-      expect(await purgeButton.isEnabled()).toBe(true)
+      // The mode switch re-renders asynchronously: poll instead of reading once.
+      await expect.poll(() => cache.locator('input').count()).toBe(0)
+      await expect.poll(() => purgeButton.isEnabled()).toBe(true)
       await purgeButton.click()
       await cache.getByText(`Purge ${team} · all entries?`).waitFor()
       await cache.getByRole('button', { name: 'Confirm purge' }).click()

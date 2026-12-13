@@ -115,7 +115,7 @@ reset_tracked_input_marks() {
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
@@ -186,6 +186,7 @@ set_valid_inputs() {
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -240,6 +241,31 @@ test_cli_precedence() {
   assert_eq debug "$TRAEFIK_LOG_LEVEL" 'Traefik log level parsing before normalization' || return 1
   assert_eq 1 "$INSTALLER_ASSUME_YES" 'assume-yes parsing' || return 1
   unset OPENFLARE_BASE_DOMAIN OPENFLARE_API_HOST
+}
+
+test_cli_token_refusal_never_echoes_value() {
+  test_begin 'cloudflare token refusals never echo the supplied token value'
+  installer_init_defaults
+  expect_failure_with '--cloudflare-zone-api-token is refused' \
+    installer_parse_args --cloudflare-zone-api-token=CFSECRETVALUE-xyz || return 1
+  if grep -Fq 'CFSECRETVALUE-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  expect_failure_with '--cloudflare-dns-api-token is refused' \
+    installer_parse_args --cloudflare-dns-api-token=CFDNSSECRET-xyz || return 1
+  if grep -Fq 'CFDNSSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'dns token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  # A misspelled secret flag lands in the unknown-option branch, which must
+  # strip the value the same way instead of copying it into scrollback.
+  expect_failure_with 'unknown option: --cloudflare-zone-api-tokn' \
+    installer_parse_args --cloudflare-zone-api-tokn=CFTYPOSECRET-xyz || return 1
+  if grep -Fq 'CFTYPOSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'unknown-option refusal echoed the misspelled token value to stderr'
+    return 1
+  fi
 }
 
 test_validation_and_normalization() {
@@ -460,6 +486,20 @@ test_gitdeploy_input_validation() {
   expect_failure_with 'OPENFLARE_GIT_RUNNER_COMMIT_STATUS' validate_input_configuration || return 1
   OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
   validate_input_configuration
+
+  # The builder memory ceiling mirrors the runner boundary: values at the
+  # exact 16 GiB boundary pass in any suffix while anything beyond fails.
+  OPENFLARE_GIT_BUILDER_MEMORY=16g
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16777216k
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16385m
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=16777217k
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=999999999999999g
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=512m
 
   # Workspace exclusion follows the configured install/config paths, not the
   # upstream default literals. With custom install/config locations, the
@@ -1771,6 +1811,7 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -2049,6 +2090,37 @@ test_atomic_writes() {
   expect_failure_with 'E_CONFIG_PATH' atomic_write_text "$symlink_target" 0600 'bad' || return 1
 }
 
+test_redaction_strips_terminal_controls() {
+  test_begin 'redact_text strips C0 control bytes before secret substitution'
+  installer_init_core
+  register_secret_value 'supersecretvalue123'
+
+  # ESC (title/OSC/cursor sequences), CR (overwrite spoofing) and BEL vanish;
+  # the text they carried remains as harmless printable characters.
+  local attack stripped
+  attack=$(printf 'worker-\033]2;pwned\007name\r\033[2K over secret supersecretvalue123 end')
+  stripped=$(redact_text "$attack")
+  case $stripped in
+    *$(printf '\033')*|*$(printf '\r')*|*$(printf '\007')*)
+      test_fail 'control bytes survive redaction'; return 1 ;;
+  esac
+  [[ $stripped == *'[redacted]'* ]] || { test_fail 'secret substitution regressed'; return 1; }
+  [[ $stripped == *'worker-'*' end' ]] || { test_fail 'printable content was damaged'; return 1; }
+
+  # Tab is legitimate formatting and survives; multibyte UTF-8 is unaffected.
+  local benign
+  benign=$(printf 'col1\tcol2 caf\xc3\xa9')
+  assert_eq 'col1	col2 café' "$(redact_text "$benign")" 'tab and UTF-8 survive' || return 1
+
+  # The stream wrapper applies the same sanitization line by line.
+  local streamed
+  streamed=$(printf 'one\033[1m-x\ntwo\r-y\n' | redact_stream)
+  case $streamed in
+    *$(printf '\033')*|*$(printf '\r')*) test_fail 'redact_stream leaks controls'; return 1 ;;
+  esac
+  assert_eq "$(printf 'one[1m-x\ntwo-y')" "$streamed" 'stream content shape' || return 1
+}
+
 test_dotenv_secret_preservation() {
   test_begin 'existing secrets are preserved and duplicate keys fail closed'
   set_valid_inputs
@@ -2205,6 +2277,7 @@ GIT_RUNNER_ID=stored-runner
 GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
 OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
@@ -2225,6 +2298,7 @@ EOF
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
+  assert_eq 1 "$OPENFLARE_BACKUP_ALLOW_PLAINTEXT" 'stored backup plaintext override' || return 1
   assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
@@ -6113,6 +6187,25 @@ test_release_image_digest_enforcement() {
     return 1
   fi
 
+  # curl's --max-filesize is decorative for chunked responses: a peer that
+  # streams past the 64 KiB bound must be refused by the byte-capped sink
+  # instead of filling the installer tempdir before verification ever runs.
+  compose_fetch_release_image_digests_oversize_fixture() {
+    curl() {
+      head -c 262144 /dev/zero | tr '\0' 'x'
+      return 0
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'exceeded the 64 KiB installer bound' \
+    compose_fetch_release_image_digests_oversize_fixture || return 1
+  local capped_size
+  capped_size=$(stat -c %s "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || stat -f %z "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || echo 0)
+  if (( capped_size > 65537 )); then
+    test_fail "byte-capped sink wrote $capped_size bytes — the tempdir fill the bound exists to prevent"
+    return 1
+  fi
+
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.
   if ! (
@@ -6931,6 +7024,140 @@ EOF_FAKE_COSIGN
   unset OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_SHA256 OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   return 0
+}
+
+# A restored backup or a compromised neighbouring container can plant these
+# overrides in the persisted env file. They are re-rendered into that same
+# file, which disaster-recovery flows source with bash, so every value must
+# be refused unless it is plain data (a normalized absolute path or a plain
+# URL) and must be rendered quoted so sourcing can never execute it.
+test_sigstore_override_env_safety() {
+  test_begin 'sigstore overrides are refused unless env-file-safe and render quoted'
+  local work="$TEST_TMP/sigstore-overrides"
+  local trusted_root="$work/trusted-root.json"
+  local cosign_bin="$work/cosign"
+  local pwned="$work/pwned"
+  # This test runs directly before the ofctl block, which does not call
+  # set_valid_inputs. Restore the installer mode so the leaked dry-run and
+  # reconfigure switches cannot change a later test's expected invocation.
+  local saved_installer_dry_run=${INSTALLER_DRY_RUN:-0}
+  mkdir -p "$work"
+  printf '{}\n' >"$trusted_root"
+  local content sourced malicious invalid_case
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-validate
+
+  for malicious in \
+    "$cosign_bin;touch $pwned" \
+    "$cosign_bin\$(touch $pwned)" \
+    "$cosign_bin\`touch $pwned\`" \
+    "$cosign_bin'touch $pwned" \
+    "$cosign_bin"$'\n'"touch $pwned"; do
+    OPENFLARE_COSIGN_BIN=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_BIN' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_BIN
+  done
+  OPENFLARE_COSIGN_BIN='relative/cosign'
+  expect_failure_with 'OPENFLARE_COSIGN_BIN must be absolute' validate_input_configuration || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  for malicious in \
+    "$trusted_root;touch $pwned" \
+    "$trusted_root\$(touch $pwned)" \
+    "$trusted_root\`touch $pwned\`" \
+    "$trusted_root'touch $pwned" \
+    "$trusted_root"$'\n'"touch $pwned"; do
+    OPENFLARE_SIGSTORE_TRUSTED_ROOT=$malicious
+    expect_failure_with 'OPENFLARE_SIGSTORE_TRUSTED_ROOT' validate_input_configuration || return 1
+    unset OPENFLARE_SIGSTORE_TRUSTED_ROOT
+  done
+
+  for malicious in \
+    "https://mirror.example/cosign;touch $pwned" \
+    "https://mirror.example/cosign\$(touch $pwned)" \
+    "https://mirror.example/cosign\`touch $pwned\`" \
+    "https://mirror.example/cosign'touch $pwned" \
+    "https://mirror.example/cosign"$'\n'"touch $pwned" \
+    "file://$work/cosign\$(touch $pwned)" \
+    'http://mirror.example/cosign'; do
+    OPENFLARE_COSIGN_URL=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_URL' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_URL
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a sigstore override reached a shell before validation'
+    return 1
+  }
+
+  # The supported operator forms still validate: the pin-verified pre-staged
+  # binary, an https mirror, and the file:// drill source.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-forms
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_BIN
+  OPENFLARE_COSIGN_URL='https://mirror.example/cosign?arch=amd64'
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+
+  # A validated override renders as one single-quoted line that survives bash
+  # sourcing as the exact same data.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-bin
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_COSIGN_BIN='$cosign_bin'" || return 1
+  sourced=$(printf '%s\n' "$content" | grep '^OPENFLARE_COSIGN_BIN=' | { set -a; . /dev/stdin; printf '%s' "$OPENFLARE_COSIGN_BIN"; })
+  assert_eq "$cosign_bin" "$sourced" 'rendered cosign binary survives bash sourcing' || return 1
+  printf '%s\n' "$content" >"$work/rendered.env"
+  dotenv_get "$work/rendered.env" OPENFLARE_COSIGN_BIN
+  assert_eq "$cosign_bin" "$DOTENV_VALUE" 'dotenv reader strips the protective quotes' || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-root
+  OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_SIGSTORE_TRUSTED_ROOT='$trusted_root'" || return 1
+  assert_content_line "$content" "OPENFLARE_COSIGN_URL='file://$cosign_bin'" || return 1
+
+  # The reconfigure path is the attack path from the finding: the value is
+  # loaded from the existing env file and must fail before it is rendered
+  # again, not execute when the file is sourced.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-reconfigure
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  for invalid_case in \
+    "OPENFLARE_COSIGN_BIN=$cosign_bin\$(touch $pwned)" \
+    "OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root;touch $pwned" \
+    "OPENFLARE_COSIGN_URL=https://mirror.example/cosign\$(touch $pwned)"; do
+    printf '%s\n' "$invalid_case" >"$OPENFLARE_ENV_FILE"
+    unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+    reconfigure_load_existing_nonsecrets
+    expect_failure_with "${invalid_case%%=*}" validate_input_configuration || return 1
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a stored sigstore override executed while reconfigure refused it'
+    return 1
+  }
+
+  unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+  INSTALLER_RECONFIGURE=0
+  INSTALLER_DRY_RUN=$saved_installer_dry_run
 }
 
 test_ofctl_fixture_installation() {
@@ -8772,6 +8999,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 
 main() {
   test_cli_precedence
+  test_cli_token_refusal_never_echoes_value
   test_validation_and_normalization
   test_gitdeploy_input_validation
   test_env_rendering
@@ -8779,6 +9007,7 @@ main() {
   test_restore_never_sources_archive_env
   test_restore_verifies_archive_checksum
   test_atomic_writes
+  test_redaction_strips_terminal_controls
   test_dotenv_secret_preservation
   test_release_generated_secrets_from_manifest
   test_release_generated_secret_overrides_builtin_length
@@ -8864,6 +9093,7 @@ main() {
   test_postgres_volume_recovery_guard
   test_release_image_digest_enforcement
   test_sigstore_verification
+  test_sigstore_override_env_safety
   test_ofctl_version_and_shim_dispatch
   test_ofctl_config_file_replay
   test_ofctl_compose_resolution

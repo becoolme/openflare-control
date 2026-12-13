@@ -54,6 +54,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
     expect((await api(harness.consolePort, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(
       201
     )
+    // The cell has acked with its inventory: null capabilities fail closed
+    // (#911), so templates and versions with resource bindings need bits.
+    await harness.pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+      cell,
+      JSON.stringify({ cron: true, assets: true, kv: true, d1: true, r2: true, queue: true }),
+    ])
     expect(
       (await api(harness.consolePort, 'POST', '/api/v1/teams', { teamId: team, name: 'BE2E' }))
         .status

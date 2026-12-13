@@ -102,9 +102,25 @@ validate_release_base_or_die "$RELEASE_BASE"
 # curl and wget are pinned to the scheme the base URL itself uses; a redirect
 # can never move an https download to plain http (or a loopback exception to
 # another host).
+# Per-asset download ceilings and total-transfer deadlines: every asset is
+# verified only after the transfer completes, so an unbounded stream can fill
+# the bootstrap tempdir (or hang the operator host) before sha256/sigstore
+# ever rejects it. curl's --max-filesize is decorative against chunked
+# responses, so the transferred file is additionally stat-checked as the
+# authoritative byte bound; --max-time bounds the transfer duration either
+# way. wget has neither a size cap nor a total deadline — only per-read idle
+# timeouts — so its size enforcement is the same post-transfer stat check.
+FETCH_LATEST_MAX_BYTES=1048576
+FETCH_SHA256_MAX_BYTES=65536
+FETCH_BUNDLE_MAX_BYTES=1048576
+FETCH_OFCTL_MAX_BYTES=268435456
+FETCH_COSIGN_MAX_BYTES=536870912
+
 fetch() {
   url=$1
   out=$2
+  max_bytes=$3
+  max_time=$4
   case $url in
     https://*) proto='=https'; redir='=https'; wget_flags='--https-only' ;;
     http://*) proto='=http'; redir='=http'; wget_flags='' ;;
@@ -113,12 +129,19 @@ fetch() {
   esac
   if command -v curl >/dev/null 2>&1; then
     # shellcheck disable=SC2086
-    curl -fsSL --proto "$proto" --proto-redir "$redir" --retry 3 --retry-delay 1 -o "$out" "$url"
+    curl -fsSL --proto "$proto" --proto-redir "$redir" --retry 3 --retry-delay 1 \
+      --max-time "$max_time" --max-filesize "$max_bytes" -o "$out" "$url" || return 1
   elif command -v wget >/dev/null 2>&1; then
     # shellcheck disable=SC2086
-    wget -q $wget_flags -O "$out" "$url"
+    wget -q $wget_flags --timeout="$max_time" -O "$out" "$url" || return 1
   else
     die 'curl or wget is required'
+  fi
+  size=$(stat -c %s "$out" 2>/dev/null || stat -f %z "$out" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$max_bytes" ]; then
+    rm -f -- "$out"
+    printf 'ofctl-bootstrap: error: download of %s exceeded the %s-byte asset bound; refusing to use it\n' "$url" "$max_bytes" >&2
+    return 1
   fi
 }
 
@@ -172,7 +195,7 @@ expected_sha256_or_die() {
 if [ -z "$TAG" ]; then
   TMP=$(mktemp -d "${TMPDIR:-/tmp}/openflare-bootstrap.XXXXXX") || die 'unable to create a temporary directory'
   chmod 700 "$TMP"
-  fetch "https://api.github.com/repos/${REPO_SLUG}/releases/latest" "$TMP/latest.json" || \
+  fetch "https://api.github.com/repos/${REPO_SLUG}/releases/latest" "$TMP/latest.json" "$FETCH_LATEST_MAX_BYTES" 30 || \
     die 'unable to resolve the latest release; set OPENFLARE_VERSION to pin one'
   TAG=$(resolve_latest_tag "$(cat "$TMP/latest.json")")
 fi
@@ -198,8 +221,8 @@ if [ -z "$TMP" ]; then
 fi
 
 info "release $TAG"
-fetch "$ASSET_URL" "$TMP/ofctl" || die "unable to download $ASSET_URL"
-fetch "$SHA_URL" "$TMP/ofctl.sha256" || die "unable to download $SHA_URL"
+fetch "$ASSET_URL" "$TMP/ofctl" "$FETCH_OFCTL_MAX_BYTES" 600 || die "unable to download $ASSET_URL"
+fetch "$SHA_URL" "$TMP/ofctl.sha256" "$FETCH_SHA256_MAX_BYTES" 30 || die "unable to download $SHA_URL"
 
 expected=$(expected_sha256_or_die "$TMP/ofctl.sha256")
 actual=$(sha256_of "$TMP/ofctl") || die 'unable to hash the ofctl download'
@@ -232,7 +255,7 @@ verify_ofctl_signature() {
 
   bundle_url="${ASSET_URL}.sigstore.json"
   bundle_file="$TMP/ofctl.sigstore.json"
-  fetch "$bundle_url" "$bundle_file" || \
+  fetch "$bundle_url" "$bundle_file" "$FETCH_BUNDLE_MAX_BYTES" 60 || \
     die "unable to download the ofctl sigstore bundle ($bundle_url); refusing to execute unverifiable code. Releases predate signature evidence or mirrors that do not carry the bundle need the explicit OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch (see docs/image-pinning.md)"
 
   expected_cosign_sha=${OPENFLARE_COSIGN_SHA256:-}
@@ -251,7 +274,7 @@ verify_ofctl_signature() {
     cosign_source="pre-staged binary $OPENFLARE_COSIGN_BIN"
   else
     cosign_url=${OPENFLARE_COSIGN_URL:-https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-$(cosign_arch_or_die)}
-    fetch "$cosign_url" "$cosign_bin" || \
+    fetch "$cosign_url" "$cosign_bin" "$FETCH_COSIGN_MAX_BYTES" 600 || \
       die "unable to download the pinned cosign verifier ($cosign_url); the ofctl signature cannot be verified without it, so the bootstrap fails closed. Air-gap operators: pre-stage the exact pinned binary and set OPENFLARE_COSIGN_BIN, or mirror it and set OPENFLARE_COSIGN_URL - see docs/image-pinning.md"
     cosign_source="download $cosign_url"
   fi

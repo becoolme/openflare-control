@@ -1310,6 +1310,10 @@ export function buildComputeDesiredPayload(input: {
           bindings.push({ type: 'json', name, value: checked.encoded })
         }
 
+        // The cap applies to the final wire list: stored bindings plus the
+        // synthesized versionMetadata and json bindings appended above.
+        if (bindings.length > OF_MAX_BINDINGS_PER_WORKER) throw invalid('bindings capacity')
+
         if (worker.hostnames.length > OF_MAX_ROUTES_PER_WORKER) throw invalid('routes capacity')
         // Hostname claims commit only when the whole worker validates —
         // an excluded worker must not keep squatting on its routes.
@@ -1381,13 +1385,19 @@ export function buildComputeDesiredPayload(input: {
         if (queueConsumers.length > OF_MAX_QUEUE_CONSUMERS_PER_WORKER) {
           throw invalid('queueConsumers capacity')
         }
+        // Claims commit only when the whole worker validates (the commit
+        // point with workerIds/candidateIds below): recording them here
+        // would leak the claim when a later validation step throws, and
+        // the catch would exclude this worker while its queue claim keeps
+        // blocking the legitimate consumer.
+        const pendingQueueClaims: string[] = []
         const seenConsumerQueues = new Set<string>()
         for (const c of queueConsumers) {
           if (seenConsumerQueues.has(c.queueId)) throw invalid('queueConsumers.queueId')
           seenConsumerQueues.add(c.queueId)
           const claimKey = `${worker.teamId}:${c.queueId}`
           if (queueConsumerClaims.has(claimKey)) throw invalid('queueConsumers.queueId')
-          queueConsumerClaims.set(claimKey, worker.workerId)
+          pendingQueueClaims.push(claimKey)
         }
 
         // Tail Workers: stored consumer workerIds must all be members of
@@ -1617,6 +1627,8 @@ export function buildComputeDesiredPayload(input: {
           ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
         })
+        for (const claimKey of pendingQueueClaims)
+          queueConsumerClaims.set(claimKey, worker.workerId)
         workerIds.add(worker.workerId)
         candidateIds.add(worker.workerId)
         workerNames.add(worker.name)
@@ -1766,7 +1778,20 @@ export function buildComputeDesiredPayload(input: {
                 return workflowWinners.get(`${target}\0${w.name}`) !== worker.workerId
               })
             ? 'workflow defining worker is not serving or (worker, name) collides'
-            : null
+            : // Tail Workers: a consumer that was excluded above or is
+              // dropped in this fixpoint leaves a dangling reference in the
+              // signed payload — the cell validator can fail the whole
+              // snapshot over it. Same poisoned-referrer rule as the
+              // service/DO/workflow siblings; a self-tail is legal and
+              // never poisons (#998).
+              (worker.tailConsumers ?? []).some(
+                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
+                ) ||
+                (worker.streamingTailConsumers ?? []).some(
+                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
+                )
+              ? 'tail consumer target is not serving in this tenant'
+              : null
       const index = workers.findIndex((worker) => bad(worker) !== null)
       if (index !== -1) {
         const dropped = workers.splice(index, 1)[0]!

@@ -61,10 +61,13 @@ function rawHttp(port, requestText) {
 }
 
 /** Spin up the router with a static table; returns {url, close}. */
-async function startRouter(table, fallbackCell = 'local') {
+async function startRouter(table, fallbackCell = 'local', { maxTunnels } = {}) {
   const resolve = (host) => resolveUpstream(table, host, fallbackCell)
   const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs: 2000 }))
-  server.on('upgrade', createUpgradeHandler({ resolve }))
+  server.on(
+    'upgrade',
+    createUpgradeHandler({ resolve, ...(maxTunnels === undefined ? {} : { maxTunnels }) })
+  )
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   server.unref()
   return {
@@ -379,6 +382,93 @@ test('websocket upgrade tunnels bidirectionally', async () => {
   })
   assert.equal(result, 'hello')
   await router.close()
+})
+
+test('concurrent websocket tunnels are capped and refused before upstream connect', async () => {
+  // #988: idle tunnels are legitimate for hibernated workers, so liveness is
+  // never policed. Each tunnel still pins two file descriptors, and an
+  // unauthenticated client could otherwise open them without limit through
+  // the fallback cell. Past the cap a new upgrade must be refused before the
+  // router allocates an upstream socket; established tunnels keep working,
+  // and closing one hands its slot back.
+  let upstreamConnections = 0
+  const wsUpstream = net.createServer((socket) => {
+    upstreamConnections += 1
+    socket.once('data', () => {
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+      )
+    })
+  })
+  await new Promise((r) => wsUpstream.listen(0, '127.0.0.1', r))
+  wsUpstream.unref()
+  upstreams.push({
+    close: () =>
+      new Promise((r) => {
+        wsUpstream.closeAllConnections?.()
+        wsUpstream.close(() => r())
+      }),
+  })
+
+  const router = await startRouter(
+    tableWith({
+      cells: { local: [`127.0.0.1:${wsUpstream.address().port}`] },
+      routes: { 'ws.example.com': 'local' },
+    }),
+    'local',
+    { maxTunnels: 1 }
+  )
+
+  const openTunnel = () =>
+    new Promise((resolve, reject) => {
+      const socket = net.connect({ host: '127.0.0.1', port: router.port }, () => {
+        socket.write(
+          'GET /ws HTTP/1.1\r\nhost: ws.example.com\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n'
+        )
+      })
+      let buffer = ''
+      socket.setEncoding('latin1')
+      socket.on('data', (chunk) => {
+        buffer += chunk
+        if (buffer.includes('\r\n\r\n')) {
+          socket.removeAllListeners('data')
+          resolve({ socket, status: buffer.split('\r\n')[0] })
+        }
+      })
+      socket.on('error', reject)
+      setTimeout(() => reject(new Error('upgrade timeout')), 5000).unref()
+    })
+
+  const first = await openTunnel()
+  try {
+    assert.match(first.status, /^HTTP\/1\.1 101 /)
+    assert.equal(upstreamConnections, 1)
+
+    const second = await openTunnel()
+    assert.match(second.status, /^HTTP\/1\.1 503 /)
+    // Give a leaked connect a chance to appear before asserting it never ran.
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(upstreamConnections, 1, 'refusal happens before the upstream connect')
+    assert.equal(first.socket.destroyed, false, 'the established tunnel survives the refusal')
+    second.socket.destroy()
+
+    first.socket.destroy()
+
+    // Retry briefly: the server-side close event that frees the slot may
+    // arrive just after the client observes its own close.
+    let third
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      third = await openTunnel()
+      if (/^HTTP\/1\.1 101 /.test(third.status)) break
+      third.socket.destroy()
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.match(third.status, /^HTTP\/1\.1 101 /, 'a closed tunnel hands its slot back')
+    third.socket.destroy()
+  } finally {
+    first.socket.destroy()
+    await router.close()
+  }
 })
 
 test('unroutable websocket upgrade receives the 503 response bytes, not a bare reset', async () => {
