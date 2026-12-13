@@ -7888,6 +7888,10 @@ test_ofctl_backup_delegates_to_plane() {
     }
     installer_controlled_docker() {
       if [[ $1 == cp ]]; then
+        printf '%s\n' "$3" >"$ROOT/cp-target"
+        local parent
+        parent=$(dirname -- "$3")
+        (stat -c %a "$parent" 2>/dev/null || stat -f %Lp "$parent" 2>/dev/null) >"$ROOT/cp-parent-mode"
         cp "$ROOT/artifact-src" "$3"
         return 0
       fi
@@ -7911,6 +7915,27 @@ test_ofctl_backup_delegates_to_plane() {
   }
   assert_eq "$sha  $artifact" "$(cat "$root/backups/$artifact.sha256")" \
     'backup writes a sidecar from the verified local bytes' || return 1
+
+  # The copy must never touch a predictable temp file directly in the output
+  # directory: the artifact bytes only exist inside a private 0700 staging
+  # directory until the verified rename, so neither the copy/hash window nor
+  # a planted symlink can expose or redirect them.
+  local cp_target cp_parent_mode
+  cp_target=$(cat "$root/cp-target")
+  cp_parent_mode=$(cat "$root/cp-parent-mode")
+  [[ $cp_target == "$root/backups/.ofctl-copy."*.d/* ]] || {
+    test_fail "copy did not stage inside a private directory: $cp_target"
+    return 1
+  }
+  assert_eq 700 "$cp_parent_mode" 'copy staging directory is mode 0700 during docker cp' || return 1
+  assert_eq 600 "$(file_mode "$root/backups/$artifact")" 'copied artifact is mode 0600' || return 1
+  assert_eq 600 "$(file_mode "$root/backups/$artifact.sha256")" 'artifact sidecar is mode 0600' || return 1
+  local residue
+  residue=$(ls -A "$root/backups" | grep -E '^\.ofctl-copy\.|\.part\.' || true)
+  [[ -z $residue ]] || {
+    test_fail "staging/temp residue left in the output directory: $residue"
+    return 1
+  }
 
   expect_failure_with 'E_BACKUP_FAILED' bash -c '
     INSTALLER_ROOT=$1

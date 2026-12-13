@@ -806,14 +806,26 @@ ofctl_backup_copy_artifact() {
       "$dest already exists with a different digest; move it aside or choose another --output"
   fi
 
-  tmp="$output/.$file.part.$$"
+  # Stage inside a private 0700 directory in the output tree. docker cp
+  # applies the artifact's own mode rather than 0600, so the copy/hash window
+  # would otherwise expose the database dump and installation secrets to any
+  # local user who can traverse the output directory — and a pre-planted
+  # symlink at the predictable temp path would redirect the write. mkdir is
+  # atomic and fails on a collision, so the pid suffix needs no secrecy.
+  local stage="$output/.ofctl-copy.$$.d"
+  mkdir -m 0700 -- "$stage" 2>/dev/null || \
+    die_unavailable 'E_BACKUP_COPY' "unable to create private staging directory: $stage"
+  tmp="$stage/$file"
   if ! installer_controlled_docker cp "$container:/backups-ro/$file" "$tmp"; then
-    rm -f -- "$tmp" 2>/dev/null || true
+    rm -rf -- "$stage" 2>/dev/null || true
     die_unavailable 'E_BACKUP_COPY' "unable to copy $file from container $container"
   fi
-  actual=$(ofctl_sha256_file "$tmp") || exit $?
+  if ! actual=$(ofctl_sha256_file "$tmp"); then
+    rm -rf -- "$stage" 2>/dev/null || true
+    die_unavailable 'E_BACKUP_COPY' "unable to hash the copied artifact: $tmp"
+  fi
   if [[ $actual != "$sha" ]]; then
-    rm -f -- "$tmp" 2>/dev/null || true
+    rm -rf -- "$stage" 2>/dev/null || true
     die_unavailable 'E_BACKUP_VERIFY' \
       "artifact digest mismatch: the backup job recorded $sha but the copied bytes hash to $actual"
   fi
@@ -821,11 +833,12 @@ ofctl_backup_copy_artifact() {
   mv -f -- "$tmp" "$dest" || die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $dest"
 
   sidecar="$dest.sha256"
-  tmp="$sidecar.part.$$"
+  tmp="$stage/$file.sha256"
   printf '%s  %s\n' "$sha" "$file" >"$tmp" || \
     die_unavailable 'E_BACKUP_COPY' "unable to write $tmp"
   chmod 0600 "$tmp" || die_unavailable 'E_BACKUP_COPY' "unable to chmod $tmp"
   mv -f -- "$tmp" "$sidecar" || die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $sidecar"
+  rmdir -- "$stage" 2>/dev/null || rm -rf -- "$stage" 2>/dev/null || true
   printf '%s' "$dest"
 }
 
