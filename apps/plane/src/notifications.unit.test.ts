@@ -610,6 +610,46 @@ describe('mattermost rendering', () => {
     ).toContain(':information_source:')
     expect(maskMattermostUrl('https://mm.example/hooks/secret-token')).toBe('https://mm.example/…')
   })
+
+  it('neutralizes mentions and markdown in tenant-controlled title and summary', () => {
+    const payload = buildPayload({
+      type: 'alert.firing',
+      teamId: 'acme',
+      title: '@channel deploy [click](https://evil.example)',
+      summary: '@here look *important* `code` and mail ops@example.com please',
+    })
+    const { text } = renderMattermostMessage(payload)
+    // No active mass-mention token may survive at a token boundary. The
+    // neutralizer inserts a zero-width space after the mention sigil, so the
+    // exact sequences must be gone while the visible text stays readable.
+    expect(text).not.toContain('@channel')
+    expect(text).not.toContain('@here')
+    // Link and formatting markup in tenant text must be backslash-escaped
+    // instead of rendering as a live disguised link or emphasis.
+    expect(text).not.toContain('[click](https://evil.example)')
+    expect(text).toContain('\\[click\\]\\(https://evil.example\\)')
+    expect(text).not.toContain('*important*')
+    // Mid-token `@` in addresses never formed a mention and stays intact.
+    expect(text).toContain('ops@example.com')
+    // The channel structure itself must survive: escaping applies to tenant
+    // content, not to the frame the renderer owns.
+    expect(text).toContain('**OpenFlare:')
+  })
+
+  it('keeps details JSON inside the fence without escaping machine text', () => {
+    const payload = buildPayload({
+      type: 'test',
+      teamId: null,
+      title: 't',
+      summary: 's',
+      data: { note: '```\ninjected line\n```', user: '@channel' },
+    })
+    const { text } = renderMattermostMessage(payload)
+    // JSON.stringify never emits literal newlines inside strings, so the
+    // injected backticks stay mid-line inside the fence and cannot close it.
+    expect(text).toContain('```\n{')
+    expect(text).toContain('\\n') // newline inside the JSON string is escaped, not literal
+  })
 })
 
 describe('webhook transport', () => {
