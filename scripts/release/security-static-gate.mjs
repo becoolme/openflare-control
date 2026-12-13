@@ -497,6 +497,15 @@ const requiredTokens = [
     tokens: ['readBoundedResponseJson'],
   },
   {
+    file: 'scripts/upgrade/fixture.mjs',
+    why: 'upgrade release downloads are byte-capped before fixture or digest validation',
+    tokens: [
+      'readBoundedResponseText',
+      'UPGRADE_FIXTURE_MAX_BYTES',
+      'IMAGE_DIGEST_RECORD_MAX_BYTES',
+    ],
+  },
+  {
     file: 'scripts/release/lib/installer-release.mjs',
     why: 'release verification downloads are time-bounded and byte-capped while streaming',
     tokens: [
