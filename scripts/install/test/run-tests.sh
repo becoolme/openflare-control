@@ -6127,6 +6127,25 @@ test_release_image_digest_enforcement() {
     return 1
   fi
 
+  # curl's --max-filesize is decorative for chunked responses: a peer that
+  # streams past the 64 KiB bound must be refused by the byte-capped sink
+  # instead of filling the installer tempdir before verification ever runs.
+  compose_fetch_release_image_digests_oversize_fixture() {
+    curl() {
+      head -c 262144 /dev/zero | tr '\0' 'x'
+      return 0
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'exceeded the 64 KiB installer bound' \
+    compose_fetch_release_image_digests_oversize_fixture || return 1
+  local capped_size
+  capped_size=$(stat -c %s "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || stat -f %z "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || echo 0)
+  if (( capped_size > 65537 )); then
+    test_fail "byte-capped sink wrote $capped_size bytes — the tempdir fill the bound exists to prevent"
+    return 1
+  fi
+
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.
   if ! (
