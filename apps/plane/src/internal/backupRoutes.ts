@@ -17,6 +17,9 @@ import { MAX_BODY, readJson } from '../requestJson.js'
 export interface BackupRouteDeps {
   pool: Pool
   backupToken?: string
+  /** Adjacent runner scopes the backup credential must never collapse into. */
+  gitRunnerToken?: string
+  buildRunnerToken?: string
   secrets: SecretsCipher
 }
 
@@ -69,6 +72,17 @@ function scrubBackupError(text: string, secrets: readonly string[]): string {
 }
 
 export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): void {
+  // Composition-level scope-collapse guard: even if startup validation is
+  // bypassed (embedded/test compositions build the router directly), the
+  // backup credential must never coincide with an adjacent runner scope.
+  if (deps.backupToken) {
+    if (deps.gitRunnerToken && deps.backupToken === deps.gitRunnerToken) {
+      throw new Error('backup token must be distinct from the git runner token')
+    }
+    if (deps.buildRunnerToken && deps.backupToken === deps.buildRunnerToken) {
+      throw new Error('backup token must be distinct from the build runner token')
+    }
+  }
   // Backup-runner channel. One scoped bearer credential (shared-secret
   // provisioning like the git-runner token) because exactly one consumer
   // exists; the runner pulls work instead of the plane dialing out, same
