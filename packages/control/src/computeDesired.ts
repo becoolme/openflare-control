@@ -1754,7 +1754,20 @@ export function buildComputeDesiredPayload(input: {
                 )
               })
             ? 'workflow defining worker is not serving or (worker, name) collides'
-            : null
+            : // Tail Workers: a consumer that was excluded above or is
+              // dropped in this fixpoint leaves a dangling reference in the
+              // signed payload — the cell validator can fail the whole
+              // snapshot over it. Same poisoned-referrer rule as the
+              // service/DO/workflow siblings; a self-tail is legal and
+              // never poisons (#998).
+              (worker.tailConsumers ?? []).some(
+                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
+                ) ||
+                (worker.streamingTailConsumers ?? []).some(
+                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
+                )
+              ? 'tail consumer target is not serving in this tenant'
+              : null
       const index = workers.findIndex((worker) => bad(worker) !== null)
       if (index !== -1) {
         const dropped = workers.splice(index, 1)[0]!
