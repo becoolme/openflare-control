@@ -1682,6 +1682,30 @@ export function buildComputeDesiredPayload(input: {
     // here — deploy admission rejects them earlier (assertServiceTarget).
     for (;;) {
       const serving = new Set(workers.map((w) => w.workerId))
+      // Index the pass state once so each binding/workflow check is a map
+      // lookup. A tenant may publish many workers that each declare many
+      // cross-worker workflows; rescanning every worker's workflow list for
+      // every declaration made each fixpoint pass quadratic in the tenant
+      // size, and the loop repeats once per dropped worker.
+      const workerById = new Map(workers.map((w) => [w.workerId, w]))
+      // Same-tenant uniqueness on (defining worker, workflow name): the
+      // defining worker's own declaration wins, else the lowest workerId —
+      // deterministic so fixpoint convergence stays bounded.
+      const workflowWinners = new Map<string, string>()
+      for (const owner of workers) {
+        for (const wf of owner.workflows ?? []) {
+          const target =
+            typeof wf.serviceWorkerId === 'string' ? wf.serviceWorkerId : owner.workerId
+          const key = `${target}\u0000${wf.name}`
+          const winner = workflowWinners.get(key)
+          if (
+            winner === undefined ||
+            (winner !== target && (owner.workerId === target || owner.workerId < winner))
+          ) {
+            workflowWinners.set(key, owner.workerId)
+          }
+        }
+      }
       // Discriminated drop: the exclusion reason must name the real
       // cause (a generic "service binding" reason on a workflow drop
       // misleads diagnostics).
@@ -1717,7 +1741,7 @@ export function buildComputeDesiredPayload(input: {
                 ? binding.serviceWorkerId
                 : worker.workerId
             if (!serving.has(target)) return true
-            const declaring = workers.find((w) => w.workerId === target)
+            const declaring = workerById.get(target)
             return !declaring?.durableObjectClasses?.some((c) => c.className === binding.className)
           }
           return false
@@ -1735,33 +1759,27 @@ export function buildComputeDesiredPayload(input: {
                 const target =
                   typeof w.serviceWorkerId === 'string' ? w.serviceWorkerId : worker.workerId
                 if (!serving.has(target)) return true
-                // same-tenant uniqueness on (defining worker, workflow name):
-                // keep the decl where workerId == target (the defining
-                // worker's own declaration wins), else the lowest workerId —
-                // deterministic so fixpoint convergence stays bounded.
-                return workers.some(
-                  (o) =>
-                    o !== worker &&
-                    (o.workflows ?? []).some(
-                      (ow) =>
-                        ow.name === w.name &&
-                        (typeof ow.serviceWorkerId === 'string'
-                          ? ow.serviceWorkerId
-                          : o.workerId) === target &&
-                        (o.workerId === target ||
-                          (worker.workerId !== target && o.workerId < worker.workerId))
-                    )
-                )
+                // `workflowWinners` was computed from this pass's worker
+                // set, so the collision check is a single lookup.
+                return workflowWinners.get(`${target}\u0000${w.name}`) !== worker.workerId
               })
             ? 'workflow defining worker is not serving or (worker, name) collides'
             : null
-      const index = workers.findIndex((worker) => bad(worker) !== null)
-      if (index !== -1) {
-        const dropped = workers.splice(index, 1)[0]!
-        excludedHere.push({
-          workerId: dropped.workerId,
-          reason: bad(dropped) ?? 'excluded',
-        })
+      // Evaluate each worker once: `bad` reports the first fault, and
+      // re-running it after the splice would read a mutated worker list.
+      let dropIndex = -1
+      let dropReason = 'excluded'
+      for (const [i, worker] of workers.entries()) {
+        const reason = bad(worker)
+        if (reason !== null) {
+          dropIndex = i
+          dropReason = reason
+          break
+        }
+      }
+      if (dropIndex !== -1) {
+        const dropped = workers.splice(dropIndex, 1)[0]!
+        excludedHere.push({ workerId: dropped.workerId, reason: dropReason })
         continue
       }
       const cyclic = serviceCycleMembers(workers)

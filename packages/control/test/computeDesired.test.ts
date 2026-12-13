@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildComputeDesiredPayload,
+  MAX_WORKFLOWS_PER_WORKER,
   OF_DO_TOMBSTONE_MAX,
   type OfCellWorkerView,
+  type OfWorkflowView,
 } from '../src/index.js'
 
 const view = (over: Partial<OfCellWorkerView> = {}): OfCellWorkerView => ({
@@ -386,5 +388,113 @@ describe('containers wire emission', () => {
       expect(rejected.payload.tenants[0]!.workers).toEqual([])
       expect(rejected.excluded).toHaveLength(1)
     }
+  })
+})
+
+describe('workflow fixpoint uniqueness', () => {
+  const wf = (name: string, serviceWorkerId?: string): OfWorkflowView => ({
+    name,
+    binding: `WF_${name.toUpperCase()}`,
+    className: `${name}Workflow`,
+    uniqueKey: 'd'.repeat(64),
+    limitsSteps: null,
+    ...(serviceWorkerId !== undefined ? { serviceWorkerId } : {}),
+  })
+
+  it("keeps the defining worker's own declaration over cross-worker duplicates", () => {
+    const built = build([
+      view({ workerId: 't', name: 'target', hostnames: [], workflows: [wf('jobs')] }),
+      view({ workerId: 'u', name: 'alias', hostnames: [], workflows: [wf('jobs', 't')] }),
+    ])
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['t'])
+    expect(built.excluded).toEqual([{ workerId: 'u', reason: expect.stringContaining('workflow') }])
+  })
+
+  it('keeps the lowest workerId when the defining worker does not declare the workflow', () => {
+    const built = build([
+      view({ workerId: 'a', name: 'a', hostnames: [], workflows: [wf('jobs', 't')] }),
+      view({ workerId: 'b', name: 'b', hostnames: [], workflows: [wf('jobs', 't')] }),
+      view({ workerId: 't', name: 'target', hostnames: [] }),
+    ])
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['a', 't'])
+    expect(built.excluded).toEqual([{ workerId: 'b', reason: expect.stringContaining('workflow') }])
+  })
+
+  it('serves distinct workflow names and self-declared names on different workers', () => {
+    const built = build([
+      view({
+        workerId: 'a',
+        name: 'a',
+        hostnames: [],
+        workflows: [wf('alpha', 't'), wf('jobs')],
+      }),
+      view({ workerId: 'b', name: 'b', hostnames: [], workflows: [wf('beta', 't'), wf('jobs')] }),
+      view({ workerId: 't', name: 'target', hostnames: [] }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['a', 'b', 't'])
+  })
+
+  it('excludes a cross-worker workflow whose defining worker does not serve', () => {
+    const built = build([
+      view({ workerId: 'a', name: 'a', hostnames: [], workflows: [wf('jobs', 'ghost')] }),
+    ])
+    expect(built.payload.tenants[0]!.workers).toEqual([])
+    expect(built.excluded).toEqual([{ workerId: 'a', reason: expect.stringContaining('workflow') }])
+  })
+
+  it('rebuilds the winner index after a dropped defining worker', () => {
+    const built = build([
+      view({ workerId: 'a', name: 'a', hostnames: [], workflows: [wf('jobs', 't')] }),
+      view({
+        workerId: 't',
+        name: 'target',
+        hostnames: [],
+        bindings: [
+          {
+            name: 'NEXT',
+            type: 'SERVICE',
+            resourceId: 'ghost',
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }),
+    ])
+    expect(built.payload.tenants[0]!.workers).toEqual([])
+    expect(built.excluded).toEqual([
+      { workerId: 't', reason: expect.stringContaining('service binding') },
+      { workerId: 'a', reason: expect.stringContaining('workflow') },
+    ])
+  })
+
+  it('resolves a max-size tenant of colliding workflows without rescanning every worker', () => {
+    const count = 256
+    const list: OfCellWorkerView[] = []
+    for (let i = 0; i < count; i++) {
+      const id = `w${String(i).padStart(3, '0')}`
+      const next = i + 1 < count ? `w${String(i + 1).padStart(3, '0')}` : 'ghost'
+      list.push(
+        view({
+          workerId: id,
+          name: id,
+          hostnames: [],
+          bindings: [
+            {
+              name: 'NEXT',
+              type: 'SERVICE',
+              resourceId: next,
+              permissionRead: true,
+              permissionWrite: true,
+            },
+          ],
+          workflows: Array.from({ length: MAX_WORKFLOWS_PER_WORKER }, (_, n) => wf(`wf${n}`)),
+        })
+      )
+    }
+    const built = build(list)
+    expect(built.payload.tenants[0]!.workers).toEqual([])
+    expect(built.excluded).toHaveLength(count)
+    expect(built.excluded.every((e) => e.reason.includes('service binding'))).toBe(true)
   })
 })
