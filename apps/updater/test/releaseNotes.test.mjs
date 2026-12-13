@@ -121,6 +121,39 @@ test('releaseNotesForUpdate fetches the target tag changelog without throwing', 
   )
 })
 
+test('releaseNotesForUpdate cancels a streaming body that exceeds the byte cap mid-stream', async () => {
+  // A chunked or understated body must be capped while streaming: the
+  // Content-Length precheck is optional and the audit failure mode was
+  // buffering the whole response before any size check ran. Here the stream
+  // is unbounded in principle — the test passes only because the reader
+  // cancels it at the cap, long before memory grows.
+  let pulls = 0
+  const body = new ReadableStream({
+    pull(controller) {
+      pulls += 1
+      controller.enqueue(new Uint8Array(64 * 1024)) // 64 KiB per chunk, forever
+    },
+  })
+  const notes = await releaseNotesForUpdate({
+    currentVersion: 'v0.8.5',
+    targetVersion: 'v0.9.0',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(), // no content-length at all
+      body,
+      text: async () => {
+        throw new Error('unbounded text() must never be consulted')
+      },
+    }),
+  })
+  assert.equal(notes.state, 'unavailable')
+  assert.match(notes.error, /byte response limit/)
+  // 512 KiB cap over 64 KiB chunks means the stream is cancelled within a
+  // handful of reads instead of running unbounded.
+  assert.ok(pulls <= 16, `stream was not cancelled promptly (${pulls} pulls)`)
+})
+
 test('releaseNotesForUpdate degrades to unavailable on HTTP, network and missing-target failures', async () => {
   const http = await releaseNotesForUpdate({
     currentVersion: 'v0.8.5',
