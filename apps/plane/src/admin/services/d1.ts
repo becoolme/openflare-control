@@ -139,14 +139,15 @@ async function assertNoPendingD1Work(
   client: PoolClient,
   cell: string,
   database: string,
-  options: { exceptLegacyOpId?: string } = {}
+  options: { exceptLegacyOpId?: string; exceptKinds?: readonly string[] } = {}
 ): Promise<void> {
   const [legacy] = await rows(
     client,
     `select id from plane_d1_ops
       where cell_id=$1 and database_id=$2 and status='PENDING'
-        and ($3::text is null or id<>$3::text) limit 1`,
-    [cell, database, options.exceptLegacyOpId ?? null]
+        and ($3::text is null or id<>$3::text)
+        and ($4::text[] is null or kind<>all($4::text[])) limit 1`,
+    [cell, database, options.exceptLegacyOpId ?? null, options.exceptKinds ?? null]
   )
   if (legacy) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
   const [generic] = await rows(
@@ -422,17 +423,26 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     await requireDatabase(deps, c.req.param('cellId'), id)
     const body = parse(d1QueryInput, await readJson(c))
     const opId = randomUUID()
-    await deps.pool.query(
-      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-       values ($1,$2,$3,'EXECUTE',$4,to_timestamp($5::double precision))`,
-      [
-        opId,
-        c.req.param('cellId'),
-        id,
-        { sql: body.sql, ...(body.params ? { params: body.params } : {}) },
-        body.expiresAt ?? null,
-      ]
-    )
+    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client) => {
+      // A query must not run against a database whose restore, promote,
+      // import or time-travel is still pending — the result would describe a
+      // database the structural op is about to replace. Sibling EXECUTE ops
+      // are exempt: concurrent queries are the normal case on this path.
+      await assertNoPendingD1Work(client, c.req.param('cellId'), id, {
+        exceptKinds: ['EXECUTE'],
+      })
+      await client.query(
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+         values ($1,$2,$3,'EXECUTE',$4,to_timestamp($5::double precision))`,
+        [
+          opId,
+          c.req.param('cellId'),
+          id,
+          { sql: body.sql, ...(body.params ? { params: body.params } : {}) },
+          body.expiresAt ?? null,
+        ]
+      )
+    })
     return c.json({ data: { opId, channel: 'd1' } }, 202)
   })
 
@@ -1169,11 +1179,17 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(opIdParam)) {
         throw new OfControlError(400, 'invalid op id')
       }
+      // A dropped database must not mint new URLs for its surviving export
+      // artifacts: require the live catalog row first, exactly like the
+      // export/import endpoints do.
+      await requireDatabase(deps, cell, id)
       const [artifact] = await rows(
         deps,
         `select a.artifact_id from plane_d1_transfer_artifacts a
          join plane_cell_ops o on o.id = a.op_id
+          and o.cell_id = a.cell_id and o.resource_key = a.database_id
         where a.cell_id=$1 and a.database_id=$2 and a.op_id=$3
+          and a.direction='export'
           and o.kind='EXPORT' and o.status='DONE'`,
         [cell, id, opIdParam]
       )
@@ -1229,10 +1245,23 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!store) {
         throw new OfControlError(501, 'D1 transfer artifact store is not configured')
       }
+      // Re-join the live catalog row and the DONE EXPORT op: a URL minted
+      // before a DROP or team deletion must stop working the moment the
+      // database is gone, even while the artifact row and bytes still
+      // survive (ops retention otherwise keeps them for days).
       const [artifact] = await rows(
         deps,
-        `select cell_id, sha256, bytes from plane_d1_transfer_artifacts
-          where artifact_id=$1`,
+        `select a.cell_id, a.sha256, a.bytes from plane_d1_transfer_artifacts a
+         join plane_d1_databases d
+           on d.database_id = a.database_id
+          and d.cluster_id = a.cell_id
+          and d.team_id = a.team_id
+         join plane_cell_ops o
+           on o.id = a.op_id
+          and o.cell_id = a.cell_id
+          and o.resource_key = a.database_id
+         where a.artifact_id=$1 and a.direction='export'
+           and o.kind='EXPORT' and o.status='DONE'`,
         [artifactId]
       )
       if (!artifact) {

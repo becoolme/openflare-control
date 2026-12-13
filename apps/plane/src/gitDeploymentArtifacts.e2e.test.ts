@@ -824,6 +824,37 @@ maybe('trusted-runner artifact deployment API', () => {
     expect(dateUpload.body.error.code).toBe('OF_GIT_ARTIFACT_BUNDLE_INVALID')
   })
 
+  // buildRuntimeBundle refuses to build past the runtime ceilings, so the
+  // oversized fixtures are encoded here the same way (text modules only):
+  // the manifest digest is valid, only the byte caps can reject them.
+  const encodeUncappedBundle = (modules: { name: string; text: string }[]) => {
+    const sorted = [...modules].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    const digest = createHash('sha256')
+      .update(
+        canonicalJson({
+          compatibilityDate: '2024-01-01',
+          compatibilityFlags: [],
+          mainModule: 'main.js',
+          modules: sorted.map((m) => ({
+            digest: createHash('sha256').update(m.text, 'utf8').digest('hex'),
+            name: m.name,
+            type: 'esModule',
+          })),
+          schemaVersion: 1,
+        })
+      )
+      .digest('hex')
+    const stored = {
+      compatibilityDate: '2024-01-01',
+      compatibilityFlags: [],
+      digest,
+      mainModule: 'main.js',
+      modules: sorted.map((m) => ({ name: m.name, text: m.text, type: 'esModule' })),
+      schemaVersion: 1,
+    }
+    return { digest, bytes: Buffer.from(canonicalJson(stored), 'utf8') }
+  }
+
   it('rejects oversized valid-digest bundles before the verification rebuild', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')
@@ -832,11 +863,9 @@ maybe('trusted-runner artifact deployment API', () => {
     // rejection can only come from the byte caps. The specific cap message
     // proves the cheap pre-flight fired — the post-rebuild semantic pass
     // reports oversized modules only with the generic message.
-    const oversized = buildRuntimeBundle({
-      mainModule: 'main.js',
-      modules: [{ name: 'main.js', type: 'esModule', text: 'a'.repeat(64 * 1024 * 1024 + 1) }],
-      compatibilityDate: '2024-01-01',
-    })
+    const oversized = encodeUncappedBundle([
+      { name: 'main.js', text: 'a'.repeat(64 * 1024 * 1024 + 1) },
+    ])
     const modulePath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${oversized.digest}`
     const moduleUpload = await raw('PUT', modulePath, oversized.bytes)
     expect(moduleUpload.status).toBe(400)
@@ -845,14 +874,10 @@ maybe('trusted-runner artifact deployment API', () => {
 
     // Two modules each under the per-module cap but over the 64 MiB total.
     const half = 'b'.repeat(33 * 1024 * 1024)
-    const totalOversized = buildRuntimeBundle({
-      mainModule: 'main.js',
-      modules: [
-        { name: 'main.js', type: 'esModule', text: half },
-        { name: 'second.js', type: 'esModule', text: half },
-      ],
-      compatibilityDate: '2024-01-01',
-    })
+    const totalOversized = encodeUncappedBundle([
+      { name: 'main.js', text: half },
+      { name: 'second.js', text: half },
+    ])
     const totalPath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${totalOversized.digest}`
     const totalUpload = await raw('PUT', totalPath, totalOversized.bytes)
     expect(totalUpload.status).toBe(400)

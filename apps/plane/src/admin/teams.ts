@@ -254,6 +254,15 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
           ).rows as { digest: string }[],
         }
       : null
+    // D1 transfer artifacts are team-scoped too: collect their bytes before
+    // the rows go so the store copies can be removed after commit (the
+    // signed-download revocation itself is the row + live-catalog join).
+    const d1TransferArtifacts = (
+      await deps.pool.query(
+        'select cell_id, artifact_id from plane_d1_transfer_artifacts where team_id=$1',
+        [id]
+      )
+    ).rows as { cell_id: string; artifact_id: string }[]
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -310,6 +319,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
                    union all select queue_id from plane_queues where team_id=$1
                    union all select hyperdrive_id from plane_hyperdrives where team_id=$1
                    union all select stream_id from plane_k2_streams where team_id=$1
+                   union all select database_id from plane_d1_databases where team_id=$1
                  ))`,
         [id]
       )
@@ -328,6 +338,10 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
+      // Bound artifacts already cascaded with their cell ops above; this
+      // removes unbound import assets, which carry no op to cascade from.
+      // Either way no signed download can outlive the team.
+      await client.query('delete from plane_d1_transfer_artifacts where team_id=$1', [id])
       await client.query('delete from plane_d1_databases where team_id=$1', [id])
       // Mount rows carry the encrypted remote credentials and the namespace
       // reservation; orphaned they would reattach to a recreated same-id
@@ -394,6 +408,17 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         } catch {
           // Best-effort only — with the row gone, retention can't see a
           // leaked file either; a failed delete leaves it on disk.
+        }
+      }
+    }
+    if (deps.d1TransferArtifactStore) {
+      for (const row of d1TransferArtifacts) {
+        try {
+          await deps.d1TransferArtifactStore.delete(String(row.cell_id), String(row.artifact_id))
+        } catch {
+          // ignore: best-effort byte cleanup after the row is gone; the
+          // prune scan collects orphaned bytes, so a failed delete only
+          // leaves them unreachable on disk until then.
         }
       }
     }

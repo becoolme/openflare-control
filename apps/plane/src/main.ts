@@ -74,6 +74,7 @@ import {
 } from './tlsProbe.js'
 import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
   alertNotifier,
@@ -533,6 +534,10 @@ const prometheusWindowMs = intEnv(
 )
 const prometheusMaxSeries = intEnv('PLANE_PROMETHEUS_MAX_SERIES', 5000, 100, 100_000)
 const tlsProbeSettings = parseTlsProbeConfig()
+// One probe limiter per process: on-demand checks, the sweep and post-deploy
+// audits must share the same cap, otherwise each path could independently fill
+// the request pool with probe sessions.
+const tlsProbeLimiter = createTlsProbeLimiter()
 const secrets = createSecretsCipher(secretsKey)
 await importLegacyGitHubApp(pool, {
   secrets,
@@ -708,6 +713,7 @@ const app = createApp({
     probeConfig: tlsProbeSettings.probeConfig,
     pendingWindowMs: tlsProbeSettings.pendingWindowMs,
     intervalMs: tlsProbeSettings.intervalMs,
+    limiter: tlsProbeLimiter,
   },
   mcp: parseMcpConfig(),
   advisories,
@@ -950,6 +956,7 @@ if (tlsProbeSettings.intervalMs > 0) {
     probeConfig: tlsProbeSettings.probeConfig,
     pendingWindowMs: tlsProbeSettings.pendingWindowMs,
     intervalMs: tlsProbeSettings.intervalMs,
+    limiter: tlsProbeLimiter,
   }
   const sweep = () =>
     runPlaneJob(
@@ -968,6 +975,7 @@ if (tlsProbeSettings.intervalMs > 0) {
               failed: report.failed,
               unknown: report.unknown,
               skipped: report.skipped,
+              throttled: report.throttled,
             },
           })
         }
