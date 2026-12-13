@@ -58,6 +58,39 @@ describe('Hyperdrive & PG HTTP endpoint egress policy', () => {
     expect(query).not.toHaveBeenCalled()
   })
 
+  it('refuses a CNPG Postgres target in another tenant namespace before allocating the binding', async () => {
+    const { app, query } = testApp()
+    // A CNPG cluster's read-write Service is `<cluster>-rw.<namespace>.svc`,
+    // so an in-cluster target always carries the victim tenant's namespace.
+    // The cell pod's NetworkPolicy only admits opted-in clusters in the data
+    // namespace, and the plane refuses cluster-shaped origins first.
+    const crossNamespace = [
+      'postgres://app-db-rw.tenant-a.svc.cluster.local:5432/app',
+      'postgres://app-db-rw.tenant-a.svc:5432/app',
+      'postgres://app-db-rw.tenant-a.svc.cluster.local.:5432/app',
+      'postgres://app-db-rw.tenant-a.svc.cluster.local:5432/app?sslmode=require',
+    ]
+    for (const origin of crossNamespace) {
+      const res = await app.request('/api/v1/cells/c1/hyperdrive', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ teamId: 'tenant-a', name: 'db', origin }),
+      })
+      expect(res.status, `POST hyperdrive ${origin}`).toBe(400)
+
+      const put = await app.request(
+        '/api/v1/cells/c1/hyperdrive/0123456789abcdef0123456789abcdef/connection',
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ origin, user: 'u', password: 'p' }),
+        }
+      )
+      expect(put.status, `PUT hyperdrive connection ${origin}`).toBe(400)
+    }
+    expect(query).not.toHaveBeenCalled()
+  })
+
   it('rejects loopback, link-local, IMDS, and RFC1918 PG HTTP endpoints on create and patch', async () => {
     const { app, query } = testApp()
     const badEndpoints = [
