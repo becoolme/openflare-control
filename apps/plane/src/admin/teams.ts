@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
 import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
+import { lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
   DEFAULT_BUILD_CONCURRENCY,
   DEFAULT_BUILD_MINUTES_MONTH,
@@ -256,6 +257,32 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Serialize against in-flight creations before believing any count:
+      // the pre-transaction reads above are only a fast path. Worker creation
+      // inserts under the per-team quota advisory lock and container creation
+      // under the per-team project lock, so holding both here means every
+      // creation that can still commit has already committed — and is visible
+      // to the recount. Without this a worker or container created during the
+      // deletion outlives the team and reattaches when the id is recreated.
+      await lockTeamWorkerQuota(client, id)
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `projects:${id}`,
+      ])
+      const [workersNow] = (
+        await client.query('select count(*)::int as n from plane_workers where team_id=$1', [id])
+      ).rows as { n: number }[]
+      if (Number(workersNow?.n ?? 0) > 0) {
+        throw new OfControlError(409, 'Team still has workers', 'OF_TEAM_NOT_EMPTY')
+      }
+      const [containersNow] = (
+        await client.query(
+          'select count(*)::int as n from plane_containers where team_id=$1 and deleted_at is null',
+          [id]
+        )
+      ).rows as { n: number }[]
+      if (Number(containersNow?.n ?? 0) > 0) {
+        throw new OfControlError(409, 'Team still has containers', 'OF_TEAM_NOT_EMPTY')
+      }
       // Team-scoped resources carry no cascade FK — leaving them behind
       // reattaches the dead team's catalog (and quota accounting) when the
       // team id is reused. Ops referencing those resources resurrect the
