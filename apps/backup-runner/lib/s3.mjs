@@ -173,7 +173,7 @@ export const s3ObjectKey = (s3, name) => `${s3.prefix}/${name}`
 
 const s3Failure = async (res, label, s3) => {
   const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
-  const body = scrubCredentialValues(text.slice(0, 300), s3CredentialValues(s3))
+  const body = scrubCredentialValues(text, s3CredentialValues(s3)).slice(0, 300)
   return new Error(`S3 ${label} failed: HTTP ${res.status} ${body}`)
 }
 
@@ -328,7 +328,7 @@ export async function uploadToS3(
   })
   if (!res.ok) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
-    const body = scrubCredentialValues(text.slice(0, 300), s3CredentialValues(s3))
+    const body = scrubCredentialValues(text, s3CredentialValues(s3)).slice(0, 300)
     throw new Error(`S3 upload failed: HTTP ${res.status} ${body}`)
   }
   return { key, bytes: size }
@@ -352,7 +352,7 @@ export async function deleteKeyFromS3(s3, key, { timeoutMs, fetchImpl } = {}) {
   const res = await signedRequest(s3, 'DELETE', key, { timeoutMs, fetchImpl })
   if (!res.ok && res.status !== 404) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
-    const body = scrubCredentialValues(text.slice(0, 300), s3CredentialValues(s3))
+    const body = scrubCredentialValues(text, s3CredentialValues(s3)).slice(0, 300)
     throw new Error(`S3 delete failed: HTTP ${res.status} ${body}`)
   }
   return { key }

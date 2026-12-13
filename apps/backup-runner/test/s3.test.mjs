@@ -327,6 +327,23 @@ test('an s3 delete error never echoes the destination access key', async () => {
   assert.match(error.message, /\[redacted\]/)
 })
 
+test('a credential straddling the error-text cut is scrubbed before truncation', async () => {
+  const secretKey = 'sk-straddle-secret-0123456789'
+  // The secret starts 10 characters before the 300-character cut: truncating
+  // first would leave a 10-character prefix the exact-match scrub can't see.
+  const echoBody = `${'x'.repeat(290)}${secretKey}</Error>`
+  const fetchImpl = async () => new Response(echoBody, { status: 403 })
+  const error = await deleteFromS3({ ...target, secretKey }, 'artifact.tar.gz', {
+    timeoutMs: 5000,
+    fetchImpl,
+  }).then(
+    () => assert.fail('delete must fail'),
+    (e) => e
+  )
+  assert.equal(error.message.includes(secretKey.slice(0, 10)), false, 'secret prefix leaked')
+  assert.match(error.message, /\[redacted\]/)
+})
+
 test('a recorded key is deleted at exactly that key, with no prefix applied', async () => {
   const seen = []
   const fetchImpl = async (url, init) => {
