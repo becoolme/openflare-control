@@ -1,3 +1,18 @@
+# The leader Lease is pre-created with the manifests so the controller
+# never needs the `create` verb: create cannot be constrained by
+# resourceNames (the name is unbound at creation time), so granting it
+# would let a compromised controller token mint arbitrary Lease objects
+# in the namespace. Deleting the object therefore degrades the controller
+# to standby-less operation until the manifests are re-applied — fail
+# closed by design.
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: of-cron-leader
+  namespace: openflare-system
+  labels:
+    app.kubernetes.io/part-of: openflare-control
+---
 # Least privilege: exactly the verbs the KubernetesLeaseStore uses on
 # exactly the resource it uses, namespaced — no wildcards, no cluster
 # scope. `watch`/`list` are NOT granted: the store polls GET only.
@@ -9,14 +24,10 @@ metadata:
 rules:
   - apiGroups: ['coordination.k8s.io']
     resources: ['leases']
-    verbs: ['get', 'create', 'update']
-    # resourceNames narrows to the single Lease object we use.
-    # NOTE: `create` cannot be constrained by resourceNames (name is
-    # not yet bound) — k8s RBAC ignores resourceNames on create.
+    verbs: ['get', 'update']
+    # resourceNames narrows every remaining verb to the single
+    # pre-created Lease object; no `create` verb exists at all.
     resourceNames: ['of-cron-leader']
-  - apiGroups: ['coordination.k8s.io']
-    resources: ['leases']
-    verbs: ['create']
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
