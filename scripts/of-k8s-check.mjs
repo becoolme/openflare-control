@@ -450,14 +450,28 @@ export function durabilityFailures(rendered, { template = false } = {}) {
   return out
 }
 
-/// Pod Security posture. Base is pure `restricted`. The ONLY sanctioned
-/// root workload is the first init `of-data-perms` from the opt-in
-/// components/local-path-perms (fsGroup-less PVs such as k3s local-path):
-/// exact name + command shape + CHOWN/FOWNER caps + PVC-only mounts, and
-/// only with the namespace at enforce=baseline / audit,warn=restricted.
-/// Any other root / added-cap / privileged container fails; a local-path
-/// PVC without the component fails (explicit storageClassName only — an
-/// unset class cannot be resolved offline).
+/// Pod Security posture. Base is pure `restricted`. Every container and
+/// initContainer must spell the restricted securityContext out
+/// EXPLICITLY — runAsNonRoot=true, a non-zero runAsUser,
+/// allowPrivilegeEscalation=false, readOnlyRootFilesystem=true and
+/// capabilities.drop=[ALL] with no added capabilities. An absent field
+/// inherits the container runtime/image default (root, default
+/// capability set, escalation allowed), so "not explicitly bad" is not
+/// safe.
+///
+/// The ONLY sanctioned root workload is the first init `of-data-perms`
+/// from the opt-in components/local-path-perms (fsGroup-less PVs such as
+/// k3s local-path): exact name + command shape + CHOWN/FOWNER caps +
+/// PVC-only mounts, and only with the namespace at
+/// enforce=baseline / audit,warn=restricted.
+///
+/// The openflare-system Namespace must be present on every render with
+/// audit=warn=restricted, and enforce=restricted unless of-data-perms is
+/// rendered (then baseline). The PSS labels are the backstop when a
+/// container ever loses its explicit fields; gating them on permsSeen
+/// meant stripping a securityContext and the labels passed unnoticed.
+/// A local-path PVC without the component fails (explicit
+/// storageClassName only — an unset class cannot be resolved offline).
 export const DATA_PERMS_NAME = 'of-data-perms'
 
 function parseDocs(rendered) {
@@ -469,15 +483,26 @@ function parseDocs(rendered) {
   return out
 }
 
-function isRootish(c) {
+/// Violations of the explicitly declared `restricted` container
+/// securityContext (empty = every field present). Absent fields are
+/// violations, not passes: the kubelet/container runtime then applies
+/// its own defaults, and the namespace enforce label is only a backstop
+/// (it can be patched away in the same overlay).
+export function restrictedShapeViolations(c) {
+  const out = []
   const sc = c.securityContext ?? {}
-  return (
-    sc.runAsUser === 0 ||
-    sc.runAsNonRoot === false ||
-    sc.privileged === true ||
-    (sc.capabilities?.add ?? []).length > 0 ||
-    sc.allowPrivilegeEscalation === true
-  )
+  if (sc.runAsNonRoot !== true) out.push('runAsNonRoot must be true')
+  if (!Number.isInteger(sc.runAsUser) || sc.runAsUser <= 0) {
+    out.push('runAsUser must be a non-zero integer uid')
+  }
+  if (sc.allowPrivilegeEscalation !== false) out.push('allowPrivilegeEscalation must be false')
+  if (sc.readOnlyRootFilesystem !== true) out.push('readOnlyRootFilesystem must be true')
+  if (sc.privileged === true) out.push('privileged is forbidden')
+  if (JSON.stringify(sc.capabilities?.drop) !== JSON.stringify(['ALL'])) {
+    out.push('capabilities.drop must be [ALL]')
+  }
+  if ((sc.capabilities?.add ?? []).length > 0) out.push('capabilities.add must be empty')
+  return out
 }
 
 /// Violations of the sanctioned of-data-perms shape (empty = exact match).
@@ -547,7 +572,6 @@ export function podSecurityFailures(rendered) {
     ]) {
       list.forEach((c, i) => {
         const tag = `${w.metadata?.name}/${c.name}`
-        if (!isRootish(c)) return
         if (kind === 'initContainer' && c.name === DATA_PERMS_NAME) {
           permsSeen = true
           for (const v of dataPermsShapeViolations(c, spec, i === 0))
@@ -558,23 +582,30 @@ export function podSecurityFailures(rendered) {
           }
           return
         }
-        out.push(
-          `pod-security: ${tag}: root/privileged/added-capability ${kind} is forbidden (only ${DATA_PERMS_NAME} is sanctioned)`
-        )
+        const violations = restrictedShapeViolations(c)
+        if (violations.length) {
+          out.push(
+            `pod-security: ${tag}: ${kind} must declare the restricted securityContext explicitly (${violations.join('; ')}; only the ${DATA_PERMS_NAME} init is sanctioned)`
+          )
+        }
       })
     }
   }
-  if (permsSeen) {
-    if (!ns)
-      out.push(`pod-security: ${DATA_PERMS_NAME} rendered without the openflare-system Namespace`)
-    else if (enforce !== 'baseline') {
+  if (!ns) {
+    out.push(
+      'pod-security: openflare-system Namespace is missing — the PSS enforce/audit/warn labels cannot be verified'
+    )
+  } else {
+    if (permsSeen && enforce !== 'baseline') {
       out.push(
         `pod-security: ${DATA_PERMS_NAME} needs namespace enforce=baseline (got ${enforce ?? 'unset'})`
       )
+    } else if (!permsSeen && enforce !== 'restricted') {
+      out.push(`pod-security: namespace enforce must be restricted (got ${enforce ?? 'unset'})`)
     }
-    if (ns && audit !== 'restricted')
+    if (audit !== 'restricted')
       out.push(`pod-security: namespace audit must stay restricted (got ${audit ?? 'unset'})`)
-    if (ns && warn !== 'restricted')
+    if (warn !== 'restricted')
       out.push(`pod-security: namespace warn must stay restricted (got ${warn ?? 'unset'})`)
   }
   for (const claim of localPathClaims) {
