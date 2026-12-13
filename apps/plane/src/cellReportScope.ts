@@ -216,9 +216,15 @@ export async function scopeCellReport(
   let scoped: CellReport = { ...report, pods }
   if (report.containers) {
     const containerTeams = new Map(containers.map((row) => [row.container_id, row.team_id]))
-    const kept = report.containers.filter(
-      (container) => containerTeams.get(container.containerId) === container.teamId
-    )
+    // The `team_id` label is derived from `plane_containers`, never trusted
+    // from the cell: an entry survives only when the team it claims is the
+    // team the cell owns the container for, and it is kept under that
+    // database team. A cell that relabels its own container to another team
+    // therefore cannot plant series (and so alerts) in that team's feed.
+    const kept = report.containers.flatMap((container) => {
+      const teamId = containerTeams.get(container.containerId)
+      return teamId !== undefined && teamId === container.teamId ? [{ ...container, teamId }] : []
+    })
     dropped.containers += report.containers.length - kept.length
     scoped = { ...scoped, containers: kept }
   }

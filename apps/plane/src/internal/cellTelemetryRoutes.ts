@@ -3,11 +3,7 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { cellReportSchema } from '../cellReport.js'
-import {
-  MAX_REPORT_AGE_MS,
-  MAX_REPORT_FUTURE_SKEW_MS,
-  scopeCellReport,
-} from '../cellReportScope.js'
+import { MAX_REPORT_AGE_MS, MAX_REPORT_FUTURE_SKEW_MS } from '../cellReportScope.js'
 import { containerStatusPushSchema, storeContainerStatus } from '../containerStatus.js'
 import { trafficReportSchema } from '../traffic/schema.js'
 import { ingestTraffic } from '../traffic/store.js'
@@ -245,14 +241,14 @@ export function registerCellTelemetryRoutes(
       if (sampledAt.getTime() < now - MAX_REPORT_AGE_MS) {
         throw new OfControlError(400, 'Invalid cell report: sampledAtMs is too old')
       }
-      const scoped = await scopeCellReport(deps.pool, cellId, report)
-      const { dropped } = scoped
+      // Scoping to the authenticated cell happens inside `storeCellReport`,
+      // before any label is written; the route only reports what was dropped.
+      const { stored, dropped } = await storeCellReport(deps.pool, deps.metrics, report, sampledAt)
       if (Object.values(dropped).some((count) => count > 0)) {
         console.warn(
           `[openflare-plane] cell report from ${cellId} dropped entries it does not own: ${JSON.stringify(dropped)}`
         )
       }
-      const stored = await storeCellReport(deps.pool, deps.metrics, scoped.report, sampledAt)
       return c.json({
         data: {
           stored,

@@ -8,7 +8,7 @@ import { bucketDefaults } from './metrics/config.js'
 import { ingestCellReport } from './metrics/ingest.js'
 import { MetricsStore } from './metrics/store.js'
 import type { BucketName } from './metrics/types.js'
-import { observations, resourceHistory } from './resourceHistory.js'
+import { observations, resourceHistory, storeCellReport } from './resourceHistory.js'
 
 const MIN = 60_000
 const H = 60 * MIN
@@ -255,5 +255,107 @@ describe('resourceHistory', () => {
     await expect(
       resourceHistory({ pool, metrics }, CELL, 'd1', DB, new Date(0), '2h')
     ).rejects.toThrow('history must be 1h, 24h or 7d')
+  })
+})
+
+describe('storeCellReport ownership scoping', () => {
+  it('scopes tenants and containers to the reporting cell before writing any series', async () => {
+    // The persistence boundary scopes the report itself: a caller that hands
+    // storeCellReport an unscoped report naming a foreign tenant — or its own
+    // container relabelled to a foreign team — must not get `tenant_id` /
+    // `team_id` series (and so container/tenant alerts) under that team.
+    const clientCalls: Array<{ text: string; values: unknown[] }> = []
+    const client = {
+      query: vi.fn(async (text: string, values: unknown[] = []) => {
+        clientCalls.push({ text, values })
+        return { rows: [], rowCount: 1 }
+      }),
+      release: vi.fn(),
+    }
+    const fakePool = {
+      query: vi.fn(async (text: string) => {
+        if (text.includes('plane_worker_placements')) {
+          return { rows: [{ worker_id: 'team-a:api' }] }
+        }
+        if (text.includes('plane_containers')) {
+          return { rows: [{ container_id: 'ctr-owned', team_id: 'team-a' }] }
+        }
+        if (text.includes('plane_d1_databases')) return { rows: [] }
+        if (text.includes('plane_workers')) return { rows: [{ team_id: 'team-a' }] }
+        throw new Error(`unexpected query: ${text}`)
+      }),
+      connect: vi.fn(async () => client),
+    } as unknown as Pool
+
+    const emptyHistogram = { count: 0, sumSeconds: 0, buckets: [] }
+    const unscoped: CellReport = {
+      schemaVersion: 1,
+      cellId: CELL,
+      sampledAtMs: NOW,
+      windowMs: 30_000,
+      pods: [
+        {
+          podId: 'pod-a',
+          bootId: 'boot-a',
+          windowMs: 30_000,
+          firstSample: false,
+          reset: false,
+          workers: [
+            {
+              workerId: 'team-a:api',
+              requests: 1,
+              errorRequests: 0,
+              serverErrors: 0,
+              exceptions: 0,
+              requestBytes: 0,
+              responseBytes: 0,
+              inflight: 0,
+              requestDuration: emptyHistogram,
+            },
+          ],
+          tenants: [
+            { tenantId: 'team-a', cpuSeconds: 0.25, memoryRssBytes: 1024, doStorage: [] },
+            { tenantId: 'team-victim', cpuSeconds: 9, memoryRssBytes: 1024, doStorage: [] },
+          ],
+          launches: { ready: 0, failed: 0 },
+          wakes: { ok: 0, failed: 0 },
+          wakeSeconds: emptyHistogram,
+        },
+      ],
+      containers: [
+        {
+          containerId: 'ctr-owned',
+          teamId: 'team-victim',
+          instance: 'i-0',
+          sampledAtMs: NOW,
+          cpuSeconds: 1,
+          memoryBytes: 512,
+          memoryMaxBytes: 1024,
+        },
+        {
+          containerId: 'ctr-owned',
+          teamId: 'team-a',
+          instance: 'i-0',
+          sampledAtMs: NOW,
+          cpuSeconds: 1,
+          memoryBytes: 512,
+          memoryMaxBytes: 1024,
+        },
+      ],
+    }
+
+    const result = await storeCellReport(fakePool, metrics, unscoped, new Date(NOW))
+    expect(result).toMatchObject({
+      stored: true,
+      dropped: { workers: 0, tenants: 1, containers: 1 },
+    })
+    expect(metrics.latestTs('container', { cell: CELL, team_id: 'team-victim' })).toBeNull()
+    expect(metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-victim' })).toBeNull()
+    expect(
+      metrics.latestTs('container', { cell: CELL, container_id: 'ctr-owned', team_id: 'team-a' })
+    ).toBe(NOW)
+    expect(metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-a' })).toBe(NOW)
+    const cpu = clientCalls.find((call) => call.text.includes('plane_team_cpu_usage'))
+    expect(cpu?.values[0]).toMatchObject({ pods: [{ tenants: [{ tenantId: 'team-a' }] }] })
   })
 })

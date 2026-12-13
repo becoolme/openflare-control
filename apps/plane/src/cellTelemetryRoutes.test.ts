@@ -336,6 +336,79 @@ describe('cell telemetry metrics report validation', () => {
     expect(shape?.values[1]).toBe(OWNED_D1)
   })
 
+  it('drops an owned container relabelled to a foreign team and a foreign tenant before storage', async () => {
+    // Regression for the alert-injection path: the container and tenant
+    // series labels (`team_id` / `tenant_id`) feed the built-in container
+    // alert and team-scoped user rules, so a cell must not be able to write
+    // them under a team it does not host the container/tenant for — not even
+    // by relabelling a container it does own. The correctly labelled copy of
+    // the same container still lands, under the owning team only.
+    const sampledAtMs = Date.now()
+    const res = await post(
+      {
+        schemaVersion: 1 as const,
+        cellId: CELL,
+        sampledAtMs,
+        windowMs: 30_000,
+        pods: [
+          {
+            podId: 'pod-a',
+            bootId: 'boot-a',
+            windowMs: 30_000,
+            firstSample: false,
+            reset: false,
+            workers: [worker('team-a:api')],
+            tenants: [tenant('team-a', 0.25), tenant('team-victim', 9)],
+            launches: { ready: 0, failed: 0 },
+            wakes: { ok: 0, failed: 0 },
+            wakeSeconds: histogram(0),
+          },
+        ],
+        containers: [
+          {
+            containerId: 'ctr-owned',
+            teamId: 'team-victim',
+            instance: 'i-0',
+            sampledAtMs,
+            cpuSeconds: 1,
+            memoryBytes: 512,
+            memoryMaxBytes: 1024,
+          },
+          {
+            containerId: 'ctr-owned',
+            teamId: 'team-a',
+            instance: 'i-0',
+            sampledAtMs,
+            cpuSeconds: 1,
+            memoryBytes: 512,
+            memoryMaxBytes: 1024,
+          },
+        ],
+      },
+      harness({
+        ownedWorkers: ['team-a:api'],
+        ownedTeams: ['team-a'],
+        ownedContainers: [{ container_id: 'ctr-owned', team_id: 'team-a' }],
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.dropped).toMatchObject({ workers: 0, tenants: 1, containers: 1 })
+    // Nothing is stored under the victim team's labels.
+    expect(res.metrics.latestTs('container', { cell: CELL, team_id: 'team-victim' })).toBeNull()
+    expect(res.metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-victim' })).toBeNull()
+    // The correctly labelled container and tenant land under the owning team.
+    expect(
+      res.metrics.latestTs('container', {
+        cell: CELL,
+        container_id: 'ctr-owned',
+        team_id: 'team-a',
+      })
+    ).toBe(sampledAtMs)
+    expect(res.metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-a' })).toBe(sampledAtMs)
+    const cpu = res.clientCalls.find((call) => call.text.includes('plane_team_cpu_usage'))
+    expect(cpu?.values[0]).toMatchObject({ pods: [{ tenants: [{ tenantId: 'team-a' }] }] })
+  })
+
   it('refuses a report sampled in the future before any lookup or write', async () => {
     const res = await post({
       ...scopingReport(Date.now() + MAX_REPORT_FUTURE_SKEW_MS + 1_000),
