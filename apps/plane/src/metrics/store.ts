@@ -101,6 +101,19 @@ function canonical(labels: Record<string, string>): string {
   return JSON.stringify(sorted)
 }
 
+function foldedOverflowLabels(
+  labels: Record<string, string>,
+  opts: BucketOptions
+): Record<string, string> {
+  const folded: Record<string, string> = {}
+  for (const key of opts.overflowKeepLabels ?? []) {
+    const value = labels[key]
+    if (value !== undefined) folded[key] = value
+  }
+  folded[opts.overflowLabel] = OVERFLOW
+  return folded
+}
+
 function labelPath(key: string): string {
   if (!LABEL_KEY.test(key)) throw new Error(`invalid label key ${JSON.stringify(key)}`)
   return `$.${key}`
@@ -196,7 +209,7 @@ export class MetricsStore {
         let labels = canonical(point.labels)
         let found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
         if (!found && b.seriesCount + created >= b.opts.maxSeries) {
-          labels = canonical({ ...point.labels, [b.opts.overflowLabel]: OVERFLOW })
+          labels = canonical(foldedOverflowLabels(point.labels, b.opts))
           found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
           overflowed++
         }

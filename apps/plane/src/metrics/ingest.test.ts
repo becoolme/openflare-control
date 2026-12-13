@@ -624,6 +624,46 @@ describe('ingestCellReport', () => {
     ])
   })
 
+  it('bounds container series when overflow labels co-vary', () => {
+    store.close()
+    store = new MetricsStore(dir, { now: () => TS, log: () => {} })
+    for (const [name, bucketOpts] of Object.entries(bucketDefaults({}))) {
+      store.registerBucket(
+        name as BucketName,
+        name === 'container' ? { ...bucketOpts, maxSeries: 7 } : bucketOpts
+      )
+    }
+    const containers = Array.from({ length: 50 }, (_, n) => ({
+      ...container,
+      instance: `i${n}`,
+    }))
+    ingestCellReport(store, report({ containers }))
+
+    const rows = store
+      .bucketHandle('container')
+      .db.prepare('select labels from series order by id')
+      .all() as Array<{ labels: string }>
+    const labels = rows.map((row) => JSON.parse(row.labels) as Record<string, string>)
+    expect(labels).toHaveLength(14)
+    const overflow = labels.filter((l) => l.container_id === '_overflow')
+    expect(overflow).toHaveLength(7)
+    expect(overflow.every((l) => l.cell === 'c1')).toBe(true)
+    expect(overflow.every((l) => !('team_id' in l) && !('instance' in l))).toBe(true)
+    expect(new Set(labels.map((l) => l.instance).filter(Boolean))).toEqual(new Set(['i0']))
+
+    const grouped = store.query('container', {
+      metric: 'cpu_seconds',
+      match: { cell: 'c1' },
+      from: TS - 60_000,
+      to: TS + 60_000,
+      groupBy: ['container_id'],
+    })
+    expect(
+      grouped.find((s) => s.labels.container_id === '_overflow')?.points.find((p) => p.v !== null)
+        ?.v
+    ).toBe(49 * container.cpuSeconds)
+  })
+
   it('uses the cell id as host node when the node is empty', () => {
     const out = reportToPoints(report({ host: { ...host, node: '' } }))
     expect(bucket(out, 'host')[0]?.labels.node).toBe('c1')
