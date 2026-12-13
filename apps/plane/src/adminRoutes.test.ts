@@ -1301,6 +1301,15 @@ maybe('management API edges', () => {
        values ($1,$2,$3,'wf-name','WF_GET','{}'::jsonb)`,
       [randomUUID(), cell, `${orphanTeam}:ghost`]
     )
+    // An R2 mount row carries the encrypted remote credentials and the
+    // namespace reservation; it outlives its bucket by design, so it must
+    // still die with the team or the orphaned reservation reattaches to a
+    // recreated same-id team.
+    await pool.query(
+      `insert into plane_r2_mounts (bucket_id, cell_id, team_id, namespace, target, credentials, version, state)
+       values ($1,$2,$3,$4,'{}'::jsonb,'enc-cred',$5,'ready')`,
+      [randomUUID(), cell, orphanTeam, `ns-${orphanTeam}`.slice(0, 60), randomUUID()]
+    )
 
     expect((await call(assetsApp, 'DELETE', `/api/v1/teams/${orphanTeam}`)).status).toBe(200)
     expect(assets.manifests.size).toBe(0)
@@ -1312,6 +1321,7 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_queues where team_id=$1) +
          (select count(*)::int from plane_k2_streams where team_id=$1) +
          (select count(*)::int from plane_r2_buckets where team_id=$1) +
+         (select count(*)::int from plane_r2_mounts where team_id=$1) +
          (select count(*)::int from plane_hyperdrives where team_id=$1) +
          (select count(*)::int from plane_asset_manifests where team_id=$1) +
          (select count(*)::int from plane_asset_objects where team_id=$1) +
