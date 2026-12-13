@@ -1142,6 +1142,10 @@ outside the system backup set like the metrics store. Rows are idempotent on
 `(cell, worker, boot, seq)` and carry the owning `team_id` resolved at ingest.
 `PLANE_LOG_RETENTION_DAYS` (default 7, maximum 365) deletes expired day files;
 log records timestamped before that retention window are refused at ingest.
+Deleting a team also purges its log rows immediately in both stores — log rows
+key on the deterministic worker id (`team:name`), so without the purge a
+recreated team id with a same-named worker would inherit the dead tenant's
+retained logs.
 A single ingest batch may open at most 8 day files (the newest days win) and
 the store keeps at most 16 day databases open at once, evicting the
 least-recently-used handle.

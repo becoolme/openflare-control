@@ -1301,6 +1301,14 @@ maybe('management API edges', () => {
        values ($1,$2,$3,'wf-name','WF_GET','{}'::jsonb)`,
       [randomUUID(), cell, `${orphanTeam}:ghost`]
     )
+    // Log rows key on the same deterministic worker id: left behind, the
+    // recreated team's same-named worker would read the dead tenant's logs.
+    const controlWorker = `other-team-${suffix}:ghost`
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'b1',1,1,'dead-tenant-log'), ($1,$3,'b1',1,1,'surviving-log')`,
+      [cell, `${orphanTeam}:ghost`, controlWorker]
+    )
 
     expect((await call(assetsApp, 'DELETE', `/api/v1/teams/${orphanTeam}`)).status).toBe(200)
     expect(assets.manifests.size).toBe(0)
@@ -1317,10 +1325,18 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_asset_objects where team_id=$1) +
          (select count(*)::int from plane_d1_ops where database_id=$2) +
          (select count(*)::int from plane_cell_ops where resource_key=$3) +
-         (select count(*)::int from plane_cell_ops where worker_id like $1 || ':%') as n`,
+         (select count(*)::int from plane_cell_ops where worker_id like $1 || ':%') +
+         (select count(*)::int from plane_logs where worker_id like $1 || ':%') as n`,
       [orphanTeam, doomedDbId, doomedPhysical]
     )
     expect(orphans.rows[0]!.n).toBe(0)
+    // The other team's same-shaped rows are untouched.
+    const surviving = await pool.query(
+      `select count(*)::int as n from plane_logs where worker_id=$1`,
+      [controlWorker]
+    )
+    expect(surviving.rows[0]!.n).toBe(1)
+    await pool.query(`delete from plane_logs where worker_id=$1`, [controlWorker])
   })
 
   it('rejects team deletes that are unsafe or unknown', async () => {

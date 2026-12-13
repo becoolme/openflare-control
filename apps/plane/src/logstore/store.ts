@@ -717,6 +717,21 @@ export class LogStore {
     return [...keys].sort()
   }
 
+  /** Delete every stored row of one team across all day files. Teams are
+   * lifecycle boundaries: a deleted team's logs must not survive to be
+   * re-attached to a recreated team id, so team deletion calls this after
+   * the postgres purge. Returns the number of rows removed. */
+  deleteTeamRows(teamId: string): number {
+    let removed = 0
+    for (const file of this.dayFiles()) {
+      const db = this.existing(file.day)
+      if (!db) continue
+      const result = db.prepare('delete from logs where team_id = ?').run(teamId)
+      removed += Number(result.changes)
+    }
+    return removed
+  }
+
   maintain(overrides: { retentionDays?: number; maxBytes?: number } = {}): LogMaintainReport {
     const retentionDays = overrides.retentionDays ?? this.opts.retentionDays ?? 7
     const maxBytes = overrides.maxBytes ?? this.opts.maxBytes ?? 0
