@@ -19,6 +19,19 @@ kind: NetworkPolicy
 metadata:
   name: of-host
   namespace: openflare-system
+  annotations:
+    # REQUIRED overlay patch point (of-k8s-check fails a deployable render
+    # when it is missing, still REPLACE_ME, or names a CIDR the public
+    # rules below do not exclude). Comma-separated node addresses/CIDRs
+    # and the pod CIDR of THIS cluster. The tenant public egress rules
+    # deny cluster space by range only, so a public-shaped node address
+    # (or a public pod CIDR) is outside every private deny range and
+    # tenant fetch()/connect() could reach node-hosted services on TCP
+    # 43/80/443. Patch this annotation to the real values AND add the same
+    # entries to both ipBlock `except` lists below — the check requires
+    # the two to agree (docs/kubernetes.md "Tenant egress and cluster
+    # addresses").
+    openflare.io/tenant-egress-cluster-cidrs: REPLACE_ME_CLUSTER_NODE_CIDRS
 spec:
   podSelector:
     matchLabels:
@@ -91,8 +104,11 @@ spec:
     # and reserved/doc ranges are excluded; IPv6 ULA/link-local/
     # multicast, transition prefixes and embedded-IPv4 space are cut
     # out of ::/0. A node IP that is public-shaped (or a public-IP pod
-    # CIDR) is NOT in these lists — overlays must add it as an extra
-    # except entry (see workers-runtime-deploy.md).
+    # CIDR) is NOT in these lists — overlays MUST add it as an extra
+    # except entry (see the `of-host` annotation above and
+    # docs/kubernetes.md "Tenant egress and cluster addresses");
+    # of-k8s-check fails a deployable render whose declared cluster
+    # addresses are not excluded here.
     # The previous bare `ports: [443]` rule (no `to:`) reached every
     # destination — kube-apiserver, pod CIDR, cloud metadata — while
     # TCP 80 tenant egress was fully denied. Both fixed here; workerd's

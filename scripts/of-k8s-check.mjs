@@ -1656,6 +1656,136 @@ export function tenantEgressNetpolFailures(rendered) {
   return out
 }
 
+/// SSRF-by-shape: the tenant public egress rules deny cluster space by
+/// RANGE only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, ...).
+/// A node whose address (or a pod CIDR) is public-shaped is outside every
+/// one of those ranges, so the range-based `except` lists never exclude it
+/// and tenant fetch()/connect() can reach node-hosted services on TCP
+/// 43/80/443. The base `of-host` policy therefore carries a MANDATORY
+/// kustomize patch point: annotation
+/// `openflare.io/tenant-egress-cluster-cidrs` lists the cluster's node
+/// addresses/CIDRs and pod CIDR (comma separated, IP or CIDR per entry).
+/// This check requires the annotation in a deployable render and requires
+/// every declared entry to be covered by the public ipBlock `except`
+/// lists; a public-shaped entry that is missing is reported as such so the
+/// operator sees that no private-range deny protects it.
+export const TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION = 'openflare.io/tenant-egress-cluster-cidrs'
+
+export function tenantEgressClusterCidrFailures(rendered, { template = false } = {}) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const hostPolicies = docs.filter(
+    (d) =>
+      d.kind === 'NetworkPolicy' &&
+      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
+  )
+  if (!hostPolicies.length) return out // the egress check reports the missing policy
+  const tag = 'NetworkPolicy of-host'
+
+  const declared = new Map()
+  for (const np of hostPolicies) {
+    const value = np.metadata?.annotations?.[TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION]
+    if (value !== undefined && value !== null) declared.set(String(value).trim(), np.metadata?.name)
+  }
+  if (!declared.size) {
+    if (template) return out
+    out.push(
+      `${tag} has no ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} annotation — the cluster's node addresses and pod CIDR are undeclared, so tenant egress to a public-shaped node address cannot be reviewed; patch the required overlay patch point (docs/kubernetes.md "Tenant egress and cluster addresses")`
+    )
+    return out
+  }
+  if (declared.size > 1) {
+    out.push(
+      `${tag} declares ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} with conflicting values (${[...declared.values()].join(', ')}) — one cluster-network inventory per render`
+    )
+    return out
+  }
+  const declaration = [...declared.keys()][0]
+  if (!declaration || /REPLACE_ME/.test(declaration)) {
+    if (template) return out
+    out.push(
+      `${tag} ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} still carries the placeholder — patch it with the real node addresses/CIDRs and pod CIDR before applying (docs/kubernetes.md "Tenant egress and cluster addresses")`
+    )
+    return out
+  }
+
+  // Every public tenant egress rule is an independent path to a node
+  // address: one rule admitting the address is enough, so each must
+  // exclude it on its own.
+  const publicRules = []
+  for (const np of hostPolicies) {
+    for (const r of np.spec?.egress ?? []) {
+      const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+      if (ports.size && ![43, 80, 443].some((p) => ports.has(p))) continue
+      for (const peer of r.to ?? []) {
+        const ib = peer?.ipBlock
+        if (ib?.cidr === '0.0.0.0/0' || ib?.cidr === '::/0') publicRules.push(ib)
+      }
+    }
+  }
+  if (!publicRules.length) return out // tenant public egress is the other check's business
+
+  let fixture
+  try {
+    fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
+          import.meta.url
+        )
+      )
+    )
+  } catch (error) {
+    // Fail closed: without the deny-range fixture the "public-shaped"
+    // distinction cannot be made, so silence would hide the finding.
+    out.push(
+      `egress deny-range fixture unreadable (${error?.code ?? error}) — set OPENFLARE_DIR to the runtime checkout; tenant egress to node addresses is unreviewed`
+    )
+    return out
+  }
+  // A declared CIDR that is contained by ANY deny range is already cut
+  // out of the public ipBlock — it is never tenant-reachable. Anything
+  // else is exactly the finding this check exists for.
+  const deniedRanges = [...fixture.ipv4, ...fixture.ipv6].map((r) => r.cidr)
+  const containingDenyRange = (cidr) => deniedRanges.find((range) => cidrContainedBy(cidr, range))
+
+  const seen = new Set()
+  for (const raw of declaration
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    // Accept a bare address as a single-host CIDR (`/32` or `/128`).
+    const entry = raw.includes('/') ? raw : `${raw}/${parseIp(raw)?.bits ?? 32}`
+    const match = entry.match(/^(.+)\/(\d+)$/)
+    const addr = match && parseIp(match[1])
+    if (!match || !addr || Number(match[2]) > addr.bits) {
+      out.push(
+        `${tag} ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} entry '${raw}' is not an IP/CIDR — list node addresses and the pod CIDR, one per comma-separated entry`
+      )
+      continue
+    }
+    const familyCidr = addr.bits === 32 ? '0.0.0.0/0' : '::/0'
+    for (const ib of publicRules.filter((r) => r.cidr === familyCidr)) {
+      if ((ib.except ?? []).some((ex) => cidrContainedBy(entry, ex))) continue
+      const denyRange = containingDenyRange(entry)
+      const shape = denyRange
+        ? `inside the ${denyRange} deny range but that range is missing from the except list`
+        : 'public-shaped (outside every private/reserved deny range)'
+      const message = `${tag} ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} entry ${entry} is ${shape} and missing from the ${ib.cidr} except list — tenant fetch()/connect() on TCP 43/80/443 can reach node/pod addresses; add it to 'except' in an overlay patch`
+      if (!seen.has(message)) {
+        seen.add(message)
+        out.push(message)
+      }
+    }
+  }
+  return out
+}
+
 /// Posture assertions on the rendered YAML — returns failure strings.
 /// `template` selects the placeholder-carrying template rules (see the
 /// header); the default is the deployable rule set.
@@ -1739,6 +1869,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...vectorizeFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),
+    ...tenantEgressClusterCidrFailures(rendered, { template }),
     ...portNameFailures(rendered),
     ...portNameFormatFailures(rendered),
     ...durabilityFailures(rendered, { template })
