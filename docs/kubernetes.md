@@ -11,7 +11,9 @@ cross pods by design), plus a `of-sql` stateful workload for D1.
 `REPLACE_ME_KEY_ID`, `REPLACE_ME_PUBLIC_KEY` (from the plane's startup log),
 `REPLACE_ME_CP_HOST`, `REPLACE_ME_CELL_ID`, `REPLACE_ME_ROUTE_BASE_DOMAIN`,
 `REPLACE_ME_WILDCARD_TLS_SECRET`, `REPLACE_ME_STORAGE_CLASS`, S3/Kvrocks
-endpoints, and the four image digests.
+endpoints, the four image digests, and the cluster-network annotation
+`openflare.io/tenant-egress-cluster-cidrs` on the `of-host` NetworkPolicy
+(`REPLACE_ME_CLUSTER_NODE_CIDRS`; see "Tenant egress and cluster addresses").
 
 ## Checks before apply
 
@@ -94,8 +96,49 @@ for what to assert.
 - Tenant egress is public-internet only (43/80/443) with every private,
   link-local, CGNAT and metadata range excluded; the same deny table exists in
   the runtime as a second layer.
+- Public-shaped node addresses and pod CIDRs are outside those range deny
+  lists. Declare them in the required overlay patch point described below, or
+  the render gate refuses the overlay.
 - Kvrocks/S3 live in `of-data` and monitoring in `of-monitoring` by
   default; patch the dedicated `of-host-data-egress` policy if yours differ.
+
+### Tenant egress and cluster addresses
+
+The tenant public egress rule denies cluster space by range only
+(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, ...). A node
+whose address — or a pod CIDR — is public-shaped falls outside every one of
+those ranges, so the range-based `except` lists never exclude it and tenant
+`fetch()`/`connect()` on TCP 43/80/443 can reach node-hosted services,
+bypassing the private-range SSRF deny.
+
+Every overlay that is applied to a real cluster must set the required
+annotation on the `of-host` NetworkPolicy to the comma-separated node
+addresses/CIDRs and pod CIDR of that cluster, **and** add the same entries to
+both public `ipBlock` `except` lists. One patch does both:
+
+```yaml
+patches:
+  - target: { kind: NetworkPolicy, name: of-host }
+    patch: |
+      - op: replace
+        path: /metadata/annotations/openflare.io~1tenant-egress-cluster-cidrs
+        value: "203.0.114.10/32,10.42.0.0/16"
+      - op: add
+        path: /spec/egress/1/to/0/ipBlock/except/-
+        value: 203.0.114.10/32
+```
+
+(the public rule is `spec.egress[1]` in the base policy; adjust the index if
+the overlay reorders rules. The second `ipBlock` peer in that rule is the
+`::/0` list — add IPv6 node addresses there.)
+
+`scripts/of-k8s-check.mjs` fails a deployable render when the annotation is
+missing or still `REPLACE_ME_CLUSTER_NODE_CIDRS`, when an entry is not an
+IP/CIDR, and when a declared entry is not covered by the public rules'
+`except` lists. Public-shaped entries are called out as such, because the
+private-range deny does not protect them. Private entries (for example the
+default k3s pod CIDR `10.42.0.0/16`) are already covered by `10.0.0.0/8`, but
+keep the inventory complete so the gate sees the whole cluster network.
 
 ## Images
 
