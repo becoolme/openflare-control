@@ -210,27 +210,66 @@ export function registerCellArtifactRoutes(
         deps,
         [`d1-transfer-artifact:${opId}`],
         async (client) => {
+          // Decide replay or conflict BEFORE a single byte lands. Objects are
+          // keyed by a random per-attempt artifact id, so bytes from an
+          // earlier attempt can never serve a later one — the committed row
+          // is the only durable fact, and a replay needs no new object at
+          // all. Checking only after the store write (the previous order)
+          // let a cell mint unreferenced 256 MiB objects per request.
+          const existing = await client.query(
+            `select artifact_id, sha256, bytes from plane_d1_transfer_artifacts where op_id=$1`,
+            [opId]
+          )
+          const prior = existing.rows[0] as
+            { artifact_id: string; sha256: string; bytes: number } | undefined
+          if (prior) {
+            if (prior.sha256 !== digest) {
+              throw new OfControlError(409, 'D1 export op already has a different artifact')
+            }
+            // Consume and discard the replayed bytes before answering: a
+            // response sent with the body unread races the client's write
+            // against the socket teardown, and a well-behaved retry must not
+            // see its idempotent success mangled into a connection error.
+            // Nothing is stored or hashed — the byte cap is the only
+            // accounting that still matters.
+            const { Readable } = await import('node:stream')
+            const replayed = Readable.fromWeb(c.req.raw.body as never)
+            let drained = 0
+            for await (const chunk of replayed) {
+              drained += (chunk as Uint8Array).byteLength
+              if (drained > maxBytes) {
+                throw new OfControlError(
+                  413,
+                  'Transfer artifact stream failed or exceeds the byte cap'
+                )
+              }
+            }
+            return { artifactId: prior.artifact_id, bytes: Number(prior.bytes), replay: true }
+          }
+
           const { Readable } = await import('node:stream')
           const source = Readable.fromWeb(c.req.raw.body as never)
           // Mint the artifact id up front: export rows are keyed by their op,
           // and the id is what every later consumer (signed download URL)
           // addresses.
-          let artifactId = mintD1TransferArtifactId()
+          const artifactId = mintD1TransferArtifactId()
           let stored: { sha256: string; bytes: number }
           try {
             stored = await store.putStream(cellId, artifactId, source, maxBytes)
           } catch {
             throw new OfControlError(413, 'Transfer artifact stream failed or exceeds the byte cap')
           }
-          if (stored.bytes !== declaredBytes) {
-            await store.delete(cellId, artifactId)
-            throw new OfControlError(400, 'Transfer artifact byte count mismatch')
-          }
-          if (stored.sha256 !== digest) {
-            await store.delete(cellId, artifactId)
-            throw new OfControlError(400, 'Transfer artifact digest mismatch')
-          }
+          // The object exists from here on, and because its id is random per
+          // attempt no retry can ever reuse it: every failure exit deletes
+          // it. Orphans should come from process crashes only — the prune
+          // scan's job — never from a request the plane finished handling.
           try {
+            if (stored.bytes !== declaredBytes) {
+              throw new OfControlError(400, 'Transfer artifact byte count mismatch')
+            }
+            if (stored.sha256 !== digest) {
+              throw new OfControlError(400, 'Transfer artifact digest mismatch')
+            }
             await client.query('begin')
             const current = await client.query(
               `select status, expires_at from plane_cell_ops
@@ -244,23 +283,6 @@ export function registerCellArtifactRoutes(
             if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
               throw new OfControlError(410, 'D1 export op has expired')
             }
-            // Retry-safe: an earlier attempt that stored bytes but crashed
-            // before commit leaves no row; a committed row with the same
-            // digest is the idempotent replay, anything else is a conflict.
-            const existing = await client.query(
-              `select artifact_id, sha256 from plane_d1_transfer_artifacts where op_id=$1`,
-              [opId]
-            )
-            const prior = existing.rows[0] as { artifact_id: string; sha256: string } | undefined
-            if (prior) {
-              if (prior.sha256 !== digest) {
-                throw new OfControlError(409, 'D1 export op already has a different artifact')
-              }
-              await client.query('commit')
-              // The freshly stored duplicate object is redundant but harmless;
-              // the row keeps pointing at the first artifact id.
-              return { artifactId: prior.artifact_id, bytes: stored.bytes, replay: true }
-            }
             await client.query(
               `insert into plane_d1_transfer_artifacts
                  (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
@@ -271,10 +293,7 @@ export function registerCellArtifactRoutes(
             return { artifactId, bytes: stored.bytes, replay: false }
           } catch (error) {
             await client.query('rollback').catch(() => undefined)
-            if (!(error instanceof OfControlError && error.status === 409)) {
-              // Leave the content-addressed object: it matches the digest and a
-              // retry can only help. Orphaned objects are the prune scan's job.
-            }
+            await store.delete(cellId, artifactId)
             throw error
           }
         }

@@ -133,7 +133,11 @@ export async function resolvePushChangedFiles(
 ): Promise<GitWebhookEvent> {
   if (event.eventType !== 'push' || !event.changedFiles?.incomplete) return event
   const compared = await comparePushFiles(pool, event, deps)
-  if (compared && compared.files.length > 0) {
+  // An incomplete compare is not authoritative: the provider capped or
+  // truncated the diff, so the files a service depends on may sit beyond the
+  // cap and routing would silently skip its rebuild. Like a failed or empty
+  // compare, the only safe routing input is no filter at all.
+  if (compared && compared.files.length > 0 && !compared.incomplete) {
     return { ...event, changedFiles: compared }
   }
   return { ...event, changedFiles: undefined }

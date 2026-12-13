@@ -29,13 +29,15 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const requiredTokens = [
   {
     file: 'scripts/restore.sh',
-    why: 'root restore requires an independent artifact digest, safe staged extraction, and the release compose template instead of archive-supplied orchestration',
+    why: 'root restore requires an independent artifact digest, safe staged extraction, digest-pinned network-isolated helper containers, and the release compose template instead of archive-supplied orchestration',
     tokens: [
       'root restore requires --sha256 HEX',
       '--skip-verify is accepted only with --verify-only',
       'restore_archive_extract',
       'ignoring archived state/docker-compose.yml',
       'COMPOSE_FILE="${REPO_ROOT}/docker-compose.all-in-one.yml"',
+      "ALPINE_IMAGE='alpine:3.22@sha256:",
+      '--network none --read-only',
     ],
   },
   {
@@ -59,6 +61,17 @@ const requiredTokens = [
       'mktemp -d "$output/.openflare-backup.XXXXXX"',
       'mktemp "$staging/.$file.part.XXXXXX"',
       'exec "$container" cat "/backups-ro/$file"',
+    ],
+  },
+  {
+    file: 'scripts/enroll-node.sh',
+    why: 'the plane admin token is never sent to a plaintext non-loopback plane URL',
+    tokens: [
+      'validate_plane_url',
+      'parsed.username is not None or parsed.password is not None',
+      '"127.0.0.1", "::1", "localhost"',
+      '--proto "$PLANE_PROTO"',
+      '--proto-redir "$PLANE_PROTO"',
     ],
   },
   {
@@ -110,8 +123,12 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/workerLifecycleRoutes.ts',
-    why: 'Worker create, edit and delete refuse preview Workers and reserve their name prefix',
-    tokens: ['assertNotPreviewWorker(name)', 'assertNotSystemWorker(', 'reserved for previews'],
+    why: 'Worker create reserves the preview name prefix; edit and delete refuse platform-managed and preview Workers',
+    tokens: [
+      { token: 'assertNotSystemWorker(', min: 2 },
+      'assertNotSystemWorker(name)',
+      'reserved for previews',
+    ],
   },
   {
     file: 'apps/git-runner/lib/gitClone.mjs',
@@ -192,6 +209,11 @@ const requiredTokens = [
       'WEBHOOK_MAX_RESPONSE_BYTES',
       'timingSafeEqual',
     ],
+  },
+  {
+    file: 'apps/plane/src/tlsProbe.ts',
+    why: 'TLS probe dials only guard-approved resolved addresses, so tenant-controlled DNS cannot steer its handshake to private, loopback, link-local or metadata services',
+    tokens: ['globallyRoutableIp', 'addressGuard', "kind: 'blocked'", 'filterProbeAddresses'],
   },
   {
     file: 'apps/plane/src/notifications/outbox.ts',

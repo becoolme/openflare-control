@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 /** Cron triggers of the active version. Run history lives in Logs (kind=cron);
  *  this tab shows what is scheduled, when it fires next, how the last run went,
  *  and links into Logs pre-filtered to that schedule. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

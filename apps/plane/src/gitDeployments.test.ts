@@ -179,6 +179,14 @@ describe('git deployment model validation', () => {
     expect(() => normalizeRootDirectory('../worker')).toThrow(/relative POSIX directory/)
   })
 
+  it('keeps deep repository roots valid for bindings', () => {
+    // The preview walk has its own cost bound; the shared validator must not
+    // reject stored or Worker roots that are deeper than the app-build depth.
+    const deep = Array.from({ length: 20 }, (_, i) => `d${i}`).join('/')
+    expect(isValidRootDirectory(deep)).toBe(true)
+    expect(normalizeRootDirectory(deep)).toBe(deep)
+  })
+
   it('bounds stored metadata', () => {
     expect(assertJsonMetadata({ ok: true })).toEqual({ ok: true })
     expect(() => assertJsonMetadata({ blob: 'x'.repeat(17 * 1024) })).toThrow(/16 KiB/)

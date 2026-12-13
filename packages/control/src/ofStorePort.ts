@@ -725,6 +725,10 @@ export interface OfControlStore {
     /** Optional authoritative object validation invoked inside the per-team
      * claim lock, after concurrent object GC has been serialized out. */
     validateObjects?: () => Promise<void>
+    /** Optional manifest-byte persistence invoked inside the same claim lock,
+     * so retention cannot delete the bytes of an expired same-digest row in
+     * the gap between the caller's pre-lock write and the claim. */
+    persistManifest?: () => Promise<void>
   }): Promise<void>
   /** T21: does a (teamId, digest) manifest claim exist — deploy-time
    * existence/ownership check (rollback revalidates the same). A

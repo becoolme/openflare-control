@@ -55,6 +55,18 @@ export const PREVIEW_LIVE_STATUSES = [
   'IDLE_STOPPED',
   'TEARDOWN_PENDING',
 ] as const
+
+/**
+ * Statuses in which a preview may still accept a deployment or resource
+ * resolution. TEARDOWN_PENDING is deliberately absent: it counts as live for
+ * quota and lifecycle accounting because the resources still exist, but the
+ * close/disable/delete decision is already final. Treating it as deployable
+ * let an in-flight deploy activate and serve revoked code at the preview
+ * hostname for the whole teardown window.
+ */
+export const PREVIEW_DEPLOYABLE_STATUSES = PREVIEW_LIVE_STATUSES.filter(
+  (status) => status !== 'TEARDOWN_PENDING'
+)
 export const PREVIEW_TERMINAL_STATUSES = ['CLOSED', 'EXPIRED', 'DELETED', 'ORPHANED'] as const
 export type PreviewStatus =
   (typeof PREVIEW_LIVE_STATUSES)[number] | (typeof PREVIEW_TERMINAL_STATUSES)[number]
@@ -1819,7 +1831,7 @@ export async function previewForWorker(
   const row = result.rows[0] as SqlRow | undefined
   if (!row) return null
   return {
-    live: (PREVIEW_LIVE_STATUSES as readonly string[]).includes(text(row.status)),
+    live: (PREVIEW_DEPLOYABLE_STATUSES as readonly string[]).includes(text(row.status)),
     allowResourceBindings: row.allow === true,
   }
 }

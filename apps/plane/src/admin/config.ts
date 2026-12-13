@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import { auditHint } from '../audit.js'
+import { assertNotSystemWorker } from './workerGuards.js'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
@@ -23,7 +24,7 @@ import {
   workerId,
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
-import { assertHostnameWritesSafe } from '../hostnames.js'
+import { assertHostnameWritesSafe, assertReleaseCooldownClear } from '../hostnames.js'
 import { runManualTlsCheck } from '../tlsVerification.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import {
@@ -158,6 +159,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -184,6 +189,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(
@@ -213,6 +222,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -239,6 +252,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(
@@ -411,7 +428,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       const host = normalizeHostname(c.req.param('hostname'))
       const [challenge] = await rows(
         deps,
-        `select id, verification_token from plane_hostnames
+        `select id, verification_token, team_id from plane_hostnames
       where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
         [id, host]
       )
@@ -436,6 +453,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           target: { workerId: id, requestTeamId: c.req.param('teamId') },
         },
         async (client) => {
+          // The claim was PENDING at insert, so it never faced the release
+          // cooldown: becoming routable is the moment the window must bite.
+          await assertReleaseCooldownClear(
+            client,
+            host,
+            (challenge.team_id as string | null) ?? null
+          )
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
         last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,
