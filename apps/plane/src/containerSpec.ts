@@ -28,6 +28,81 @@ import {
 export const CONTAINER_TOMBSTONE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 export const CONTAINER_VOLUME_RETENTION_MS = CONTAINER_TOMBSTONE_RETENTION_MS
 
+/**
+ * Custom-domain budgets for standalone containers. The per-container value
+ * is the create-time schema cap; the incremental `POST .../domains` route
+ * and every create path enforce the same two caps against the stored
+ * `plane_hostnames` rows, so neither path can grow a container (or a team)
+ * past them. The bind rate limit is per team: it bounds churn (bind, verify,
+ * delete, repeat) that the static caps cannot see.
+ */
+export const MAX_CUSTOM_DOMAINS_PER_CONTAINER = 32
+export const MAX_CUSTOM_DOMAINS_PER_TEAM = 256
+export const CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW = 20
+export const CUSTOM_DOMAIN_BIND_WINDOW_MS = 60_000
+export const CUSTOM_DOMAIN_LIMIT_CODE = 'OF_CUSTOM_DOMAIN_LIMIT'
+export const CUSTOM_DOMAIN_RATE_LIMIT_CODE = 'OF_CUSTOM_DOMAIN_RATE_LIMITED'
+
+/**
+ * Refuse an allocation that would exceed either custom-domain budget.
+ * `additional` counts only genuinely new hostnames: re-claiming a hostname
+ * the container already owns allocates nothing and is checked by the caller
+ * before it gets here.
+ */
+export function assertCustomDomainCapacity(
+  counts: { perContainer: number; perTeam: number },
+  additional = 1
+): void {
+  if (counts.perContainer + additional > MAX_CUSTOM_DOMAINS_PER_CONTAINER) {
+    throw new OfControlError(
+      409,
+      `A container may have at most ${MAX_CUSTOM_DOMAINS_PER_CONTAINER} custom domains`,
+      CUSTOM_DOMAIN_LIMIT_CODE
+    )
+  }
+  if (counts.perTeam + additional > MAX_CUSTOM_DOMAINS_PER_TEAM) {
+    throw new OfControlError(
+      409,
+      `A team may have at most ${MAX_CUSTOM_DOMAINS_PER_TEAM} custom domains on its containers`,
+      CUSTOM_DOMAIN_LIMIT_CODE
+    )
+  }
+}
+
+/**
+ * Fixed-window limiter for the incremental custom-domain bind route, keyed
+ * by team. In-memory and per process, like the plane's other route
+ * limiters: a restart forgets the window, which only ever errs toward the
+ * caller. Returns 0 when the attempt may proceed, otherwise the seconds
+ * until the window resets.
+ */
+export class CustomDomainBindRateLimiter {
+  private readonly buckets = new Map<string, { count: number; resetAt: number }>()
+
+  take(team: string, now = Date.now()): number {
+    const current = this.buckets.get(team)
+    if (!current || current.resetAt <= now) {
+      this.buckets.set(team, { count: 1, resetAt: now + CUSTOM_DOMAIN_BIND_WINDOW_MS })
+    } else {
+      current.count += 1
+      if (current.count > CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW) {
+        return Math.max(1, Math.ceil((current.resetAt - now) / 1000))
+      }
+    }
+    if (this.buckets.size > 4096) {
+      for (const [key, entry] of this.buckets) {
+        if (entry.resetAt <= now) this.buckets.delete(key)
+      }
+      while (this.buckets.size > 4096) {
+        const oldest = this.buckets.keys().next().value
+        if (oldest === undefined) break
+        this.buckets.delete(oldest)
+      }
+    }
+    return 0
+  }
+}
+
 export interface InstanceSize {
   vcpuMicros: number
   memoryMib: number
@@ -212,7 +287,7 @@ export const createContainerInput = z
       .optional(),
     ...specFields,
     secrets: z.array(secretEntry).max(OF_MAX_CONTAINER_ENV).optional(),
-    domains: z.array(domainEntry).max(32).optional(),
+    domains: z.array(domainEntry).max(MAX_CUSTOM_DOMAINS_PER_CONTAINER).optional(),
     autoDomain: z.boolean().optional(),
   })
   .strict()
