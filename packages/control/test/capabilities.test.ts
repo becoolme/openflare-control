@@ -96,6 +96,14 @@ describe('capability requirements', () => {
     expect(missingCapabilities(required, { browser: true })).toEqual([])
     expect(missingCapabilities(required, null)).toEqual(['browser'])
   })
+
+  it('gates R2 bindings on the r2 capability bit', () => {
+    const required = requiredCapabilities(needs({ bindingTypes: ['R2'] }))
+    expect(required).toEqual(['r2'])
+    expect(missingCapabilities(required, { r2: true })).toEqual([])
+    expect(missingCapabilities(required, { r2: false })).toEqual(['r2'])
+    expect(missingCapabilities(required, null)).toEqual(['r2'])
+  })
   it('requires the containers bit for declared containers', () => {
     const required = requiredCapabilities(needs({ containersDeclared: true }))
     expect(required).toEqual(['containers'])

@@ -271,6 +271,9 @@ export function requiredCapabilities(needs: OfCapabilityNeeds): OfCellCapability
     if (t === 'D1' || t === 'QUEUE') out.add('d1')
     // KV needs a KV backend behind the provider; v1 base cells have none.
     if (t === 'KV') out.add('kv')
+    // R2 needs an R2 backend; a cell without one rejects the unbacked
+    // binding at snapshot load, which also blocks its other tenants.
+    if (t === 'R2') out.add('r2')
     // K2 is served by of-sql too — `d1` proves the backend channel, `k2`
     // proves the cell can render + facade the binding.
     if (t === 'K2') {

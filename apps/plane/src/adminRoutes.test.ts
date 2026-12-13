@@ -1636,4 +1636,81 @@ maybe('management API edges', () => {
     expect(used[1][0]).toBe(`c2-${suffix}`)
     expect(used[1][1]).toBeCloseTo(0.1)
   })
+
+  it('refuses an R2 binding on a cell that does not report the r2 capability', async () => {
+    const capCell = `cap-${suffix}`
+    await provisionCellToken(capCell)
+    expect((await call(app, 'POST', '/api/v1/cells', { cellId: capCell })).status).toBe(201)
+    const capTeam = `cap-team-${suffix}`
+    expect(
+      (await call(app, 'POST', '/api/v1/teams', { teamId: capTeam, name: 'Cap' })).status
+    ).toBe(201)
+    const capBase = `/api/v1/cells/${capCell}`
+    expect(
+      (await call(app, 'POST', `${capBase}/workers`, { teamId: capTeam, name: worker })).status
+    ).toBe(201)
+    const bucket = `cap-b-${suffix}`.slice(0, 63)
+    expect(
+      (await call(app, 'POST', `${capBase}/r2/buckets`, { teamId: capTeam, bucketName: bucket }))
+        .status
+    ).toBe(201)
+
+    const bytes = new TextEncoder().encode(`cap-bundle-${suffix}`)
+    const digest = sha256(bytes)
+    expect(
+      (
+        await app.request(`${capBase}/bundles/${digest}`, {
+          method: 'PUT',
+          headers: auth,
+          body: bytes,
+        })
+      ).status
+    ).toBe(201)
+
+    // No r2 bit: admission must refuse before the version row or R2 route is written.
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      capCell,
+      JSON.stringify({ cron: true, assets: true }),
+    ])
+    const versionPath = `${capBase}/teams/${capTeam}/workers/${worker}/versions`
+    const versionBody = {
+      versionId: `r2-gate-${suffix}`,
+      bundleSha256: digest,
+      bundleBytes: bytes.byteLength,
+      bindings: [
+        {
+          name: 'BUCKET',
+          type: 'R2',
+          resourceId: bucket,
+          permissionRead: true,
+          permissionWrite: false,
+        },
+      ],
+    }
+    const refused = await call(app, 'POST', versionPath, versionBody)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refused.body.error.message).toContain('r2')
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_versions where worker_id=$1', [
+          `${capTeam}:${worker}`,
+        ])
+      ).rows[0]!.n
+    ).toBe(0)
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_r2_buckets where bucket_name=$1', [
+          bucket,
+        ])
+      ).rows[0]!.n
+    ).toBe(1)
+
+    // Reporting r2 admits the same request.
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      capCell,
+      JSON.stringify({ r2: true }),
+    ])
+    expect((await call(app, 'POST', versionPath, versionBody)).status).toBe(201)
+  })
 })
