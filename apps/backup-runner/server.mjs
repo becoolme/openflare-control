@@ -8,7 +8,11 @@ import {
   sweepStale,
 } from './lib/backup.mjs'
 import { scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
-import { pruneOffsiteRecorded } from './lib/offsiteRetention.mjs'
+import {
+  pruneOffsiteRecorded,
+  readPendingOffsite,
+  writePendingOffsite,
+} from './lib/offsiteRetention.mjs'
 import { mkdir } from 'node:fs/promises'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
 import { createPlaneApi } from './lib/planeApi.mjs'
@@ -150,9 +154,15 @@ async function sweepAfterAttempt() {
       retentionCount: settings.retentionCount,
       retentionDays: settings.retentionDays,
     })
-    if (pruned.length > 0) {
-      await pruneOffsiteRecorded({
-        names: pruned,
+    // Names whose offsite pruning could not finish in an earlier sweep are
+    // retried with the fresh ones; their job rows (and recorded keys) stay.
+    const pending = await readPendingOffsite(config.backupDir, {
+      errorLog: (message) => console.error(message),
+    })
+    const names = [...new Set([...pending, ...pruned])]
+    if (names.length > 0) {
+      const result = await pruneOffsiteRecorded({
+        names,
         jobIdOf: (name) => ARTIFACT_JOB_ID.exec(name)?.[1] ?? null,
         fetchJobUploads: async (jobId) => {
           const data = await api('GET', `/api/internal/backup/jobs/${jobId}`)
@@ -160,15 +170,11 @@ async function sweepAfterAttempt() {
         },
         fetchDestinations: async () =>
           (await api('GET', '/api/internal/backup/destinations?all=1'))?.destinations ?? [],
+        deleteJobRow: (jobId) => api('DELETE', `/api/internal/backup/jobs/${jobId}`),
         errorLog: (message) => console.error(message),
         scrubUrlCredentials,
       })
-    }
-    for (const name of pruned) {
-      const m = ARTIFACT_JOB_ID.exec(name)
-      if (m) {
-        await api('DELETE', `/api/internal/backup/jobs/${m[1]}`).catch(() => {})
-      }
+      await writePendingOffsite(config.backupDir, result.pending)
     }
   } catch (error) {
     console.error(`[backup-runner] retention sweep failed: ${error.message}`)
