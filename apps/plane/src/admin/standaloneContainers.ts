@@ -105,7 +105,11 @@ import {
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
 import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
-import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
+import {
+  assertCredentialScope,
+  createImageDigestResolver,
+  type ResolveImageDigest,
+} from '../imageResolver.js'
 import {
   composeProjectSlug,
   composeServiceCreateInput,
@@ -1824,6 +1828,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           'OF_CONTAINER_STOPPED'
         )
       const spec = await next(row.spec as ContainerSpec, client, row)
+      // Rollback and retained-image patches re-sign a spec without passing
+      // the admission-time resolveImage path — re-prove the credential
+      // scope against the current credential, which may have narrowed or
+      // been deleted since the spec was first admitted (#915).
+      if (typeof spec.imageCredentialRef === 'string' && spec.imageCredentialRef) {
+        const credential = await loadRegistryCredential(deps, client, team, spec.imageCredentialRef)
+        assertCredentialScope(String(spec.imageRef ?? spec.image ?? ''), credential)
+      }
       const secrets = await secretKeys(client, id)
       assertContainerSpec(
         spec,
