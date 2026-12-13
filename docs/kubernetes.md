@@ -155,8 +155,24 @@ revision fence.
     does, several others do not), so this rule is the portable floor, not a
     guarantee: the health listener itself stays unauthenticated.
 
-  - `of-sql:8082` still has the unscoped form in the base policy; it is
-    tracked separately in #979.
+  - `of-sql:8082` does not need a node-sourced rule at all: its probes are
+    in-container `exec` checks (`/bin/sh` + `grep` for the `:8082` LISTEN
+    socket in `/proc/net/tcp`, the same check as the compose healthcheck;
+    `deploy/k8s/base/of-sql.yaml`), so the shared D1 data port stays
+    of-host-only and an arbitrary pod cannot reach it. If an overlay switches
+    the of-sql probes back to `httpGet`/`tcpSocket`, scope the data port with
+    single-address node ipBlocks — one `/32` or `/128` per node/control-plane
+    address:
+
+    ```yaml
+    - from:
+        - ipBlock: { cidr: 192.0.2.10/32 } # node/control-plane IP; repeat per node
+      ports: [{ port: 8082, protocol: TCP }]
+    ```
+
+    Never use the pod CIDR here: tenant workloads live in it.
+    `scripts/of-k8s-check.mjs` renders and validates the policy; a bare or
+    broad `:8082` ingress peer fails the gate.
 
 - **of-host startup observability (M7).** The metrics listener
   (`host-metrics`, :9494) binds _before_ the initial-snapshot wait, so
