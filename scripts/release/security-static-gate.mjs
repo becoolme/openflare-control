@@ -75,6 +75,17 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'scripts/templates/check-manifests.mjs',
+    why: 'template registry manifest and token exchanges are time-bounded and byte-capped before parsing or hashing',
+    tokens: [
+      'REGISTRY_FETCH_TIMEOUT_MS',
+      'REGISTRY_TOKEN_MAX_BYTES',
+      'REGISTRY_MANIFEST_MAX_BYTES',
+      'readBoundedResponseJson',
+      'readBoundedResponseBody',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/index.ts',
     why: 'the management API authenticates every non-PKCE route before dispatch',
     tokens: [
