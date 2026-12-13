@@ -3276,6 +3276,28 @@ do $$ begin
 end $$;
 create index if not exists plane_hostnames_container on plane_hostnames(container_id) where container_id is not null;
 
+-- Per-claimant verification challenges for custom hostnames. The claim row
+-- is singular — one worker or container holds the pending claim at a time —
+-- but a bare pending claim must not be a squat: any other worker or
+-- container can take out its own challenge for the same name, and whoever
+-- proves the TXT record first verifies. Rows are keyed to the claimant so a
+-- renewal never displaces another claimant's proof-in-progress, they expire
+-- with the challenge window, and they cascade away with the claimant. The
+-- winning verification deletes every challenge for the hostname.
+create table if not exists plane_hostname_challenges (
+  hostname text not null,
+  worker_id text references plane_workers(id) on delete cascade,
+  container_id text references plane_containers(container_id) on delete cascade,
+  token text not null,
+  container_port text,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  constraint plane_hostname_challenges_one_claimant
+    check (num_nonnulls(worker_id, container_id) = 1)
+);
+create unique index if not exists plane_hostname_challenges_claimant
+  on plane_hostname_challenges (hostname, coalesce(worker_id, ''), coalesce(container_id, ''));
+
 -- Hostname release tombstones (docs/security/domain-lifecycle.md). A cell
 -- keeps serving its last accepted snapshot until it pulls the next one or
 -- the snapshot expires (24 h protocol maximum), so deleting a hostname row

@@ -24,7 +24,12 @@ import {
   workerId,
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
-import { assertHostnameWritesSafe } from '../hostnames.js'
+import {
+  assertHostnameWritesSafe,
+  hostnameSquattableByOthers,
+  issueHostnameChallenge,
+  preemptHostnameClaim,
+} from '../hostnames.js'
 import { runManualTlsCheck } from '../tlsVerification.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import {
@@ -386,12 +391,36 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       deps,
       { cellId: cell, cause: 'CONFIG', publish: false },
       async (client) => {
-        const claim = await claimHostname(client, {
-          workerId: id,
-          hostname: normalized,
-          status: 'PENDING',
-          kind: 'CUSTOM',
-        })
+        let claim
+        try {
+          claim = await claimHostname(client, {
+            workerId: id,
+            hostname: normalized,
+            status: 'PENDING',
+            kind: 'CUSTOM',
+          })
+        } catch (error) {
+          // A pending claim is not a deed. When unverified custom rows are
+          // all that blocks this worker, the claimant receives its own
+          // challenge instead of a refusal: whoever proves the TXT record
+          // first verifies, so a squatter cannot renew their way past the
+          // real DNS owner. Verified or managed occupancy keeps the 409.
+          const taken = error instanceof OfControlError && error.errorCode === 'OF_HOSTNAME_TAKEN'
+          if (!taken || !(await hostnameSquattableByOthers(client, normalized))) throw error
+          const challenge = await issueHostnameChallenge(client, {
+            hostname: normalized,
+            workerId: id,
+            token: randomBytes(24).toString('base64url'),
+          })
+          return {
+            status: 'PENDING' as const,
+            verification: {
+              name: `_openflare.${normalized}`,
+              value: challenge.token,
+              expiresAt: challenge.expiresAt,
+            },
+          }
+        }
         if (claim.kind === 'MANAGED') return { status: claim.status }
         const [challenge] = (
           await client.query(
@@ -432,8 +461,22 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
         [id, host]
       )
-      if (!challenge?.verification_token)
-        throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+      // No claim of our own — a preemption challenge issued while another
+      // claimant squats the pending row is equally proof-worthy: the TXT
+      // record demonstrates the same DNS control either way.
+      let preemptionToken: string | null = null
+      if (!challenge?.verification_token) {
+        const [row] = await rows(
+          deps,
+          `select token from plane_hostname_challenges
+             where hostname=$1 and worker_id=$2 and expires_at > now()`,
+          [host, id]
+        )
+        preemptionToken = (row?.token as string | undefined) ?? null
+        if (!preemptionToken)
+          throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+      }
+      const expectedToken = challenge?.verification_token ?? preemptionToken
       let records: string[][]
       try {
         const name = `_openflare.${host}`
@@ -443,7 +486,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       } catch {
         throw new OfControlError(409, 'TXT record unavailable. Check DNS and retry.')
       }
-      if (!records.some((r) => r.join('') === challenge.verification_token))
+      if (!records.some((r) => r.join('') === expectedToken))
         throw new OfControlError(409, 'TXT record does not match')
       const { revision } = await mutateCellAndPublish(
         deps,
@@ -453,6 +496,11 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           target: { workerId: id, requestTeamId: c.req.param('teamId') },
         },
         async (client) => {
+          if (!challenge) {
+            const won = await preemptHostnameClaim(client, { hostname: host, workerId: id })
+            if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+            return
+          }
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
         last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,
