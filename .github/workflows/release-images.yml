@@ -155,7 +155,7 @@ jobs:
       cli_commit: ${{ steps.cli.outputs.commit }}
       cli_repository: ${{ steps.cli.outputs.repository }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve release coordinates
         id: coords
         env:
@@ -261,8 +261,8 @@ jobs:
       CONTRACT_REV: ${{ needs.prepare.outputs.contract_rev }}
       CACHE_REF: ${{ needs.prepare.outputs.registry }}/openflare-buildcache
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.leg == 'cells'
         with:
           repository: becoolme/openflare
@@ -271,8 +271,8 @@ jobs:
           # happens to be — image contents must match the control plane's
           # vendored wire contract byte for byte.
           ref: ${{ needs.prepare.outputs.contract_rev }}
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -390,7 +390,7 @@ jobs:
             /tmp/cosign sign --yes "$reference"
           done < "release-digests/${{ matrix.leg }}-${OF_ARCH}.txt"
       - name: Upload the per-platform digest evidence
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.leg }}-${{ matrix.arch }}
           path: release-digests/
@@ -459,16 +459,16 @@ jobs:
           - backup-runner
           - build-runner
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Install the pinned cosign binary
         run: bash scripts/release/install-cosign.sh /tmp/cosign
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digests-${{ matrix.leg }}-*
           path: digest-parts
@@ -492,7 +492,7 @@ jobs:
             /tmp/cosign sign --yes "$reference"
           done < "manifest-parts/${{ matrix.leg }}.txt"
       - name: Upload the manifest-list evidence
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manifests-${{ matrix.leg }}
           path: manifest-parts/
@@ -515,14 +515,14 @@ jobs:
       contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: manifests-*
           path: digest-parts
@@ -563,8 +563,8 @@ jobs:
     outputs:
       record: ${{ steps.assemble.outputs.record }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: manifests-*
           path: digest-parts
@@ -644,7 +644,7 @@ jobs:
     # record must never clobber it.
     if: github.ref_type == 'tag' && needs.prepare.outputs.tag == github.ref_name && needs.prepare.outputs.platforms == 'linux/amd64,linux/arm64' && needs.prepare.outputs.registry == 'ghcr.io/becoolme'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Gate on the release asset channel contract
         id: gate
         env:
@@ -670,7 +670,7 @@ jobs:
           fi
       - name: Collect the SBOM evidence
         if: steps.gate.outputs.digests == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: sboms-*
           path: dist/release-assets/sboms
