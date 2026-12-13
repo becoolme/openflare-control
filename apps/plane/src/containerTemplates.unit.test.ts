@@ -253,9 +253,25 @@ describe('container templates', () => {
       )
     ).toEqual({
       internal: 'redis://:pw@cache.internal:6379',
-      public: 'redis://:pw@203.0.113.10:20001',
-      cli: "redis-cli -h 203.0.113.10 -p 20001 -a 'pw'",
+      public: null,
+      cli: "redis-cli -h cache.internal -p 6379 -a 'pw'",
     })
+  })
+
+  it('never advertises a clear-text public Redis URL that carries the password', () => {
+    const { body } = expand({ name: 'cache', template: { id: 'redis', major: '8' } })
+    const connection = templateConnection(
+      'redis',
+      'cache',
+      { env: body.env ?? [], ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+      { address: '2001:db8::1', hostPort: 20001 },
+      'pw'
+    )!
+    expect(connection.public).toBeNull()
+    expect(connection.cli).not.toContain('2001:db8::1')
+    expect(JSON.stringify(connection)).not.toContain('redis://:pw@[2001:db8::1]:20001')
+    const publicUrl = containerTemplate('redis')!.outputs.url.public
+    expect(publicUrl).toBeUndefined()
   })
 
   it('hides templates whose minEngine is newer than the running plane', () => {

@@ -1810,6 +1810,17 @@ maybe('standalone containers e2e', () => {
       { name: 'data', mountPath: '/data', sizeGb: 5 },
     ])
     expect(redis.body.data.generatedSecrets[0].name).toBe('REDIS_PASSWORD')
+    // Redis has no TLS listener, so exposing its raw port never renders a
+    // credential-bearing public URL or CLI command.
+    const exposedRedis = await call('POST', `${base}/tpl-cache/public-ports`, {
+      portName: 'redis',
+      allowCidrs: ['198.51.100.0/24'],
+    })
+    expect(exposedRedis.status).toBe(201)
+    const redisConnection = (await call('GET', `${base}/tpl-cache`)).body.data.container.template
+      .connection
+    expect(redisConnection.public).toBeNull()
+    expect(redisConnection.cli).toBe("redis-cli -h tpl-cache.internal -p 6379 -a '***'")
 
     const mysql = await call('POST', base, {
       name: 'tpl-mysql',

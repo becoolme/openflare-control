@@ -29,6 +29,12 @@ and image references that stay on the declared upstream repository.
   container env vars. Outputs such as `host`, `port`, `user`, `password`, the
   connection URL and `cli` are mapped to bindable environment variables under
   `outputs.environment`.
+- `outputs.url.public` / `outputs.cli.public`: rendered only when they are safe
+  for clients outside the cell. Public TCP does not terminate TLS, so a
+  template whose public connection would carry the password over a clear-text
+  protocol must omit the `public` field; Redis does this until it can serve
+  `rediss://` with a verifiable certificate. The console then shows only the
+  internal connection string and the raw public port.
 - `smoke`: commands used by the weekly multi-architecture install check. They
   run inside the container, so `$PASSWORD` variables are expanded by the
   container shell.

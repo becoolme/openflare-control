@@ -48,11 +48,14 @@ outputs:
   url:
     kind: url
     internal: redis://:${password}@${host}:${port}
-    public: redis://:${password}@${publicHost}:${publicPort}
+    # Public TCP is raw and the server has no TLS listener, so a public
+    # redis:// URL would hand the password to a network observer. Omit it
+    # until the platform can serve Redis over verified TLS (rediss://).
   cli:
     kind: command
     internal: redis-cli -h ${host} -p ${port} -a '${password}'
-    public: redis-cli -h ${publicHost} -p ${publicPort} -a '${password}'
+    # Public CLI output is omitted for the same reason: it embeds the
+    # password and targets the clear-text public port.
   environment:
     REDIS_URL: url
 volume:

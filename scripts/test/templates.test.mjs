@@ -42,6 +42,13 @@ test('loads and orders the five migrated templates', () => {
   )
 })
 
+test('redis does not advertise a clear-text public credential URL', () => {
+  const redis = byId(loadTemplates(), 'redis')
+  assert.equal(redis.outputs.url.public, undefined)
+  assert.equal(redis.outputs.cli.public, undefined)
+  assert.match(redis.outputs.url.internal, /^redis:\/\/:/)
+})
+
 test('generated artifacts are in sync with the template files', () => {
   const artifacts = renderArtifacts(loadTemplates())
   assert.equal(readFileSync(GENERATED_TS_PATH, 'utf8'), artifacts[GENERATED_TS_PATH])

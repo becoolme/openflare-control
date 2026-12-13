@@ -403,7 +403,8 @@ export function templateConnection(
   const render = (template: string) =>
     template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
   const internal = render(t.outputs.url.internal ?? '')
-  const publicUrl = publicEndpoint ? render(t.outputs.url.public ?? '') : null
+  const renderedPublic = publicEndpoint ? render(t.outputs.url.public ?? '') : ''
+  const publicUrl = renderedPublic || null
   vars.internalUrl = internal
   if (publicUrl) vars.publicUrl = publicUrl
   const cli = render(

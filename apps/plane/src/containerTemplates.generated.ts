@@ -187,13 +187,11 @@ export const GENERATED_CONTAINER_TEMPLATES = [
       },
       "url": {
         "kind": "url",
-        "internal": "redis://:${password}@${host}:${port}",
-        "public": "redis://:${password}@${publicHost}:${publicPort}"
+        "internal": "redis://:${password}@${host}:${port}"
       },
       "cli": {
         "kind": "command",
-        "internal": "redis-cli -h ${host} -p ${port} -a '${password}'",
-        "public": "redis-cli -h ${publicHost} -p ${publicPort} -a '${password}'"
+        "internal": "redis-cli -h ${host} -p ${port} -a '${password}'"
       },
       "environment": {
         "REDIS_URL": "url"
