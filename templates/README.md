@@ -31,10 +31,8 @@ and image references that stay on the declared upstream repository.
   `outputs.environment`.
 - PostgreSQL and MySQL use `unverifiedPublic` for both URL and CLI.
   By default an active public port still returns `public: null` and the internal CLI.
-  To allow hints for all teams on this plane, set
-  `PLANE_UNVERIFIED_PUBLIC_HINTS=postgres,mysql` in the Compose environment
-  and recreate the plane service. List only the template IDs you need.
-  Clear the list and recreate the service to disable them. This does not open
+  Select **Show public URL and command** when exposing or editing a port
+  (`showUnverifiedConnection` on POST/PATCH). This setting does not open
   ports, provision certificates or enforce TLS. Traffic may be unencrypted.
   MySQL prompts for the password. Other templates with ordinary `public`
   outputs are unaffected.

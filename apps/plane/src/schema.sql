@@ -3467,6 +3467,8 @@ create table if not exists plane_container_public_ports (
   released_at timestamptz,
   reusable_after timestamptz
 );
+alter table plane_container_public_ports
+  add column if not exists show_unverified_connection boolean not null default false;
 create unique index if not exists plane_container_public_ports_active
   on plane_container_public_ports(cluster_id, host_port) where released_at is null;
 create unique index if not exists plane_container_public_ports_one_per_port

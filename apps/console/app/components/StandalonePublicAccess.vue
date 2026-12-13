@@ -95,6 +95,7 @@ interface Editing {
   portName: string
   existing: boolean
   cidrs: string
+  showUnverifiedConnection: boolean
   confirm: boolean
 }
 const editing = ref<Editing | null>(null)
@@ -112,12 +113,19 @@ const canSave = computed(
     (!wide.value || editing.value.confirm)
 )
 function openExpose(portName: string) {
-  editing.value = { portName, existing: false, cidrs: '', confirm: false }
+  editing.value = {
+    portName,
+    existing: false,
+    showUnverifiedConnection: false,
+    cidrs: '',
+    confirm: false,
+  }
 }
 function openEdit(p: ContainerPublicPort) {
   editing.value = {
     portName: p.portName,
     existing: true,
+    showUnverifiedConnection: p.showUnverifiedConnection ?? false,
     cidrs: p.allowCidrs.join('\n'),
     confirm: false,
   }
@@ -127,6 +135,9 @@ async function save() {
   if (!e || !canSave.value) return
   const body = {
     allowCidrs: parsed.value,
+    ...(props.container.template?.unverifiedConnectionPort === e.portName
+      ? { showUnverifiedConnection: e.showUnverifiedConnection }
+      : {}),
     ...(wide.value ? { confirmOpenToInternet: true } : {}),
   }
   const done = await action.run(
@@ -140,7 +151,7 @@ async function save() {
             method: 'POST',
             body: { portName: e.portName, ...body },
           }),
-    { success: e.existing ? `${e.portName} allow-list updated` : `${e.portName} exposed` }
+    { success: e.existing ? `${e.portName} updated` : `${e.portName} exposed` }
   )
   if (done !== undefined) {
     editing.value = null
@@ -288,7 +299,7 @@ function listenerLabel(p: ContainerPublicPort): string {
             }}</UiBadge>
           </td>
           <td style="text-align: right; white-space: nowrap">
-            <UiButton variant="secondary" size="sm" @click="openEdit(p)">Allow-list</UiButton>
+            <UiButton variant="secondary" size="sm" @click="openEdit(p)">Edit</UiButton>
             <UiButton
               variant="secondary"
               size="sm"
@@ -322,12 +333,12 @@ function listenerLabel(p: ContainerPublicPort): string {
 
   <UiDialog
     :open="!!editing"
-    :label="editing?.existing ? 'Edit allow-list' : 'Expose port publicly'"
+    :label="editing?.existing ? 'Edit public port' : 'Expose port publicly'"
     width="480px"
     @close="editing = null"
   >
     <template #title>{{
-      editing?.existing ? `Allow-list for ${editing?.portName}` : `Expose ${editing?.portName}`
+      editing?.existing ? `Edit ${editing?.portName}` : `Expose ${editing?.portName}`
     }}</template>
     <div v-if="editing" class="dlg-body">
       <p class="dlg-hint">
@@ -364,6 +375,13 @@ function listenerLabel(p: ContainerPublicPort): string {
           I understand anyone on the internet can connect directly to this port</label
         >
       </template>
+      <label
+        v-if="container.template?.unverifiedConnectionPort === editing.portName"
+        class="csf-check"
+      >
+        <input type="checkbox" v-model="editing.showUnverifiedConnection" />
+        Show public URL and command (TLS not verified)
+      </label>
       <div class="dlg-acts">
         <UiButton variant="secondary" @click="editing = null">Cancel</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || !canSave" @click="save">{{

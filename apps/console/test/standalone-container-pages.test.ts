@@ -696,6 +696,7 @@ describe('public TCP access card', () => {
     ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
     template: {
       id: 'postgres',
+      unverifiedConnectionPort: 'pg',
       major: '18',
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
@@ -766,6 +767,9 @@ describe('public TCP access card', () => {
     api.mockResolvedValue({})
     const w = mountCard(db)
     await w.get('[data-internal-port="pg"] button').trigger('click')
+    const hint = w.get('input[type="checkbox"]')
+    expect((hint.element as HTMLInputElement).checked).toBe(false)
+    await hint.setValue(true)
     expect(w.text()).toContain('203.0.113.5/32')
     expect(w.text()).toContain('/128')
     expect(w.text()).toContain('0.0.0.0/0')
@@ -783,7 +787,12 @@ describe('public TCP access card', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`${base}/public-ports`, {
       method: 'POST',
-      body: { portName: 'pg', allowCidrs: ['0.0.0.0/0'], confirmOpenToInternet: true },
+      body: {
+        portName: 'pg',
+        showUnverifiedConnection: true,
+        allowCidrs: ['0.0.0.0/0'],
+        confirmOpenToInternet: true,
+      },
     })
     expect(w.emitted('changed')).toHaveLength(1)
   })

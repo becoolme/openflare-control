@@ -1519,6 +1519,7 @@
             "services[].container.projectName",
             "services[].container.publicPorts[].address",
             "services[].container.publicPorts[].allowCidrs[]",
+            "services[].container.publicPorts[].showUnverifiedConnection",
             "services[].container.publicPorts[].createdAt",
             "services[].container.publicPorts[].createdBy",
             "services[].container.publicPorts[].hostPort",
@@ -1536,6 +1537,7 @@
             "services[].container.template.connection.public",
             "services[].container.template.id",
             "services[].container.template.major",
+            "services[].container.template.unverifiedConnectionPort",
             "services[].container.template.passwordEnv",
             "services[].container.updatedAt",
             "services[].deployment.active",
@@ -2749,6 +2751,7 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
           "fields": [
             "allowCidrs",
+            "showUnverifiedConnection",
             "confirmOpenToInternet"
           ],
           "owner": "containers",
@@ -2778,6 +2781,7 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
           "fields": [
             "allowCidrs",
+            "showUnverifiedConnection",
             "confirmOpenToInternet",
             "portName"
           ],
@@ -2831,6 +2835,7 @@
           "fields": [
             "containers[].publicPorts[].address",
             "containers[].publicPorts[].allowCidrs[]",
+            "containers[].publicPorts[].showUnverifiedConnection",
             "containers[].publicPorts[].createdAt",
             "containers[].publicPorts[].createdBy",
             "containers[].publicPorts[].hostPort",
@@ -2845,6 +2850,7 @@
             "containers[].template.connection.public",
             "containers[].template.id",
             "containers[].template.major",
+            "containers[].template.unverifiedConnectionPort",
             "containers[].template.passwordEnv"
           ],
           "owner": "containers",
@@ -2860,6 +2866,7 @@
           "fields": [
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -2874,6 +2881,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv"
           ],
           "owner": "containers",
@@ -2889,6 +2897,7 @@
           "fields": [
             "publicPorts[].address",
             "publicPorts[].allowCidrs[]",
+            "publicPorts[].showUnverifiedConnection",
             "publicPorts[].createdAt",
             "publicPorts[].createdBy",
             "publicPorts[].hostPort",
@@ -2912,6 +2921,7 @@
           "fields": [
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -2926,6 +2936,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv"
           ],
           "owner": "containers",
@@ -2941,6 +2952,7 @@
           "fields": [
             "publicPort.address",
             "publicPort.allowCidrs[]",
+            "publicPort.showUnverifiedConnection",
             "publicPort.createdAt",
             "publicPort.createdBy",
             "publicPort.hostPort",
@@ -2968,6 +2980,7 @@
             "connection.public",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -2982,6 +2995,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "generatedSecrets[].name",
             "generatedSecrets[].value"
@@ -2999,6 +3013,7 @@
           "fields": [
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3013,6 +3028,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv"
           ],
           "owner": "containers",
@@ -3028,6 +3044,7 @@
           "fields": [
             "publicPort.address",
             "publicPort.allowCidrs[]",
+            "publicPort.showUnverifiedConnection",
             "publicPort.createdAt",
             "publicPort.createdBy",
             "publicPort.hostPort",
@@ -3271,6 +3288,7 @@
             "container.projectName",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3289,6 +3307,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "container.updatedAt",
             "deployment.active",
@@ -3554,6 +3573,7 @@
             "container.projectName",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3572,6 +3592,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "container.updatedAt",
             "revision"
@@ -3612,6 +3633,7 @@
             "container.projectName",
             "container.publicPorts[].address",
             "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
             "container.publicPorts[].createdAt",
             "container.publicPorts[].createdBy",
             "container.publicPorts[].hostPort",
@@ -3630,6 +3652,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.unverifiedConnectionPort",
             "container.template.passwordEnv",
             "container.updatedAt",
             "revision"
@@ -10716,7 +10739,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4083,
+    "generatedCases": 4089,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -70084,7 +70107,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -70121,7 +70145,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -70158,7 +70183,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -70198,7 +70224,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -70235,7 +70262,8 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -70272,7 +70300,125 @@
         "allowCidrs": [
           "198.51.100.0/24"
         ],
-        "confirmOpenToInternet": true
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.showUnverifiedConnection.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138620,7 +138766,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -138658,7 +138805,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -138696,7 +138844,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138737,7 +138886,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -138775,7 +138925,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -138813,7 +138964,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138858,7 +139010,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138903,7 +139056,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -138948,7 +139102,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "valid",
@@ -138992,7 +139147,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "valid",
@@ -139036,7 +139192,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "null",
@@ -139078,7 +139235,8 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "omit",
@@ -139120,7 +139278,128 @@
           "198.51.100.0/24"
         ],
         "confirmOpenToInternet": true,
-        "portName": "valid"
+        "portName": "valid",
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "portName": "valid",
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "portName": "valid",
+        "showUnverifiedConnection": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "operationPart": "body",
+      "path": "showUnverifiedConnection",
+      "derivedField": {
+        "path": "showUnverifiedConnection",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "allowCidrs": [
+          "198.51.100.0/24"
+        ],
+        "confirmOpenToInternet": true,
+        "portName": "valid",
+        "showUnverifiedConnection": true
       },
       "input": {
         "kind": "invalid",
@@ -348078,6 +348357,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "44995a9146da9881450b8b8379f0a2a00ddb6d8ab63f1bb3bacdf19d69de6332",
-  "planDigest": "2e2b2732e3939c300c58d16e435ea8e1143cee2d27365484e75c32dbc2c94769"
+  "definitionsDigest": "a6ecfa2b2bbdb715c43f55697fc9095c7c064f6cffbe494c7c7f4b89877117bf",
+  "planDigest": "6ee74e6b04660e87295d14428c13f2a5b7c3b69e389b53be5ae0102d663c1ad3"
 }

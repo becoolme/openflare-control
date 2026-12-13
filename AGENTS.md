@@ -1,3 +1,12 @@
+## Runtime configuration
+
+Put operator-editable features and policies in the console, at the narrowest
+useful scope (port, resource, team, or system). Persist changes through the
+authorized API, audit them, and apply them without editing env files or
+restarting services. Keep deployment wiring, bootstrap secrets, and hard
+safety limits in deployment configuration. Document any unavoidable restart
+and the reason. See [configuration inventory](docs/runtime-settings.md).
+
 ## CLI direction (decided 2026-11-28)
 
 The `of` CLI stays in **Rust** — extend `of-local/src/bin/of.rs` in becool/openflare,
