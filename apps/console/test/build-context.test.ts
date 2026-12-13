@@ -139,6 +139,39 @@ describe('build context packer .dockerignore semantics', () => {
     expect(createDockerignoreMatcher('[!a]').ignores('b')).toBe(false)
   })
 
+  it('matches wildcard-heavy patterns against long paths without backtracking', () => {
+    // An attacker-controlled archive must not freeze the operator's tab: as
+    // backtracking regexes, many `**` groups cost exponential time and many
+    // `*` runs a high power of the path length on a non-matching path.
+    const doubleStars = createDockerignoreMatcher(
+      Array.from({ length: 12 }, (_, index) => `**/x${index}`).join('/')
+    )
+    const stars = createDockerignoreMatcher(`${'*a'.repeat(40)}*b`)
+    const longPath = Array.from({ length: 200 }, () => 'x1').join('/')
+    const longSegment = 'a'.repeat(4000)
+    const started = performance.now()
+    expect(doubleStars.ignores(longPath)).toBe(false)
+    expect(stars.ignores(longSegment)).toBe(false)
+    expect(stars.ignores(`${longSegment}b`)).toBe(true)
+    expect(stars.ignores(`${longSegment}/b`)).toBe(false)
+    expect(performance.now() - started).toBeLessThan(2000)
+    // More than two `**` segments are legitimate and keep Docker semantics.
+    const nested = createDockerignoreMatcher('**/a/**/b/**\n')
+    expect(nested.ignores('x/a/y/z/b/c')).toBe(true)
+    expect(nested.ignores('a/b/c')).toBe(true)
+    expect(nested.ignores('x/a/y/c')).toBe(false)
+  })
+
+  it('rejects dockerignore input beyond the size safety bounds', () => {
+    expect(() =>
+      createDockerignoreMatcher(`${'a'.repeat(600)}
+`)
+    ).toThrowError(/safety bound/)
+    expect(() => createDockerignoreMatcher('x\n'.repeat(600))).toThrowError(/rules/)
+    expect(() => createDockerignoreMatcher('x\n'.repeat(40 * 1024))).toThrowError(/byte/)
+    expect(() => createDockerignoreMatcher('a[b\n')).toThrowError(/character class/)
+  })
+
   it('keeps Dockerfile and .dockerignore available to the builder even when ignored', () => {
     const packed = packBuildContextEntries([
       file('.dockerignore', '*\n'),

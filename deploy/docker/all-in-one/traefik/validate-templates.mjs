@@ -558,4 +558,16 @@ if (emitIndex !== -1) {
     assert.ok(parseYaml(edgeTemplate)?.http)
     assert.ok(parseYaml(githubWebhookTemplate)?.http)
   })
+
+  test('every entrypoint pins sanitizePath instead of trusting the Traefik default', () => {
+    const entryPoints = parseYaml(staticTemplate)?.entryPoints ?? {}
+    assert.ok(Object.keys(entryPoints).length > 0, 'no entrypoints parsed')
+    for (const [name, entry] of Object.entries(entryPoints)) {
+      assert.equal(
+        entry?.http?.sanitizePath,
+        true,
+        `entrypoint ${name} must pin http.sanitizePath: true — the ACME httpChallenge on :80 and the redirect handler both route unsanitized paths otherwise`
+      )
+    }
+  })
 }

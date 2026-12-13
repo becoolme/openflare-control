@@ -247,19 +247,123 @@ function dockerRegexEscapeNeeded(char: string): boolean {
 type DockerPatternMatchType = 'exact' | 'prefix' | 'suffix' | 'regexp'
 
 /**
+ * One state of a compiled wildcard pattern. `star` is `*` (any run of non-`/`
+ * characters) and `any` is a trailing `**` (anything). A non-trailing `**`
+ * (empty, or anything ending in `/`) takes two states: `dirs` may be skipped,
+ * and `dirsRun`, reached once it consumed a character, is left only through a
+ * `/`. `unit` consumes exactly one UTF-16 code unit: a literal, `?` (any
+ * non-`/`), or a character class.
+ */
+type DockerPatternToken =
+  | { kind: 'unit'; test: (unit: string) => boolean }
+  | { kind: 'star' }
+  | { kind: 'dirs' }
+  | { kind: 'dirsRun' }
+  | { kind: 'any' }
+
+/**
+ * Match `path` against compiled tokens by simulating the pattern as an NFA,
+ * one code unit at a time. JavaScript regular expressions backtrack, so the
+ * equivalent `^[^/]*a[^/]*a…$` regex costs a power of the path length per
+ * wildcard on a non-matching path; this walk is O(tokens × path) whatever
+ * the pattern, which keeps attacker-controlled archive paths from freezing
+ * the operator's tab.
+ */
+function matchDockerTokens(tokens: readonly DockerPatternToken[], path: string): boolean {
+  const count = tokens.length
+  let active = new Uint8Array(count + 1)
+  let next = new Uint8Array(count + 1)
+  // Follow the empty transitions: `*`, a trailing `**` and an unstarted
+  // `**/` may match nothing. Indices only grow, so one pass suffices.
+  const close = (states: Uint8Array) => {
+    for (let index = 0; index < count; index++) {
+      if (!states[index]) continue
+      const kind = tokens[index]!.kind
+      if (kind === 'star' || kind === 'any') states[index + 1] = 1
+      else if (kind === 'dirs') states[index + 2] = 1
+    }
+  }
+  active[0] = 1
+  close(active)
+  for (let offset = 0; offset < path.length; offset++) {
+    const unit = path[offset]!
+    next.fill(0)
+    let alive = false
+    for (let index = 0; index < count; index++) {
+      if (!active[index]) continue
+      const token = tokens[index]!
+      if (token.kind === 'unit') {
+        if (token.test(unit)) next[index + 1] = 1
+      } else if (token.kind === 'star') {
+        if (unit !== '/') next[index] = 1
+      } else if (token.kind === 'any') {
+        next[index] = 1
+      } else {
+        const run = token.kind === 'dirs' ? index + 1 : index
+        next[run] = 1
+        if (unit === '/') next[run + 1] = 1
+      }
+      alive = true
+    }
+    if (!alive) return false
+    close(next)
+    ;[active, next] = [next, active]
+  }
+  return active[count] === 1
+}
+
+const literalUnits = (char: string): DockerPatternToken[] =>
+  Array.from({ length: char.length }, (_, index) => {
+    const unit = char[index]!
+    return { kind: 'unit' as const, test: (candidate: string) => candidate === unit }
+  })
+
+/**
  * Compile one Dockerignore glob using the same whole-path grammar as Docker:
  * `*` and `?` do not cross `/`; `**` crosses zero or more directories; exact,
  * trailing-prefix and leading-suffix forms keep Docker's optimized matching
  * behavior. Character classes are passed through as regular-expression
- * classes, including Docker's `^`-negation behavior.
+ * classes, including Docker's `^`-negation behavior; each class is tested
+ * against a single code unit, so it cannot backtrack.
  */
 function compileDockerPattern(pattern: string): (path: string) => boolean {
   const chars = Array.from(pattern)
-  let regex = '^'
+  const tokens: DockerPatternToken[] = []
   let type: DockerPatternMatchType = 'exact'
+  // Source of the character class being read, from its `[`, or null.
+  let classSource: string | null = null
+  const closeClass = (source: string) => {
+    let compiled: RegExp
+    try {
+      compiled = new RegExp(`^${source}$`)
+    } catch (error) {
+      throw invalidDockerignore(
+        `invalid dockerignore pattern ${pattern}: ${error instanceof Error ? error.message : String(error)}`,
+        pattern
+      )
+    }
+    tokens.push({ kind: 'unit', test: (unit) => compiled.test(unit) })
+  }
   for (let index = 0; index < chars.length; index++) {
     const position = index
     const char = chars[index]!
+    if (classSource !== null) {
+      // Inside a class every wildcard and regex metacharacter is literal.
+      if (char === ']') {
+        closeClass(`${classSource}]`)
+        classSource = null
+      } else if (char === '\\') {
+        if (index + 1 >= chars.length)
+          throw invalidDockerignore(`dockerignore pattern ends with an escape: ${pattern}`, pattern)
+        index++
+        classSource += `\\${chars[index]!}`
+      } else if (char === '*' || char === '?' || char === '[' || dockerRegexEscapeNeeded(char)) {
+        classSource += `\\${char}`
+      } else {
+        classSource += char
+      }
+      continue
+    }
     if (char === '*') {
       if (chars[index + 1] === '*') {
         index++
@@ -267,43 +371,46 @@ function compileDockerPattern(pattern: string): (path: string) => boolean {
         if (index + 1 >= chars.length) {
           if (type === 'exact') type = 'prefix'
           else {
-            regex += '.*'
+            tokens.push({ kind: 'any' })
             type = 'regexp'
           }
         } else {
-          regex += '(.*\\/)?'
+          tokens.push({ kind: 'dirs' }, { kind: 'dirsRun' })
           type = 'regexp'
         }
         if (position === 0) type = 'suffix'
       } else {
-        regex += '[^/]*'
+        tokens.push({ kind: 'star' })
         type = 'regexp'
       }
       continue
     }
     if (char === '?') {
-      regex += '[^/]'
+      tokens.push({ kind: 'unit', test: (unit) => unit !== '/' })
       type = 'regexp'
-      continue
-    }
-    if (dockerRegexEscapeNeeded(char)) {
-      regex += `\\${char}`
       continue
     }
     if (char === '\\') {
       if (index + 1 >= chars.length)
         throw invalidDockerignore(`dockerignore pattern ends with an escape: ${pattern}`, pattern)
       index++
-      regex += `\\${chars[index]!}`
+      tokens.push(...literalUnits(chars[index]!))
       type = 'regexp'
       continue
     }
-    if (char === '[' || char === ']') {
-      regex += char
+    if (char === '[') {
+      classSource = '['
       type = 'regexp'
       continue
     }
-    regex += char
+    if (char === ']') type = 'regexp'
+    tokens.push(...literalUnits(char))
+  }
+  if (classSource !== null) {
+    throw invalidDockerignore(
+      `invalid dockerignore pattern ${pattern}: unterminated character class`,
+      pattern
+    )
   }
 
   if (type === 'exact') return (path) => path === pattern
@@ -315,16 +422,7 @@ function compileDockerPattern(pattern: string): (path: string) => boolean {
     const suffix = pattern.slice(2)
     return (path) => path.endsWith(suffix) || (suffix.startsWith('/') && path === suffix.slice(1))
   }
-  let compiled: RegExp
-  try {
-    compiled = new RegExp(`${regex}$`)
-  } catch (error) {
-    throw invalidDockerignore(
-      `invalid dockerignore pattern ${pattern}: ${error instanceof Error ? error.message : String(error)}`,
-      pattern
-    )
-  }
-  return (path) => compiled.test(path)
+  return (path) => matchDockerTokens(tokens, path)
 }
 
 function parseDockerignoreLine(line: string): DockerignoreRule | null {
@@ -368,12 +466,39 @@ interface DockerignorePathResult {
  * negated directory such as `!util/docker/web` to expose its children even
  * when an earlier `**` matched their parent directories.
  */
+// The matcher runs in the operator's browser against attacker-controlled
+// archives. Wildcards are matched without backtracking (see
+// matchDockerTokens), so one match costs O(pattern × path); these caps on the
+// file size, the rule count and the pattern length bound the remaining work
+// per archive entry. Real .dockerignore files are far smaller, and anything
+// beyond the caps is rejected as invalid input, which is what Docker itself
+// does with malformed files.
+export const DOCKERIGNORE_MAX_BYTES = 64 * 1024
+export const DOCKERIGNORE_MAX_RULES = 512
+export const DOCKERIGNORE_MAX_PATTERN_LENGTH = 512
+
 export function createDockerignoreMatcher(text: string): DockerignoreMatcher {
   const withoutBom = text.startsWith('\uFEFF') ? text.slice(1) : text
-  const rules = withoutBom
-    .split(/\r?\n/)
+  if (textEncoder.encode(withoutBom).byteLength > DOCKERIGNORE_MAX_BYTES) {
+    throw invalidDockerignore(
+      `dockerignore file exceeds the ${DOCKERIGNORE_MAX_BYTES}-byte safety bound`
+    )
+  }
+  const lines = withoutBom.split(/\r?\n/)
+  const rules = lines
     .map(parseDockerignoreLine)
     .filter((rule): rule is DockerignoreRule => rule !== null)
+  if (rules.length > DOCKERIGNORE_MAX_RULES) {
+    throw invalidDockerignore(`dockerignore file has more than ${DOCKERIGNORE_MAX_RULES} rules`)
+  }
+  for (const rule of rules) {
+    if (rule.pattern.length > DOCKERIGNORE_MAX_PATTERN_LENGTH) {
+      throw invalidDockerignore(
+        `dockerignore pattern exceeds the ${DOCKERIGNORE_MAX_PATTERN_LENGTH}-character safety bound`,
+        rule.pattern
+      )
+    }
+  }
   const compiled = rules.map((rule) => ({ rule, matches: compileDockerPattern(rule.pattern) }))
 
   function evaluate(
