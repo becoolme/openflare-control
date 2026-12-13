@@ -4876,3 +4876,9 @@ create trigger plane_route_index_git_previews_update
   after update of worker_id, preview_container_id, access_mode, access_token_sha256, status
   on plane_git_previews
   for each statement execute function plane_route_index_touch();
+
+create table if not exists plane_runtime_settings (
+  name text primary key,
+  revision integer not null check (revision > 0),
+  payload text not null
+);

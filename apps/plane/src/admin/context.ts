@@ -16,6 +16,7 @@ import {
 } from 'openflare-control'
 
 export interface AdminDeps {
+  runtimeSettings?: import('../runtimeSettings.js').RuntimeSettings
   pool: Pool
   /** Bound on contended `withAdvisoryLocks` waits in milliseconds
       (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). Defaults to 30 seconds; 0 waits

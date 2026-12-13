@@ -619,6 +619,7 @@ onBeforeUnmount(() => {
     <SecurityTwoFactor />
     <SecurityStepUp />
     <SecuritySessions />
+    <RuntimeSettings />
     <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
     <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
       {{ status.support.reason }}

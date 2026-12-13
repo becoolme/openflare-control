@@ -1106,6 +1106,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['cells.publish', 'medium', 'Publish desired state to a cell', [`POST ${CELL}/publish`]],
     ['cells.op.submit', 'medium', 'Submit a cell operation', [`POST ${CELL}/cell-ops`]],
     ['backups.create', 'low', 'Start a backup', ['POST /api/v1/backups']],
+    [
+      'system.settings.update',
+      'critical',
+      'Change system settings',
+      ['PUT /api/v1/system/settings'],
+    ],
     ['backups.settings.set', 'medium', 'Change backup settings', ['PUT /api/v1/backups/settings']],
     [
       'backups.volume.run',
