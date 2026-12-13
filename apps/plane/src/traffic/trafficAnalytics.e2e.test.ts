@@ -302,4 +302,47 @@ maybe('traffic analytics e2e', () => {
     )
     expect(dayLeft.rows[0].n).toBe(0)
   })
+
+  it('drops windows for hostnames owned by another cell or absent from plane_hostnames', async () => {
+    const otherCell = `trf-other-${suffix}`
+    const otherWorker = `wrk-other-${suffix}`
+    const foreignHostname = `foreign-${suffix}.example.com`
+    const unclaimedHostname = `unclaimed-${suffix}.example.com`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [otherCell])
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, environment_id)
+       values ($1,$2,$3,$4,$5)`,
+      [otherWorker, team, otherCell, `other-${suffix}`, environment]
+    )
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
+      [`hst-other-${suffix}`, foreignHostname, otherWorker, team]
+    )
+    try {
+      const start = minute(-300_000)
+      // The reporting cell (`cell`) does not own the foreign hostname, so
+      // the window must be dropped before any traffic row is written.
+      const foreign = await ingest([windowSnapshot(start, { hostname: foreignHostname })])
+      expect(foreign.status).toBe(200)
+      expect(foreign.body!.data).toMatchObject({ windows: 1, droppedWindows: 1, visitors: 0 })
+      const unknown = await ingest([windowSnapshot(start, { hostname: unclaimedHostname })])
+      expect(unknown.status).toBe(200)
+      expect(unknown.body!.data).toMatchObject({ windows: 1, droppedWindows: 1, visitors: 0 })
+
+      const rows = await pool.query(
+        'select count(*)::int as n from plane_traffic_minute where hostname = any($1::text[])',
+        [[foreignHostname, unclaimedHostname]]
+      )
+      expect(rows.rows[0].n).toBe(0)
+      const data = await query(
+        `hostname=${foreignHostname}&from=${start}&to=${start + 60_000}&granularity=minute&top=5`
+      )
+      expect((data.totals as { requests: number }).requests).toBe(0)
+    } finally {
+      await pool.query('delete from plane_hostnames where id=$1', [`hst-other-${suffix}`])
+      await pool.query('delete from plane_workers where id=$1', [otherWorker])
+      await pool.query('delete from plane_cells where cell_id=$1', [otherCell])
+    }
+  })
 })

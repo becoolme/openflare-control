@@ -44,6 +44,7 @@ const bool = (value: unknown): boolean => value === true || value === 't'
 interface HostSettingRow {
   hostname: string
   project_id: string | null
+  cluster_id: string | null
   top_paths_enabled: unknown
 }
 
@@ -61,10 +62,13 @@ const HOST_OWNER_JOINS = `
 async function hostSettings(
   client: Pool | PoolClient,
   hostnames: string[]
-): Promise<Map<string, { projectId: string | null; topPathsEnabled: boolean }>> {
+): Promise<
+  Map<string, { projectId: string | null; clusterId: string | null; topPathsEnabled: boolean }>
+> {
   if (hostnames.length === 0) return new Map()
   const { rows } = await client.query(
     `select h.hostname, e.project_id as project_id,
+            coalesce(w.cluster_id, c.cluster_id) as cluster_id,
             coalesce(s.top_paths_enabled, false) as top_paths_enabled
        from plane_hostnames h
        ${HOST_OWNER_JOINS}
@@ -77,6 +81,7 @@ async function hostSettings(
       row.hostname,
       {
         projectId: row.project_id ?? null,
+        clusterId: row.cluster_id ?? null,
         topPathsEnabled: bool(row.top_paths_enabled),
       },
     ])
@@ -150,6 +155,9 @@ function dedupeCountries(window: TrafficWindow): Array<{ country: string; reques
 
 export interface IngestResult {
   windows: number
+  /** Windows skipped because the hostname is absent from `plane_hostnames`
+   * or its worker/container is not placed in the reporting cell. */
+  droppedWindows: number
   pathsStored: number
   pathsDropped: number
   visitors: number
@@ -178,7 +186,19 @@ export async function ingestTraffic(
     let pathsStored = 0
     let pathsDropped = 0
     let visitors = 0
+    let droppedWindows = 0
     for (const window of report.windows) {
+      // The authenticated cell may only report traffic for hostnames whose
+      // worker or container is placed in that cell
+      // (`plane_workers.cluster_id` / `plane_containers.cluster_id`, the same
+      // placement the edge route index routes by). A hostname absent from
+      // `plane_hostnames`, or owned by another cell, is dropped before any
+      // traffic row is written for it, so one cell cannot forge another
+      // tenant's analytics.
+      if (settings.get(window.hostname)?.clusterId !== cellId) {
+        droppedWindows += 1
+        continue
+      }
       const bucket = new Date(window.bucketStartMs)
       const hashes = [...new Set(window.visitors)]
       visitors += hashes.length
@@ -297,7 +317,7 @@ export async function ingestTraffic(
       }
     }
     await client.query('commit')
-    return { windows: report.windows.length, pathsStored, pathsDropped, visitors }
+    return { windows: report.windows.length, droppedWindows, pathsStored, pathsDropped, visitors }
   } catch (error) {
     await client.query('rollback').catch(() => {})
     throw error

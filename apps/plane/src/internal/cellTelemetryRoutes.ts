@@ -295,6 +295,11 @@ export function registerCellTelemetryRoutes(
         )
       }
       const stored = await ingestTraffic(deps.pool, cellId, report)
+      if (stored.droppedWindows > 0) {
+        console.warn(
+          `[openflare-plane] traffic report from ${cellId} dropped ${stored.droppedWindows} windows for hostnames it does not own`
+        )
+      }
       return c.json({ data: stored })
     } catch (error) {
       return respondError(c, error)

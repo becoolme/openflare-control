@@ -140,7 +140,11 @@ Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow sco
 Per-hostname traffic analytics are collected by the cell runtime and stored by
 the plane. The cell counts completed responses in memory and pushes minute
 snapshots to `POST /api/internal/clusters/{cell}/of/traffic` with its cell
-token. That endpoint is the runtime channel, not an operator API.
+token. That endpoint is the runtime channel, not an operator API. The plane
+accepts a window only when its hostname exists in `plane_hostnames` and the
+hostname's worker or container is placed in the reporting cell; other
+windows are dropped before storage and counted as `droppedWindows` in the
+response.
 
 The collector runs in the cell-controller (`[traffic_analytics]` in
 `cell-controller.toml`) and drains the of-host loopback

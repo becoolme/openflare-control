@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Pool, PoolClient } from 'pg'
-import { pruneTraffic, rollupTrafficDay } from './store.js'
+import { ingestTraffic, pruneTraffic, rollupTrafficDay } from './store.js'
+import type { TrafficReport } from './schema.js'
 
 const NOW = new Date(Date.UTC(2026, 3, 13, 6, 0, 0))
 
@@ -140,5 +141,123 @@ describe('pruneTraffic', () => {
       truncatedTables: [],
     })
     expect(query).not.toHaveBeenCalled()
+  })
+})
+
+const BUCKET_MS = Date.UTC(2026, 0, 1, 0, 0, 0)
+
+function trafficWindow(hostname: string) {
+  return {
+    hostname,
+    bucketStartMs: BUCKET_MS,
+    requests: 10,
+    bytesIn: 100,
+    bytesOut: 2_000,
+    status: { '1xx': 0, '2xx': 10, '3xx': 0, '4xx': 0, '5xx': 0 },
+    methods: { GET: 10, HEAD: 0, POST: 0, PUT: 0, PATCH: 0, DELETE: 0, OPTIONS: 0, OTHER: 0 },
+    visitors: ['a1', 'b2', 'a1'],
+    approximate: false,
+    paths: [{ path: '/', requests: 10, bytesOut: 2_000 }],
+    countries: [{ country: 'US', requests: 10 }],
+  }
+}
+
+/** Fake pool whose `plane_hostnames` lookup resolves each known hostname to
+ * the cluster its worker/container is placed in; unknown hostnames resolve
+ * to no row. `owners` maps hostname -> cluster id. */
+function ingestPool(owners: Record<string, string>) {
+  const queries: Array<{ text: string; values: unknown[] }> = []
+  const client = {
+    release: vi.fn(),
+    query: vi.fn(async (text: string, values: unknown[] = []) => {
+      queries.push({ text, values })
+      if (text.includes('from plane_hostnames h')) {
+        const requested = values[0] as string[]
+        const rows = requested
+          .filter((hostname) => hostname in owners)
+          .map((hostname) => ({
+            hostname,
+            project_id: 'prj-1',
+            cluster_id: owners[hostname],
+            top_paths_enabled: false,
+          }))
+        return { rows, rowCount: rows.length }
+      }
+      return { rows: [], rowCount: 0 }
+    }),
+  }
+  const connect = vi.fn(async () => client as unknown as PoolClient)
+  return { pool: { connect } as unknown as Pool, connect, queries }
+}
+
+function trafficReport(cellId: string, hostnames: string[]): TrafficReport {
+  return {
+    schemaVersion: 1,
+    cellId,
+    generatedAtMs: BUCKET_MS + 60_000,
+    windows: hostnames.map(trafficWindow),
+  }
+}
+
+/** Queries against the traffic data tables (not the `plane_hostnames`
+ * ownership lookup or the settings join). */
+const trafficDataQueries = (queries: Array<{ text: string; values: unknown[] }>) =>
+  queries.filter(
+    (q) =>
+      q.text.includes('plane_traffic_minute') ||
+      q.text.includes('plane_traffic_visitor_minute') ||
+      q.text.includes('plane_traffic_country_minute') ||
+      q.text.includes('plane_traffic_path_minute')
+  )
+
+describe('ingestTraffic hostname ownership', () => {
+  it('stores only windows for hostnames placed in the reporting cell', async () => {
+    const { pool, queries } = ingestPool({
+      'owned.example.com': 'cell-1',
+      'foreign.example.com': 'cell-2',
+    })
+    const result = await ingestTraffic(
+      pool,
+      'cell-1',
+      trafficReport('cell-1', ['owned.example.com', 'foreign.example.com', 'unclaimed.example.com'])
+    )
+    expect(result).toEqual({
+      windows: 3,
+      droppedWindows: 2,
+      pathsStored: 0,
+      pathsDropped: 0,
+      // Only the owned window's (deduped) visitors are counted.
+      visitors: 2,
+    })
+    // Ownership resolves through both worker and container placement.
+    const lookup = queries.find((q) => q.text.includes('from plane_hostnames h'))
+    expect(lookup?.text).toContain('coalesce(w.cluster_id, c.cluster_id) as cluster_id')
+    const minuteInserts = queries.filter((q) => q.text.includes('insert into plane_traffic_minute'))
+    expect(minuteInserts).toHaveLength(1)
+    expect(minuteInserts[0]?.values[1]).toBe('owned.example.com')
+    // No traffic data statement touches the foreign or unknown hostname.
+    for (const q of trafficDataQueries(queries)) {
+      expect(q.values).not.toContain('foreign.example.com')
+      expect(q.values).not.toContain('unclaimed.example.com')
+    }
+    expect(queries.filter((q) => q.text === 'commit')).toHaveLength(1)
+    expect(queries.filter((q) => q.text === 'rollback')).toHaveLength(0)
+  })
+
+  it('writes no traffic rows when every hostname belongs elsewhere or is unknown', async () => {
+    const { pool, queries } = ingestPool({ 'foreign.example.com': 'cell-2' })
+    const result = await ingestTraffic(
+      pool,
+      'cell-1',
+      trafficReport('cell-1', ['foreign.example.com', 'unclaimed.example.com'])
+    )
+    expect(result).toEqual({
+      windows: 2,
+      droppedWindows: 2,
+      pathsStored: 0,
+      pathsDropped: 0,
+      visitors: 0,
+    })
+    expect(trafficDataQueries(queries)).toEqual([])
   })
 })
