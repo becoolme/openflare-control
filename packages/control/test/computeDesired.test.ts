@@ -197,6 +197,75 @@ describe('compute.desired validation and eviction', () => {
   })
 })
 
+describe('tail consumer fixpoint', () => {
+  const named = (workerId: string, over: Partial<OfCellWorkerView> = {}): OfCellWorkerView =>
+    view({ workerId, name: workerId, versionId: `v-${workerId}`, hostnames: [], ...over })
+
+  it('excludes a worker whose tail target was excluded during validation', () => {
+    const built = build([
+      named('ref', { tailConsumers: ['sink'] }),
+      named('sink', {
+        quotas: { cpuMs: 0, memoryMb: 128, subrequests: 1, outboundConnections: 1 },
+      }),
+    ])
+    expect(built.payload.tenants[0]!.workers).toEqual([])
+    expect(built.excluded).toEqual([
+      expect.objectContaining({
+        workerId: 'sink',
+        reason: expect.stringContaining('quotas.cpuMs'),
+      }),
+      { workerId: 'ref', reason: 'tail consumer target is not serving in this tenant' },
+    ])
+  })
+
+  it('excludes a worker whose streaming tail target was excluded', () => {
+    const built = build([
+      named('ref', { streamingTailConsumers: ['sink'] }),
+      named('sink', {
+        quotas: { cpuMs: 0, memoryMb: 128, subrequests: 1, outboundConnections: 1 },
+      }),
+    ])
+    expect(built.payload.tenants[0]!.workers).toEqual([])
+    expect(built.excluded).toEqual([
+      expect.objectContaining({ workerId: 'sink' }),
+      { workerId: 'ref', reason: 'streaming tail consumer target is not serving in this tenant' },
+    ])
+  })
+
+  it('cascades through a dropped target and never signs a dangling reference', () => {
+    const built = build([
+      named('ref', { tailConsumers: ['mid'] }),
+      named('mid', { tailConsumers: ['sink'] }),
+      named('sink', {
+        bindings: [
+          {
+            name: 'DOWN',
+            type: 'SERVICE',
+            resourceId: 'ghost',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ],
+      }),
+    ])
+    expect(built.payload.tenants[0]!.workers).toEqual([])
+    expect(built.excluded).toEqual([
+      { workerId: 'sink', reason: 'service binding target is not serving in this tenant' },
+      { workerId: 'mid', reason: 'tail consumer target is not serving in this tenant' },
+      { workerId: 'ref', reason: 'tail consumer target is not serving in this tenant' },
+    ])
+  })
+
+  it('keeps a worker that tails itself', () => {
+    const built = build([named('solo', { tailConsumers: ['solo'] })])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]).toMatchObject({
+      workerId: 'solo',
+      tailConsumers: [{ workerId: 'solo' }],
+    })
+  })
+})
+
 describe('containers wire emission', () => {
   const key = 'a'.repeat(64)
   const image = `registry.example.com/of/app@sha256:${'c'.repeat(64)}`

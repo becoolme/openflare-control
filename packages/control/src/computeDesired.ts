@@ -1682,6 +1682,18 @@ export function buildComputeDesiredPayload(input: {
     // here — deploy admission rejects them earlier (assertServiceTarget).
     for (;;) {
       const serving = new Set(workers.map((w) => w.workerId))
+      // A tail/streaming-tail consumer is a live reference: signing a
+      // workerId that is absent from the final serving set would hand the
+      // cell a dangling reference, so an excluded target poisons its
+      // referrer like a service/DO/workflow target. A worker may tail
+      // itself — self is present in `serving` while it is considered.
+      const hasDanglingTail = (
+        consumers: readonly Record<string, unknown>[] | undefined
+      ): boolean =>
+        (consumers ?? []).some((consumer) => {
+          const target = consumer.workerId
+          return typeof target !== 'string' || !serving.has(target)
+        })
       // Discriminated drop: the exclusion reason must name the real
       // cause (a generic "service binding" reason on a workflow drop
       // misleads diagnostics).
@@ -1754,7 +1766,11 @@ export function buildComputeDesiredPayload(input: {
                 )
               })
             ? 'workflow defining worker is not serving or (worker, name) collides'
-            : null
+            : hasDanglingTail(worker.tailConsumers)
+              ? 'tail consumer target is not serving in this tenant'
+              : hasDanglingTail(worker.streamingTailConsumers)
+                ? 'streaming tail consumer target is not serving in this tenant'
+                : null
       const index = workers.findIndex((worker) => bad(worker) !== null)
       if (index !== -1) {
         const dropped = workers.splice(index, 1)[0]!
