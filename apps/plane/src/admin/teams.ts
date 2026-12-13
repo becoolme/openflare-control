@@ -291,6 +291,12 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       // can be. Left behind, a recreated team re-attaching a same-named
       // worker would inherit the dead tenant's retained logs.
       await client.query("delete from plane_logs where worker_id like $1 || ':%'", [id])
+      // Alert state rows carry team_id for every team-scoped rule (user
+      // rules copy the rule's team, container_mem copies the series label);
+      // the rules themselves cascade with the team, but their state rows
+      // have no foreign key. A recreated team id would otherwise inherit the
+      // dead tenant's firing/resolved history.
+      await client.query('delete from plane_metric_alerts where team_id=$1', [id])
       await client.query('delete from plane_flagship_apps where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])

@@ -1309,6 +1309,16 @@ maybe('management API edges', () => {
        values ($1,$2,'b1',1,1,'dead-tenant-log'), ($1,$3,'b1',1,1,'surviving-log')`,
       [cell, `${orphanTeam}:ghost`, controlWorker]
     )
+    // Alert state rows key on (rule, subject) with team_id carried for every
+    // team-scoped rule; the rules cascade but the state rows do not.
+    const controlTeam = `other-team-${suffix}`
+    await pool.query(
+      `insert into plane_metric_alerts (rule, subject, team_id, state, started_at)
+       values
+         ($3, 'container:c1:i1', $1, 'firing', now()),
+         ($4, 'container:c2:i2', $2, 'firing', now())`,
+      [orphanTeam, controlTeam, `user:ar_doomed_${suffix}`, `user:ar_control_${suffix}`]
+    )
 
     expect((await call(assetsApp, 'DELETE', `/api/v1/teams/${orphanTeam}`)).status).toBe(200)
     expect(assets.manifests.size).toBe(0)
@@ -1326,7 +1336,8 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_d1_ops where database_id=$2) +
          (select count(*)::int from plane_cell_ops where resource_key=$3) +
          (select count(*)::int from plane_cell_ops where worker_id like $1 || ':%') +
-         (select count(*)::int from plane_logs where worker_id like $1 || ':%') as n`,
+         (select count(*)::int from plane_logs where worker_id like $1 || ':%') +
+         (select count(*)::int from plane_metric_alerts where team_id=$1) as n`,
       [orphanTeam, doomedDbId, doomedPhysical]
     )
     expect(orphans.rows[0]!.n).toBe(0)
@@ -1336,7 +1347,13 @@ maybe('management API edges', () => {
       [controlWorker]
     )
     expect(surviving.rows[0]!.n).toBe(1)
+    const survivingAlerts = await pool.query(
+      `select count(*)::int as n from plane_metric_alerts where team_id=$1`,
+      [controlTeam]
+    )
+    expect(survivingAlerts.rows[0]!.n).toBe(1)
     await pool.query(`delete from plane_logs where worker_id=$1`, [controlWorker])
+    await pool.query(`delete from plane_metric_alerts where team_id=$1`, [controlTeam])
   })
 
   it('rejects team deletes that are unsafe or unknown', async () => {
