@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,9 @@ import {
   isDefiniteHeartbeatRejection,
   isValidRootDirectory,
   LeaseSupervisor,
+  maskBuildOutput,
+  MAX_SECRET_MASK_VARIANT_CHARS,
+  MAX_SECRET_MASK_VARIANT_COUNT,
   PlaneApiError,
   Redactor,
   SpawnProcessRunner,
@@ -335,4 +339,72 @@ test('stage captures truncate to the shared plane limits with a marker inside th
   )
   assert.ok(Buffer.byteLength(tiny.stdout) <= 8)
   assert.equal(tiny.truncated, true)
+})
+
+test('build-secret masking is leftmost-longest and never rescans its replacement', () => {
+  const first = 'a'.repeat(10) + 'b'.repeat(10)
+  const second = 'b'.repeat(10) + 'c'.repeat(10)
+  const third = 'c'.repeat(5) + 'd'.repeat(5)
+  const env = [
+    { name: 'FIRST', secret: true, value: first },
+    { name: 'SECOND', secret: true, value: second },
+    { name: 'THIRD', secret: true, value: third },
+  ]
+  // The second secret overlaps the first, so it is consumed with it; the
+  // third starts after the first ends and is masked on its own.
+  const masked = maskBuildOutput(
+    {
+      stdout: first + 'c'.repeat(10) + 'd'.repeat(5) + ' tail',
+      stderr: '',
+      outputTruncated: false,
+    },
+    env
+  )
+  assert.equal(masked.stdout, '[redacted]' + 'c'.repeat(5) + '[redacted] tail')
+
+  // A secret that is a substring of the replacement marker must not be
+  // applied again to text the masker already produced.
+  const marker = maskBuildOutput({ stdout: 'xredactedx', stderr: '', outputTruncated: false }, [
+    { name: 'WORD', secret: true, value: 'redacted' },
+  ])
+  assert.equal(marker.stdout, 'x[redacted]x')
+})
+
+test('build-secret masking stays correct on long crafted near-matching output', () => {
+  const secret = 'A'.repeat(4000) + 'C' + 'A'.repeat(4000)
+  const nearMiss = 'A'.repeat(4000) + 'B' + 'A'.repeat(4000)
+  const run = 'A'.repeat(2_000_000)
+  const masked = maskBuildOutput(
+    { stdout: `${run} end ${secret} tail ${nearMiss}`, stderr: '', outputTruncated: false },
+    [{ name: 'LONG', secret: true, value: secret }]
+  )
+  assert.equal(masked.stdout, `${run} end [redacted] tail ${nearMiss}`)
+})
+
+test('build-secret masking bounds variant collection for oversized environments', () => {
+  assert.ok(MAX_SECRET_MASK_VARIANT_CHARS > 0 && MAX_SECRET_MASK_VARIANT_CHARS <= 256 * 1024)
+  assert.ok(MAX_SECRET_MASK_VARIANT_COUNT > 0 && MAX_SECRET_MASK_VARIANT_COUNT <= 8192)
+  // Values far beyond the plane build-environment bound in total: collection
+  // must stop at the caps (whole values first) instead of expanding every
+  // derived form of every secret, and early whole values stay masked.
+  const env = Array.from({ length: 40 }, (_, i) => ({
+    name: `FILLER_${i}`,
+    secret: true,
+    value: `${i}-` + 'x'.repeat(8000),
+  }))
+  const masked = maskBuildOutput(
+    {
+      stdout: `${env[0].value} ${'x'.repeat(9000)} tail`,
+      stderr: '',
+      outputTruncated: false,
+    },
+    env
+  )
+  assert.equal(masked.stdout, `[redacted] ${'x'.repeat(9000)} tail`)
+})
+
+test('stage-log masking builds no regex from secret variants', () => {
+  const sourcePath = decodeURIComponent(new URL('../src/stageLogs.mjs', import.meta.url).pathname)
+  const source = readFileSync(sourcePath, 'utf8')
+  assert.equal(source.includes('new RegExp'), false)
 })

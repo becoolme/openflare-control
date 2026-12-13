@@ -33,44 +33,182 @@ const MIN_FRAGMENT = 8
 const BASE64_LINE = 76
 
 /**
- * Partial forms a build can print a secret in without printing it whole:
- * the lines of a multiline value (util.inspect splits strings at newlines),
- * `echo "$S" | base64` (trailing newline, 76-column wrapping), and base64 of
- * a larger blob such as `Basic base64(user:secret)`.
+ * Caps on the total secret-masking variant set. The plane bounds a build
+ * environment to 64 variables and 64 KiB in total, but the runner does not
+ * trust a claim blindly: variants are collected whole forms first, then
+ * derived fragments, so for a plane-bounded environment exceeding a cap
+ * drops only derived fragments, and the automaton can never grow without
+ * bound even for an oversized environment.
+ */
+export const MAX_SECRET_MASK_VARIANT_COUNT = 8192
+export const MAX_SECRET_MASK_VARIANT_CHARS = 256 * 1024
+
+/**
+ * The lines of a multiline value: util.inspect and similar pretty-printers
+ * split a printed secret at its newlines, so each line can leak on its own.
  *
  * @param {string} value
  * @returns {string[]}
  */
-function derivedSecretVariants(value) {
+function secretLineVariants(value) {
   /** @type {string[]} */
   const out = []
-  const keep = (/** @type {string} */ fragment) => {
-    if (fragment.length >= MIN_FRAGMENT) out.push(fragment)
-  }
   const lines = value.split(/\r?\n/)
   if (lines.length > 1) {
     for (const line of lines) {
-      keep(line)
-      keep(JSON.stringify(line).slice(1, -1))
+      if (line.length >= MIN_FRAGMENT) {
+        out.push(line)
+        out.push(JSON.stringify(line).slice(1, -1))
+      }
     }
   }
+  return out
+}
+
+/**
+ * The stable base64 core of a value embedded in a larger encoded blob: the
+ * value starts at offset 0, 1 or 2 mod 3, and base64 char i covers bits
+ * [6i, 6i+6), so only the chars whose bits all fall inside the value are
+ * stable whatever bytes surround it.
+ *
+ * @param {string} value
+ * @returns {string[]}
+ */
+function base64OffsetVariants(value) {
+  /** @type {string[]} */
+  const out = []
   const bytes = Buffer.from(value)
-  for (const whole of [bytes, Buffer.from(value + '\n')]) {
-    const encoded = whole.toString('base64')
-    out.push(encoded)
-    for (let at = 0; at < encoded.length; at += BASE64_LINE) {
-      keep(encoded.slice(at, at + BASE64_LINE))
-    }
-  }
-  // Inside a larger encoded blob the value starts at offset 0, 1 or 2 mod 3.
-  // Base64 char i covers bits [6i, 6i+6), so only the chars whose bits all
-  // fall inside the value are stable whatever bytes surround it.
   for (const offset of [0, 1, 2]) {
     const length = offset + bytes.length
     const encoded = Buffer.concat([new Uint8Array(offset), bytes]).toString('base64')
-    keep(encoded.slice(Math.ceil((8 * offset) / 6), Math.floor((8 * length) / 6)))
+    const fragment = encoded.slice(Math.ceil((8 * offset) / 6), Math.floor((8 * length) / 6))
+    if (fragment.length >= MIN_FRAGMENT) out.push(fragment)
   }
   return out
+}
+
+/**
+ * The 76-column chunks of an encoded value: `base64` wraps its output, so a
+ * wrapped encoding contains no whole form for the unwrapped pattern to
+ * match, only one chunk per line.
+ *
+ * @param {string} encoded
+ * @returns {string[]}
+ */
+function base64ChunkVariants(encoded) {
+  /** @type {string[]} */
+  const out = []
+  for (let at = 0; at < encoded.length; at += BASE64_LINE) {
+    const chunk = encoded.slice(at, at + BASE64_LINE)
+    if (chunk.length >= MIN_FRAGMENT) out.push(chunk)
+  }
+  return out
+}
+
+/**
+ * Build an Aho-Corasick automaton over the reversed variants. Scanning the
+ * output backwards through it yields, for every start position, the longest
+ * variant starting there: a reversed match ending at a given point is a
+ * forward match starting at the mirror position, and the longest such
+ * match is the one the old length-ordered alternation would have chosen.
+ * Building and scanning are both linear in the variant and output sizes.
+ *
+ * @param {Iterable<string>} patterns
+ * @returns {{ next: Map<number, number>[], fail: number[], longestEnding: number[] }}
+ */
+function buildReversedAutomaton(patterns) {
+  /** @type {Map<number, number>[]} */
+  const next = [new Map()]
+  /** @type {number[]} */
+  const fail = [0]
+  /** @type {number[]} */
+  const terminal = [0]
+  /** @type {number[]} */
+  const longestEnding = [0]
+  for (const pattern of patterns) {
+    let state = 0
+    for (let at = pattern.length - 1; at >= 0; at--) {
+      const code = pattern.charCodeAt(at)
+      let moved = next[state].get(code)
+      if (moved === undefined) {
+        moved = next.length
+        next[state].set(code, moved)
+        next.push(new Map())
+        fail.push(0)
+        terminal.push(0)
+        longestEnding.push(0)
+      }
+      state = moved
+    }
+    terminal[state] = pattern.length
+  }
+  /** @type {number[]} */
+  const queue = []
+  let head = 0
+  for (const child of next[0].values()) {
+    longestEnding[child] = terminal[child]
+    queue.push(child)
+  }
+  while (head < queue.length) {
+    const state = queue[head++]
+    for (const [code, child] of next[state]) {
+      let candidateState = fail[state]
+      while (candidateState !== 0 && !next[candidateState].has(code)) {
+        candidateState = fail[candidateState]
+      }
+      const candidate = next[candidateState].get(code)
+      fail[child] = candidate === undefined ? 0 : candidate
+      longestEnding[child] = terminal[child] || longestEnding[fail[child]]
+      queue.push(child)
+    }
+  }
+  return { next, fail, longestEnding }
+}
+
+/**
+ * Replace every leftmost-longest variant occurrence with `[redacted]` in
+ * one forward pass over the original text, so a short secret can never
+ * match inside a replacement produced for an earlier occurrence.
+ *
+ * @param {string} text
+ * @param {ReturnType<typeof buildReversedAutomaton>} automaton
+ * @returns {string}
+ */
+function maskAutomatonText(text, automaton) {
+  if (!text) return text
+  const longestAtStart = new Int32Array(text.length)
+  let found = false
+  let state = 0
+  for (let at = text.length - 1; at >= 0; at--) {
+    const code = text.charCodeAt(at)
+    let moved = automaton.next[state].get(code)
+    while (moved === undefined && state !== 0) {
+      state = automaton.fail[state]
+      moved = automaton.next[state].get(code)
+    }
+    state = moved === undefined ? 0 : moved
+    const length = automaton.longestEnding[state]
+    if (length > 0) {
+      longestAtStart[at] = length
+      found = true
+    }
+  }
+  if (!found) return text
+  /** @type {string[]} */
+  const parts = []
+  let copied = 0
+  for (let at = 0; at < text.length;) {
+    const length = longestAtStart[at]
+    if (length > 0) {
+      parts.push(text.slice(copied, at), '[redacted]')
+      at += length
+      copied = at
+    } else {
+      at += 1
+    }
+  }
+  parts.push(text.slice(copied))
+  return parts.join('')
 }
 
 /** @template {StageOutput} T @param {T} result @param {import('./job.mjs').BuildVariable[]} env */
@@ -78,32 +216,60 @@ export function maskBuildOutput(result, env) {
   // A bounded capture can end inside a secret. Preserve the truncation flag
   // without publishing either incomplete stream.
   if (result.outputTruncated) return { ...result, stdout: '', stderr: '' }
-  const variants = new Set()
+  /** @type {string[]} */
+  const secretValues = []
   for (const { secret, value } of env) {
-    if (!secret || !value) continue
-    for (const variant of [
-      value,
-      shellQuote(value),
-      encodeURIComponent(value),
-      JSON.stringify(value).slice(1, -1),
+    if (secret && value) secretValues.push(value)
+  }
+  if (!secretValues.length) return result
+  const variants = new Set()
+  let variantChars = 0
+  /** @param {string} form */
+  const addVariantForm = (form) => {
+    for (const variant of [stripAnsiSequences(form), normalizedLogText(form)]) {
+      if (!variant || variants.has(variant)) continue
+      if (
+        variants.size >= MAX_SECRET_MASK_VARIANT_COUNT ||
+        variantChars + variant.length > MAX_SECRET_MASK_VARIANT_CHARS
+      ) {
+        continue
+      }
+      variants.add(variant)
+      variantChars += variant.length
+    }
+  }
+  // Collect whole forms for every secret before any derived fragment, so
+  // for a plane-bounded environment the caps above can only drop derived
+  // forms (lines, the trailing-newline encoding, embedded-blob cores,
+  // wrapped chunks), in that order, and never a whole secret.
+  for (const value of secretValues) addVariantForm(value)
+  for (const value of secretValues) {
+    addVariantForm(shellQuote(value))
+    addVariantForm(encodeURIComponent(value))
+    addVariantForm(JSON.stringify(value).slice(1, -1))
+    addVariantForm(Buffer.from(value).toString('base64'))
+  }
+  for (const value of secretValues) {
+    for (const form of secretLineVariants(value)) addVariantForm(form)
+  }
+  for (const value of secretValues) {
+    addVariantForm(Buffer.from(value + '\n').toString('base64'))
+  }
+  for (const value of secretValues) {
+    for (const form of base64OffsetVariants(value)) addVariantForm(form)
+  }
+  for (const value of secretValues) {
+    for (const encoded of [
       Buffer.from(value).toString('base64'),
-      ...derivedSecretVariants(value),
+      Buffer.from(value + '\n').toString('base64'),
     ]) {
-      const stripped = stripAnsiSequences(variant)
-      if (stripped) variants.add(stripped)
-      const normalized = normalizedLogText(variant)
-      if (normalized) variants.add(normalized)
+      for (const form of base64ChunkVariants(encoded)) addVariantForm(form)
     }
   }
   if (!variants.size) return result
-  // Replace all names in one pass so short secrets cannot match the replacement itself.
-  const pattern = [...variants]
-    .sort((a, b) => b.length - a.length)
-    .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('|')
-  const matches = new RegExp(pattern, 'g')
+  const automaton = buildReversedAutomaton(variants)
   const mask = (/** @type {string} */ text) =>
-    stripAnsiSequences(text).replace(matches, '[redacted]')
+    maskAutomatonText(stripAnsiSequences(text), automaton)
   return { ...result, stdout: mask(result.stdout), stderr: mask(result.stderr) }
 }
 
