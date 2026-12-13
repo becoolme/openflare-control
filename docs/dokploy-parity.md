@@ -433,8 +433,8 @@ Implemented since the first draft of this analysis:
 - Internal connection-string rendering for every database template, with
   password masking and client command hints; public connection hints are
   rendered only for templates whose public path can negotiate TLS (PostgreSQL
-  uses `sslmode=prefer`). Redis, MongoDB and MariaDB deliberately omit the
-  public URL and CLI because a mapped public TCP port has no verified TLS
+  uses `sslmode=prefer`). Redis, MongoDB, MariaDB and MySQL deliberately omit
+  the public URL and CLI because a mapped public TCP port has no verified TLS
   identity, so the hint would hand credentials to a cleartext listener
   (`templateConnection` in `apps/plane/src/containerTemplates.ts`).
 - Raw TCP ports in the strict spec and per-cell capability gating
