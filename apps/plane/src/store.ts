@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
   OfControlError,
+  stripNul,
   type OfAckStatus,
   type OfAckTenantFailure,
   type OfAckWriteResult,
@@ -410,6 +411,13 @@ export class PlaneStore {
     // terminal verdict is the one that flipped the row out of PENDING/PARTIAL.
     // EXPIRED/SUPERSEDED are plane-side timeouts written by the job sweeper
     // (B5), not cell verdicts: a genuine late ack still replaces them.
+    const reason = ack.reason == null ? null : stripNul(ack.reason)
+    const tenantFailures = ack.tenantFailures?.map((failure) => ({
+      tenant: stripNul(failure.tenant),
+      ...(failure.workerIds === undefined ? {} : { workerIds: failure.workerIds.map(stripNul) }),
+      code: stripNul(failure.code),
+      ...(failure.detail === undefined ? {} : { detail: stripNul(failure.detail) }),
+    }))
     const updated = await this.pool.query(
       `update plane_publications set
          ack_status=$3, acked_at=$4, ack_revision=$2, ack_envelope_digest=$5, ack_reason=$6,
@@ -422,8 +430,8 @@ export class PlaneStore {
         ack.status,
         ack.ackedAt,
         ack.envelopeDigest,
-        ack.reason ?? null,
-        ack.tenantFailures === undefined ? null : JSON.stringify(ack.tenantFailures),
+        reason,
+        tenantFailures === undefined ? null : JSON.stringify(tenantFailures),
       ]
     )
     if (updated.rowCount === 1) return 'written'

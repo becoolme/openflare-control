@@ -412,6 +412,46 @@ maybe('reference plane routes', () => {
     expect(replay.status).toBe(200)
   })
 
+  it('accepts ack diagnostics with Postgres-unsafe characters stripped', async () => {
+    const poisonedCell = `${cluster}-ack-text`
+    await provisionCellToken(poisonedCell)
+    const desired = await app.request(`/api/internal/clusters/${poisonedCell}/of/desired`, {
+      headers: auth,
+    })
+    expect(desired.status).toBe(200)
+    const envelope = (await desired.json()) as Record<string, unknown> & {
+      revision: number
+      payloadDigest: string
+    }
+    const res = await app.request(`/api/internal/clusters/${poisonedCell}/of/desired/ack`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        revision: envelope.revision,
+        payloadDigest: envelope.payloadDigest,
+        envelopeDigest: sha256(canonicalControlPlaneSnapshotV2(envelope)),
+        fenceRevision: envelope.revision,
+        status: 'APPLIED',
+        reason: 'bad\u0000\ud800 😀',
+        tenantFailures: [
+          {
+            tenant: 'team\u0000\udc00',
+            workerIds: ['w\u0000\ud800'],
+            code: 'config-load',
+            detail: 'top\u0000\udc00 😀',
+          },
+        ],
+      }),
+    })
+    expect(res.status).toBe(200)
+    const row = await store.findPublication(poisonedCell, envelope.revision)
+    expect(row?.ackStatus).toBe('APPLIED')
+    expect(row?.ackReason).toBe('bad 😀')
+    expect(row?.ackTenantFailures).toEqual([
+      { tenant: 'team', workerIds: ['w'], code: 'config-load', detail: 'top 😀' },
+    ])
+  })
+
   it('answers malformed bodies with 400, never 500', async () => {
     const invalid = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
