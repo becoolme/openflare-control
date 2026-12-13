@@ -552,12 +552,35 @@ test('upstream HTTP connections are reused through the shared keep-alive agent',
   await router.close()
 })
 
-test('requests with a body are never replayed on failover', async () => {
-  let received = 0
+/** POST `payload` through the router and resolve with the status code. */
+function rawPost(routerPort, host, payload) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: routerPort,
+        path: '/submit',
+        method: 'POST',
+        agent: false,
+        headers: { host, 'content-type': 'text/plain' },
+      },
+      (r) => {
+        r.resume()
+        r.on('end', () => resolve(r.statusCode))
+      }
+    )
+    req.on('error', reject)
+    req.end(payload)
+  })
+}
+
+test('requests with a body fail over only while nothing was sent', async () => {
+  const bodies = []
   const upstream = await startUpstream((req, res) => {
-    received += 1
-    req.resume()
+    let body = ''
+    req.on('data', (c) => (body += c))
     req.on('end', () => {
+      bodies.push(body)
       res.writeHead(200, { 'content-type': 'text/plain' })
       res.end('ok')
     })
@@ -571,27 +594,46 @@ test('requests with a body are never replayed on failover', async () => {
       routes: { 'post-failover.example.com': 'fo-body' },
     })
   )
-  const status = await new Promise((resolve, reject) => {
-    const req = http.request(
-      {
-        host: '127.0.0.1',
-        port: router.port,
-        path: '/submit',
-        method: 'POST',
-        agent: false,
-        headers: { host: 'post-failover.example.com', 'content-type': 'text/plain' },
-      },
-      (r) => {
-        r.resume()
-        r.on('end', () => resolve(r.statusCode))
-      }
-    )
-    req.on('error', reject)
-    req.end('payload')
+  // A refused connect sent nothing: the body is not read before the
+  // upstream socket connects, so moving to the next endpoint delivers it
+  // exactly once.
+  assert.equal(await rawPost(router.port, 'post-failover.example.com', 'payload'), 200)
+  assert.deepEqual(bodies, ['payload'])
+  await router.close()
+})
+
+test('requests with a body are never replayed once the upstream connected', async () => {
+  // The first endpoint accepts the connection, reads, then drops it: it may
+  // have processed the body, so the request must not reach the second one.
+  let dropped = 0
+  const dropping = net.createServer((socket) => {
+    socket.once('data', () => {
+      dropped += 1
+      socket.destroy()
+    })
   })
-  assert.equal(status, 502)
+  await new Promise((r) => dropping.listen(0, '127.0.0.1', r))
+  dropping.unref()
+  let received = 0
+  const upstream = await startUpstream((req, res) => {
+    received += 1
+    req.resume()
+    req.on('end', () => res.end('ok'))
+  })
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({
+      cells: {
+        'fo-body-drop': [`127.0.0.1:${dropping.address().port}`, `127.0.0.1:${upstream.port}`],
+      },
+      routes: { 'post-drop.example.com': 'fo-body-drop' },
+    })
+  )
+  assert.equal(await rawPost(router.port, 'post-drop.example.com', 'payload'), 502)
+  assert.equal(dropped, 1)
   assert.equal(received, 0)
   await router.close()
+  await new Promise((r) => dropping.close(() => r(undefined)))
 })
 
 test('an idempotent request retries once when its pooled socket was closed upstream', async () => {

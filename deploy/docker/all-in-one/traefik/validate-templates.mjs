@@ -465,6 +465,23 @@ function validateDynamicConfig(config, input) {
   )
   validateService(services['tenant-ingress'], 'http://cell-router:8791')
 
+  // Only the tenant router retries dials across a cell-router restart; the
+  // console and API routers keep their plain behaviour.
+  assert.deepEqual(Object.keys(config.http?.middlewares ?? {}), ['tenant-upgrade-hold'])
+  assert.deepEqual(tenant.middlewares, ['tenant-upgrade-hold'])
+  assert.equal(consoleRouter.middlewares, undefined)
+  const retry = config.http.middlewares['tenant-upgrade-hold'].retry
+  assert.ok(retry, 'tenant-upgrade-hold must be a retry middleware')
+  assert.ok(Number.isInteger(retry.attempts) && retry.attempts > 1)
+  assert.equal(typeof retry.initialInterval, 'string')
+  assert.equal(typeof retry.timeout, 'string', 'the retry window must be bounded')
+  assert.equal(
+    retry.status,
+    undefined,
+    'status retries would replay requests the backend already received'
+  )
+  assert.equal(retry.retryNonIdempotentMethod, false)
+
   const exclusions = tenantHostExclusions(input)
   if (input.githubWebhookHost) {
     assert.ok(

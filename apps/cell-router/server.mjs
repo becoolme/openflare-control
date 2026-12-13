@@ -2,6 +2,7 @@ import http from 'node:http'
 import { loadConfig } from './lib/config.mjs'
 import { RouteIndexPoller, resolveUpstream } from './lib/routeIndex.mjs'
 import { createHttpHandler, createUpgradeHandler } from './lib/proxy.mjs'
+import { createUpstreamHold } from './lib/hold.mjs'
 
 /**
  * cell-router composition. The server is the only tenant-traffic path
@@ -21,10 +22,17 @@ const poller = new RouteIndexPoller({
 
 const resolve = (host) => resolveUpstream(poller.current(), host, config.fallbackCell)
 
+// One hold budget shared by HTTP requests and WebSocket upgrades: both park
+// a client connection while of-host restarts during an update.
+const hold = createUpstreamHold({
+  holdMs: config.upstreamHoldMs,
+  maxHeld: config.upstreamHoldMaxRequests,
+})
+
 const server = http.createServer(
-  createHttpHandler({ resolve, idleTimeoutMs: config.upstreamIdleTimeoutMs })
+  createHttpHandler({ resolve, idleTimeoutMs: config.upstreamIdleTimeoutMs, hold })
 )
-server.on('upgrade', createUpgradeHandler({ resolve, maxTunnels: config.maxTunnels }))
+server.on('upgrade', createUpgradeHandler({ resolve, maxTunnels: config.maxTunnels, hold }))
 server.on('clientError', (error, socket) => {
   socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n')
 })
@@ -39,7 +47,7 @@ server.on('clientError', (error, socket) => {
 await poller.start()
 server.listen(config.port, () => {
   console.log(
-    `openflare-cell-router listening on :${config.port}; plane=${config.planeUrl} fallback=${config.fallbackCell}`
+    `openflare-cell-router listening on :${config.port}; plane=${config.planeUrl} fallback=${config.fallbackCell} hold=${config.upstreamHoldMs}ms/${config.upstreamHoldMaxRequests}`
   )
 })
 

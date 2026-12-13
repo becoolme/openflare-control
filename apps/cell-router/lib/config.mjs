@@ -97,5 +97,26 @@ export function loadConfig(env = process.env) {
     // exhaust its descriptors and stop accepting connections for every
     // tenant.
     maxTunnels: integerInRange(env.EDGE_MAX_TUNNELS, 'EDGE_MAX_TUNNELS', 4096, 16, 1_000_000),
+    // Upgrade hold: how long a request may wait while every endpoint of its
+    // cell refuses connections (of-host being recreated by an update) before
+    // it is answered 503 + Retry-After. 0 disables holding. Capped below
+    // Node's default 300s request timeout, which would cut a longer hold.
+    upstreamHoldMs: integerInRange(
+      env.EDGE_UPSTREAM_HOLD_MS,
+      'EDGE_UPSTREAM_HOLD_MS',
+      60_000,
+      0,
+      300_000
+    ),
+    // Requests held at once across the router. Each pins a client socket
+    // and, for a request with a body, its unread body in kernel buffers;
+    // past this bound a request fails fast with 503 instead of queueing.
+    upstreamHoldMaxRequests: integerInRange(
+      env.EDGE_UPSTREAM_HOLD_MAX_REQUESTS,
+      'EDGE_UPSTREAM_HOLD_MAX_REQUESTS',
+      2000,
+      1,
+      100_000
+    ),
   }
 }

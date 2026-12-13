@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../lib/jobs.mjs'
 import { execText as realExecText } from '../lib/proc.mjs'
-import { performRollback, performUpdate } from '../lib/update.mjs'
+import { performRollback, performUpdate, rolloutStagePlan } from '../lib/update.mjs'
 import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
 const baseServices = [
@@ -2888,5 +2888,48 @@ test('an explicitly emptied generated secret is never overwritten and still fail
     mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
     0,
     'the explicit-empty refusal happens before checkout'
+  )
+})
+
+test('rollout replaces cell-router in its own edge stage before the runtime chain', () => {
+  const model = {
+    services: {
+      postgres: { restart: 'unless-stopped' },
+      plane: { restart: 'unless-stopped' },
+      'cell-init': { restart: 'no' },
+      'of-host': {
+        restart: 'unless-stopped',
+        depends_on: { 'cell-init': { condition: 'service_completed_successfully' } },
+      },
+      'cell-router': {
+        restart: 'unless-stopped',
+        depends_on: { 'cell-init': { condition: 'service_completed_successfully' } },
+      },
+      console: { restart: 'unless-stopped' },
+    },
+  }
+  const stages = rolloutStagePlan(
+    ['postgres', 'plane', 'cell-init', 'of-host', 'cell-router', 'console'],
+    model
+  )
+  // The router restarts while the old of-host still serves (Traefik's retry
+  // covers that gap); the new router then holds requests through the of-host
+  // recreate in the runtime stage.
+  assert.deepEqual(
+    stages.map((stage) => [stage.name, stage.upServices]),
+    [
+      ['control', ['postgres', 'plane']],
+      ['edge', ['cell-router']],
+      ['runtime', ['postgres', 'cell-init', 'of-host']],
+      ['console', ['console']],
+    ]
+  )
+  const edge = stages.find((stage) => stage.name === 'edge')
+  assert.deepEqual(edge.waitServices, ['cell-router'])
+  assert.deepEqual(edge.oneShotServices, [])
+  // Installs without the router keep the three-stage plan.
+  assert.deepEqual(
+    rolloutStagePlan(['postgres', 'plane', 'of-host', 'console'], model).map((stage) => stage.name),
+    ['control', 'runtime', 'console']
   )
 })

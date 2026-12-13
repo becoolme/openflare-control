@@ -249,6 +249,7 @@ const STEP_ORDER = [
   'plan',
   'pull',
   'control',
+  'edge',
   'runtime',
   'console',
   'verify',
@@ -256,8 +257,10 @@ const STEP_ORDER = [
 ]
 
 /** Honest per-stage service impact. The point of the staged rollout is that
- *  only one stage interrupts tenant traffic — the UI must say exactly when
- *  that window is happening instead of hiding behind a single progress bar. */
+ *  only the edge and runtime stages touch tenant traffic (requests are held
+ *  rather than failed, within EDGE_UPSTREAM_HOLD_MS) — the UI must say
+ *  exactly when that window is happening instead of hiding behind a single
+ *  progress bar. */
 const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' | 'tenant' }> = {
   queued: { label: 'queued', impact: 'none' },
   preflight: { label: 'preflight checks', impact: 'none' },
@@ -267,7 +270,8 @@ const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' |
   plan: { label: 'planning reconciliation', impact: 'none' },
   pull: { label: 'pulling images', impact: 'none' },
   control: { label: 'updating control plane', impact: 'management' },
-  runtime: { label: 'updating worker runtime', impact: 'tenant' },
+  edge: { label: 'updating edge router (requests held)', impact: 'tenant' },
+  runtime: { label: 'updating worker runtime (requests held)', impact: 'tenant' },
   console: { label: 'updating console', impact: 'management' },
   verify: { label: 'verifying release', impact: 'none' },
   rollback: { label: 'rolling back to previous release', impact: 'tenant' },
