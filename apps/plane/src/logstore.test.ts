@@ -303,6 +303,105 @@ describe('LogStore', () => {
     }
   })
 
+  it('does not leak another team\u2019s outcome into an invocation summary', () => {
+    const f = fixture()
+    try {
+      const tsMs = now + 20
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({
+          seq: 1,
+          teamId: 'team-a',
+          workerId: 'team-a:api',
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          tsMs,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url: 'https://team-a.example/request-a',
+            cpuMs: 2,
+            wallMs: 20,
+            scriptVersion: 'v-a',
+            clientIp: '203.0.113.10',
+            geo: { country: 'DE', asn: 64500 },
+          },
+        }),
+      ])
+      // Written second, so this row has the higher id at the same millisecond
+      // and must not be picked up for team-a's group.
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({
+          seq: 2,
+          teamId: 'team-b',
+          workerId: 'team-b:api',
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'error',
+          status: 502,
+          tsMs,
+          meta: {
+            trigger: 'scheduled',
+            method: 'POST',
+            url: 'https://team-b.example/request-b',
+            cpuMs: 9,
+            wallMs: 99,
+            scriptVersion: 'v-b',
+            clientIp: '203.0.113.99',
+            geo: { country: 'FR', asn: 64599 },
+          },
+        }),
+      ])
+
+      const teamA = f.store.invocationPage({ teamIds: ['team-a'], limit: 10 })
+      expect(teamA.invocations).toHaveLength(1)
+      expect(teamA.invocations[0]).toMatchObject({
+        invocationId: 'inv-shared',
+        teamId: 'team-a',
+        workerId: 'team-a:api',
+        cellId: 'cell-a',
+        trigger: 'http',
+        method: 'GET',
+        url: 'https://team-a.example/request-a',
+        status: 200,
+        outcome: 'ok',
+        cpuMs: 2,
+        wallMs: 20,
+        scriptVersion: 'v-a',
+        clientIp: '203.0.113.10',
+        country: 'DE',
+        asn: 64500,
+      })
+      expect(teamA.invocations[0]!.url).not.toContain('team-b')
+      expect(teamA.invocations[0]!.clientIp).not.toBe('203.0.113.99')
+
+      const teamB = f.store.invocationPage({ teamIds: ['team-b'], limit: 10 })
+      expect(teamB.invocations).toHaveLength(1)
+      expect(teamB.invocations[0]).toMatchObject({
+        teamId: 'team-b',
+        url: 'https://team-b.example/request-b',
+        status: 502,
+        outcome: 'error',
+        clientIp: '203.0.113.99',
+        country: 'FR',
+      })
+
+      // Without a team filter the two groups are still separate, and each
+      // group must carry its own outcome fields.
+      const all = f.store.invocationPage({ limit: 10 }).invocations
+      expect(all).toHaveLength(2)
+      expect(all.find((row) => row.teamId === 'team-a')?.url).toBe(
+        'https://team-a.example/request-a'
+      )
+      expect(all.find((row) => row.teamId === 'team-b')?.url).toBe(
+        'https://team-b.example/request-b'
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('rejects stats aggregation with too many distinct groups', () => {
     const f = fixture()
     try {
@@ -331,6 +430,84 @@ describe('LogStore', () => {
         { intervalMs: 60_000, groupBy: 'level' }
       )
       expect(buckets[0]!.total).toBe(MAX_STATS_GROUPS + 5)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('scopes the outcome lookup to the invocation group worker and cell', () => {
+    const f = fixture()
+    try {
+      const tsMs = now + 20
+      const outcomeRecord = (overrides: Partial<LogWriteRecord>, url: string): LogWriteRecord =>
+        record({
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          tsMs,
+          ...overrides,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url,
+            clientIp: url.includes('first') ? '203.0.113.10' : '203.0.113.99',
+          },
+        })
+      f.store.writeBatch('cell-a', 'boot-1', [
+        outcomeRecord({ seq: 1 }, 'https://first.example/request'),
+      ])
+      // Same team, same invocation id and millisecond, but a different
+      // worker (written later, so it has the higher id). It must not supply
+      // the outcome fields for the first worker's group either.
+      f.store.writeBatch('cell-a', 'boot-1', [
+        outcomeRecord({ seq: 2, workerId: 'team-a:other' }, 'https://second.example/request'),
+      ])
+
+      // A worker-scoped query (as a worker token makes) must get its own
+      // worker's outcome, not the later row from the other worker.
+      const workerPage = f.store.invocationPage({
+        teamIds: ['team-a'],
+        workerIds: ['team-a:api'],
+        limit: 10,
+      })
+      expect(workerPage.invocations).toHaveLength(1)
+      expect(workerPage.invocations[0]).toMatchObject({
+        workerId: 'team-a:api',
+        cellId: 'cell-a',
+        url: 'https://first.example/request',
+        clientIp: '203.0.113.10',
+      })
+
+      // Same worker as the first row, but on a different cell.
+      f.store.writeBatch('cell-b', 'boot-1', [
+        outcomeRecord({ seq: 3 }, 'https://third.example/request'),
+      ])
+
+      const cellAPage = f.store.invocationPage({
+        teamIds: ['team-a'],
+        workerIds: ['team-a:api'],
+        cellId: 'cell-a',
+        limit: 10,
+      })
+      expect(cellAPage.invocations).toHaveLength(1)
+      expect(cellAPage.invocations[0]).toMatchObject({
+        cellId: 'cell-a',
+        url: 'https://first.example/request',
+        clientIp: '203.0.113.10',
+      })
+
+      const cellBPage = f.store.invocationPage({
+        teamIds: ['team-a'],
+        workerIds: ['team-a:api'],
+        cellId: 'cell-b',
+        limit: 10,
+      })
+      expect(cellBPage.invocations).toHaveLength(1)
+      expect(cellBPage.invocations[0]).toMatchObject({
+        cellId: 'cell-b',
+        url: 'https://third.example/request',
+      })
     } finally {
       f.cleanup()
     }
