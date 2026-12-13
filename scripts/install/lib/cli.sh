@@ -806,19 +806,35 @@ ofctl_backup_copy_artifact() {
       "$dest already exists with a different digest; move it aside or choose another --output"
   fi
 
-  tmp="$output/.$file.part.$$"
+  # The copy lands in a private 0700 directory inside the output, not in the
+  # output itself: docker cp applies the artifact's archived mode to the
+  # extracted file, so without the directory the plaintext bytes (encryption
+  # is opt-in) are readable to other local users for the whole copy/hash
+  # window before the chmod below. The directory closes that window no
+  # matter what mode the archive carries.
+  local partdir
+  partdir=$(mktemp -d "$output/.ofctl-copy.XXXXXX") || \
+    die_unavailable 'E_BACKUP_COPY' "unable to create a private copy directory in $output"
+  tmp="$partdir/$file"
   if ! installer_controlled_docker cp "$container:/backups-ro/$file" "$tmp"; then
-    rm -f -- "$tmp" 2>/dev/null || true
+    rm -rf -- "$partdir" 2>/dev/null || true
     die_unavailable 'E_BACKUP_COPY' "unable to copy $file from container $container"
   fi
   actual=$(ofctl_sha256_file "$tmp") || exit $?
   if [[ $actual != "$sha" ]]; then
-    rm -f -- "$tmp" 2>/dev/null || true
+    rm -rf -- "$partdir" 2>/dev/null || true
     die_unavailable 'E_BACKUP_VERIFY' \
       "artifact digest mismatch: the backup job recorded $sha but the copied bytes hash to $actual"
   fi
-  chmod 0600 "$tmp" || die_unavailable 'E_BACKUP_COPY' "unable to chmod $tmp"
-  mv -f -- "$tmp" "$dest" || die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $dest"
+  if ! chmod 0600 "$tmp"; then
+    rm -rf -- "$partdir" 2>/dev/null || true
+    die_unavailable 'E_BACKUP_COPY' "unable to chmod $tmp"
+  fi
+  if ! mv -f -- "$tmp" "$dest"; then
+    rm -rf -- "$partdir" 2>/dev/null || true
+    die_unavailable 'E_BACKUP_COPY' "unable to move $tmp to $dest"
+  fi
+  rmdir -- "$partdir" 2>/dev/null || true
 
   sidecar="$dest.sha256"
   tmp="$sidecar.part.$$"
