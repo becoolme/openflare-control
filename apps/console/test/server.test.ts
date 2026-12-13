@@ -52,14 +52,22 @@ describe('console proxy surface', () => {
     expect(source).toContain("update.upstream === '/v1/update'")
   })
 
-  it('enforces the installation.update.start step-up hook before snapshotting or updating', () => {
-    expect(source).toContain("UPDATE_START_STEP_UP_PATH = '/api/v1/system/update/start'")
-    expect(source).toContain('authorizeUpdateStart')
+  it('enforces installation step-up hooks before snapshotting or updating', () => {
+    for (const [upstream, hook] of [
+      ['/v1/update', '/api/v1/system/update/start'],
+      ['/v1/update-channel', '/api/v1/system/update/channel'],
+      ['/v1/edge-mode', '/api/v1/system/update/edge-mode'],
+      ['/v1/scale-zero', '/api/v1/system/update/scale-zero'],
+    ] as const) {
+      expect(source).toContain(`'${upstream}': '${hook}'`)
+    }
+    expect(source).toContain('authorizeUpdateStepUp')
     expect(source).toContain('x-openflare-step-up')
     // The hook runs before the pre-upgrade backup and the updater proxy.
-    expect(source.indexOf('authorizeUpdateStart(req, res, sessionToken)')).toBeLessThan(
-      source.indexOf('runPreUpgradeBackup()', source.indexOf('async function serveUpdate'))
-    )
+    const serve = source.indexOf('async function serveUpdate')
+    expect(
+      source.indexOf('authorizeUpdateStepUp(req, res, sessionToken, stepUpPath)', serve)
+    ).toBeLessThan(source.indexOf('runPreUpgradeBackup()', serve))
     expect(source).toContain('`Session ${sessionToken}`')
   })
 })

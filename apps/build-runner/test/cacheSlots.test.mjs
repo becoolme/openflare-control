@@ -118,7 +118,15 @@ function fakeWorker() {
 }
 
 /**
- * @param {{ cacheRoot: string, clock?: ManualClock, workerIdleMs?: number, leaseMs?: number }} options
+ * @param {{
+ *   cacheRoot: string,
+ *   clock?: ManualClock,
+ *   workerIdleMs?: number,
+ *   leaseMs?: number,
+ *   metadataScanMaxEntries?: number,
+ *   readMetadataFile?: (path: string) => Promise<Record<string, unknown> | null>,
+ *   logger?: { info(message: string): void, warn(message: string): void, error(message: string): void },
+ * }} options
  */
 function manager(options) {
   return new BuildCacheSlotManager({
@@ -126,7 +134,13 @@ function manager(options) {
     clock: options.clock ?? new ManualClock(),
     workerIdleMs: options.workerIdleMs ?? 60_000,
     leaseMs: options.leaseMs ?? 10_000,
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    ...(options.metadataScanMaxEntries === undefined
+      ? {}
+      : { metadataScanMaxEntries: options.metadataScanMaxEntries }),
+    ...(options.readMetadataFile === undefined
+      ? {}
+      : { readMetadataFile: options.readMetadataFile }),
+    logger: options.logger ?? { info: () => {}, warn: () => {}, error: () => {} },
   })
 }
 
@@ -423,6 +437,77 @@ test('protection leases are written atomically, renewed explicitly and cleared o
     const released = await readBuildCacheMetadataFile(metadataPath)
     assert.equal(released?.lease, null)
     assert.equal(await handle.renewLease(), false)
+    await slots.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('one acquire reads a bounded subset of a large cache metadata directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-scan-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const layout = await ensureBuildCacheLayout(cacheRoot)
+    // One tenant retained many small identities, as distinct build
+    // arguments can. Each one costs a metadata document but almost no bytes,
+    // so byte-based eviction alone would never prune them.
+    const retained = 40
+    for (let index = 0; index < retained; index += 1) {
+      const storage = index.toString(16).padStart(64, '0')
+      await writeBuildCacheMetadataFile(join(layout.metaDir, `${storage}.json`), {
+        version: 1,
+        storageId: storage,
+        cacheScope: 'a'.repeat(64),
+        owner: owner(),
+        dockerfilePath: 'Dockerfile',
+        target: null,
+        platform: 'linux/amd64',
+        buildArgsHash: 'b'.repeat(64),
+        strategy: { kind: 'dockerfile', version: 'dockerfile-v1' },
+        builder: { buildkitVersion: 'moby/buildkit:test', frontend: 'dockerfile.v0' },
+        secretGeneration: 'd'.repeat(64),
+        createdAt: new Date(START - 10_000).toISOString(),
+        lastUsedAt: new Date(START - 1_000 - index).toISOString(),
+        lastBuildId: null,
+        lastDeploymentId: null,
+        sizeBytes: 0,
+        state: 'idle',
+        lease: null,
+      })
+    }
+
+    let reads = 0
+    /** @type {string[]} */
+    const warnings = []
+    const slots = manager({
+      cacheRoot,
+      metadataScanMaxEntries: 4,
+      readMetadataFile: async (path) => {
+        reads += 1
+        return readBuildCacheMetadataFile(path)
+      },
+      logger: {
+        info: () => {},
+        warn: (message) => warnings.push(message),
+        error: () => {},
+      },
+    })
+    const worker = fakeWorker()
+
+    const first = await slots.acquire(acquireInput(worker, { n: 1 }))
+    assert.equal(reads, 4)
+    // The examined documents carry another generation than the claim.
+    assert.equal(first.cacheValidation.secretGenerationChanged, true)
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0] ?? '', /40 documents/)
+    await first.release()
+
+    // Still bounded on the next build, and the truncation warning is not
+    // repeated on every acquire.
+    const second = await slots.acquire(acquireInput(worker, { n: 2 }))
+    assert.equal(reads, 8)
+    assert.equal(warnings.length, 1)
+    await second.release()
     await slots.close()
   } finally {
     await rm(root, { recursive: true, force: true })

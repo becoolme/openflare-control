@@ -14,11 +14,13 @@ declare class Buffer extends Uint8Array {
 declare const process: {
   env: Record<string, string | undefined>
   pid: number
+  platform: string
   execPath: string
   exitCode: number | undefined
   cwd(): string
   getuid?(): number
   getgid?(): number
+  kill(pid: number, signal?: string): void
   on(signal: string, listener: () => void): void
 }
 
@@ -163,15 +165,19 @@ declare module 'node:util' {
 
 declare module 'node:child_process' {
   export interface ChildProcessWithoutNullStreams {
+    pid: number | undefined
     stdin: {
       on(event: 'error', listener: (error: Error) => void): void
       end(data: string): void
+      destroy(): void
     } | null
     stdout: {
       on(event: 'data', listener: (chunk: Uint8Array) => void): void
+      destroy(): void
     }
     stderr: {
       on(event: 'data', listener: (chunk: Uint8Array) => void): void
+      destroy(): void
     }
     kill(signal?: string): boolean
     on(event: 'error', listener: (error: Error) => void): void
@@ -186,6 +192,7 @@ declare module 'node:child_process' {
       shell?: false
       stdio?: ['ignore' | 'pipe', 'pipe', 'pipe']
       windowsHide?: boolean
+      detached?: boolean
     }
   ): ChildProcessWithoutNullStreams
 }

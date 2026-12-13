@@ -138,6 +138,7 @@ export interface StandaloneContainer {
   template?: {
     id: string
     major: string
+    unverifiedConnectionPort?: string | null
     passwordEnv?: string | null
     connection: TemplateConnection | null
   } | null
@@ -148,6 +149,7 @@ export interface ContainerPublicPort {
   hostPort: number
   /** Cell public address; null while the cell does not serve public TCP. */
   address: string | null
+  showUnverifiedConnection?: boolean
   allowCidrs: string[]
   openToInternet: boolean
   /** SUSPENDED: kept but not served (cell disabled public TCP or moved the pool). */

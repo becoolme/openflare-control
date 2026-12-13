@@ -84,6 +84,13 @@ export interface GitWebhookEvent {
   commitSha: string | null
   beforeCommitSha?: string | null
   actorLogin?: string | null
+  /**
+   * Set by the webhook ingress after it verified that the event sender holds
+   * write (or higher) permission on the repository. A fork pull request label
+   * only approves a preview when this is true; an absent or unverified sender
+   * fails closed.
+   */
+  labelApprovalAuthorized?: boolean
   /** Head-commit message provenance copied into deployment history. */
   commitMessage?: string | null
   /** Author login reported by the forge for the head commit. */

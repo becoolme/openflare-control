@@ -78,6 +78,20 @@ describe('generated Dockerfile invariants', () => {
     if (!detection.ok) throw new Error('plan failed')
     expect(detection.plan.dockerfile).not.toContain('secret.example.test')
   })
+
+  it('does not interpolate an unsafe Go command directory into RUN shell syntax', async () => {
+    const segment = 'server$(id)'
+    const result = await planAppBuild({
+      files: [`cmd/${segment}/main.go`, 'go.mod'],
+      read: async () => 'module example.com/app\n\ngo 1.23\n',
+    })
+    if (!result.ok) throw new Error('plan failed')
+    expect(result.plan.dockerfile).toContain(
+      `RUN go build -trimpath -ldflags="-s -w" -o /out/app '.'`
+    )
+    expect(result.plan.dockerfile).not.toContain(segment)
+    expect(result.plan.detection?.confidence).toBe('low')
+  })
 })
 
 describe('overrides', () => {

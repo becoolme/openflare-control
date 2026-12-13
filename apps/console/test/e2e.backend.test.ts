@@ -70,6 +70,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
   let SESSION = ''
   const extraConsoles: ChildProcess[] = []
   const suffix = Math.random().toString(16).slice(2, 8)
+  /** In-process TXT records for hostname verification (no real DNS). */
+  const txt = new Map<string, string[][]>()
   const cell = `ce2e-${suffix}`
   const team = `ce2e-team-${suffix}`
 
@@ -94,6 +96,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
       signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
       metrics: testMetricsStore(),
+      resolveHostnameTxt: async (name: string) => txt.get(name) ?? [],
       // Bind-time repository checks hit GitHub; answer them in-process.
       gitBinding: createGitHubBindingTestDeps().deps,
       // Mirror the one-click deployment: worker creation auto-attaches
@@ -728,6 +731,44 @@ maybe('console backend e2e (real plane + real console server)', () => {
         mode: 'grace',
         resource: '/api/v1/system/update/start',
       })
+      // Channel, edge-mode and scale-zero are installation mutations too:
+      // each hook refuses before the privileged updater is touched.
+      const updateMutations = [
+        {
+          path: '/api/update/channel',
+          action: 'installation.update_channel.set',
+          resource: '/api/v1/system/update/channel',
+          body: { channel: 'rc', confirmChannel: 'rc' },
+        },
+        {
+          path: '/api/update/edge-mode',
+          action: 'installation.edge_mode.set',
+          resource: '/api/v1/system/update/edge-mode',
+          body: { mode: 'dns-only', confirmMode: 'dns-only' },
+        },
+        {
+          path: '/api/update/scale-zero',
+          action: 'installation.scale_zero.set',
+          resource: '/api/v1/system/update/scale-zero',
+          body: { enabled: false, confirmEnabled: false },
+        },
+      ] as const
+      const updateMutation = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+        fetch(`http://127.0.0.1:${updaterConsolePort}${path}`, {
+          method: 'POST',
+          headers: { ...json, ...csrf, cookie: rotated, ...headers },
+          body: JSON.stringify(body),
+        })
+      for (const mutation of updateMutations) {
+        const refused = await updateMutation(mutation.path, mutation.body)
+        expect(refused.status).toBe(403)
+        expect((await refused.json()).error).toMatchObject({
+          code: 'OF_STEP_UP_REQUIRED',
+          action: mutation.action,
+          mode: 'grace',
+          resource: mutation.resource,
+        })
+      }
       expect(updaterHitsLocal).toEqual([])
       expect(
         (await pool.query('select id, status from plane_backup_jobs order by requested_at')).rows
@@ -739,7 +780,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       // `always` action, which the proxy forwards with the retried request.
       await pool.query(
         `insert into plane_step_up_policy (id, actions)
-         values (1, '{"audit.read":"always","installation.update.start":"always"}')
+         values (1, '{"audit.read":"always","installation.update.start":"always","installation.update_channel.set":"always","installation.edge_mode.set":"always","installation.scale_zero.set":"always"}')
          on conflict (id) do update set actions = excluded.actions`
       )
       const refused = await nav('/api/v1/audit-events', { cookie: rotated })
@@ -784,6 +825,16 @@ maybe('console backend e2e (real plane + real console server)', () => {
         mode: 'always',
         resource: '/api/v1/system/update/start',
       })
+      for (const mutation of updateMutations) {
+        const asked = await updateMutation(mutation.path, mutation.body)
+        expect(asked.status).toBe(403)
+        expect((await asked.json()).error).toMatchObject({
+          code: 'OF_STEP_UP_REQUIRED',
+          action: mutation.action,
+          mode: 'always',
+          resource: mutation.resource,
+        })
+      }
       expect(updaterHits).toEqual([])
       let recoveryIndex = 1
       const mintUpdate = async () => {
@@ -1598,12 +1649,50 @@ maybe('console backend e2e (real plane + real console server)', () => {
       hostname: 'extra.example.com',
     })
     expect(attach.status).toBe(201)
-
-    // attaching the same name to another worker conflicts with a readable message
+    const ownerChallenge = (
+      attach.body.data as never as { verification: { name: string; value: string } }
+    ).verification
     expect(
       (await api('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: 'e2e-other' }))
         .status
     ).toBe(201)
+    const claimRow = async () =>
+      (
+        await pool.query(
+          'select worker_id, status, verification_token from plane_hostnames where hostname=$1',
+          ['extra.example.com']
+        )
+      ).rows
+
+    // a pending claim does not block: another worker gets its own TXT
+    // challenge, and the pending claim holder's row is untouched
+    const squatted = await claimRow()
+    expect(squatted).toEqual([
+      {
+        worker_id: `${team}:e2e-hosts`,
+        status: 'PENDING',
+        verification_token: ownerChallenge.value,
+      },
+    ])
+    const challenger = await api('POST', `${wpath('e2e-other')}/hostnames`, {
+      hostname: 'extra.example.com',
+    })
+    expect(challenger.status).toBe(201)
+    const challenge = challenger.body.data as never as {
+      status: string
+      verification: { name: string; value: string }
+    }
+    expect(challenge.status).toBe('PENDING')
+    expect(challenge.verification.name).toBe(ownerChallenge.name)
+    expect(challenge.verification.value).not.toBe(ownerChallenge.value)
+    expect(await claimRow()).toEqual(squatted)
+
+    // once the claim holder proves DNS control (the Verify button), attaching
+    // the same name to another worker conflicts with a readable message
+    txt.set(ownerChallenge.name, [[ownerChallenge.value]])
+    expect(
+      (await api('POST', `${wpath('e2e-hosts')}/hostnames/extra.example.com/verify`)).status
+    ).toBe(200)
     const conflict = await api('POST', `${wpath('e2e-other')}/hostnames`, {
       hostname: 'extra.example.com',
     })

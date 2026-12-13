@@ -696,6 +696,7 @@ describe('public TCP access card', () => {
     ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
     template: {
       id: 'postgres',
+      unverifiedConnectionPort: 'pg',
       major: '18',
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
@@ -766,6 +767,9 @@ describe('public TCP access card', () => {
     api.mockResolvedValue({})
     const w = mountCard(db)
     await w.get('[data-internal-port="pg"] button').trigger('click')
+    const hint = w.get('input[type="checkbox"]')
+    expect((hint.element as HTMLInputElement).checked).toBe(false)
+    await hint.setValue(true)
     expect(w.text()).toContain('203.0.113.5/32')
     expect(w.text()).toContain('/128')
     expect(w.text()).toContain('0.0.0.0/0')
@@ -783,7 +787,12 @@ describe('public TCP access card', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`${base}/public-ports`, {
       method: 'POST',
-      body: { portName: 'pg', allowCidrs: ['0.0.0.0/0'], confirmOpenToInternet: true },
+      body: {
+        portName: 'pg',
+        showUnverifiedConnection: true,
+        allowCidrs: ['0.0.0.0/0'],
+        confirmOpenToInternet: true,
+      },
     })
     expect(w.emitted('changed')).toHaveLength(1)
   })
@@ -796,6 +805,62 @@ describe('public TCP access card', () => {
     expect(w.text()).toContain('invalid prefix length')
     expect(w.text()).toContain('"nope" is not an IP address')
   })
+
+  it('discards a pending reveal after switching containers', async () => {
+    let finish!: (value: unknown) => void
+    api.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    const w = mountCard(db)
+    await w.get('[data-test="toggle-password"]').trigger('click')
+    await w.setProps({ apiPath: base + '-other' })
+    finish({ name: 'POSTGRES_PASSWORD', value: 'old-secret', connection: db.template.connection })
+    await flushPromises()
+    expect(w.find('[data-revealed-password]').exists()).toBe(false)
+  })
+
+  it.each([true, false])(
+    'only sends an edited connection preference (toggle %s)',
+    async (toggle) => {
+      api.mockResolvedValue({})
+      const w = mountCard({
+        ...db,
+        publicPorts: [
+          {
+            portName: 'pg',
+            hostPort: 20100,
+            address: '203.0.113.10',
+            status: 'ACTIVE',
+            allowCidrs: ['198.51.100.0/24'],
+            showUnverifiedConnection: true,
+          },
+        ],
+      })
+      await w
+        .get('[data-public-port="pg"]')
+        .findAll('button')
+        .find((b) => b.text() === 'Edit')!
+        .trigger('click')
+      const hint = w.get('input[type="checkbox"]')
+      expect((hint.element as HTMLInputElement).checked).toBe(true)
+      if (toggle) await hint.setValue(false)
+      await w.get('textarea[aria-label="Allowed CIDRs"]').setValue('192.0.2.1/32')
+      await w
+        .findAll('button')
+        .find((b) => b.text() === 'Save')!
+        .trigger('click')
+      await flushPromises()
+      expect(api).toHaveBeenCalledWith(`${base}/public-ports/pg`, {
+        method: 'PATCH',
+        body: {
+          allowCidrs: ['192.0.2.1/32'],
+          ...(toggle ? { showUnverifiedConnection: false } : {}),
+        },
+      })
+    }
+  )
 
   it('copies the full public URI from the exposed port row', async () => {
     const exposedPg = {

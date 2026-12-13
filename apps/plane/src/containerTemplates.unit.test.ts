@@ -259,10 +259,17 @@ describe('container templates', () => {
       public: null,
       cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
     })
-    expect(
-      templateConnection('postgres', 'db', spec, { address: '2001:db8::1', hostPort: 20003 })
-        ?.public
-    ).toBe('postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer')
+    const endpoint = { address: '2001:db8::1', hostPort: 20003 }
+    expect(templateConnection('postgres', 'db', spec, endpoint)).toEqual(
+      templateConnection('postgres', 'db', spec, null)
+    )
+    expect(templateConnection('mysql', 'db', spec, endpoint, 'pw', true)).toMatchObject({
+      public: 'mysql://root:pw@[2001:db8::1]:20003/app',
+      cli: 'mysql -h 2001:db8::1 -P 20003 -u root -p app',
+    })
+    expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
+      'postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer'
+    )
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
       templateConnection(

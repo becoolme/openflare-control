@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, databaseId, mapOp, opExpiresAt, parse, readJson, rows } from './context.js'
-import { filterOpsForApiKey, requireApiKeyOp } from './apiKeys.js'
+import { filterOpsForApiKey, requireApiKeyOp, reauthorizeApiKeyAfterWait } from './apiKeys.js'
 
 const expires = opExpiresAt
 
@@ -180,12 +180,17 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('id')
     const waitMs = Math.min(Math.max(Number(c.req.query('waitMs') ?? '0') || 0, 0), 30_000)
     const deadline = Date.now() + waitMs
+    let waited = false
     for (;;) {
       const found = await findOp(deps, cell, id)
       if (!found) throw new OfControlError(404, 'Op not found')
       if (found.op.status !== 'PENDING' || Date.now() >= deadline) {
+        // A result learned only after waiting must not reach a credential
+        // whose revocation or narrowing landed during the wait.
+        if (waited) await reauthorizeApiKeyAfterWait(c, deps)
         return c.json({ data: found })
       }
+      waited = true
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
   })

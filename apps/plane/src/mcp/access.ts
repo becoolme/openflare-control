@@ -71,6 +71,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'DELETE /api/v1/auth/member-api-keys/:id': authUnavailable,
   'POST /api/v1/cli-auth/approve': authUnavailable,
   'POST /api/v1/cli-auth/exchange': authUnavailable,
+  'DELETE /api/v1/cli-auth/pending': authUnavailable,
 
   // Cell, edge-router and per-worker control-plane credentials.
   'POST /api/v1/cells/:cellId/token': authUnavailable,
@@ -205,10 +206,22 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/system/advisories': reviewedAllowed,
   'POST /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
   'DELETE /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
-  // The console's updater proxy is not a management operation; this hook only
-  // enforces the installation.update.start step-up policy before the console
-  // calls the privileged updater sidecar.
+  // The console's updater proxy is not a management operation; these hooks
+  // only enforce the installation.* step-up policies before the console calls
+  // the privileged updater sidecar.
   'POST /api/v1/system/update/start': {
+    available: false,
+    reason: 'installation updates run outside the management API through the console updater proxy',
+  },
+  'POST /api/v1/system/update/channel': {
+    available: false,
+    reason: 'installation updates run outside the management API through the console updater proxy',
+  },
+  'POST /api/v1/system/update/edge-mode': {
+    available: false,
+    reason: 'installation updates run outside the management API through the console updater proxy',
+  },
+  'POST /api/v1/system/update/scale-zero': {
     available: false,
     reason: 'installation updates run outside the management API through the console updater proxy',
   },
