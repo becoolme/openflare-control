@@ -709,6 +709,76 @@ maybe('TOTP second factor e2e', () => {
     expect(await principalRow()).toBeUndefined()
   })
 
+  it('member MFA reset rolls back factor clearing when a revocation step fails', async () => {
+    const { login, credential } = await newMember('atomic')
+    const first = await signIn(login, credential)
+    const enrolled = await enroll(first.token, credential)
+    const sessionHash = sha256(enrolled.token)
+    await pool.query(
+      `insert into plane_member_api_keys (id, login, label, token_hash, token_prefix, scopes, expires_at)
+       values ($1,$2,'atomic-key',$3,'ofp_atomic','["*"]', now() + interval '1 day')`,
+      [`mk${sha256(login).slice(0, 20)}`, login, sha256(`key-${login}`)]
+    )
+
+    // Fault injection: abort the transaction exactly at the member's
+    // session revocation. Atomic clearing+revocation must then roll every
+    // write back — factor rows, the live session and the member API key all
+    // survive untouched — where a split commit would leave the factors
+    // deleted and the session briefly upgraded before the failure.
+    const blocker = `ofc_block_${suffix}`.replaceAll('-', '_')
+    await pool.query(`
+      create or replace function ${blocker}() returns trigger as $func$
+      begin
+        if old.revoked_at is null and new.revoked_at is not null
+           and new.principal_kind='member' and new.login='${login}' then
+          raise exception 'ofc injected revocation failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    try {
+      await pool.query(
+        `create trigger ${blocker} before update on plane_console_sessions
+          for each row execute function ${blocker}()`
+      )
+      const failed = await call('DELETE', `/api/v1/members/${login}/mfa`, admin)
+      expect(failed.status, failed.text).toBeGreaterThanOrEqual(500)
+
+      const factorRows = await pool.query(
+        `select count(*)::int as n from plane_mfa_totp where principal_kind='member' and login=$1`,
+        [login]
+      )
+      expect(factorRows.rows[0].n).toBe(1)
+      const sessionRow = await pool.query(
+        'select revoked_at from plane_console_sessions where id_hash=$1',
+        [sessionHash]
+      )
+      expect(sessionRow.rows[0]?.revoked_at ?? null).toBeNull()
+      const keyRow = await pool.query(
+        'select revoked_at from plane_member_api_keys where login=$1',
+        [login]
+      )
+      expect(keyRow.rows[0]?.revoked_at ?? null).toBeNull()
+    } finally {
+      await pool.query(`drop trigger if exists ${blocker} on plane_console_sessions`)
+      await pool.query(`drop function if exists ${blocker}()`)
+    }
+
+    // Without the injection the reset is the normal all-or-nothing commit.
+    const reset = await call('DELETE', `/api/v1/members/${login}/mfa`, admin)
+    expect(reset.status, reset.text).toBe(200)
+    expect(reset.body.data.sessionsRevoked).toBeGreaterThanOrEqual(1)
+    const factorRows = await pool.query(
+      `select count(*)::int as n from plane_mfa_totp where principal_kind='member' and login=$1`,
+      [login]
+    )
+    expect(factorRows.rows[0].n).toBe(0)
+    const keyRow = await pool.query('select revoked_at from plane_member_api_keys where login=$1', [
+      login,
+    ])
+    expect(keyRow.rows[0]?.revoked_at).not.toBeNull()
+  })
+
   it('counts concurrent attempts before evaluating them', async () => {
     const since = new Date(Date.now() - 1000)
     const { login, credential } = await newMember('burst')
