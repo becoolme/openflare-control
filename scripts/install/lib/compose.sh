@@ -293,8 +293,19 @@ compose_fetch_release_image_digests_or_die() {
   fi
   err="$INSTALLER_TMPDIR/release-image-digests.curl.err"
   url=$(compose_release_image_digests_url)
-  if ! curl -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 \
-      "${INSTALLER_CURL_CA_ARGS[@]}" -o "$INSTALLER_TMPDIR/release-image-digests.txt" "$url" 2>"$err"; then
+  # curl's --max-filesize is not enforced for chunked responses, so the
+  # download streams through a byte-capped sink: anything beyond 64 KiB dies
+  # in the pipe before it reaches the disk, and the exact size is checked
+  # before the evidence is trusted. The subshell keeps pipefail local.
+  local digests_file="$INSTALLER_TMPDIR/release-image-digests.txt" dl_rc=0 dl_size=0
+  : >"$digests_file"
+  ( set -o pipefail; curl -fsSL --connect-timeout 5 --max-time 20 \
+      "${INSTALLER_CURL_CA_ARGS[@]}" "$url" 2>"$err" | head -c 65537 >>"$digests_file" ) || dl_rc=$?
+  dl_size=$(stat -c %s "$digests_file" 2>/dev/null || stat -f %z "$digests_file" 2>/dev/null || echo 0)
+  if (( dl_size > 65536 )); then
+    die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence exceeded the 64 KiB installer bound for $OPENFLARE_VERSION ($url); refusing to pull unverifiable release images"
+  fi
+  if (( dl_rc != 0 )); then
     print_file_tail_sanitized "$err" 40 >&2
     die_unavailable 'E_IMAGE_DIGEST' "unable to download the release image digest evidence for $OPENFLARE_VERSION ($url); refusing to pull unverifiable release images"
   fi
@@ -1010,6 +1021,22 @@ edge_https_request() {
   EDGE_HTTPS_STATUS=${status:-000}
   EDGE_HTTPS_RC=$rc
   EDGE_HTTPS_ERROR=$(cat "$err_file" 2>/dev/null || true)
+  # curl's --max-filesize is not enforced for chunked responses, so the body
+  # file is the authoritative bound before anything greps it — the same
+  # enforcement the plane API path applies. An oversized probe body is a
+  # failed probe, not a fatal error: the caller already treats unreachable
+  # edges as a retryable state.
+  local probe_size=0
+  if [[ -f $body_file ]]; then
+    probe_size=$(stat -c %s "$body_file" 2>/dev/null || stat -f %z "$body_file" 2>/dev/null || echo 0)
+  fi
+  if (( probe_size > 1048576 )); then
+    : >"$body_file"
+    EDGE_HTTPS_STATUS=000
+    EDGE_HTTPS_RC=63
+    EDGE_HTTPS_ERROR='edge probe response body exceeded the 1 MiB installer bound'
+    return 63
+  fi
   return "$rc"
 }
 

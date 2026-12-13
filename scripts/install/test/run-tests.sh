@@ -5894,6 +5894,73 @@ test_install_lock_concurrency_and_stale_reclaim() {
 }
 
 
+test_chunked_download_byte_caps() {
+  test_begin 'chunked responses cannot bypass the digest download and edge probe byte caps (#873, #860)'
+  local asset_dir="$TEST_TMP/chunked-caps"
+  mkdir -p "$asset_dir"
+  INSTALLER_TMPDIR="$asset_dir/tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  OPENFLARE_VERSION=v9.9.9
+  INSTALLER_CURL_CA_ARGS=()
+
+  # --- #873: a chunked digest response streaming past 64 KiB dies in the
+  # pipe, and what little reached the disk is never trusted. The mock streams
+  # 70 KiB on stdout, the shape the byte-capped pipeline consumes.
+  curl() {
+    head -c 70000 /dev/zero | tr '\0' 'x'
+    return 0
+  }
+  local cap_fail=0
+  expect_failure_with 'exceeded the 64 KiB installer bound' \
+    compose_fetch_release_image_digests_or_die || cap_fail=1
+  local size
+  size=$(stat -c %s "$INSTALLER_TMPDIR/release-image-digests.txt" 2>/dev/null \
+    || stat -f %z "$INSTALLER_TMPDIR/release-image-digests.txt" 2>/dev/null || echo 0)
+  if (( size > 65537 )); then
+    test_fail "digest evidence file grew beyond the capped sink residue: $size bytes"
+    cap_fail=1
+  fi
+  unset -f curl
+  (( cap_fail == 0 )) || return 1
+
+  # --- #860: a chunked probe body past 1 MiB fails the probe instead of
+  # being grepped. The mock edge_curl writes an oversized body and reports
+  # success, exactly what a chunked response bypassing --max-filesize does.
+  edge_curl() {
+    local out=''
+    while (($#)); do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        -w) shift 2 ;;
+        --cacert|--connect-timeout|--max-time|--resolve) shift 2 ;;
+        -*) shift ;;
+        *) shift ;;
+      esac
+    done
+    if [[ -n $out ]]; then
+      head -c 1100000 /dev/zero | tr '\0' 'y' >"$out"
+    fi
+    printf '200'
+    return 0
+  }
+  installer_prepare_tls_ca_bundle_or_die() { : >"$INSTALLER_TMPDIR/installer-ca-bundle.pem"; }
+  local body_file="$INSTALLER_TMPDIR/probe-body" err_file="$INSTALLER_TMPDIR/probe.err"
+  edge_https_request 'edge.example.com' '/' '' "$body_file" "$err_file" || true
+  local probe_fail=0
+  if [[ $EDGE_HTTPS_RC != 63 || $EDGE_HTTPS_STATUS != 000 ]]; then
+    test_fail "oversized probe body was not refused: rc=$EDGE_HTTPS_RC status=$EDGE_HTTPS_STATUS"
+    probe_fail=1
+  fi
+  local probe_size
+  probe_size=$(stat -c %s "$body_file" 2>/dev/null || stat -f %z "$body_file" 2>/dev/null || echo 0)
+  if (( probe_size > 0 )); then
+    test_fail "oversized probe body was left behind for consumption: $probe_size bytes"
+    probe_fail=1
+  fi
+  unset -f edge_curl installer_prepare_tls_ca_bundle_or_die
+  (( probe_fail == 0 )) || return 1
+}
+
 test_release_image_digest_enforcement() {
   test_begin 'release digest evidence is complete, exact, enforced after pull, and all RepoDigests are recorded'
   local digest_a digest_b name asset_dir
@@ -8710,6 +8777,7 @@ main() {
   test_exact_release_checkout
   test_config_root_exclusive_dir_contract
   test_postgres_volume_recovery_guard
+  test_chunked_download_byte_caps
   test_release_image_digest_enforcement
   test_sigstore_verification
   test_ofctl_version_and_shim_dispatch
