@@ -20,6 +20,7 @@ import {
   throttledDestinationCheck,
 } from './lib/retentionOps.mjs'
 import { mkdir } from 'node:fs/promises'
+import { sweepDeletedBackups } from './lib/deletedSweep.mjs'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
 import { createPlaneApi } from './lib/planeApi.mjs'
 import { createBackupJobPoller } from './lib/poll.mjs'
@@ -237,6 +238,7 @@ async function sweepAfterAttempt() {
             : console.warn(`[backup-runner] ${message}`),
       })
     }
+    await sweepDeletedBackups({ backupDir: config.backupDir, api, pruneOffsite })
   } catch (error) {
     console.error(`[backup-runner] retention sweep failed: ${error.message}`)
   }

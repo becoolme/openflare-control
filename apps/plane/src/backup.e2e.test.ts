@@ -283,6 +283,75 @@ maybe('backup module e2e', () => {
     expect(del.status).toBe(200)
   })
 
+  it('operator deletion tombstones the row for runner artifact propagation', async () => {
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const file = `openflare-backup-2026-02-02T00-00-00Z-del-${jobId}.tar.gz`
+    await writeFile(join(backupDir, file), 'doomed-artifact')
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      {
+        outcome: 'done',
+        artifact: { file, bytes: 15, sha256: 'b'.repeat(64) },
+        uploads: [{ destinationId: 'dst-del', name: 'offsite', status: 'done', key: `p/${file}` }],
+      },
+      runner
+    )
+    expect(done.status).toBe(200)
+
+    const del = await call('DELETE', `/api/v1/backups/${jobId}`)
+    expect(del.status).toBe(200)
+
+    // Invisible on the operator surface immediately…
+    expect((await call('GET', `/api/v1/backups/${jobId}`)).status).toBe(404)
+    expect((await call('GET', `/api/v1/backups/${jobId}/download`)).status).toBe(404)
+    const list = await call('GET', '/api/v1/backups')
+    expect(list.body.data.backups.some((b: any) => b.id === jobId)).toBe(false)
+
+    // …but the row survives as a tombstone the runner can consume.
+    const dbRow = await pool.query(
+      'select status, artifact_file from plane_backup_jobs where id=$1',
+      [jobId]
+    )
+    expect(dbRow.rows[0]?.status).toBe('deleted')
+    expect(dbRow.rows[0]?.artifact_file).toBe(file)
+    const feed = await call('GET', '/api/internal/backup/jobs/deleted', undefined, runner)
+    expect(feed.status).toBe(200)
+    const entry = feed.body.data.deleted.find((r: any) => r.id === jobId)
+    expect(entry.artifactFile).toBe(file)
+    // The recorded upload keys ride along, so the runner can delete the
+    // offsite copies it actually made before it drops the row.
+    expect(entry.uploads).toEqual([
+      { destinationId: 'dst-del', name: 'offsite', status: 'done', key: `p/${file}` },
+    ])
+
+    // The runner finishes the propagation by dropping the row.
+    const dropped = await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+    expect(dropped.body.data.deleted).toBe(true)
+    expect(dropped.body.data.uploads).toEqual(entry.uploads)
+    const feedAfter = await call('GET', '/api/internal/backup/jobs/deleted', undefined, runner)
+    expect(feedAfter.body.data.deleted.some((r: any) => r.id === jobId)).toBe(false)
+    const dbGone = await pool.query('select 1 from plane_backup_jobs where id=$1', [jobId])
+    expect(dbGone.rowCount).toBe(0)
+  })
+
+  it('operator deletion of a failed job hard-deletes without a tombstone', async () => {
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      { outcome: 'failed', error: 'pg_dump exploded' },
+      runner
+    )
+    expect((await call('DELETE', `/api/v1/backups/${jobId}`)).status).toBe(200)
+    const dbGone = await pool.query('select 1 from plane_backup_jobs where id=$1', [jobId])
+    expect(dbGone.rowCount).toBe(0)
+  })
+
   it('runner-side job creation serializes against the operator surface', async () => {
     const created = await call('POST', '/api/internal/backup/jobs', { kind: 'scheduled' }, runner)
     expect(created.status).toBe(201)
