@@ -290,6 +290,41 @@ describe('container migration driver', () => {
     expect(store.steps[0]?.status).toBe('DONE')
   })
 
+  it('bounds PENDING progress events when readiness flaps on every sweep', async () => {
+    const store = new MemoryStore(migrationFixture('verifying'))
+    let polls = 0
+    const executors: ContainerMigrationStepExecutors = {
+      verifying: () => {
+        polls += 1
+        // A tenant-controlled workload alternates ready and not-ready, so
+        // every reconciler sweep observes a different output.
+        return {
+          status: 'PENDING',
+          output: { waiting: 'target-health', readyReplicas: polls % 2, desiredReplicas: 2 },
+        }
+      },
+    }
+
+    for (let sweep = 0; sweep < 25; sweep += 1) {
+      const outcome = await driveContainerMigrationOnce(store, 'mig_test', executors)
+      expect(outcome).toMatchObject({ kind: 'pending', stepKey: 'verifying', attempt: 1 })
+    }
+
+    // The step row keeps the latest progress, but the shared append-only event
+    // table only records the transition into PENDING, not one row per sweep.
+    expect(store.steps).toHaveLength(1)
+    expect(store.steps[0]).toMatchObject({
+      status: 'PENDING',
+      output: { waiting: 'target-health', readyReplicas: 1, desiredReplicas: 2 },
+    })
+    expect(
+      store.events.filter(
+        (entry) => entry.event.kind === 'step' && entry.event.status === 'PENDING'
+      )
+    ).toHaveLength(1)
+    expect(store.events).toHaveLength(2)
+  })
+
   it('records a retryable failure and retries as a new attempt after backoff', async () => {
     const store = new MemoryStore(migrationFixture())
     let calls = 0
