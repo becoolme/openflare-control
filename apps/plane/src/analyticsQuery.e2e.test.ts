@@ -148,7 +148,7 @@ maybe('analytics query e2e', () => {
     expect((await call('POST', '/api/v1/teams', { teamId: other, name: 'Other' })).status).toBe(201)
     const worker = async (t: string, name: string, bindings: unknown[], active = true) => {
       const id = `${t}/${cell}/${name}`
-      const version = `${name}-v-${suffix}`
+      const version = `${t}-${name}-v`
       await pool.query(
         'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
         [id, t, cell, name]
