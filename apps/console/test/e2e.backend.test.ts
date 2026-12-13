@@ -70,6 +70,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
   let SESSION = ''
   const extraConsoles: ChildProcess[] = []
   const suffix = Math.random().toString(16).slice(2, 8)
+  /** In-process TXT records for hostname verification (no real DNS). */
+  const txt = new Map<string, string[][]>()
   const cell = `ce2e-${suffix}`
   const team = `ce2e-team-${suffix}`
 
@@ -94,6 +96,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
       signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
       metrics: testMetricsStore(),
+      resolveHostnameTxt: async (name: string) => txt.get(name) ?? [],
       // Bind-time repository checks hit GitHub; answer them in-process.
       gitBinding: createGitHubBindingTestDeps().deps,
       // Mirror the one-click deployment: worker creation auto-attaches
@@ -1598,12 +1601,50 @@ maybe('console backend e2e (real plane + real console server)', () => {
       hostname: 'extra.example.com',
     })
     expect(attach.status).toBe(201)
-
-    // attaching the same name to another worker conflicts with a readable message
+    const ownerChallenge = (
+      attach.body.data as never as { verification: { name: string; value: string } }
+    ).verification
     expect(
       (await api('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: 'e2e-other' }))
         .status
     ).toBe(201)
+    const claimRow = async () =>
+      (
+        await pool.query(
+          'select worker_id, status, verification_token from plane_hostnames where hostname=$1',
+          ['extra.example.com']
+        )
+      ).rows
+
+    // a pending claim does not block: another worker gets its own TXT
+    // challenge, and the pending claim holder's row is untouched
+    const squatted = await claimRow()
+    expect(squatted).toEqual([
+      {
+        worker_id: `${team}:e2e-hosts`,
+        status: 'PENDING',
+        verification_token: ownerChallenge.value,
+      },
+    ])
+    const challenger = await api('POST', `${wpath('e2e-other')}/hostnames`, {
+      hostname: 'extra.example.com',
+    })
+    expect(challenger.status).toBe(201)
+    const challenge = challenger.body.data as never as {
+      status: string
+      verification: { name: string; value: string }
+    }
+    expect(challenge.status).toBe('PENDING')
+    expect(challenge.verification.name).toBe(ownerChallenge.name)
+    expect(challenge.verification.value).not.toBe(ownerChallenge.value)
+    expect(await claimRow()).toEqual(squatted)
+
+    // once the claim holder proves DNS control (the Verify button), attaching
+    // the same name to another worker conflicts with a readable message
+    txt.set(ownerChallenge.name, [[ownerChallenge.value]])
+    expect(
+      (await api('POST', `${wpath('e2e-hosts')}/hostnames/extra.example.com/verify`)).status
+    ).toBe(200)
     const conflict = await api('POST', `${wpath('e2e-other')}/hostnames`, {
       hostname: 'extra.example.com',
     })

@@ -41,10 +41,14 @@ maybe('console browser e2e (real chromium clicks)', () => {
   const paletteWorker = `bp-${suffix}`
   const kvTitle = `bk-${suffix}`
   const d1Name = `bd-${suffix}`
+  /** In-process TXT records for hostname verification (no real DNS). */
+  const txt = new Map<string, string[][]>()
 
   beforeAll(async () => {
     catalog = await gitCatalogFixture()
-    harness = await bootHarness(catalog.config)
+    harness = await bootHarness(catalog.config, {
+      resolveHostnameTxt: async (name) => txt.get(name) ?? [],
+    })
     browser = await chromium.launch()
     // seed cell + team through the real API (same path the hello script uses)
     expect((await api(harness.consolePort, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(
@@ -2385,8 +2389,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
   }, 60_000)
 
   it('worker settings: hostnames render the canonical URL, kind/status and inline errors', async () => {
-    // seed through the API: w1 owns a custom name, w2 is the page under test.
-    // creation auto-attaches each worker's MANAGED hostname (harness domain).
+    // seed through the API: w1 owns a verified custom name, w2 is the page
+    // under test. creation auto-attaches each worker's MANAGED hostname
+    // (harness domain).
     const w1 = `bha-${suffix}`
     const w2 = `bhb-${suffix}`
     const takenHost = `taken-${suffix}.example.com`
@@ -2401,16 +2406,18 @@ maybe('console browser e2e (real chromium clicks)', () => {
         ).status
       ).toBe(201)
     }
+    const w1Hostnames = `/api/v1/cells/${cell}/teams/${team}/workers/${w1}/hostnames`
+    const claimed = await api(harness.consolePort, 'POST', w1Hostnames, { hostname: takenHost })
+    expect(claimed.status).toBe(201)
+    // only verified occupancy refuses another worker; a pending claim would
+    // hand w2 its own TXT challenge instead of the inline conflict
+    const challenge = (
+      claimed.body.data as never as { verification: { name: string; value: string } }
+    ).verification
+    txt.set(challenge.name, [[challenge.value]])
     expect(
-      (
-        await api(
-          harness.consolePort,
-          'POST',
-          `/api/v1/cells/${cell}/teams/${team}/workers/${w1}/hostnames`,
-          { hostname: takenHost }
-        )
-      ).status
-    ).toBe(201)
+      (await api(harness.consolePort, 'POST', `${w1Hostnames}/${takenHost}/verify`)).status
+    ).toBe(200)
 
     const page = await openPage(`/workers/${w2}/domains?team=${team}`)
     // canonical managed row: https link, copy button, MANAGED + VERIFIED badges

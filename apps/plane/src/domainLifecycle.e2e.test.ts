@@ -280,7 +280,7 @@ maybe('domain lifecycle and takeover review', () => {
   })
 
   describe('3. cross-team claims and normalization', () => {
-    it('rejects every DNS-equivalent spelling of another team’s hostname', async () => {
+    it('rejects every DNS-equivalent spelling of another team’s verified hostname', async () => {
       const a = `na${suffix}`
       const b = `nb${suffix}`
       expect((await createWorker(teamA, a)).status).toBe(201)
@@ -291,18 +291,71 @@ maybe('domain lifecycle and takeover review', () => {
       const canonical = owned.body.data.hostname as string
       expect(canonical).toBe(domainToASCII(unicode))
       expect(canonical.startsWith('xn--')).toBe(true)
-
-      for (const spelling of [
+      const ownerChallenge = owned.body.data.verification
+      const spellings = [
         canonical,
         canonical.toUpperCase(),
         `${canonical}.`,
         `BÜCHER-${suffix}.Example.ORG.`,
         `bücher-${suffix}。example。org`,
-      ]) {
+      ]
+      const claimRow = () =>
+        pool.query(
+          `select worker_id, team_id, status, verification_token
+             from plane_hostnames where hostname=$1`,
+          [canonical]
+        )
+
+      // A pending claim is not a deed: every spelling of the squatted name
+      // gets team B its own (stable) TXT challenge for the canonical name,
+      // and team A's claim row stays exactly as it was.
+      const squatted = (await claimRow()).rows
+      expect(squatted).toEqual([
+        {
+          worker_id: `${teamA}:${a}`,
+          team_id: teamA,
+          status: 'PENDING',
+          verification_token: ownerChallenge.value,
+        },
+      ])
+      let challengerToken: string | undefined
+      for (const spelling of spellings) {
+        const res = await call('POST', hostnamesPath(teamB, b), { hostname: spelling })
+        expect(res.status, spelling).toBe(201)
+        expect(res.body.data.status, spelling).toBe('PENDING')
+        expect(res.body.data.verification.name, spelling).toBe(`_openflare.${canonical}`)
+        expect(res.body.data.verification.value, spelling).not.toBe(ownerChallenge.value)
+        challengerToken ??= res.body.data.verification.value
+        expect(res.body.data.verification.value, spelling).toBe(challengerToken)
+      }
+      expect((await claimRow()).rows).toEqual(squatted)
+      expect((await routeIndex()).has(canonical)).toBe(false)
+
+      // Once team A proves DNS control, every spelling is refused outright.
+      dns.set(ownerChallenge.name, [[ownerChallenge.value]])
+      expect((await call('POST', `${hostnamesPath(teamA, a)}/${canonical}/verify`)).status).toBe(
+        200
+      )
+      for (const spelling of spellings) {
         const res = await call('POST', hostnamesPath(teamB, b), { hostname: spelling })
         expect(res.status, spelling).toBe(409)
         expect(res.body.error.code, spelling).toBe('OF_HOSTNAME_TAKEN')
       }
+      // Team B's leftover challenge cannot pry a verified name loose, even
+      // with its own token published next to team A's.
+      dns.set(ownerChallenge.name, [[ownerChallenge.value], [challengerToken!]])
+      expect((await call('POST', `${hostnamesPath(teamB, b)}/${canonical}/verify`)).status).toBe(
+        409
+      )
+      expect((await claimRow()).rows).toEqual([
+        {
+          worker_id: `${teamA}:${a}`,
+          team_id: teamA,
+          status: 'VERIFIED',
+          verification_token: null,
+        },
+      ])
+      expect((await routeIndex()).get(canonical)).toMatchObject({ workerId: `${teamA}:${a}` })
       // Managed names are in the same global namespace as custom names.
       const managed = await call('POST', hostnamesPath(teamB, b), {
         hostname: `${a.toUpperCase()}.Lifecycle.Example.COM.`,
