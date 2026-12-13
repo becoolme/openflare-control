@@ -2,7 +2,9 @@
  * Browser-reachable in-panel update API. These endpoints are proxied to the
  * internal updater sidecar, never to Docker directly. Mutations additionally
  * require a custom header in server/main.mjs so a cross-site form cannot
- * trigger them with the browser's ambient Basic-auth credentials.
+ * trigger them with the browser's ambient Basic-auth credentials, and
+ * starting an upgrade or rollback goes through the plane's
+ * `installation.update.start` step-up hook first.
  */
 export function updateTarget(url, method) {
   try {
