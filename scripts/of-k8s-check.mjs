@@ -18,9 +18,10 @@
  *     image fails even in a template.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // RV-R67: the YAML parser is the server workspace's pinned `yaml` dep
 // (the repo root has no node_modules/yaml). Failing to load it throws —
@@ -1809,6 +1810,19 @@ export function main({
   return { ok: true }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main()
-}
+// realpath on both sides: a symlinked path (macOS /var -> /private/var),
+// a path with spaces, or a percent-encoded path must not turn the CLI
+// into a silent no-op (= fail-open exit 0). If the entrypoint path is
+// present but cannot be resolved, fail closed instead of skipping.
+const invokedAsScript = (() => {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    console.error(
+      'error: cannot resolve the of-k8s-check entrypoint path; refusing to skip validation'
+    )
+    process.exit(2)
+  }
+})()
+if (invokedAsScript) main()

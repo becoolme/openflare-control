@@ -1,10 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parse } from 'smol-toml'
 
-const script = new URL('../of-k8s-check.mjs', import.meta.url).pathname
+const script = fileURLToPath(new URL('../of-k8s-check.mjs', import.meta.url))
 const overlay = 'deploy/k8s/overlays/example'
 
 function run(args) {
@@ -39,6 +42,52 @@ test(
 test('a missing overlay fails closed', { skip: !hasOpenflare && 'OPENFLARE_DIR unset' }, () => {
   const result = run(['deploy/k8s/overlays/does-not-exist'])
   assert.notEqual(result.status, 0)
+})
+
+// Regression: the entrypoint guard compared import.meta.url (realpath-
+// resolved, percent-encoded) with `file://${process.argv[1]}` literally.
+// Invoking through a symlink, or from a path with spaces, mismatched and
+// main() never ran — silent exit 0 with every validation skipped.
+test('invocation through a symlinked path with spaces runs the CLI instead of skipping', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-k8s-check entrypoint '))
+  try {
+    const link = join(dir, 'of-k8s-check-link.mjs')
+    symlinkSync(script, link)
+    const runLink = (args) =>
+      spawnSync(process.execPath, [link, ...args], { encoding: 'utf8', env: process.env })
+
+    const help = runLink(['--help'])
+    assert.equal(help.status, 0, help.stderr)
+    assert.match(help.stdout, /Usage: node scripts\/of-k8s-check\.mjs/)
+
+    const bogus = runLink(['--bogus'])
+    assert.equal(bogus.status, 2, `${bogus.stdout}${bogus.stderr}`)
+    assert.match(`${bogus.stdout}${bogus.stderr}`, /unknown argument: --bogus/)
+
+    const missing = runLink(['deploy/k8s/overlays/does-not-exist'])
+    assert.equal(missing.status, 2, `${missing.stdout}${missing.stderr}`)
+    assert.match(`${missing.stdout}${missing.stderr}`, /not a kustomize overlay directory/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an unresolvable entrypoint path fails closed instead of skipping validation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-k8s-check missing entrypoint '))
+  try {
+    const missingEntry = join(dir, 'missing-entrypoint.mjs')
+    const code =
+      `process.argv[1] = ${JSON.stringify(missingEntry)}; ` +
+      `await import(${JSON.stringify(pathToFileURL(script).href)})`
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+      encoding: 'utf8',
+      env: process.env,
+    })
+    assert.equal(result.status, 2, `${result.stdout}${result.stderr}`)
+    assert.match(result.stderr, /cannot resolve the of-k8s-check entrypoint path/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 const hostConfigs = [
