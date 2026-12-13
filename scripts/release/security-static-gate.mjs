@@ -497,6 +497,15 @@ const requiredTokens = [
     tokens: ['readBoundedResponseJson'],
   },
   {
+    file: 'scripts/upgrade/fixture.mjs',
+    why: 'upgrade release downloads are byte-capped before fixture or digest validation',
+    tokens: [
+      'readBoundedResponseText',
+      'UPGRADE_FIXTURE_MAX_BYTES',
+      'IMAGE_DIGEST_RECORD_MAX_BYTES',
+    ],
+  },
+  {
     file: 'apps/updater/lib/cloudflareDns.mjs',
     why: 'Cloudflare API responses are byte-capped before JSON parsing',
     tokens: ['readBoundedResponseJson'],
