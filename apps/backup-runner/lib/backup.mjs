@@ -52,6 +52,24 @@ export function artifactName(kind, jobId, now = new Date(), { encrypted = false 
 export const checksumSidecarName = (file) => `${file}.sha256`
 export const checksumSidecarContent = (file, sha256) => `${sha256}  ${file}\n`
 
+/**
+ * `sh -c` argv that execs `command` under a 077 umask. The artifact carries
+ * every instance secret — PLANE_SECRETS_KEY beside the ciphertexts it opens
+ * — and encryption of the copy at rest is opt-in, so the file must be mode
+ * 0600 from its first byte: a process-umask creation followed by a chmod
+ * leaves the whole write window world-readable on a shared host or volume.
+ * tar preserves the mode of an existing output file but age refuses to
+ * overwrite one, so neither can be pointed at a pre-created 0600 file; the
+ * child umask is the only creation-time control both honor.
+ */
+export const privateCreateArgs = (command, args) => [
+  '-c',
+  'umask 077 && exec "$@"',
+  'sh',
+  command,
+  ...args,
+]
+
 /** Every artifact the runner may have written, encrypted or not. */
 export const ARTIFACT_FILE = /^openflare-backup-.*\.tar\.gz(?:\.age)?$/
 /** Job kinds the plane may enqueue and the runner may execute. */
@@ -157,17 +175,29 @@ export const archiveSources = (work, config) => [
   ...backupSources(config),
 ]
 
+/** tar|gzip the sources straight into `output` — created 0600 from its
+ * first byte, see privateCreateArgs. */
+export function packPlaintext({ sources, output }) {
+  return run('sh', privateCreateArgs('tar', tarSourceArgs(sources, output)), {
+    maxBuffer: 1024 * 1024,
+  })
+}
+
 /**
- * Run `tar -czf - …` into `age -r … -o out` without a shell: the plaintext
- * archive exists only as a pipe, never as a file on the backup volume. Both
- * exit codes must be zero — a tar failure that still let age seal a truncated
- * stream would otherwise pass as a good backup.
+ * Run `tar -czf - …` into `age -r … -o out` without a shell pipeline: the
+ * plaintext archive exists only as a pipe, never as a file on the backup
+ * volume. Both exit codes must be zero — a tar failure that still let age
+ * seal a truncated stream would otherwise pass as a good backup.
  */
 export function packEncrypted({ dir, sources, output, recipients, ageBin = 'age' }) {
   return new Promise((resolve, reject) => {
     const tarArgs = sources ? tarSourceArgs(sources) : ['-czf', '-', '-C', dir, '.']
     const tar = spawn('tar', tarArgs, { stdio: ['ignore', 'pipe', 'pipe'] })
-    const age = spawn(ageBin, ageArgs(recipients, output), { stdio: ['pipe', 'ignore', 'pipe'] })
+    // age creates the output itself; the wrapper is what makes the first
+    // bytes land under a restrictive umask (see privateCreateArgs).
+    const age = spawn('sh', privateCreateArgs(ageBin, ageArgs(recipients, output)), {
+      stdio: ['pipe', 'ignore', 'pipe'],
+    })
     const stderr = { tar: '', age: '' }
     tar.stderr.on('data', (c) => (stderr.tar += c))
     age.stderr.on('data', (c) => (stderr.age += c))
@@ -323,7 +353,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
         ageBin: config.ageBin,
       })
     } else {
-      await run('tar', tarSourceArgs(sources, tmpPath), { maxBuffer: 1024 * 1024 })
+      await packPlaintext({ sources, output: tmpPath })
     }
     const bytes = (await stat(tmpPath)).size
     const sha256 = await sha256File(tmpPath)

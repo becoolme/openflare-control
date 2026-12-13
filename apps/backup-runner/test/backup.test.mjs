@@ -5,7 +5,7 @@
 // are not covered here.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod } from 'node:fs/promises'
+import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod, stat } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -23,6 +23,7 @@ import {
   executeBackup,
   isExecutableJob,
   packEncrypted,
+  packPlaintext,
   sweepRetention,
   sweepStale,
   tarSourceArgs,
@@ -397,6 +398,32 @@ fi
   await chmod(bin, 0o755)
   return bin
 }
+
+test('packing creates the artifact mode 0600 even under a permissive umask', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-private-'))
+  try {
+    // The plaintext tar path: same-name sources need no --transform, so any
+    // tar implementation exercises the real production invocation.
+    const src = join(dir, 'state')
+    await mkdir(src, { recursive: true })
+    await writeFile(join(src, '.env'), 'PLANE_SECRETS_KEY=topsecret\n')
+    const plain = join(dir, 'plain.tar.gz')
+    await packPlaintext({ sources: [{ parent: dir, base: 'state', name: 'state' }], output: plain })
+    assert.equal((await stat(plain)).mode & 0o777, 0o600)
+    const listing = execFileSync('tar', ['-tzf', plain], { encoding: 'utf8' })
+    assert.match(listing, /state\/\.env/)
+
+    // The age-sealed path: the fake age creates the output itself, exactly
+    // like the real binary — under the default umask that file would be
+    // world-readable for its whole write window without the wrapper.
+    const ageBin = await fakeAge(dir)
+    const sealedOut = join(dir, 'sealed.tar.gz.age')
+    await packEncrypted({ dir: src, output: sealedOut, recipients: [AGE_A], ageBin })
+    assert.equal((await stat(sealedOut)).mode & 0o777, 0o600)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('packEncrypted pipes tar straight into age with every recipient', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pack-age-'))
