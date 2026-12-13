@@ -4,7 +4,7 @@
  * digest verification, ack-time reference verification, signed download
  * URLs, and retention pruning. Requires DATABASE_URL; skipped otherwise.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -501,5 +501,144 @@ maybe('d1 transfer management+internal API', () => {
       [staleId]
     )
     expect(rows.length).toBe(0)
+  })
+
+  // Seed a live database with a DONE export, mint a signed URL, and prove
+  // it downloads — the baseline every revocation scenario below breaks.
+  async function seedSignedExport(databaseIdValue: string, teamIdValue: string, mark: string) {
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4) on conflict do nothing`,
+      [databaseIdValue, teamIdValue, cell, `revoked-${mark}`]
+    )
+    const opId = randomUUID()
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, status)
+       values ($1,$2,'',$3,'EXPORT',$4,'DONE')`,
+      [opId, cell, databaseIdValue, JSON.stringify({})]
+    )
+    const script = new TextEncoder().encode(`CREATE TABLE revoked_${mark}(id);\n`)
+    const artifactId = `${mark}${suffix}cccccccccccccccc`.slice(0, 26).padEnd(26, 'c')
+    await artifactStore.putStream(cell, artifactId, Readable.from([script]), 1024)
+    await pool.query(
+      `insert into plane_d1_transfer_artifacts
+         (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+       values ($1,$2,$3,$4,'export',$5,$6,$7)`,
+      [artifactId, cell, teamIdValue, databaseIdValue, opId, sha256(script), script.byteLength]
+    )
+    const mint = await call(
+      'POST',
+      `${base}/d1/databases/${databaseIdValue}/exports/${opId}/download-url`,
+      {}
+    )
+    expect(mint.status).toBe(200)
+    const path = mint.body.data.path as string
+    expect((await app.request(path)).status).toBe(200)
+    return { opId, artifactId, path }
+  }
+
+  const revokedDbId = (mark: string) =>
+    `d${mark}${suffix}dddddddddddddd`.slice(0, 26).padEnd(26, 'd')
+
+  it('signed download stops when the live database row is gone, even if the artifact survives', async () => {
+    const databaseIdValue = revokedDbId('ea')
+    const seeded = await seedSignedExport(databaseIdValue, team, 'ea')
+    // Simulate a catalog deletion that leaves the EXPORT op and artifact
+    // row/bytes behind (the pre-fix DROP/team-delete state): the verify
+    // must re-join the live database row and refuse.
+    await pool.query('delete from plane_d1_databases where database_id=$1', [databaseIdValue])
+    const { rows } = await pool.query(
+      'select artifact_id from plane_d1_transfer_artifacts where artifact_id=$1',
+      [seeded.artifactId]
+    )
+    expect(rows.length).toBe(1)
+    expect((await app.request(seeded.path)).status).toBe(404)
+    // Minting is refused too: no live database, no new URL.
+    expect(
+      (
+        await call(
+          'POST',
+          `${base}/d1/databases/${databaseIdValue}/exports/${seeded.opId}/download-url`,
+          {}
+        )
+      ).status
+    ).toBe(404)
+    // Clean up the orphaned fixture rows/bytes.
+    await pool.query('delete from plane_cell_ops where id=$1', [seeded.opId])
+    await artifactStore.delete(cell, seeded.artifactId)
+  })
+
+  it('a successful D1 DROP ack deletes the export artifact row and bytes and revokes the URL', async () => {
+    const databaseIdValue = revokedDbId('eb')
+    const seeded = await seedSignedExport(databaseIdValue, team, 'eb')
+    const dropId = randomUUID()
+    const { rows: seqRows } = await pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload)
+       values ($1,$2,'',$3,'DROP',$4) returning seq`,
+      [dropId, cell, databaseIdValue, JSON.stringify({ kind: 'd1', tenantId: team })]
+    )
+    const ack = await call(
+      'POST',
+      `/api/internal/clusters/${cell}/of/cell-ops/ack`,
+      { acks: [{ seq: Number(seqRows[0]!.seq), status: 'DONE', result: { success: true } }] },
+      cellJson()
+    )
+    expect(ack.body.data.acked).toBe(1)
+    const { rows: dbRows } = await pool.query(
+      'select database_id from plane_d1_databases where database_id=$1',
+      [databaseIdValue]
+    )
+    expect(dbRows.length).toBe(0)
+    const { rows: artifactRows } = await pool.query(
+      'select artifact_id from plane_d1_transfer_artifacts where artifact_id=$1',
+      [seeded.artifactId]
+    )
+    expect(artifactRows.length).toBe(0)
+    expect(await artifactStore.stat(cell, seeded.artifactId)).toBeNull()
+    expect((await app.request(seeded.path)).status).toBe(404)
+    expect(
+      (
+        await call(
+          'POST',
+          `${base}/d1/databases/${databaseIdValue}/exports/${seeded.opId}/download-url`,
+          {}
+        )
+      ).status
+    ).toBe(404)
+  })
+
+  it('team deletion deletes the export artifact row and bytes, its ops, and revokes the URL', async () => {
+    const doomedTeam = `team-${suffix}-del`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: doomedTeam, name: 'DT-del' })).status
+    ).toBe(201)
+    const databaseIdValue = revokedDbId('ec')
+    const seeded = await seedSignedExport(databaseIdValue, doomedTeam, 'ec')
+    expect((await call('DELETE', `/api/v1/teams/${doomedTeam}`)).status).toBe(200)
+    const { rows: dbRows } = await pool.query(
+      'select database_id from plane_d1_databases where database_id=$1',
+      [databaseIdValue]
+    )
+    expect(dbRows.length).toBe(0)
+    const { rows: artifactRows } = await pool.query(
+      'select artifact_id from plane_d1_transfer_artifacts where artifact_id=$1',
+      [seeded.artifactId]
+    )
+    expect(artifactRows.length).toBe(0)
+    const { rows: opRows } = await pool.query('select id from plane_cell_ops where id=$1', [
+      seeded.opId,
+    ])
+    expect(opRows.length).toBe(0)
+    expect(await artifactStore.stat(cell, seeded.artifactId)).toBeNull()
+    expect((await app.request(seeded.path)).status).toBe(404)
+    expect(
+      (
+        await call(
+          'POST',
+          `${base}/d1/databases/${databaseIdValue}/exports/${seeded.opId}/download-url`,
+          {}
+        )
+      ).status
+    ).toBe(404)
   })
 })
