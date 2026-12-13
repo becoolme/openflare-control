@@ -24,7 +24,7 @@ const resolve = (host) => resolveUpstream(poller.current(), host, config.fallbac
 const server = http.createServer(
   createHttpHandler({ resolve, idleTimeoutMs: config.upstreamIdleTimeoutMs })
 )
-server.on('upgrade', createUpgradeHandler({ resolve }))
+server.on('upgrade', createUpgradeHandler({ resolve, maxTunnels: config.maxTunnels }))
 server.on('clientError', (error, socket) => {
   socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n')
 })

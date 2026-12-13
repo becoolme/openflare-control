@@ -1,9 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { backupEncryptionRefusal } from './config.mjs'
 
 const run = promisify(execFile)
 
@@ -16,9 +17,9 @@ const run = promisify(execFile)
  *   state/         — installer state: env file, secrets, rendered configs;
  *                    the irreplaceable cryptographic identity of the install
  *   manifest.json  — what/when/how, so a restore knows what it is holding
- * With age recipients configured the whole tar.gz is sealed with age
- * (`…tar.gz.age`): the archive carries PLANE_SECRETS_KEY beside the
- * ciphertexts it opens, so only whole-artifact encryption protects it.
+ * The whole tar.gz is sealed with age (`…tar.gz.age`) unless the operator
+ * explicitly accepts plaintext: the archive carries PLANE_SECRETS_KEY beside
+ * the ciphertexts it opens, so only whole-artifact encryption protects it.
  * The pg dump and manifest are staged in a 0700 `.work-<job>` dir on the
  * backup volume while the job runs; the data trees stream from their
  * read-only mounts. The work dir is removed when
@@ -52,11 +53,69 @@ export function artifactName(kind, jobId, now = new Date(), { encrypted = false 
 export const checksumSidecarName = (file) => `${file}.sha256`
 export const checksumSidecarContent = (file, sha256) => `${sha256}  ${file}\n`
 
+/**
+ * `sh -c` argv that execs `command` under a 077 umask. The artifact carries
+ * every instance secret — PLANE_SECRETS_KEY beside the ciphertexts it opens
+ * — and encryption of the copy at rest is opt-in, so the file must be mode
+ * 0600 from its first byte: a process-umask creation followed by a chmod
+ * leaves the whole write window world-readable on a shared host or volume.
+ * tar preserves the mode of an existing output file but age refuses to
+ * overwrite one, so neither can be pointed at a pre-created 0600 file; the
+ * child umask is the only creation-time control both honor.
+ */
+export const privateCreateArgs = (command, args) => [
+  '-c',
+  'umask 077 && exec "$@"',
+  'sh',
+  command,
+  ...args,
+]
+
 /** Every artifact the runner may have written, encrypted or not. */
 export const ARTIFACT_FILE = /^openflare-backup-.*\.tar\.gz(?:\.age)?$/
+/** Job kinds the plane may enqueue and the runner may execute. */
+export const JOB_KINDS = ['manual', 'scheduled', 'pre-upgrade']
 /** Job id carried in an artifact filename (retention → row deletion). */
 export const ARTIFACT_JOB_ID =
   /-(?:manual|scheduled|pre-upgrade)-([0-9a-f]{26})\.tar\.gz(?:\.age)?$/
+/**
+ * The plane generates backup job ids as 26 lowercase hex characters
+ * (`randomBytes(13).toString('hex')`). The runner turns the claimed id into
+ * path components, so anything outside that shape is a hostile or broken
+ * peer, never a job to execute.
+ */
+export const JOB_ID = /^[0-9a-f]{26}$/
+
+const JOB_KIND_SET = new Set(JOB_KINDS)
+
+/**
+ * Whether a claimed job is safe to execute. Both fields are peer-supplied
+ * and reach filesystem paths and plane URLs, so the runner accepts only the
+ * exact shape the plane itself produces.
+ */
+export function isExecutableJob(job) {
+  return (
+    typeof job?.id === 'string' &&
+    JOB_ID.test(job.id) &&
+    typeof job.kind === 'string' &&
+    JOB_KIND_SET.has(job.kind)
+  )
+}
+
+/**
+ * Refuse a job whose id or kind is outside the plane's contract. Throwing
+ * before any filesystem call keeps a compromised plane from choosing what
+ * the runner removes, creates or overwrites. The message names the rule, not
+ * the rejected value, so a hostile id cannot inject into the runner log.
+ */
+export function assertExecutableJob({ id, kind }) {
+  if (typeof id !== 'string' || !JOB_ID.test(id)) {
+    throw new Error('refusing backup job: id is not 26 lowercase hex characters')
+  }
+  if (typeof kind !== 'string' || !JOB_KIND_SET.has(kind)) {
+    throw new Error('refusing backup job: kind is not manual, scheduled or pre-upgrade')
+  }
+}
 
 const ageArgs = (recipients, output) => [
   '--encrypt',
@@ -117,17 +176,29 @@ export const archiveSources = (work, config) => [
   ...backupSources(config),
 ]
 
+/** tar|gzip the sources straight into `output` — created 0600 from its
+ * first byte, see privateCreateArgs. */
+export function packPlaintext({ sources, output }) {
+  return run('sh', privateCreateArgs('tar', tarSourceArgs(sources, output)), {
+    maxBuffer: 1024 * 1024,
+  })
+}
+
 /**
- * Run `tar -czf - …` into `age -r … -o out` without a shell: the plaintext
- * archive exists only as a pipe, never as a file on the backup volume. Both
- * exit codes must be zero — a tar failure that still let age seal a truncated
- * stream would otherwise pass as a good backup.
+ * Run `tar -czf - …` into `age -r … -o out` without a shell pipeline: the
+ * plaintext archive exists only as a pipe, never as a file on the backup
+ * volume. Both exit codes must be zero — a tar failure that still let age
+ * seal a truncated stream would otherwise pass as a good backup.
  */
 export function packEncrypted({ dir, sources, output, recipients, ageBin = 'age' }) {
   return new Promise((resolve, reject) => {
     const tarArgs = sources ? tarSourceArgs(sources) : ['-czf', '-', '-C', dir, '.']
     const tar = spawn('tar', tarArgs, { stdio: ['ignore', 'pipe', 'pipe'] })
-    const age = spawn(ageBin, ageArgs(recipients, output), { stdio: ['pipe', 'ignore', 'pipe'] })
+    // age creates the output itself; the wrapper is what makes the first
+    // bytes land under a restrictive umask (see privateCreateArgs).
+    const age = spawn('sh', privateCreateArgs(ageBin, ageArgs(recipients, output)), {
+      stdio: ['pipe', 'ignore', 'pipe'],
+    })
     const stderr = { tar: '', age: '' }
     tar.stderr.on('data', (c) => (stderr.tar += c))
     age.stderr.on('data', (c) => (stderr.age += c))
@@ -200,7 +271,19 @@ export function checkAgeRecipients({ recipients, ageBin = 'age' }) {
  * @param {import('./config.mjs').config} opts.config — hmm jsdoc-free zone; see config.mjs
  */
 export async function executeBackup({ config, kind, jobId, logger = console }) {
-  const work = join(config.backupDir, `.work-${jobId}`)
+  // Defense in depth: poll.mjs refuses a malformed claim before execution, and
+  // this function refuses it again so no other caller can reach the paths
+  // below with a peer-chosen string. Both values become path components.
+  assertExecutableJob({ id: jobId, kind })
+  // Fail before pg_dump, staging or tar: the startup check already refuses a
+  // runner without an encryption policy, but a job must never write a
+  // plaintext artifact even if it is handed a stale or hand-built config.
+  const refusal = backupEncryptionRefusal(config)
+  if (refusal) throw new Error(`refusing to write a plaintext backup: ${refusal}`)
+
+  // The staging dir name is a local random value, never the plane job id, so
+  // the id selects nothing on disk even when it passes validation.
+  const work = join(config.backupDir, `.work-${randomUUID()}`)
   await rm(work, { recursive: true, force: true })
   await mkdir(work, { recursive: true, mode: 0o700 })
   const started = new Date()
@@ -277,7 +360,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
         ageBin: config.ageBin,
       })
     } else {
-      await run('tar', tarSourceArgs(sources, tmpPath), { maxBuffer: 1024 * 1024 })
+      await packPlaintext({ sources, output: tmpPath })
     }
     const bytes = (await stat(tmpPath)).size
     const sha256 = await sha256File(tmpPath)

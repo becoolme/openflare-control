@@ -141,9 +141,16 @@ export async function collectRenderInputs(
   // Standalone container secrets: the runner reads them from the tenant map
   // under `ctrsec:<containerId>:<NAME>` (the secretRef signed into env).
   const containerSecrets = await pool.query(
+    // Restricted to the serving projection (matching planeCellStandalone):
+    // a container outside it — provisioning, suspended, or one whose active
+    // deployment is gone — is not served by this cell, so its decrypted
+    // secrets must not be distributed to the cell either.
     `select c.team_id, s.container_id, s.key, s.value
-       from plane_container_secrets s join plane_containers c using (container_id)
+       from plane_container_secrets s
+       join plane_containers c using (container_id)
+       join plane_container_deployments d on d.deployment_id = c.active_deployment_id
       where c.cluster_id=$1 and c.deleted_at is null
+        and c.status in ('ACTIVE','STOPPED') and d.status='ACTIVE' and d.spec is not null
       order by c.team_id, s.container_id, s.key`,
     [cellId]
   )

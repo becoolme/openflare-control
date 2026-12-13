@@ -1,3 +1,5 @@
+import { isExecutableJob } from './backup.mjs'
+
 export function createBackupJobPoller({ api, executeOne, log = console.error }) {
   let executing = false
 
@@ -18,6 +20,13 @@ export function createBackupJobPoller({ api, executeOne, log = console.error }) 
           return
         }
         if (!claimed?.job) return
+        // A compromised plane can return any id/kind; both become filesystem
+        // paths and URL segments. Refuse the claim entirely (the plane reaps
+        // the untouched job by lease) instead of echoing the hostile value.
+        if (!isExecutableJob(claimed.job)) {
+          log('[backup-runner] refused a claimed backup job: id or kind outside the expected shape')
+          return
+        }
         try {
           await executeOne(claimed.job)
         } catch (error) {

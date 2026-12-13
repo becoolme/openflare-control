@@ -130,6 +130,79 @@ describe('framework detection', () => {
     expect(objectPath.outputDir).toBe('dist/app/browser')
   })
 
+  it('rejects an unsafe Angular outputPath and falls back to the default output dir', async () => {
+    const injected =
+      'dist/my-app\nRUN --mount=type=secret,id=build-secret cp /run/secrets/build-secret /usr/share/nginx/html/stolen.txt'
+    const cases: Array<{ outputPath: unknown; builder?: string }> = [
+      { outputPath: injected, builder: '@angular-devkit/build-angular:application' },
+      { outputPath: injected, builder: '@angular-devkit/build-angular:browser' },
+      { outputPath: { base: injected, browser: 'browser' } },
+      {
+        outputPath: {
+          base: 'dist/app',
+          browser:
+            'browser\nRUN --mount=type=secret,id=build-secret cp /run/secrets/build-secret /usr/share/nginx/html/stolen.txt',
+        },
+      },
+      { outputPath: { browser: injected } },
+      { outputPath: '../outside' },
+      { outputPath: '/absolute/outside' },
+      { outputPath: { base: 'dist/app', browser: '../outside' } },
+      { outputPath: 'has space/dist' },
+    ]
+    for (const { outputPath, builder } of cases) {
+      const detection = await detectApp({
+        files: ['package.json', 'angular.json'],
+        read: async (path) =>
+          path === 'package.json'
+            ? JSON.stringify({ dependencies: { '@angular/core': '^18.0.0' } })
+            : path === 'angular.json'
+              ? JSON.stringify({
+                  projects: {
+                    app: {
+                      architect: {
+                        build: {
+                          ...(builder ? { builder } : {}),
+                          options: { outputPath },
+                        },
+                      },
+                    },
+                  },
+                })
+              : null,
+      })
+      expect(detection.framework).toBe('angular')
+      expect(detection.outputDir).toBe('dist')
+      expect(detection.outputDir).not.toContain('\n')
+      expect(detection.outputDir).not.toContain('build-secret')
+      expect(detection.evidence.join('\n')).not.toContain('build-secret')
+      expect(detection.evidence.join('\n')).not.toContain('RUN --mount')
+      expect(detection.evidence.join('\n')).not.toContain('stolen.txt')
+    }
+
+    const normalized = await detectApp({
+      files: ['package.json', 'angular.json'],
+      read: async (path) =>
+        path === 'package.json'
+          ? JSON.stringify({ dependencies: { '@angular/core': '^18.0.0' } })
+          : path === 'angular.json'
+            ? JSON.stringify({
+                projects: {
+                  app: {
+                    architect: {
+                      build: {
+                        builder: '@angular-devkit/build-angular:application',
+                        options: { outputPath: './dist/my-app/' },
+                      },
+                    },
+                  },
+                },
+              })
+            : null,
+    })
+    expect(normalized.outputDir).toBe('dist/my-app/browser')
+  })
+
   it('detects Python flavors and their server command', async () => {
     const fastapi = await detectApp({
       files: ['main.py', 'requirements.txt', 'pyproject.toml'],

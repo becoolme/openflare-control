@@ -205,6 +205,22 @@ test('config validates security-relevant build and URL inputs', () => {
   assert.throws(() => loadConfig(baseEnv({ GIT_BUILDER_IMAGE: '-bad' })), /GIT_BUILDER_IMAGE/)
 })
 
+test('builder memory is bounded by the 16g ceiling', () => {
+  assert.equal(loadConfig(baseEnv({ GIT_BUILDER_MEMORY: '16g' })).build.memory, '16g')
+  assert.equal(loadConfig(baseEnv({ GIT_BUILDER_MEMORY: '16384m' })).build.memory, '16384m')
+  assert.equal(loadConfig(baseEnv({ GIT_BUILDER_MEMORY: '16777216k' })).build.memory, '16777216k')
+  assert.throws(() => loadConfig(baseEnv({ GIT_BUILDER_MEMORY: '17g' })), /GIT_BUILDER_MEMORY/)
+  assert.throws(() => loadConfig(baseEnv({ GIT_BUILDER_MEMORY: '16385m' })), /GIT_BUILDER_MEMORY/)
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_BUILDER_MEMORY: '16777217k' })),
+    /GIT_BUILDER_MEMORY/
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_BUILDER_MEMORY: '999999999999999g' })),
+    /GIT_BUILDER_MEMORY/
+  )
+})
+
 test('trusted verifier binary must be an unambiguous absolute printable path', () => {
   const config = loadConfig(baseEnv())
   assert.equal(config.ofBinary, '/usr/local/bin/of')

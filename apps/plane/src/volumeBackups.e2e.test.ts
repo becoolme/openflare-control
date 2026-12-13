@@ -21,6 +21,7 @@ import {
   pruneVolumeBackups,
   runVolumeBackupTick,
   scheduleDueVolumeBackups,
+  setVolumeBackupProtected,
 } from './volumeBackups.js'
 import { takeHostChangeBackups } from './hostChangeBackups.js'
 
@@ -78,6 +79,9 @@ maybe('container volume backups e2e', () => {
   let s3HeadFailures = 0
   // Serve an md5-form object ETag that does not match the parts.
   let s3WrongEtag = false
+  // Runs inside the fake S3 while a delete is in flight, before the
+  // response: a race-window injection point for retention tests.
+  let s3DeleteHook: ((path: string) => Promise<void>) | null = null
   const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
   const cellHeaders = { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   const deps = () => ({ pool, secrets: SECRETS, backupAgeRecipients: [RECIPIENT] })
@@ -264,124 +268,127 @@ maybe('container volume backups e2e', () => {
         call.body += chunk.toString('utf8')
       })
       req.on('end', () => {
-        if (s3Fail) {
-          res.writeHead(500)
-          res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
-          return
-        }
-        const body = Buffer.concat(chunks)
-        const key = u.pathname.replace(/^\/[^/]+/, '') // strip the bucket segment
-        if (req.method === 'POST' && u.searchParams.has('uploads')) {
-          const uploadId = `up-${randomBytes(4).toString('hex')}`
-          s3Uploads.set(uploadId, { key, parts: new Map() })
-          res.writeHead(200, { 'content-type': 'application/xml' })
-          res.end(
-            `<InitiateMultipartUploadResult><UploadId>${uploadId}</UploadId></InitiateMultipartUploadResult>`
-          )
-          return
-        }
-        if (req.method === 'PUT' && u.searchParams.has('partNumber')) {
-          const upload = s3Uploads.get(u.searchParams.get('uploadId') ?? '')
-          if (!upload) {
-            res.writeHead(404)
-            res.end('<Error><Code>NoSuchUpload</Code></Error>')
+        void (async () => {
+          if (s3Fail) {
+            res.writeHead(500)
+            res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
             return
           }
-          upload.parts.set(Number(u.searchParams.get('partNumber')), body)
-          const md5 = createHash('md5').update(body).digest('hex')
-          res.writeHead(200, { etag: s3OpaqueEtags ? `"kms-${md5}"` : `"${md5}"` })
-          res.end()
-          return
-        }
-        if (req.method === 'POST' && u.searchParams.has('uploadId')) {
-          const upload = s3Uploads.get(u.searchParams.get('uploadId') ?? '')
-          if (!upload) {
-            res.writeHead(404)
-            res.end('<Error><Code>NoSuchUpload</Code></Error>')
+          const body = Buffer.concat(chunks)
+          const key = u.pathname.replace(/^\/[^/]+/, '') // strip the bucket segment
+          if (req.method === 'POST' && u.searchParams.has('uploads')) {
+            const uploadId = `up-${randomBytes(4).toString('hex')}`
+            s3Uploads.set(uploadId, { key, parts: new Map() })
+            res.writeHead(200, { 'content-type': 'application/xml' })
+            res.end(
+              `<InitiateMultipartUploadResult><UploadId>${uploadId}</UploadId></InitiateMultipartUploadResult>`
+            )
             return
           }
-          const requested = [
-            ...body
-              .toString('utf8')
-              .matchAll(/<PartNumber>(\d+)<\/PartNumber><ETag>"?(?:kms-)?([0-9a-f]+)"?<\/ETag>/g),
-          ]
-          const parts: Buffer[] = []
-          let valid = requested.length > 0
-          for (const [, n, etag] of requested) {
-            const part = upload.parts.get(Number(n))
-            if (!part || createHash('md5').update(part).digest('hex') !== etag) valid = false
-            else parts.push(part)
-          }
-          if (!valid) {
-            res.writeHead(400)
-            res.end('<Error><Code>InvalidPart</Code></Error>')
-            return
-          }
-          const assembled = Buffer.concat(parts)
-          const composite = `"${createHash('md5')
-            .update(Buffer.concat(parts.map((p) => createHash('md5').update(p).digest())))
-            .digest('hex')}-${parts.length}"`
-          s3Objects.set(key, {
-            bytes: assembled,
-            etag: s3OpaqueEtags
-              ? `"kms-${randomBytes(8).toString('hex')}"`
-              : s3WrongEtag
-                ? `"${'0'.repeat(32)}-${parts.length}"`
-                : composite,
-          })
-          s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
-          res.writeHead(200, { 'content-type': 'application/xml' })
-          res.end(
-            `<CompleteMultipartUploadResult><ETag>${composite}</ETag></CompleteMultipartUploadResult>`
-          )
-          return
-        }
-        if (req.method === 'HEAD') {
-          if (s3HeadFailures > 0) {
-            s3HeadFailures--
-            res.writeHead(503)
+          if (req.method === 'PUT' && u.searchParams.has('partNumber')) {
+            const upload = s3Uploads.get(u.searchParams.get('uploadId') ?? '')
+            if (!upload) {
+              res.writeHead(404)
+              res.end('<Error><Code>NoSuchUpload</Code></Error>')
+              return
+            }
+            upload.parts.set(Number(u.searchParams.get('partNumber')), body)
+            const md5 = createHash('md5').update(body).digest('hex')
+            res.writeHead(200, { etag: s3OpaqueEtags ? `"kms-${md5}"` : `"${md5}"` })
             res.end()
             return
           }
-          const object = s3Objects.get(key)
-          if (!object) {
-            res.writeHead(404)
+          if (req.method === 'POST' && u.searchParams.has('uploadId')) {
+            const upload = s3Uploads.get(u.searchParams.get('uploadId') ?? '')
+            if (!upload) {
+              res.writeHead(404)
+              res.end('<Error><Code>NoSuchUpload</Code></Error>')
+              return
+            }
+            const requested = [
+              ...body
+                .toString('utf8')
+                .matchAll(/<PartNumber>(\d+)<\/PartNumber><ETag>"?(?:kms-)?([0-9a-f]+)"?<\/ETag>/g),
+            ]
+            const parts: Buffer[] = []
+            let valid = requested.length > 0
+            for (const [, n, etag] of requested) {
+              const part = upload.parts.get(Number(n))
+              if (!part || createHash('md5').update(part).digest('hex') !== etag) valid = false
+              else parts.push(part)
+            }
+            if (!valid) {
+              res.writeHead(400)
+              res.end('<Error><Code>InvalidPart</Code></Error>')
+              return
+            }
+            const assembled = Buffer.concat(parts)
+            const composite = `"${createHash('md5')
+              .update(Buffer.concat(parts.map((p) => createHash('md5').update(p).digest())))
+              .digest('hex')}-${parts.length}"`
+            s3Objects.set(key, {
+              bytes: assembled,
+              etag: s3OpaqueEtags
+                ? `"kms-${randomBytes(8).toString('hex')}"`
+                : s3WrongEtag
+                  ? `"${'0'.repeat(32)}-${parts.length}"`
+                  : composite,
+            })
+            s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
+            res.writeHead(200, { 'content-type': 'application/xml' })
+            res.end(
+              `<CompleteMultipartUploadResult><ETag>${composite}</ETag></CompleteMultipartUploadResult>`
+            )
+            return
+          }
+          if (req.method === 'HEAD') {
+            if (s3HeadFailures > 0) {
+              s3HeadFailures--
+              res.writeHead(503)
+              res.end()
+              return
+            }
+            const object = s3Objects.get(key)
+            if (!object) {
+              res.writeHead(404)
+              res.end()
+              return
+            }
+            res.writeHead(200, {
+              'content-length': String(object.bytes.byteLength),
+              etag: object.etag,
+              ...(s3OpaqueEtags ? { 'x-amz-server-side-encryption': 'aws:kms' } : {}),
+            })
             res.end()
             return
           }
-          res.writeHead(200, {
-            'content-length': String(object.bytes.byteLength),
-            etag: object.etag,
-            ...(s3OpaqueEtags ? { 'x-amz-server-side-encryption': 'aws:kms' } : {}),
-          })
-          res.end()
-          return
-        }
-        if (req.method === 'GET' && !u.searchParams.has('uploadId')) {
-          const object = s3Objects.get(key)
-          if (!object) {
-            res.writeHead(404)
+          if (req.method === 'GET' && !u.searchParams.has('uploadId')) {
+            const object = s3Objects.get(key)
+            if (!object) {
+              res.writeHead(404)
+              res.end()
+              return
+            }
+            res.writeHead(200, { 'content-length': String(object.bytes.byteLength) })
+            res.end(object.bytes)
+            return
+          }
+          if (req.method === 'DELETE' && s3DeleteHook) await s3DeleteHook(u.pathname)
+          if (req.method === 'DELETE' && u.searchParams.has('uploadId')) {
+            s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
+            res.writeHead(204)
             res.end()
             return
           }
-          res.writeHead(200, { 'content-length': String(object.bytes.byteLength) })
-          res.end(object.bytes)
-          return
-        }
-        if (req.method === 'DELETE' && u.searchParams.has('uploadId')) {
-          s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
-          res.writeHead(204)
+          if (req.method === 'DELETE') {
+            s3Objects.delete(key)
+            res.writeHead(204)
+            res.end()
+            return
+          }
+          res.writeHead(200)
           res.end()
-          return
-        }
-        if (req.method === 'DELETE') {
-          s3Objects.delete(key)
-          res.writeHead(204)
-          res.end()
-          return
-        }
-        res.writeHead(200)
-        res.end()
+        })()
       })
     })
     await new Promise<void>((resolve) => s3.listen(0, '127.0.0.1', resolve))
@@ -416,6 +423,7 @@ maybe('container volume backups e2e', () => {
     s3OpaqueEtags = false
     s3HeadFailures = 0
     s3WrongEtag = false
+    s3DeleteHook = null
     await pool.query(
       `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_container_volumes, plane_container_deployments, plane_containers,
@@ -1249,6 +1257,132 @@ maybe('container volume backups e2e', () => {
     expect(await pruneVolumeBackups(deps())).toBe(0)
     s3Fail = false
     expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('never leaves a backup protected and pruned when protection lands mid-delete', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_keep', 0) // rank 1: never pruned
+    await insert('vbk_victim', 1) // rank 2 > retention 1: a prune victim
+    // The operator protects the victim exactly while its object delete is
+    // in flight — the race the retention guarantee has to survive. The
+    // protection blocks on the prune's row lock, so it is not awaited here.
+    let protecting: Promise<unknown> | null = null
+    s3DeleteHook = async (path) => {
+      if (!path.includes('vbk_victim')) return
+      protecting = setVolumeBackupProtected(deps(), {
+        backupId: 'vbk_victim',
+        volumeId: 'vol_pg',
+        teamId: 'vbteam',
+        protected: true,
+        actor: 'admin:master',
+      })
+    }
+    const pruned = await pruneVolumeBackups(deps())
+    expect(pruned).toBe(1)
+    // Once the prune commits, the protection sees the tombstone and no-matches.
+    expect(protecting).not.toBeNull()
+    expect(await protecting).toBeNull()
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/bk/ofb/volumes/vbk_victim',
+    ])
+    // The victim was claimed before its delete started, so the protection
+    // update no-matched: the row is pruned and stays unprotected. What must
+    // never happen is the pre-fix outcome — object gone, row tombstoned,
+    // yet protected=true, a restore point the operator believes is safe.
+    const { rows } = await pool.query(
+      `select protected, deleted_at from plane_volume_backups where id='vbk_victim'`
+    )
+    expect(rows[0].deleted_at).not.toBeNull()
+    expect(rows[0].protected).toBe(false)
+  })
+
+  it('keeps a victim visible for retry when the plane dies mid-delete', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_keep', 0)
+    await insert('vbk_victim', 1)
+    // Kill the prune's database session while its object delete is in
+    // flight, as a plane crash or connection loss would.
+    s3DeleteHook = async (path) => {
+      if (!path.includes('vbk_victim')) return
+      await pool.query(
+        `select pg_terminate_backend(pid) from pg_stat_activity
+          where datname=current_database() and pid<>pg_backend_pid()
+            and state like 'idle in transaction%'`
+      )
+    }
+    await expect(pruneVolumeBackups(deps())).rejects.toThrow()
+    const { rows } = await pool.query(
+      `select deleted_at from plane_volume_backups where id='vbk_victim'`
+    )
+    // The tombstone never committed, so the next sweep retries the delete.
+    expect(rows[0].deleted_at).toBeNull()
+    s3DeleteHook = null
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('re-reads the retention policy for every victim instead of pruning a stale snapshot', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 2,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_n1', 0) // rank 1
+    await insert('vbk_n2', 1) // rank 2
+    await insert('vbk_c', 2) // rank 3 at snapshot time: a victim
+    await insert('vbk_d', 3) // rank 4: a victim, pruned first (oldest)
+    // While the first victim's delete is in flight the operator relaxes
+    // retention; the second victim must not be pruned off the stale snapshot.
+    s3DeleteHook = async (path) => {
+      if (!path.includes('vbk_d')) return
+      await pool.query(
+        `update plane_volume_backup_policies set retention_count=4 where volume_id='vol_pg'`
+      )
+    }
+    const pruned = await pruneVolumeBackups(deps())
+    expect(pruned).toBe(1)
+    const { rows } = await pool.query(
+      `select id, deleted_at from plane_volume_backups where id in ('vbk_c','vbk_d') order by id`
+    )
+    expect(rows[0]).toMatchObject({ id: 'vbk_c', deleted_at: null })
+    expect(rows[1].deleted_at).not.toBeNull()
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/bk/ofb/volumes/vbk_d',
+    ])
   })
 
   it('protects only successful backups and audits both directions', async () => {

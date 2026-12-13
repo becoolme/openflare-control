@@ -870,7 +870,7 @@ catalog mutation.
 
 **TLS verification lifecycle.** Once a custom hostname is DNS-verified, the plane actively probes it: it resolves the hostname (optionally through `PLANE_TLS_PROBE_DNS_SERVERS`), opens a TLS handshake to port 443 with the hostname as SNI, validates the certificate chain (system roots plus the optional `PLANE_TLS_PROBE_CA_FILE` bundle for private/staging ACME) and verifies the certificate actually covers the hostname. Because the hostname's DNS answers are tenant-controlled, the probe dials only globally routable resolved addresses: a hostname that resolves only to private, loopback, link-local or cloud-metadata addresses is refused without connecting (`blocked`, a `FAILED` verdict). Private test lanes and split-horizon deployments whose edge legitimately answers on a private network can opt in with `PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES=1`, which widens the guard to private-network addresses while loopback, link-local and metadata addresses stay blocked; never enable it where tenants control the probed DNS answers. The probe distinguishes the edge serving its fallback certificate — the unambiguous "ACME issuance has not completed" signal — from expired, name-mismatched and untrusted certificates, DNS failures, refused/timed-out connections and TLS-layer errors. Worker detail hostnames carry the verdict as `tlsStatus` (`PENDING`/`ACTIVE`/`FAILED`), `tlsError` (the probe's factual error string), `tlsErrorKind` (`dns`/`connect`/`timeout`/`tls`/`no-cert`/`cert-expired`/`cert-mismatch`/`cert-untrusted`/`blocked`/`other`), `tlsCheckedAt`, `certExpiresAt`, `tlsActionRequired`, `tlsNextRetryAt` and `tlsStale` (true when the sweep is overdue by more than 3× its interval). A hostname never probed serializes none of these fields — untested is the absence of a verdict, never a claim. `PENDING` means the hostname was verified inside `PLANE_TLS_PROBE_PENDING_MS` (default 30 minutes) and issuance is still expected; past that window the same observations become `FAILED`. The background sweep re-probes verified custom hostnames every `PLANE_TLS_PROBE_INTERVAL_MS` (default 10 minutes; `0` disables the sweep for deployments where the plane cannot reach its own edge, e.g. NAT without hairpinning — the console then honestly shows hostnames as untested). Each pass claims every never-probed or interval-overdue hostname rather than a fixed-size batch, oldest first, under a soft wall-clock budget; a budget-limited pass leaves the remaining oldest hostnames to the next pass and logs the deferred backlog. The on-demand endpoint returns the persisted verdict when it is fresh and not actionable; otherwise it probes synchronously, persisting the result, so an operator-visible "retry now" really runs a new handshake; it answers 409 for managed hostnames (covered by the platform wildcard — there is no per-hostname lifecycle) and for unverified hostnames (the edge never routes them, so there is nothing to probe). Probe execution is tri-state at the persistence boundary: a completed handshake persists `ACTIVE`/`PENDING`/`FAILED`, while an inconclusive failure returns 503 `OF_TLS_CHECK_UNKNOWN` and leaves every stored field unchanged. Inconclusive covers probe-runner errors and failures local to the plane: resolver timeouts, SERVFAIL/refused answers and `EAI_*` lookup errors, and local network errors such as `ENETUNREACH`/`ENETDOWN`/`EADDRNOTAVAIL`. NXDOMAIN/no-data answers, certificate and TLS errors, and remote connection failures remain verdicts. The sweep, manual retry and post-deploy audits share one PostgreSQL advisory lock per hostname, because the first handshake is also what triggers exact-host ACME issuance at the edge. The lock is taken with a non-blocking try-lock and the whole critical section (re-read, probe, update, notification) runs on the connection that holds it, so contention never parks pool connections: a manual retry that finds the lock held answers 409 `OF_TLS_CHECK_IN_PROGRESS` (the running check persists its verdict shortly), and the sweep and post-deploy audits skip that hostname for this round. Inside the lock, a hostname whose stored verdict is younger than 30 seconds is not probed again, even when that verdict is actionable; the manual endpoint returns it with `cached: true`. **Vantage-point honesty:** the probe runs from the plane, so `ACTIVE` proves the edge serves a valid certificate for the hostname as seen from inside the deployment network — it does not by itself prove public reachability end-to-end, and `connect`/`timeout` failures can reflect the plane's own egress rather than the edge. Operators should read failure remediation hints with that in mind.
 
-Standalone container custom domains use the same verdict fields and the same sweep. `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check` is the manual retry endpoint. Container create, redeploy and rollback responses are decided by the workload deployment transaction only; afterwards the plane asynchronously probes every verified custom domain of the container and records the resulting tri-state evidence object as `tlsAudit` on the immutable deployment row. Post-deploy audits run through a process-wide queue (at most two at a time, and never two for the same container); a newer audit request for a container still waiting in the queue replaces the older one, and a hostname whose lock is held elsewhere is recorded as `UNKNOWN` (skipped). Routing, DNS or certificate failure can therefore mark the domain and audit as requiring action, but cannot roll back an otherwise healthy workload deployment.
+Standalone container custom domains are budgeted: a container may hold at most 32 and a team at most 256 across its containers, enforced against the stored hostname rows on every create path and on the incremental bind route (`409 OF_CUSTOM_DOMAIN_LIMIT` past either cap; re-claiming a hostname the container already owns allocates nothing and stays allowed). The bind route is also rate-limited per team (20 attempts per minute, then `429 OF_CUSTOM_DOMAIN_RATE_LIMITED` with `Retry-After`). Standalone container custom domains use the same verdict fields and the same sweep. `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check` is the manual retry endpoint. Container create, redeploy and rollback responses are decided by the workload deployment transaction only; afterwards the plane asynchronously probes every verified custom domain of the container and records the resulting tri-state evidence object as `tlsAudit` on the immutable deployment row. Post-deploy audits run through a process-wide queue (at most two at a time, and never two for the same container); a newer audit request for a container still waiting in the queue replaces the older one, and a hostname whose lock is held elsewhere is recorded as `UNKNOWN` (skipped). Routing, DNS or certificate failure can therefore mark the domain and audit as requiring action, but cannot roll back an otherwise healthy workload deployment.
 
 **Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
 
@@ -954,7 +954,11 @@ the logical `namespace_id` or `bucket_name` in a Worker binding. Each new
 version pins the matching physical address used by cell operations in the
 same team and cell. Recreating a resource allocates a fresh physical ID.
 Deleting a resource referenced by a selected version or reactivating a
-version pinned to a retired resource returns 409.
+version pinned to a retired resource returns 409. Version creation carrying
+an R2 binding requires the cell's `r2` capability bit — the bit is reported
+only when the cell has an R2 backend wired — and returns
+`409 OF_CELL_CAPABILITY_MISSING` otherwise, the same gate KV (`kv`) and D1
+(`d1`) bindings already apply.
 
 Legacy rows return `shared_storage: false`. Existing versions keep their
 original addresses. A name-based R2 binding or a logical KV binding can
@@ -1085,11 +1089,12 @@ vectorize wire variant.
 
 ### Analytics Engine SQL query
 
-| Method | Path                                      | Purpose                                                                                                     |
-| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/v1/cells/:cell/analytics/query`     | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB) |
-| GET    | `/api/v1/cells/:cell/analytics/ops/:opId` | single query-op readback (status/result/error)                                                              |
-| GET    | `/api/v1/cells/:cell/analytics/ops`       | recent query ops, `?teamId=` filter                                                                         |
+| Method | Path                                             | Purpose                                                                                                         |
+| ------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/cells/:cell/analytics/query`            | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB)     |
+| GET    | `/api/v1/cells/:cell/analytics/ops/:opId`        | single query-op readback (status/result/error)                                                                  |
+| GET    | `/api/v1/cells/:cell/analytics/datasets?teamId=` | datasets declared by the team's `ANALYTICS_ENGINE` bindings on active worker versions, with the binding workers |
+| GET    | `/api/v1/cells/:cell/analytics/ops`              | recent query ops, `?teamId=` filter                                                                             |
 
 The result arrives inline in the op outcome (`rowsJson`, `rows`,
 `truncated`); clients normally poll the generic `/ops/:opId?waitMs=`
@@ -1149,8 +1154,11 @@ least-recently-used handle.
 oldest day files when the store exceeds the cap. `PLANE_LOGS_MAINTAIN_MS`
 (default 300000) controls the maintenance cadence. Client IP handling is
 controlled by `PLANE_LOGS_CLIENT_IP=full|truncate|off` (default `full`);
-`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. IP and country fields
-are present only when the cell ingress forwards them.
+`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. The mode also covers the
+same address in `meta.clientIp` and in the allowlisted `cf-connecting-ip`,
+`x-real-ip` and `x-forwarded-for` request headers: `truncate` rewrites each
+value, and `off` drops them. IP and country fields are present only when the
+cell ingress forwards them.
 
 A worker may opt in to masked request body capture with the version setting
 `observability.requestBodyCapture` (default off, with optional
@@ -1188,9 +1196,14 @@ parameterized; raw SQL fragments are rejected. Request URL query-string
 values in log metadata are redacted before storage, and request headers are
 limited to a fixed allowlist.
 
-`invocations` and `logs/stats` aggregate matching rows in memory, so they
-default to the last 24 hours when `since` is absent. `logs/stats` also rejects
-a range wider than 10,000 buckets at the requested `interval`.
+`invocations` and `logs/stats` aggregate matching rows, so they default to
+the last 24 hours when `since` is absent and reject windows older or wider
+than 7 days. Invocations are selected with a per-day SQL limit before the
+exact per-invocation aggregation runs for the returned page. `logs/stats`
+also rejects a range wider than 10,000 buckets at the requested `interval`,
+and requests whose grouped rows exceed 100,000 or whose distinct `groupBy`
+values exceed 1,000; narrow the time range or filters, or choose a
+lower-cardinality `groupBy` (such as `level` or `country`).
 
 Tenant isolation is enforced in the query layer rather than by trusting
 `workerId`: member credentials are restricted to their team grants, worker
