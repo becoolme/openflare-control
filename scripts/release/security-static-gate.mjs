@@ -40,13 +40,16 @@ const requiredTokens = [
   },
   {
     file: 'scripts/install/lib/restorearchive.sh',
-    why: 'backup archives extract as ordinary files/directories inside the backup contract without archive ownership, permission, link or traversal control',
+    why: 'backup archives extract as bounded ordinary files/directories inside the backup contract without archive ownership, permission, link, traversal or expansion control',
     tokens: [
       '--no-same-owner',
       '--no-same-permissions',
       'member path traversal',
       'not a regular file or directory',
       'restore_archive_validate_members',
+      'OPENFLARE_RESTORE_MAX_MEMBERS',
+      'OPENFLARE_RESTORE_MAX_MEMBER_BYTES',
+      'OPENFLARE_RESTORE_MAX_TOTAL_BYTES',
     ],
   },
   {

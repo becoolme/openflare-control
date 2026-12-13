@@ -21,13 +21,21 @@ restore_archive_error() {
 # it. Python's tarfile understands the POSIX/GNU long-name and pax forms and
 # exposes members with precise types, avoiding the unsound parsing of
 # human-oriented `tar -tv` output (whitespace, newlines and link targets).
+#
+# The inventory is bounded as well as allowlisted: extraction happens as root,
+# so a valid member table must not be able to expand without limit. The
+# defaults cover backups far larger than a control-plane-only archive, and an
+# operator who really restores more can raise the limits explicitly.
 restore_archive_validate_members() {
   local archive=$1
   if ! command -v python3 >/dev/null 2>&1; then
     restore_archive_error 'python3 is required to validate a system backup archive before extraction'
     return 69
   fi
-  python3 - "$archive" <<'PY'
+  python3 - "$archive" \
+    "${OPENFLARE_RESTORE_MAX_MEMBERS:-}" \
+    "${OPENFLARE_RESTORE_MAX_MEMBER_BYTES:-}" \
+    "${OPENFLARE_RESTORE_MAX_TOTAL_BYTES:-}" <<'PY'
 import sys
 import tarfile
 
@@ -39,6 +47,27 @@ allowed_roots = {"bundles", "assets", "state"}
 def reject(message):
     print(f"restore-archive: unsafe backup archive: {message}", file=sys.stderr)
     sys.exit(65)
+
+
+def bounded_limit(name, raw, default):
+    if raw == "":
+        return default
+    try:
+        value = int(raw, 10)
+    except ValueError:
+        reject(f"{name} is not an integer: {raw!r}")
+    if value <= 0:
+        reject(f"{name} must be a positive integer: {raw!r}")
+    return value
+
+
+max_members = bounded_limit("OPENFLARE_RESTORE_MAX_MEMBERS", sys.argv[2], 100_000)
+max_member_bytes = bounded_limit(
+    "OPENFLARE_RESTORE_MAX_MEMBER_BYTES", sys.argv[3], 64 * 1024 * 1024 * 1024
+)
+max_total_bytes = bounded_limit(
+    "OPENFLARE_RESTORE_MAX_TOTAL_BYTES", sys.argv[4], 256 * 1024 * 1024 * 1024
+)
 
 
 def normalize(name):
@@ -62,6 +91,7 @@ except (OSError, EOFError, tarfile.TarError) as error:
     reject(f"not a readable gzipped tar ({error})")
 
 entries = []
+total_bytes = 0
 try:
     with tar:
         for member in tar:
@@ -85,7 +115,23 @@ try:
                     f"member {member.name!r} is outside the backup contract "
                     "(manifest.json, plane.pgdump, bundles/, assets/, state/)"
                 )
+            if kind == "file":
+                if member.size < 0:
+                    reject(f"member {member.name!r} has a negative size")
+                if member.size > max_member_bytes:
+                    reject(
+                        f"member {member.name!r} is {member.size} bytes, above the "
+                        f"{max_member_bytes}-byte per-member limit"
+                    )
+                total_bytes += member.size
+                if total_bytes > max_total_bytes:
+                    reject(
+                        f"archive expands to more than the {max_total_bytes}-byte "
+                        "restore limit"
+                    )
             entries.append((path, kind, member.name))
+            if len(entries) > max_members:
+                reject(f"archive has more than {max_members} members")
 except (EOFError, tarfile.TarError) as error:
     reject(f"damaged tar member table ({error})")
 

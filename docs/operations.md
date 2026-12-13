@@ -161,7 +161,12 @@ record. The adjacent `.sha256` sidecar remains useful corruption detection,
 but because it sits in the same trust domain as the archive it is never
 restore authorization; `restore.sh --verify-only` may use it only with the
 explicit `--trust-adjacent-sidecar` inspection flag. Archive member validation
-before extraction uses the host `python3` tar parser. Apply
+before extraction uses the host `python3` tar parser. It also bounds the
+inventory before anything is written as root: 100,000 members, 64 GiB per
+member and 256 GiB of expanded files by default. Raise
+`OPENFLARE_RESTORE_MAX_MEMBERS`, `OPENFLARE_RESTORE_MAX_MEMBER_BYTES` or
+`OPENFLARE_RESTORE_MAX_TOTAL_BYTES` when restoring a legitimately larger
+control-plane backup. Apply
 needs the release checkout's `scripts/restore.sh` (found under
 `OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
 override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
