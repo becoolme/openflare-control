@@ -9,6 +9,7 @@ import {
 } from './lib/backup.mjs'
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
+import { sweepDeletedBackups } from './lib/deletedSweep.mjs'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
 import { createPlaneApi } from './lib/planeApi.mjs'
 import { createBackupJobPoller } from './lib/poll.mjs'
@@ -155,6 +156,7 @@ async function sweepAfterAttempt() {
         await api('DELETE', `/api/internal/backup/jobs/${m[1]}`).catch(() => {})
       }
     }
+    await sweepDeletedBackups({ backupDir: config.backupDir, api, pruneOffsite })
   } catch (error) {
     console.error(`[backup-runner] retention sweep failed: ${error.message}`)
   }

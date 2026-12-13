@@ -274,12 +274,34 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
     return c.json({ data: { completed: true } })
   })
 
+  // Operator-deleted backups waiting for artifact propagation. The runner
+  // consumes this feed on every sweep: unlink the artifact and its offsite
+  // copies, then drop the row through the DELETE below. Bounded like the
+  // history list — 200 rows is several sweeps' worth even at one artifact
+  // per pass, and the feed is re-read every time.
+  app.get('/api/internal/backup/jobs/deleted', async (c) => {
+    const list = await deps.pool.query(
+      `select id, artifact_file from plane_backup_jobs
+        where status='deleted' and artifact_file is not null
+        order by requested_at asc limit 200`
+    )
+    return c.json({
+      data: {
+        deleted: (list.rows as { id: string; artifact_file: string }[]).map((row) => ({
+          id: row.id,
+          artifactFile: row.artifact_file,
+        })),
+      },
+    })
+  })
+
   // Retention pruning: the runner unlinks artifact files itself (it owns
   // the directory write access) and drops the matching rows here — backup
   // history is exactly the extant restore-point set plus unpruned failures.
+  // Rows in 'deleted' are the operator-tombstone half of the same flow.
   app.delete('/api/internal/backup/jobs/:id', async (c) => {
     const deleted = await deps.pool.query(
-      "delete from plane_backup_jobs where id=$1 and status in ('done','failed')",
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed','deleted')",
       [c.req.param('id')]
     )
     return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
