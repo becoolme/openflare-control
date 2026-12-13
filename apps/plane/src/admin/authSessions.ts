@@ -226,6 +226,20 @@ export async function revokePrincipalSessions(
       returning id_hash`,
     [kind, login, exceptHash ?? null]
   )
+  if (revoked.length > 0) {
+    // A pending CLI login approval is only as live as the session that
+    // granted it: revoke the codes minted under the sessions that just
+    // ended, so incident response does not depend on the 120-second
+    // exchange window closing first. (The exchange re-checks session
+    // liveness as well; this hook ends the pending rows immediately and
+    // covers revocation paths that update the rows directly.)
+    await rows(
+      deps,
+      `delete from plane_cli_auth_codes
+        where used_at is null and approver_session_hash = any($1::text[])`,
+      [revoked.map((row) => String(row.id_hash))]
+    )
+  }
   return revoked.length
 }
 

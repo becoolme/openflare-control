@@ -156,6 +156,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cli-auth/pending"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/edge/tokens/{tokenHash}"
     },
     {

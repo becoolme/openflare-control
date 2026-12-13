@@ -86,6 +86,13 @@ create table if not exists plane_cli_auth_codes (
   expires_at timestamptz not null,
   used_at timestamptz
 );
+-- Approver identity for revocation-aware exchange: a code approved through
+-- an admin console session dies with that session; one approved directly
+-- with the master token dies when the master credential family (admin
+-- token or console password) rotates. Rows approved before these columns
+-- existed carry nulls and fail closed at exchange.
+alter table plane_cli_auth_codes add column if not exists approver_session_hash text;
+alter table plane_cli_auth_codes add column if not exists approver_fingerprint text;
 -- Concurrency-safe single approval: two requests for the same PKCE challenge
 -- must not both insert a code under READ COMMITTED. Older deployments relied
 -- on a `where not exists` guard, which a concurrent uncommitted row defeats,
