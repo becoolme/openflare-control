@@ -810,6 +810,18 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     return { token, idHash, row: inserted.rows[0]! }
   }
 
+  async function requireLiveSession(db: PoolClient, session: ConsoleSession): Promise<void> {
+    const live = await db.query(
+      `select 1 from plane_console_sessions
+        where id_hash=$1 and principal_kind=$2 and login=$3 and revoked_at is null
+          and expires_at > clock_timestamp() and idle_expires_at > clock_timestamp()
+        for update`,
+      [session.idHash, session.kind, session.login]
+    )
+    if (!live.rowCount)
+      throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
+  }
+
   async function confirmedFactor(principal: SessionPrincipal): Promise<boolean> {
     const [row] = await rows(
       deps,
@@ -1068,6 +1080,10 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     const check = await checkCode(c, session, body, 'regenerate')
     if (!check.ok) return check.response
     const codes = await withTransaction(deps, async (db) => {
+      await lockSecondFactors(db, principal.kind, principal.login)
+      if (!(await hasSecondFactor(db, principal.kind, principal.login)))
+        throw new OfControlError(404, 'No second factor is enrolled', 'OF_MFA_NOT_ENROLLED')
+      await requireLiveSession(db, session)
       const issued = await issueRecoveryCodes(deps, db, principal)
       await recordAudit(
         c,

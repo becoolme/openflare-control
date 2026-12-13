@@ -10,7 +10,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import { createHash } from 'node:crypto'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
@@ -125,6 +125,45 @@ maybe('TOTP second factor e2e', () => {
       recoveryCodes: confirmed.body.data.recoveryCodes as string[],
       token: confirmed.body.data.token as string,
     }
+  }
+
+  async function holdRegenerationLocks(login: string): Promise<PoolClient> {
+    const blocker = await pool.connect()
+    try {
+      await blocker.query('begin')
+      await blocker.query(
+        `select pg_advisory_xact_lock(hashtext('plane_mfa:' || $1 || ':' || $2))`,
+        ['member', login]
+      )
+      const locked = await blocker.query(
+        `select 1 from plane_mfa_recovery_codes
+          where principal_kind='member' and login=$1 and used_at is null
+          for update`,
+        [login]
+      )
+      expect(locked.rowCount).toBe(10)
+      return blocker
+    } catch (error) {
+      await blocker.query('rollback').catch(() => {})
+      blocker.release()
+      throw error
+    }
+  }
+
+  async function waitForRegenerationLockWait(blocker: PoolClient): Promise<void> {
+    const pid = Number((await blocker.query('select pg_backend_pid() as pid')).rows[0]?.pid)
+    await expect
+      .poll(
+        async () => {
+          const waiting = await pool.query(
+            'select 1 from pg_stat_activity where $1=any(pg_blocking_pids(pid)) limit 1',
+            [pid]
+          )
+          return waiting.rowCount ?? 0
+        },
+        { interval: 25, timeout: 5000 }
+      )
+      .toBe(1)
   }
 
   /** Sign in as if relayed by the console for client address `ip`. */
@@ -900,6 +939,90 @@ maybe('TOTP second factor e2e', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0].data.reason).toBe('removed_by_owner')
   })
+
+  it('does not resurrect recovery codes deleted with the last factor during regeneration', async () => {
+    const { login, credential } = await newMember('regen-factor-race')
+    const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
+    const blocker = await holdRegenerationLocks(login)
+    try {
+      const regeneration = call('POST', '/api/v1/auth/mfa/recovery-codes', session(token, true), {
+        method: 'totp',
+        code: await freshCode('member', login, secret),
+      })
+      await waitForRegenerationLockWait(blocker)
+      await clearSecondFactors(blocker, 'member', login)
+      await blocker.query(
+        `update plane_console_sessions set revoked_at=now()
+          where principal_kind='member' and login=$1 and revoked_at is null`,
+        [login]
+      )
+      await blocker.query('commit')
+
+      const refused = await regeneration
+      expect(refused.status, refused.text).toBe(404)
+      expect(refused.body.error.code).toBe('OF_MFA_NOT_ENROLLED')
+      const { rows } = await pool.query(
+        'select count(*)::int as n from plane_mfa_recovery_codes where principal_kind=$1 and login=$2',
+        ['member', login]
+      )
+      expect(Number(rows[0]?.n ?? 0)).toBe(0)
+    } finally {
+      await blocker.query('rollback').catch(() => {})
+      blocker.release()
+    }
+  })
+
+  for (const invalidate of ['revoked', 'expired'] as const) {
+    it(`does not regenerate recovery codes when the requesting session is ${invalidate} mid-request`, async () => {
+      const { login, credential } = await newMember(`regen-${invalidate}-race`)
+      const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
+      const before = (
+        await pool.query(
+          `select code_hash from plane_mfa_recovery_codes
+            where principal_kind='member' and login=$1 order by code_hash`,
+          [login]
+        )
+      ).rows.map((row) => row.code_hash)
+      const blocker = await holdRegenerationLocks(login)
+      try {
+        const regeneration = call('POST', '/api/v1/auth/mfa/recovery-codes', session(token, true), {
+          method: 'totp',
+          code: await freshCode('member', login, secret),
+        })
+        await waitForRegenerationLockWait(blocker)
+        if (invalidate === 'revoked') {
+          await blocker.query(
+            'update plane_console_sessions set revoked_at=now() where id_hash=$1',
+            [sha256(token)]
+          )
+        } else {
+          await blocker.query(
+            `update plane_console_sessions
+                set idle_expires_at=clock_timestamp() + interval '250 milliseconds'
+              where id_hash=$1`,
+            [sha256(token)]
+          )
+          await new Promise((resolve) => setTimeout(resolve, 350))
+        }
+        await blocker.query('commit')
+
+        const refused = await regeneration
+        expect(refused.status, refused.text).toBe(401)
+        expect(refused.body.error.code).toBe('OF_SESSION_INVALID')
+        const after = (
+          await pool.query(
+            `select code_hash from plane_mfa_recovery_codes
+              where principal_kind='member' and login=$1 order by code_hash`,
+            [login]
+          )
+        ).rows.map((row) => row.code_hash)
+        expect(after).toEqual(before)
+      } finally {
+        await blocker.query('rollback').catch(() => {})
+        blocker.release()
+      }
+    })
+  }
 
   it('managing factors needs a console session; API keys cannot', async () => {
     const res = await call('POST', '/api/v1/auth/mfa/totp', admin)

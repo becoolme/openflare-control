@@ -179,10 +179,12 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   `DELETE /api/v1/auth/mfa/passkeys/:id`) and regenerating recovery codes
   (`POST /api/v1/auth/mfa/recovery-codes`) need a proof in the body (a
   current TOTP code, a recovery code, or a passkey assertion for a
-  `step_up` challenge), on top of the step-up policy. Removals lock the
-  principal's factors and decide "last factor" in one transaction. Removing
-  the last factor also deletes the recovery codes and revokes every other
-  session of the principal and, for a member, its `ofm_`-derived MCP grants,
+  `step_up` challenge), on top of the step-up policy. Regeneration
+  serializes on the principal's factor lock, then rechecks that a factor and
+  the calling session are still live before replacing the codes. Removals
+  lock the principal's factors and decide "last factor" in one transaction.
+  Removing the last factor also deletes the recovery codes and revokes every
+  other session of the principal and, for a member, its `ofm_`-derived MCP grants,
   in the same transaction, so a pending session is never left behind to
   become a full one once the factor is gone; removing one of several does
   none of that. The response reports `lastFactor` and `sessionsRevoked`.
