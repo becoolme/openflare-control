@@ -166,6 +166,17 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NO_DESTINATION'
         )
       }
+      // The upload channel is licensed only while the destination stays
+      // enabled: an operator disabling a compromised bucket must stop
+      // in-flight uploads, not only new mints. Retention/release paths keep
+      // using the any-state loader so they can still reach the copies.
+      if (!target.enabled) {
+        throw new OfControlError(
+          409,
+          'The backup destination is disabled',
+          'OF_VOLUME_BACKUP_DESTINATION_DISABLED'
+        )
+      }
       const key = volumeObjectKey(target.dest, row)
       let uploadId: string
       try {
@@ -236,6 +247,17 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NO_DESTINATION'
         )
       }
+      // The upload channel is licensed only while the destination stays
+      // enabled: an operator disabling a compromised bucket must stop
+      // in-flight uploads, not only new mints. Retention/release paths keep
+      // using the any-state loader so they can still reach the copies.
+      if (!target.enabled) {
+        throw new OfControlError(
+          409,
+          'The backup destination is disabled',
+          'OF_VOLUME_BACKUP_DESTINATION_DISABLED'
+        )
+      }
       const now = new Date()
       const url = presignUploadPart(
         target.dest,
@@ -295,6 +317,17 @@ export function registerCellVolumeBackupRoutes(
           409,
           'The backup destination no longer exists',
           'OF_VOLUME_BACKUP_NO_DESTINATION'
+        )
+      }
+      // The upload channel is licensed only while the destination stays
+      // enabled: an operator disabling a compromised bucket must stop
+      // in-flight uploads, not only new mints. Retention/release paths keep
+      // using the any-state loader so they can still reach the copies.
+      if (!target.enabled) {
+        throw new OfControlError(
+          409,
+          'The backup destination is disabled',
+          'OF_VOLUME_BACKUP_DESTINATION_DISABLED'
         )
       }
       try {

@@ -696,6 +696,43 @@ maybe('container volume backups e2e', () => {
     expect(reads.length).toBeGreaterThan(0)
   })
 
+  it('refuses the upload channel once the destination is disabled mid-flight', async () => {
+    const run = await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    expect(run.status).toBe(202)
+    const op = await pendingOp('vol_pg')
+    const start = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(start.status).toBe(200)
+
+    // The operator disables the destination — the compromised-bucket moment.
+    await pool.query(`update plane_backup_destinations set enabled=false where id='dest1'`)
+
+    // Every leg of the upload channel now refuses: no fresh presigned part
+    // URLs, no restart, no completion against the disabled destination.
+    const part = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(part.status).toBe(409)
+    expect(part.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+    const restart = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(restart.status).toBe(409)
+    expect(restart.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+    const complete = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: [{ n: 1, etag: '"e"' }], bytes: START.bytes, sha256: START.sha256 },
+      cellHeaders
+    )
+    expect(complete.status).toBe(409)
+    expect(complete.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+
+    // Re-enabling relicenses the channel: the threat was the disabled state,
+    // not the destination row itself.
+    await pool.query(`update plane_backup_destinations set enabled=true where id='dest1'`)
+    const resumed = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(resumed.status).toBe(200)
+
+    // clean up the op so later files see a quiet queue
+    await call('POST', cellPath(op.id, 'abort'), {}, cellHeaders)
+  })
+
   it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {
     const startBody = await wireFixture('volume-backup-start-body.json')
     const completeBody = await wireFixture('volume-backup-complete-body.json')
