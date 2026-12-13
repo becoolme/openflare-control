@@ -547,6 +547,15 @@ alter table plane_hostnames add column if not exists verification_expires_at tim
 alter table plane_hostnames add column if not exists verification_error text;
 alter table plane_hostnames add column if not exists verified_at timestamptz;
 alter table plane_hostnames add column if not exists last_checked_at timestamptz;
+-- Claim generation start. Set once at row insertion through the default and
+-- never updated: when a hostname is released its rows are deleted, so the
+-- next owner's row carries a fresh claimed_at. Traffic analytics restrict
+-- reads to buckets at or after this timestamp, which keeps a released
+-- hostname's history from leaking to its next owner. Rows that predate the
+-- column stay null — they represent ownership continuous since before the
+-- column existed, so their reads are unfiltered.
+alter table plane_hostnames add column if not exists claimed_at timestamptz;
+alter table plane_hostnames alter column claimed_at set default now();
 -- TLS verification lifecycle (active probe verdicts). All nullable: rows
 -- that were never probed have no honest TLS state to backfill. tls_status is
 -- ACTIVE/PENDING/FAILED; tls_error_kind is the coarse machine class of the

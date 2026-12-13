@@ -150,9 +150,12 @@ maybe('traffic analytics e2e', () => {
        values ($1,$2,$3,$4,$5)`,
       [workerId, team, cell, `worker-${suffix}`, environment]
     )
+    // claimed_at pinned far in the past: the fixture simulates an attachment
+    // held continuously for years, so backdated traffic fixtures stay inside
+    // the team's own claim generation.
     await pool.query(
-      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id)
-       values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id, claimed_at)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4, timestamptz '2020-01-01T00:00:00Z')`,
       [`hst_${suffix}`, hostname, workerId, team]
     )
   })
@@ -161,6 +164,90 @@ maybe('traffic analytics e2e', () => {
     await pool.query('delete from plane_teams where team_id=$1', [team])
     await pool.query('delete from plane_cells where cell_id=$1', [cell])
     await pool.end()
+  })
+
+  it("hides the previous owner's traffic history from a hostname's new owner", async () => {
+    // Victim-era traffic: ingested while the victim holds the hostname, all
+    // bucketed before the release-and-reclaim below.
+    const victimHost = `reclaim-${suffix}.example.com`
+    const victimStart = minute(-300_000)
+    await ingest([
+      { ...windowSnapshot(victimStart), hostname: victimHost },
+      { ...windowSnapshot(victimStart + 60_000), hostname: victimHost },
+    ])
+    // the victim too is a long-standing owner: its history pre-dates its claim
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id, claimed_at)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4, timestamptz '2020-01-01T00:00:00Z')`,
+      [`hst_victim_${suffix}`, victimHost, workerId, team]
+    )
+    const asVictim = await query(
+      `hostname=${victimHost}&from=${victimStart}&to=${victimStart + 120_000}&granularity=minute&top=5`
+    )
+    expect((asVictim.totals as { requests: number }).requests).toBe(20)
+
+    // The victim releases the hostname: rows are deleted, traffic rows stay
+    // (they carry no owner). A second team re-claims it moments later.
+    await pool.query('delete from plane_hostnames where hostname=$1', [victimHost])
+    const teamB = `teamB-${suffix}`
+    const workerB = `wrkB_${suffix}`
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [teamB, teamB])
+    await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
+      `prjB_${suffix}`,
+      teamB,
+      'app',
+    ])
+    await pool.query(
+      `insert into plane_project_environments (environment_id, project_id, name)
+       values ($1,$2,'production')`,
+      [`envB_${suffix}`, `prjB_${suffix}`]
+    )
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, environment_id)
+       values ($1,$2,$3,$4,$5)`,
+      [workerB, teamB, cell, `workerB-${suffix}`, `envB_${suffix}`]
+    )
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
+      [`hst_attacker_${suffix}`, victimHost, workerB, teamB]
+    )
+
+    // The new owner's reads reach back only to the claim: the victim's two
+    // minute buckets — inside the requested range — contribute nothing.
+    const asNewOwner = await call(
+      'GET',
+      `/api/v1/teams/${teamB}/analytics?hostname=${victimHost}&from=${victimStart}&to=${minute(600_000)}&granularity=minute&top=5`
+    )
+    expect(asNewOwner.status).toBe(200)
+    const data = asNewOwner.body!.data as Record<string, unknown>
+    expect((data.totals as { requests: number }).requests).toBe(0)
+    expect((data.totals as { visitors: number }).visitors).toBe(0)
+    expect(data.topCountries).toEqual([])
+
+    // Traffic produced after the claim is the new owner's own and visible.
+    const ownStart = minute(120_000)
+    await ingest([{ ...windowSnapshot(ownStart), hostname: victimHost }])
+    const ownRead = await call(
+      'GET',
+      `/api/v1/teams/${teamB}/analytics?hostname=${victimHost}&from=${victimStart}&to=${minute(600_000)}&granularity=minute&top=5`
+    )
+    const ownData = ownRead.body!.data as Record<string, unknown>
+    expect((ownData.totals as { requests: number }).requests).toBe(10)
+
+    // Legacy rows (claimed_at null — attachments continuous since before the
+    // column existed) keep unfiltered reads of their own history.
+    await pool.query('update plane_hostnames set claimed_at=null where id=$1', [
+      `hst_attacker_${suffix}`,
+    ])
+    const legacy = await call(
+      'GET',
+      `/api/v1/teams/${teamB}/analytics?hostname=${victimHost}&from=${victimStart}&to=${minute(600_000)}&granularity=minute&top=5`
+    )
+    const legacyData = legacy.body!.data as Record<string, unknown>
+    expect((legacyData.totals as { requests: number }).requests).toBe(30)
+
+    await pool.query('delete from plane_teams where team_id=$1', [teamB])
   })
 
   it('collects a snapshot idempotently and does not store paths until opted in', async () => {

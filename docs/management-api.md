@@ -168,6 +168,18 @@ current minute buckets. Ranges are aligned outward to whole buckets.
 `topCountries` carry the same dimensions per bucket, host and top-N row. The
 request is refused when the hostname is not currently attached to the team.
 
+Reads are scoped to the current claim generation: every series, total, top-N
+and country row counts only buckets at or after the moment the team's present
+`plane_hostnames` row was created (`claimed_at`). When a hostname is released
+and later re-claimed — by any team — the rows it accumulated under its
+previous owner therefore stay invisible to the new owner instead of leaking
+across. Attachments that predate the `claimed_at` column have no floor: they
+represent ownership continuous since before the column existed, and filtering
+them would hide the owner's own history. One boundary consequence: because
+day rows are whole-UTC-day buckets, the calendar day a new claim starts on
+only enters day-granularity reads once a full day has elapsed since the
+claim.
+
 - `approximate` is true when the runtime hit a cardinality or memory cap and
   folded low-volume keys into `other`. It is never hidden as exact data.
 - Paths are normalized by the runtime: numeric, UUID, hash-like and long
