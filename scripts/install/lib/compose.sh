@@ -1118,6 +1118,85 @@ edge_https_mode_resolve_ip() {
   fi
 }
 
+# edge_plane_api_request attaches the plane admin bearer token to whatever
+# accepts on the loopback port. While the plane container is stopped any local
+# user can bind that port and capture the token, so the probe must prove the
+# listener belongs to the plane before the token is written: Docker holds the
+# published host port for as long as the plane container runs, which means a
+# running plane container that publishes the requested port leaves no room
+# for a foreign listener. Fail closed whenever that proof is unavailable.
+edge_plane_listener_verify() {
+  local base=$1
+  local hostport host port container state bindings line binding_side binding_host binding_port
+  hostport=${base#*://}
+  hostport=${hostport%%/*}
+  hostport=${hostport##*@}
+  if [[ $hostport =~ ^\[([^]]+)\](:([0-9]+))?$ ]]; then
+    host=${BASH_REMATCH[1]}
+    port=${BASH_REMATCH[3]}
+  elif [[ $hostport =~ ^([^:]+)(:([0-9]+))?$ ]]; then
+    host=${BASH_REMATCH[1]}
+    port=${BASH_REMATCH[3]}
+  else
+    host=''
+    port=''
+  fi
+  if [[ -z $port ]]; then
+    case ${base%%://*} in
+      https) port=443 ;;
+      *) port=80 ;;
+    esac
+  fi
+  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+
+  container=$(compose_container_for_service plane)
+  if [[ -z $container ]]; then
+    EDGE_PLANE_LISTENER_ERROR='no plane container exists in the openflare-all-in-one compose project'
+    return 1
+  fi
+  state=$(installer_controlled_docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)
+  if [[ $state != running ]]; then
+    EDGE_PLANE_LISTENER_ERROR="plane container $container is not running (state: ${state:-unknown})"
+    return 1
+  fi
+
+  bindings=$(installer_controlled_docker port "$container" 2>/dev/null || true)
+  local verified=1
+  while IFS= read -r line; do
+    binding_side=${line##*-> }
+    [[ $binding_side != "$line" ]] || continue
+    if [[ $binding_side == \[* ]]; then
+      binding_host=${binding_side#\[}
+      binding_host=${binding_host%%\]*}
+      binding_port=${binding_side##*\]:}
+    else
+      binding_host=${binding_side%%:*}
+      binding_port=${binding_side##*:}
+    fi
+    [[ $binding_port == "$port" ]] || continue
+    case $host in
+      127.0.0.1|localhost)
+        case $binding_host in
+          127.0.0.1|0.0.0.0) verified=0 ;;
+        esac
+        ;;
+      ::1)
+        case $binding_host in
+          ::1|::) verified=0 ;;
+        esac
+        ;;
+    esac
+    ((verified != 0)) || break
+  done <<<"$bindings"
+  if ((verified != 0)); then
+    EDGE_PLANE_LISTENER_ERROR="plane container $container does not publish host port $port for $host"
+    return 1
+  fi
+  EDGE_PLANE_LISTENER_ERROR=''
+  return 0
+}
+
+
 edge_plane_api_request() {
   local method=$1
   local path=$2
@@ -1143,6 +1222,14 @@ edge_plane_api_request() {
     EDGE_PLANE_BODY=''
     return 99
   }
+
+  if ! edge_plane_listener_verify "$base"; then
+    EDGE_PLANE_RC=98
+    EDGE_PLANE_STATUS=000
+    EDGE_PLANE_ERROR="refusing to send the plane admin token to an unverified loopback listener: $EDGE_PLANE_LISTENER_ERROR"
+    EDGE_PLANE_BODY=''
+    return 98
+  fi
 
   printf 'header = "Authorization: Bearer %s"\n' "$token" >"$config"
   chmod 600 "$config"

@@ -5385,6 +5385,15 @@ setup_edge_postcheck_mocks() {
       inspect)
         printf 'running\n'
         ;;
+      port)
+        # The plane probe now proves the loopback listener belongs to the
+        # running plane container before the admin token is attached, so the
+        # fixture publishes every port the base-validation matrix probes.
+        printf '%s\n' \
+          '8787/tcp -> 127.0.0.1:8787' \
+          '8787/tcp -> [::1]:8787' \
+          '8787/tcp -> 127.0.0.1:9999'
+        ;;
       *)
         return 0
         ;;
@@ -5659,6 +5668,85 @@ test_plane_api_base_is_loopback_only() {
   assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://LOCALHOST:8787/api/v1/teams' || return 1
   unset -f plane_probe_with_base
 }
+
+test_plane_api_token_requires_verified_listener() {
+  test_begin 'plane API token is never sent to an unverified loopback listener'
+  # An unprivileged local user can bind the loopback plane port while the
+  # plane container is stopped; the probe must prove the listener belongs to
+  # the running plane container (Docker holds the published host port for the
+  # container's lifetime) before the admin bearer token is written. Each
+  # scenario below must end before curl is even invoked.
+  setup_edge_postcheck_mocks
+
+  probe_tokenless() (
+    INSTALLER_PLANE_API_BASE='http://127.0.0.1:8787'
+    edge_plane_api_request GET /api/v1/teams
+  )
+
+  # plane container missing entirely
+  local rc=0
+  (
+    installer_controlled_docker() {
+      case ${1:-} in
+        ps) printf '' ;;
+        inspect) printf 'running\n' ;;
+        port) printf '8787/tcp -> 127.0.0.1:8787\n' ;;
+      esac
+    }
+    probe_tokenless
+  ) >/dev/null 2>"$TEST_TMP/listener-missing.err" || rc=$?
+  [[ $rc == 98 ]] || { test_fail "missing container rc=$rc, expected 98"; return 1; }
+  [[ ! -s $EDGE_MOCK_LOG ]] || {
+    test_fail "token sent with no plane container: $(cat "$EDGE_MOCK_LOG")"
+    return 1
+  }
+
+  # plane container stopped
+  rc=0
+  (
+    installer_controlled_docker() {
+      case ${1:-} in
+        ps) printf 'openflare-all-in-one-plane-1\n' ;;
+        inspect) printf 'exited\n' ;;
+        port) printf '8787/tcp -> 127.0.0.1:8787\n' ;;
+      esac
+    }
+    probe_tokenless
+  ) >/dev/null 2>"$TEST_TMP/listener-stopped.err" || rc=$?
+  [[ $rc == 98 ]] || { test_fail "stopped container rc=$rc, expected 98"; return 1; }
+  [[ ! -s $EDGE_MOCK_LOG ]] || {
+    test_fail "token sent with stopped plane container: $(cat "$EDGE_MOCK_LOG")"
+    return 1
+  }
+
+  # running but the requested port is not the plane's published binding —
+  # the attacker-owned listener case the audit describes
+  rc=0
+  (
+    installer_controlled_docker() {
+      case ${1:-} in
+        ps) printf 'openflare-all-in-one-plane-1\n' ;;
+        inspect) printf 'running\n' ;;
+        port) printf '8787/tcp -> 127.0.0.1:9999\n' ;;
+      esac
+    }
+    probe_tokenless
+  ) >/dev/null 2>"$TEST_TMP/listener-wrongport.err" || rc=$?
+  [[ $rc == 98 ]] || { test_fail "foreign-binding rc=$rc, expected 98"; return 1; }
+  [[ ! -s $EDGE_MOCK_LOG ]] || {
+    test_fail "token sent to a foreign binding: $(cat "$EDGE_MOCK_LOG")"
+    return 1
+  }
+
+  # positive control: verified listener still reaches curl exactly once
+  probe_tokenless >/dev/null 2>/dev/null || {
+    test_fail 'verified listener refused'
+    return 1
+  }
+  assert_file_line "$EDGE_MOCK_LOG" 'GET http://127.0.0.1:8787/api/v1/teams resolve=none' || return 1
+  unset -f probe_tokenless
+}
+
 
 wait_for_post_exec_ready() {
   # The child shell truncates the output file while setting up redirections,
@@ -6403,6 +6491,8 @@ doctor_test_run() {
       printf 'docker %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
       case $1 in
         ps) printf '%s\n' "$DOCTOR_TEST_PS" ;;
+        inspect) printf 'running\n' ;;
+        port) printf '8787/tcp -> 127.0.0.1:8787\n' ;;
         info)
           if [[ $* == *Runtimes* ]]; then
             printf '%s\n' "${DOCTOR_TEST_RUNTIMES:-{\"runc\":{}}}"
@@ -8690,6 +8780,7 @@ main() {
   test_edge_postcheck_residual_cleanup_warning_is_explicit
   test_edge_postcheck_hairpin_fallback_is_explicit
   test_plane_api_base_is_loopback_only
+  test_plane_api_token_requires_verified_listener
   test_dry_run_install_lock_is_read_only
   test_install_lock_concurrency_and_stale_reclaim
   test_updater_exclusion_active_interrupted_and_unknown
