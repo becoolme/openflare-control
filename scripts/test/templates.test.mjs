@@ -13,6 +13,7 @@ import {
 import {
   checkManifests,
   parseImageReference,
+  resolveManifestDigest,
   templateImages,
   updatedLock,
 } from '../templates/check-manifests.mjs'
@@ -96,13 +97,20 @@ test('parses Docker Hub and registry image references', () => {
 })
 
 function response({ status = 200, digest, json, body = '{}' }) {
-  return {
-    ok: status >= 200 && status < 300,
+  const payload = json === undefined ? body : JSON.stringify(json)
+  return new Response(payload, {
     status,
-    headers: { get: (name) => (name.toLowerCase() === 'docker-content-digest' ? digest : null) },
-    json: async () => json,
-    arrayBuffer: async () => Uint8Array.from(Buffer.from(body)).buffer,
-  }
+    headers: digest ? { 'docker-content-digest': digest } : {},
+  })
+}
+
+function streamOf(...sizes) {
+  return new ReadableStream({
+    start(controller) {
+      for (const size of sizes) controller.enqueue(new Uint8Array(size).fill(120))
+      controller.close()
+    },
+  })
 }
 
 test('manifest check detects unchanged, changed, new and missing images', async () => {
@@ -147,7 +155,7 @@ test('manifest check detects unchanged, changed, new and missing images', async 
 test('manifest check uses a bearer token after a 401', async () => {
   const calls = []
   const fetchImpl = async (url, options = {}) => {
-    calls.push({ url, authorization: options.headers?.Authorization })
+    calls.push({ url, authorization: options.headers?.Authorization, signal: options.signal })
     if (url.includes('/token?')) return response({ json: { token: 't' } })
     if (calls.length === 1) return response({ status: 401 })
     return response({ digest: 'sha256:ok' })
@@ -160,6 +168,80 @@ test('manifest check uses a bearer token after a 401', async () => {
   assert.equal(report.entries[0].status, 'new')
   assert.equal(calls[1].authorization, undefined)
   assert.equal(calls[2].authorization, 'Bearer t')
+  assert.ok(calls.every(({ signal }) => signal instanceof AbortSignal))
+})
+
+test('a stalled registry manifest response times out', async () => {
+  const calls = []
+  const startedAt = Date.now()
+  const fetchImpl = (url, options = {}) => {
+    calls.push({ url, signal: options.signal })
+    return new Promise(() => {})
+  }
+
+  await assert.rejects(
+    resolveManifestDigest('redis:7', { fetchImpl, timeoutMs: 20 }),
+    /registry manifest fetch timed out after 20ms/
+  )
+  assert.ok(Date.now() - startedAt < 1_000)
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].signal instanceof AbortSignal)
+})
+
+test('a stalled registry token response times out', async () => {
+  const calls = []
+  const fetchImpl = (url, options = {}) => {
+    calls.push({ url, signal: options.signal })
+    if (url.includes('/manifests/')) return Promise.resolve(response({ status: 401 }))
+    return new Promise(() => {})
+  }
+
+  await assert.rejects(
+    resolveManifestDigest('redis:7', { fetchImpl, timeoutMs: 20 }),
+    /registry token fetch timed out after 20ms/
+  )
+  assert.equal(calls.length, 2)
+  assert.ok(calls.every(({ signal }) => signal instanceof AbortSignal))
+})
+
+test('the registry timeout covers a stalled manifest body', async () => {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([123]))
+    },
+  })
+  const startedAt = Date.now()
+
+  await assert.rejects(
+    resolveManifestDigest('redis:7', {
+      fetchImpl: async () => new Response(stream),
+      timeoutMs: 20,
+    }),
+    /registry manifest fetch timed out after 20ms/
+  )
+  assert.ok(Date.now() - startedAt < 1_000)
+})
+
+test('manifest bodies are capped while streaming', async () => {
+  await assert.rejects(
+    resolveManifestDigest('redis:7', {
+      fetchImpl: async () => new Response(streamOf(8, 8, 8)),
+      maxManifestBytes: 16,
+    }),
+    /registry manifest response exceeded the 16 byte response limit/
+  )
+})
+
+test('token bodies are capped while streaming', async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes('/token?')) return new Response(streamOf(8, 8, 8))
+    return response({ status: 401 })
+  }
+
+  await assert.rejects(
+    resolveManifestDigest('redis:7', { fetchImpl, maxTokenBytes: 16 }),
+    /registry token response exceeded the 16 byte response limit/
+  )
 })
 
 test('smoke plan renders template env and Docker health/check commands', () => {
