@@ -14,6 +14,8 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -61,16 +63,32 @@ case "$1 $2" in
     esac
     exit 0 ;;
   "volume inspect")
-    if [ "$3" = "-f" ]; then exit 0; fi
+    if [ "$3" = "-f" ]; then
+      labels_file="$(map_vol "$5").labels"
+      [ -f "$labels_file" ] || exit 0
+      case "$4" in
+        *openflare.restore.sha256*) sed -n 's/^openflare\\.restore\\.sha256=//p' "$labels_file" | head -n 1 ;;
+        *openflare.restore.created*) sed -n 's/^openflare\\.restore\\.created=//p' "$labels_file" | head -n 1 ;;
+        *openflare.prerestore.expires*) sed -n 's/^openflare\\.prerestore\\.expires=//p' "$labels_file" | head -n 1 ;;
+        *openflare.restore.of*) sed -n 's/^openflare\\.restore\\.of=//p' "$labels_file" | head -n 1 ;;
+      esac
+      exit 0
+    fi
     [ -e "$(map_vol "$3")" ] || [ -d "$VOLROOT/$3" ] || [ "$3" = "$TARGET" ] || exit 1
     exit 0 ;;
   "volume create")
     for a in "$@"; do last="$a"; done
     mkdir -p "$(map_vol "$last")"
+    : >"$(map_vol "$last").labels"
+    prev=
+    for a in "$@"; do
+      [ "$prev" = --label ] && printf '%s\n' "$a" >>"$(map_vol "$last").labels"
+      prev="$a"
+    done
     exit 0 ;;
   "volume rm")
     for a in "$@"; do last="$a"; done
-    rm -rf "$(map_vol "$last")"
+    rm -rf "$(map_vol "$last")" "$(map_vol "$last").labels"
     exit 0 ;;
   "ps -q") printf '%s' ${JSON.stringify(inUse)}; exit 0 ;;
   "run --rm")
@@ -258,6 +276,7 @@ test('prepare stages and validates the payload without touching the target', () 
     assert.equal(plan.validation, 'volume')
     assert.match(plan.stageVolume, /^openflare-restore-vol_1-/)
     assert.equal(plan.files, 1)
+    assert.equal(statSync(f.plan).mode & 0o777, 0o600)
     assert.ok(readFileSync(join(f.state, f.target, 'previous.txt'), 'utf8').includes('old'))
     assert.equal(existsSync(join(f.state, plan.stageVolume, 'payload.txt')), true)
   } finally {
@@ -337,6 +356,224 @@ test('rolls back the target when the staged copy fails', () => {
     assert.match(r.stderr, /rolling back/)
     assert.match(r.stderr, /previous contents were restored/)
     assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a plan whose dockerVolume was swapped to another volume', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const victim = 'victim-volume'
+    mkdirSync(join(f.state, victim), { recursive: true })
+    writeFileSync(join(f.state, victim, 'victim.txt'), 'victim data')
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+
+    // Keep the volume id but point the plan at the victim: resolving the
+    // volume id must not match the swapped dockerVolume.
+    plan.dockerVolume = victim
+    writeFileSync(f.plan, `${JSON.stringify(plan, null, 2)}\n`)
+    let r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /does not match the volume labelled/)
+    assert.equal(readFileSync(join(f.state, victim, 'victim.txt'), 'utf8'), 'victim data')
+    assert.equal(existsSync(join(f.state, victim, 'payload.txt')), false)
+    assert.equal(readFileSync(join(f.state, f.target, 'previous.txt'), 'utf8'), 'old data')
+
+    // Clearing the volume id makes the stage label (openflare.restore.of=
+    // vol_1) disagree with the swapped target instead.
+    plan.volumeId = ''
+    writeFileSync(f.plan, `${JSON.stringify(plan, null, 2)}\n`)
+    r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /openflare\.restore\.of=.*does not match the plan target/)
+    assert.equal(readFileSync(join(f.state, victim, 'victim.txt'), 'utf8'), 'victim data')
+    assert.equal(
+      readdirSync(f.state).some((name) => name.startsWith('openflare-prerestore-')),
+      false
+    )
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses an arbitrary staged volume and a sha256 that does not match the stage labels', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    const legitStage = plan.stageVolume
+
+    // A non-empty volume the attacker created (no restore labels at all)
+    // must not be copyable onto the target by naming it in the plan.
+    const attackerStage = 'openflare-restore-attacker-1'
+    mkdirSync(join(f.state, attackerStage), { recursive: true })
+    writeFileSync(join(f.state, attackerStage, 'payload.txt'), 'attacker payload')
+    plan.stageVolume = attackerStage
+    writeFileSync(f.plan, `${JSON.stringify(plan, null, 2)}\n`)
+    let r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /openflare\.restore\.of=.*does not match the plan target/)
+    assert.equal(readFileSync(join(f.state, f.target, 'previous.txt'), 'utf8'), 'old data')
+    assert.equal(
+      readFileSync(join(f.state, attackerStage, 'payload.txt'), 'utf8'),
+      'attacker payload'
+    )
+
+    // The genuine stage volume with a swapped plan digest must also refuse:
+    // its openflare.restore.sha256 label no longer matches the plan.
+    plan.stageVolume = legitStage
+    plan.sha256 = 'b'.repeat(64)
+    writeFileSync(f.plan, `${JSON.stringify(plan, null, 2)}\n`)
+    r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /openflare\.restore\.sha256=.*does not match the plan sha256/)
+    assert.equal(readFileSync(join(f.state, f.target, 'previous.txt'), 'utf8'), 'old data')
+    assert.equal(
+      readdirSync(f.state).some((name) => name.startsWith('openflare-prerestore-')),
+      false
+    )
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a loose, symlinked or malformed plan before any docker call', () => {
+  const f = fixture()
+  try {
+    const prepared = f.run(f.prepareArgs())
+    assert.equal(prepared.status, 0, prepared.stderr)
+    const honestText = readFileSync(f.plan, 'utf8')
+    const plan = JSON.parse(honestText)
+    let baseline = prepared.calls.length
+    const freshCalls = (r) => r.calls.slice(baseline)
+
+    // A plan anyone local can read/replace is not a trusted restore plan.
+    chmodSync(f.plan, 0o644)
+    let r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /plan permissions must be 0600/)
+    assert.equal(freshCalls(r), '')
+    chmodSync(f.plan, 0o600)
+
+    // A symlink to the honest plan is refused by the no-follow open.
+    const link = join(f.dir, 'plan-link.json')
+    symlinkSync(f.plan, link)
+    r = f.run(['--apply', '--plan', link, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /cannot open plan safely/)
+    assert.equal(freshCalls(r), '')
+
+    // Unexpected keys are rejected: the plan must have exactly prepare's keys.
+    writeFileSync(f.plan, `${JSON.stringify({ ...plan, injected: 'victim-volume' }, null, 2)}\n`)
+    r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /plan keys must be exactly/)
+    assert.equal(freshCalls(r), '')
+
+    // Duplicate keys (the classic greedy-parser smuggling shape) are rejected.
+    const needle = `"dockerVolume": "${f.target}",`
+    const duplicated = honestText.replace(
+      needle,
+      `"dockerVolume": "victim-volume",\n  "dockerVolume": "${f.target}",`
+    )
+    assert.notEqual(duplicated, honestText)
+    writeFileSync(f.plan, duplicated)
+    r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /duplicate key/)
+    assert.equal(freshCalls(r), '')
+
+    // A volume name that is not a plain docker volume name is rejected
+    // before it can reach a docker lookup.
+    writeFileSync(f.plan, `${JSON.stringify({ ...plan, dockerVolume: '../victim' }, null, 2)}\n`)
+    r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.match(r.stderr, /dockerVolume is not a valid docker volume name/)
+    assert.equal(freshCalls(r), '')
+
+    assert.equal(readFileSync(join(f.state, f.target, 'previous.txt'), 'utf8'), 'old data')
+    assert.equal(
+      readdirSync(f.state).some((name) => name.startsWith('openflare-prerestore-')),
+      false
+    )
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('prepare and apply with --docker-volume bind the stage by docker name', () => {
+  const f = fixture()
+  try {
+    const r = f.run([
+      f.archive,
+      '--sha256',
+      f.sha,
+      '--identity',
+      f.identity,
+      '--docker-volume',
+      f.target,
+      '--prepare',
+      '--plan-out',
+      f.plan,
+    ])
+    assert.equal(r.status, 0, r.stderr)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    assert.equal(plan.volumeId, '')
+    assert.equal(plan.dockerVolume, f.target)
+    assert.match(r.calls, /docker volume create .*openflare\.restore\.of=ofv-t-vol_1/)
+    const applied = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.equal(applied.status, 0, applied.stderr)
+    assert.equal(existsSync(join(f.state, f.target, 'payload.txt')), true)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a crafted archive filename cannot inject fields into the plan', () => {
+  const f = fixture()
+  try {
+    const evilName =
+      'evil",\n  "dockerVolume": "victim-volume",\n  "injected": true, "source": "pwned.tar.zst.age'
+    const evilArchive = join(f.dir, evilName)
+    writeFileSync(evilArchive, readFileSync(f.archive))
+    const plan2 = join(f.dir, 'plan2.json')
+    const r = f.run([
+      evilArchive,
+      '--sha256',
+      f.sha,
+      '--identity',
+      f.identity,
+      '--volume-id',
+      'vol_1',
+      '--prepare',
+      '--plan-out',
+      plan2,
+    ])
+    assert.equal(r.status, 0, r.stderr)
+    const plan = JSON.parse(readFileSync(plan2, 'utf8'))
+    assert.deepEqual(Object.keys(plan).sort(), [
+      'createdAt',
+      'dockerVolume',
+      'files',
+      'sha256',
+      'sizeKiB',
+      'source',
+      'stageVolume',
+      'validation',
+      'version',
+      'volumeId',
+    ])
+    assert.equal(plan.dockerVolume, f.target)
+    assert.equal(plan.source, evilName)
+    assert.equal(statSync(plan2).mode & 0o777, 0o600)
+
+    // The neutralised plan still applies to its genuine target only.
+    const applied = f.run(['--apply', '--plan', plan2, '--confirm'])
+    assert.equal(applied.status, 0, applied.stderr)
+    assert.equal(existsSync(join(f.state, f.target, 'payload.txt')), true)
   } finally {
     f.cleanup()
   }

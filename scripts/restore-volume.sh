@@ -35,6 +35,21 @@
 #     labelled `openflare.restore.of=<target>`;
 #   * apply needs a plan written by prepare, the target must exist and have no
 #     running container using it, and the staged volume must still exist;
+#   * apply trusts a plan only when it is a regular (non-symlink) file owned
+#     by root or by the invoking user with mode 0600, parses as strict JSON
+#     with exactly the keys prepare writes (duplicate keys rejected), and
+#     every volume name in it passes a strict name check;
+#   * apply verifies the staged volume still carries the labels prepare put
+#     on it (`openflare.restore.of` naming the plan volume/target and
+#     `openflare.restore.sha256` matching the plan digest, plus a numeric
+#     `openflare.restore.created`) before the target is resolved, copied or
+#     cleared — and again under the apply lock — so a plan that points an
+#     arbitrary volume at an unrelated target is refused;
+#   * when the plan names a console volume id, the plan docker volume must be
+#     the volume carrying that `openflare.volume` label;
+#   * python3 is required to write and parse the plan (no line-based JSON
+#     parsing), and the plan is written with a JSON encoder so a crafted
+#     archive filename cannot inject fields into it;
 #   * only one apply per volume can run at a time (an atomic lock directory);
 #   * the previous contents are kept in a labelled pre-restore volume for a
 #     grace period (default 7 days) instead of being destroyed.
@@ -132,10 +147,12 @@ prune_expired_prerestore() {
 }
 
 sha256_of() {
+  # Only the first field of the first line is the digest: a crafted archive
+  # filename containing newlines must not smuggle extra fields into it.
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -- "$1" | awk '{print $1}'
+    sha256sum -- "$1" | awk 'NR == 1 {print $1}'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 -- "$1" | awk '{print $1}'
+    shasum -a 256 -- "$1" | awk 'NR == 1 {print $1}'
   else
     die 'sha256sum (or shasum) is required to verify the archive'
   fi
@@ -274,9 +291,9 @@ validate_stage_volume() {
   ')" || die "staged payload validation failed (${detected:-unknown}); the target volume was not modified"
   local files size_kb
   files="$(docker run --rm --network none -v "${volume}:/restore:ro" "$ALPINE_IMAGE" \
-    sh -c 'find /restore -type f | wc -l')"
+    sh -c 'find /restore -type f | wc -l' | tr -d '[:space:]')"
   size_kb="$(docker run --rm --network none -v "${volume}:/restore:ro" "$ALPINE_IMAGE" \
-    sh -c 'du -sk /restore | awk "{print \$1}"')"
+    sh -c 'du -sk /restore | awk "{print \$1}"' | tr -d '[:space:]')"
   VALIDATION="$detected"
   STAGE_FILES="$files"
   STAGE_SIZE_KB="$size_kb"
@@ -320,15 +337,163 @@ acquire_apply_lock() {
   LOCK_DIR="$candidate"
 }
 
-json_string() {
-  sed -n "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\"\\(.*\\)\"[,]*[[:space:]]*$/\\1/p" "$1" | head -n 1
+require_python3() {
+  command -v python3 >/dev/null 2>&1 \
+    || die 'python3 is required to write and parse restore plans safely (install python3 on this host)'
 }
-json_number() {
-  sed -n "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\)[,]*[[:space:]]*$/\\1/p" "$1" | head -n 1
+
+parse_restore_plan() {
+  # Strictly parse the plan with a real JSON parser and print the validated
+  # fields as key=value lines (every printed value has passed a charset or
+  # enum check in the parser, so it is safe to consume in the shell).
+  require_python3
+  python3 - "$1" "$(id -u)" <<'PY'
+import json
+import os
+import re
+import stat
+import sys
+from datetime import datetime
+
+path = sys.argv[1]
+euid = int(sys.argv[2])
+
+
+def fail(message):
+    print(f"restore-volume: error: invalid restore plan: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+try:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+except OSError as error:
+    fail(f"cannot open plan safely ({error.strerror or error})")
+try:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        fail("plan is not a regular file")
+    if stat.S_IMODE(info.st_mode) != 0o600:
+        fail("plan permissions must be 0600 (owner read/write only); do not loosen the plan file written by prepare")
+    if info.st_uid not in (0, euid):
+        fail("plan must be owned by root or by the invoking user; a plan supplied by another local user is not trusted for a privileged apply")
+    chunks = []
+    while True:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+except OSError as error:
+    fail(f"cannot read plan safely ({error.strerror or error})")
+finally:
+    os.close(fd)
+
+try:
+    text = b"".join(chunks).decode("utf-8")
+except UnicodeDecodeError:
+    fail("plan is not valid UTF-8")
+
+
+def object_without_duplicates(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
+try:
+    doc = json.loads(text, object_pairs_hook=object_without_duplicates)
+except (json.JSONDecodeError, ValueError) as error:
+    fail(str(error))
+
+expected_keys = {
+    "version", "createdAt", "sha256", "source", "volumeId",
+    "dockerVolume", "stageVolume", "validation", "files", "sizeKiB",
+}
+if not isinstance(doc, dict) or set(doc) != expected_keys:
+    fail(f"plan keys must be exactly {sorted(expected_keys)}")
+if type(doc["version"]) is not int or doc["version"] != 1:
+    fail("unsupported restore plan version")
+
+
+def require_string(key):
+    value = doc[key]
+    if not isinstance(value, str):
+        fail(f"{key} must be a string")
+    return value
+
+
+created_at = require_string("createdAt")
+if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", created_at):
+    fail("createdAt must be a UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)")
+try:
+    datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ")
+except ValueError:
+    fail("createdAt must be a UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)")
+
+sha = require_string("sha256")
+if not re.fullmatch(r"[0-9a-f]{64}", sha):
+    fail("sha256 is not a 64-character lowercase hex digest")
+
+source = require_string("source")
+if not 1 <= len(source) <= 1024 or "\x00" in source:
+    fail("source must be a non-empty string of at most 1024 characters")
+
+volume_id = require_string("volumeId")
+if volume_id and not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", volume_id):
+    fail("volumeId is not a valid volume id")
+
+volume_name = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
+docker_volume = require_string("dockerVolume")
+if not volume_name.fullmatch(docker_volume):
+    fail("dockerVolume is not a valid docker volume name")
+
+stage_volume = require_string("stageVolume")
+if not volume_name.fullmatch(stage_volume) or not stage_volume.startswith("openflare-restore-"):
+    fail("stageVolume is not a staging volume name written by prepare")
+if stage_volume == docker_volume:
+    fail("stageVolume must differ from dockerVolume")
+
+validation = require_string("validation")
+if validation not in ("postgres", "volume"):
+    fail("validation must be 'postgres' or 'volume'")
+
+for key in ("files", "sizeKiB"):
+    if type(doc[key]) is not int or doc[key] < 0:
+        fail(f"{key} must be a non-negative integer")
+
+for key, value in (
+    ("sha256", sha),
+    ("volumeId", volume_id),
+    ("dockerVolume", docker_volume),
+    ("stageVolume", stage_volume),
+    ("validation", validation),
+):
+    print(f"{key}={value}")
+PY
+}
+
+verify_stage_labels() {
+  local stage_v="$1" expected_of="$2" sha_v="$3"
+  local label_of label_sha label_created
+  docker volume inspect "$stage_v" >/dev/null 2>&1 \
+    || die "staging volume ${stage_v} no longer exists — run prepare again"
+  label_of="$(docker volume inspect -f '{{ index .Labels "openflare.restore.of" }}' "$stage_v" 2>/dev/null || true)"
+  label_sha="$(docker volume inspect -f '{{ index .Labels "openflare.restore.sha256" }}' "$stage_v" 2>/dev/null || true)"
+  label_created="$(docker volume inspect -f '{{ index .Labels "openflare.restore.created" }}' "$stage_v" 2>/dev/null || true)"
+  [ "$label_of" = "$expected_of" ] \
+    || die "staging volume ${stage_v} is not the volume prepare staged for this plan: label openflare.restore.of='${label_of}' does not match the plan target '${expected_of}' — refusing to apply (run prepare again and apply its plan)"
+  [ "$label_sha" = "$sha_v" ] \
+    || die "staging volume ${stage_v} does not match this plan: label openflare.restore.sha256='${label_sha}' does not match the plan sha256 — refusing to apply (run prepare again and apply its plan)"
+  case "$label_created" in
+    ''|*[!0-9]*) die "staging volume ${stage_v} has no valid openflare.restore.created label — refusing to apply (run prepare again and apply its plan)" ;;
+  esac
 }
 
 # ----------------------------------------------------------------- prepare
 prepare() {
+  require_python3
   [ -n "$SOURCE" ] || die "$USAGE"
   fetch_archive
   verify_checksum "$ARCHIVE_LABEL" "$ARCHIVE"
@@ -350,22 +515,56 @@ prepare() {
   extract_into_volume "$stage"
   validate_stage_volume "$stage"
 
+  case "$STAGE_FILES" in ''|*[!0-9]*) die "staged payload file count is not a number: ${STAGE_FILES}" ;; esac
+  case "$STAGE_SIZE_KB" in ''|*[!0-9]*) die "staged payload size is not a number: ${STAGE_SIZE_KB}" ;; esac
   local plan="${PLAN_OUT:-restore-plan-$(date +%s).json}"
-  [ ! -e "$plan" ] || die "plan file already exists: ${plan} (remove it or choose another --plan-out)"
-  cat >"$plan" <<PLAN
-{
-  "version": 1,
-  "createdAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "sha256": "${EXPECTED_SHA256}",
-  "source": "${ARCHIVE_LABEL//\"/}",
-  "volumeId": "${VOLUME_ID}",
-  "dockerVolume": "${TARGET_VOLUME}",
-  "stageVolume": "${stage}",
-  "validation": "${VALIDATION}",
-  "files": ${STAGE_FILES},
-  "sizeKiB": ${STAGE_SIZE_KB}
+  if [ -e "$plan" ] || [ -L "$plan" ]; then
+    die "plan file already exists: ${plan} (remove it or choose another --plan-out)"
+  fi
+  # Write the plan with a real JSON encoder, created 0600 with O_EXCL: the
+  # archive label reaches this file, so no field may be interpolated into
+  # JSON text (a crafted filename must not be able to inject plan fields).
+  PLAN_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  PLAN_SHA256="$EXPECTED_SHA256" \
+  PLAN_SOURCE="$ARCHIVE_LABEL" \
+  PLAN_VOLUME_ID="$VOLUME_ID" \
+  PLAN_DOCKER_VOLUME="$TARGET_VOLUME" \
+  PLAN_STAGE_VOLUME="$stage" \
+  PLAN_VALIDATION="$VALIDATION" \
+  PLAN_FILES="$STAGE_FILES" \
+  PLAN_SIZE_KIB="$STAGE_SIZE_KB" \
+  python3 - "$plan" <<'PY' || die "could not write restore plan ${plan}"
+import json
+import os
+import sys
+
+path = sys.argv[1]
+doc = {
+    "version": 1,
+    "createdAt": os.environ["PLAN_CREATED_AT"],
+    "sha256": os.environ["PLAN_SHA256"],
+    "source": os.environ["PLAN_SOURCE"],
+    "volumeId": os.environ["PLAN_VOLUME_ID"],
+    "dockerVolume": os.environ["PLAN_DOCKER_VOLUME"],
+    "stageVolume": os.environ["PLAN_STAGE_VOLUME"],
+    "validation": os.environ["PLAN_VALIDATION"],
+    "files": int(os.environ["PLAN_FILES"]),
+    "sizeKiB": int(os.environ["PLAN_SIZE_KIB"]),
 }
-PLAN
+try:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+except OSError as error:
+    print(f"restore-volume: error: cannot create plan file: {error.strerror or error}", file=sys.stderr)
+    sys.exit(1)
+try:
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle, indent=2)
+        handle.write("\n")
+except OSError as error:
+    print(f"restore-volume: error: cannot write plan file: {error.strerror or error}", file=sys.stderr)
+    sys.exit(1)
+PY
   chmod 600 "$plan" 2>/dev/null || true
   CREATED_STAGE=0
   info "prepared ${plan}: ${VALIDATION} payload, ${STAGE_FILES} files, ${STAGE_SIZE_KB} KiB staged in ${stage}"
@@ -378,25 +577,51 @@ apply() {
   [ "$CONFIRM" = 1 ] || die 'apply requires --confirm: it writes the target volume'
   [ -n "$PLAN_IN" ] || die '--apply requires --plan FILE (written by --prepare)'
   [ -f "$PLAN_IN" ] || die "plan not found: $PLAN_IN"
-  [ "$(json_number "$PLAN_IN" version)" = 1 ] || die 'unsupported restore plan version'
-  local sha target stage validation
-  sha="$(json_string "$PLAN_IN" sha256)"
-  target="$(json_string "$PLAN_IN" dockerVolume)"
-  stage="$(json_string "$PLAN_IN" stageVolume)"
-  validation="$(json_string "$PLAN_IN" validation)"
+  # Strictly parse and ownership-check the plan before any docker lookup,
+  # allocation or deletion: a plan another local user supplied, a loose or
+  # symlinked plan file, malformed/duplicate-key JSON, unexpected keys or
+  # an invalid volume name never reaches the volume code below.
+  local plan_fields sha target stage validation volume_id
+  plan_fields="$(parse_restore_plan "$PLAN_IN")" \
+    || die 'refusing to apply an invalid or untrusted restore plan (see above)'
+  sha="$(printf '%s\n' "$plan_fields" | sed -n 's/^sha256=//p')"
+  volume_id="$(printf '%s\n' "$plan_fields" | sed -n 's/^volumeId=//p')"
+  target="$(printf '%s\n' "$plan_fields" | sed -n 's/^dockerVolume=//p')"
+  stage="$(printf '%s\n' "$plan_fields" | sed -n 's/^stageVolume=//p')"
+  validation="$(printf '%s\n' "$plan_fields" | sed -n 's/^validation=//p')"
   printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$' || die 'plan has no valid archive sha256'
-  [ -n "$target" ] || die 'plan names no target docker volume'
-  [ -n "$stage" ] || die 'plan names no staging volume'
+  printf '%s' "$target" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$' \
+    || die 'plan dockerVolume is not a valid docker volume name'
+  printf '%s' "$stage" | grep -Eq '^openflare-restore-[A-Za-z0-9_.-]+$' \
+    || die 'plan stageVolume is not a staging volume name written by prepare'
+  [ "$stage" != "$target" ] || die 'plan staging volume must differ from the target volume'
   case "$GRACE_DAYS" in ''|*[!0-9]*) die '--grace-days must be a non-negative integer' ;; esac
+  # Prepare labels the stage volume with the volume id when one was given,
+  # otherwise with the docker volume name.
+  local expected_of
+  if [ -n "$volume_id" ]; then expected_of="$volume_id"; else expected_of="$target"; fi
 
   require_docker
+  # Bind the plan to the staged volume before resolving, snapshotting or
+  # clearing any target.
+  verify_stage_labels "$stage" "$expected_of" "$sha"
   prune_expired_prerestore
-  DOCKER_VOLUME="$target"
-  resolve_target_volume
+  if [ -n "$volume_id" ]; then
+    VOLUME_ID="$volume_id"
+    DOCKER_VOLUME=''
+    resolve_target_volume
+    [ "$TARGET_VOLUME" = "$target" ] \
+      || die "plan dockerVolume ${target} does not match the volume labelled openflare.volume=${volume_id} (${TARGET_VOLUME}) — refusing to apply a plan that names a different target"
+  else
+    VOLUME_ID=''
+    DOCKER_VOLUME="$target"
+    resolve_target_volume
+  fi
   assert_target_not_in_use
   acquire_apply_lock
-  docker volume inspect "$stage" >/dev/null 2>&1 \
-    || die "staging volume ${stage} no longer exists — run prepare again"
+  # Re-check the binding under the lock, immediately before the target is
+  # snapshotted and cleared.
+  verify_stage_labels "$stage" "$expected_of" "$sha"
   volume_has_data "$stage" || die "staging volume ${stage} is empty — run prepare again"
   info "applying restore plan ${PLAN_IN} to ${target} (validation: ${validation})"
 
