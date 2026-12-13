@@ -320,13 +320,6 @@ acquire_apply_lock() {
   LOCK_DIR="$candidate"
 }
 
-json_string() {
-  sed -n "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\"\\(.*\\)\"[,]*[[:space:]]*$/\\1/p" "$1" | head -n 1
-}
-json_number() {
-  sed -n "s/^[[:space:]]*\"$2\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\)[,]*[[:space:]]*$/\\1/p" "$1" | head -n 1
-}
-
 # ----------------------------------------------------------------- prepare
 prepare() {
   [ -n "$SOURCE" ] || die "$USAGE"
