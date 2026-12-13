@@ -112,12 +112,14 @@ describe('GitHub provider through the interface', () => {
           },
           repository: { full_name: 'acme/site' },
           installation: { id: '42' },
+          sender: { login: 'octo' },
         },
         'pull_request'
       )
     )
     expect(pr.eventType).toBe('pull_request')
     expect(pr.branch).toBeNull()
+    expect(pr.actorLogin).toBe('octo')
     expect(pr.pullRequest).toEqual({
       number: 7,
       action: 'opened',

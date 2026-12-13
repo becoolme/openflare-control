@@ -18,6 +18,8 @@ const HEADER_ALLOWLIST = new Set([
   'x-real-ip',
 ])
 
+const URL_VALUED_HEADERS = new Set(['referer'])
+
 const META_BYTES = 16 * 1024
 const FIELDS_BYTES = 16 * 1024
 const RECORD_BYTES = 8 * 1024
@@ -42,8 +44,8 @@ function objectSize(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length
 }
 
-function redactUrl(raw: unknown): unknown {
-  if (typeof raw !== 'string' || !raw) return raw
+function redactUrlString(raw: string): string {
+  if (!raw) return raw
   try {
     const url = new URL(raw, 'https://openflare.invalid')
     for (const key of url.searchParams.keys()) url.searchParams.set(key, '[REDACTED]')
@@ -53,8 +55,12 @@ function redactUrl(raw: unknown): unknown {
       : url.pathname + url.search + url.hash
   } catch {
     // ignore: an unparsable URL is reduced to its path without the query string
-    return cleanText(raw, 2048).split('?')[0]
+    return cleanText(raw, 2048).split('?')[0] ?? ''
   }
+}
+
+function redactUrl(raw: unknown): unknown {
+  return typeof raw === 'string' ? redactUrlString(raw) : raw
 }
 
 function sanitizeMeta(
@@ -77,7 +83,14 @@ function sanitizeMeta(
       for (const [name, headerValue] of Object.entries(value as Record<string, unknown>)) {
         const lower = name.toLowerCase()
         if (!HEADER_ALLOWLIST.has(lower)) continue
-        headers[lower] = typeof headerValue === 'string' ? headerValue.slice(0, 1024) : headerValue
+        if (typeof headerValue !== 'string') {
+          headers[lower] = headerValue
+          continue
+        }
+        const bounded = headerValue.slice(0, 1024)
+        headers[lower] = URL_VALUED_HEADERS.has(lower)
+          ? redactUrlString(bounded).slice(0, 1024)
+          : bounded
       }
       out.headers = headers
     } else if (key === 'url') {
