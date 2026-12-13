@@ -18,9 +18,10 @@
  *     image fails even in a template.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // RV-R67: the YAML parser is the server workspace's pinned `yaml` dep
 // (the repo root has no node_modules/yaml). Failing to load it throws —
@@ -1809,6 +1810,16 @@ export function main({
   return { ok: true }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// realpath on both sides (same pattern as of-check-elf-arch.mjs): the
+// literal `file://${argv[1]}` comparison mismatches whenever the operator
+// invokes through a symlinked script path, a symlinked path component such
+// as macOS /var -> /private/var, or a path with characters import.meta.url
+// percent-encodes — and every mismatch used to skip main() while exiting 0,
+// turning this security gate into a silent pass. A realpath failure throws,
+// which exits non-zero: the gate fails closed either way.
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+) {
   main()
 }
