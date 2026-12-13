@@ -4436,7 +4436,7 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
-        "x-mcp": true
+        "x-mcp": false
       }
     },
     "/api/v1/backups/volumes/{volumeId}/restores": {

@@ -166,6 +166,9 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/export': exportUnavailable,
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url':
     exportUnavailable,
+  // The volume backup history presigns a bearer downloadUrl for every DONE
+  // row, so the read is an export surface even though no archive bytes cross.
+  'GET /api/v1/backups/volumes/:volumeId/history': exportUnavailable,
 
   // Reviewed backup bookkeeping: history/status reads, schedule/retention
   // settings and removal of history rows or volume policies. None returns
@@ -178,7 +181,6 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/backups/volumes': reviewedAllowed,
   'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': reviewedAllowed,
   'DELETE /api/v1/backups/volumes/policies': reviewedAllowed,
-  'GET /api/v1/backups/volumes/:volumeId/history': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/restores': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': reviewedAllowed,
   'GET /api/v1/backup-destinations': reviewedAllowed,
