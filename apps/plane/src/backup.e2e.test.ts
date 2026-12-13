@@ -292,7 +292,11 @@ maybe('backup module e2e', () => {
     const done = await call(
       'POST',
       `/api/internal/backup/jobs/${jobId}/complete`,
-      { outcome: 'done', artifact: { file, bytes: 15, sha256: 'b'.repeat(64) } },
+      {
+        outcome: 'done',
+        artifact: { file, bytes: 15, sha256: 'b'.repeat(64) },
+        uploads: [{ destinationId: 'dst-del', name: 'offsite', status: 'done', key: `p/${file}` }],
+      },
       runner
     )
     expect(done.status).toBe(200)
@@ -317,10 +321,16 @@ maybe('backup module e2e', () => {
     expect(feed.status).toBe(200)
     const entry = feed.body.data.deleted.find((r: any) => r.id === jobId)
     expect(entry.artifactFile).toBe(file)
+    // The recorded upload keys ride along, so the runner can delete the
+    // offsite copies it actually made before it drops the row.
+    expect(entry.uploads).toEqual([
+      { destinationId: 'dst-del', name: 'offsite', status: 'done', key: `p/${file}` },
+    ])
 
     // The runner finishes the propagation by dropping the row.
     const dropped = await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
     expect(dropped.body.data.deleted).toBe(true)
+    expect(dropped.body.data.uploads).toEqual(entry.uploads)
     const feedAfter = await call('GET', '/api/internal/backup/jobs/deleted', undefined, runner)
     expect(feedAfter.body.data.deleted.some((r: any) => r.id === jobId)).toBe(false)
     const dbGone = await pool.query('select 1 from plane_backup_jobs where id=$1', [jobId])

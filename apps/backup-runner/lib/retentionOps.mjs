@@ -68,7 +68,9 @@ export function throttledDestinationCheck(api, destinationId, intervalMs = 5000,
  * with no current prefix applied; bare names remain as the fallback for rows that predate
  * key recording. Copies recorded against destinations that no longer accept
  * deletion are flagged as operator-managed orphans, not silent leaks.
- * Best effort: a failed delete is logged and the object stays.
+ * Best effort: a failed delete is logged and the object stays. When the
+ * destination list itself cannot be fetched nothing is attempted and the
+ * result carries `failed: true`, so a caller can retry later.
  */
 export async function pruneOffsite({
   api,
@@ -83,7 +85,7 @@ export async function pruneOffsite({
     destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
   } catch (error) {
     log(`retention: destination fetch failed: ${scrubUrlCredentials(error.message)}`, 'error')
-    return { destinations: 0, orphans: 0 }
+    return { destinations: 0, orphans: 0, failed: true }
   }
   const liveIds = new Set(destinations.map((dest) => dest.id))
   const orphaned = recorded.filter((rec) => !liveIds.has(rec.destinationId))

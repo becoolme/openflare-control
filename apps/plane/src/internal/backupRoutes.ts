@@ -276,21 +276,27 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
 
   // Operator-deleted backups waiting for artifact propagation. The runner
   // consumes this feed on every sweep: unlink the artifact and its offsite
-  // copies, then drop the row through the DELETE below. Bounded like the
-  // history list — 200 rows is several sweeps' worth even at one artifact
-  // per pass, and the feed is re-read every time.
+  // copies, then drop the row through the DELETE below. Each entry carries
+  // the per-destination upload keys the job recorded, so the offsite delete
+  // targets the objects actually uploaded (not what a destination's current
+  // prefix would imply) while the row still exists to retry from. Bounded
+  // like the history list — 200 rows is several sweeps' worth even at one
+  // artifact per pass, and the feed is re-read every time.
   app.get('/api/internal/backup/jobs/deleted', async (c) => {
     const list = await deps.pool.query(
-      `select id, artifact_file from plane_backup_jobs
+      `select id, artifact_file, uploads from plane_backup_jobs
         where status='deleted' and artifact_file is not null
         order by requested_at asc limit 200`
     )
     return c.json({
       data: {
-        deleted: (list.rows as { id: string; artifact_file: string }[]).map((row) => ({
-          id: row.id,
-          artifactFile: row.artifact_file,
-        })),
+        deleted: (list.rows as { id: string; artifact_file: string; uploads: unknown }[]).map(
+          (row) => ({
+            id: row.id,
+            artifactFile: row.artifact_file,
+            uploads: Array.isArray(row.uploads) ? row.uploads : [],
+          })
+        ),
       },
     })
   })
