@@ -285,6 +285,22 @@ describe('MCP operation access policy', () => {
     }
   })
 
+  it('refuses the volume backup history whose rows carry presigned download URLs', () => {
+    // Regression: the history response presigns a bearer downloadUrl for
+    // every DONE backup — an archive export capability — while the route was
+    // classified as reviewed bookkeeping and dispatchable via MCP.
+    const concrete = resolveManagementRoute(
+      policy.routes,
+      'GET',
+      '/api/v1/backups/volumes/vol-1/history'
+    )
+    expect(concrete).toEqual({
+      method: 'GET',
+      path: '/api/v1/backups/volumes/:volumeId/history',
+    })
+    expect(isMcpOperationDenied(policy, concrete!.method, concrete!.path)).toBe(true)
+  })
+
   it('refuses the container preview link that decrypts the access token', () => {
     // Regression: the Worker sibling preview-link was denied while the
     // container twin stayed dispatchable, handing the agent the decrypted

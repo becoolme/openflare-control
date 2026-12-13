@@ -96,6 +96,11 @@ Origin. An HTTPS console only ever reads `__Host-of_session`; a plain
   their own address. Across all addresses, 50 failures for one login within
   an hour lock that login everywhere for 15 minutes (doubling up to an hour).
   The limits are kept in the plane process's memory.
+- Sign-out is only reported once the plane confirms the revocation (or
+  positively rejects the token as dead). A plane failure answers a 502
+  `OF_SIGN_OUT_FAILED` and keeps the cookie so the user can retry —
+  claiming success there would leave a stolen token usable for the rest
+  of the session lifetime.
 - Sign-ins, failures, sign-outs and revocations are recorded in the audit log
   as `auth.sign_in`, `auth.sign_in_failed`, `auth.sign_out` and
   `auth.session.revoked`.
