@@ -403,13 +403,11 @@ export const GENERATED_CONTAINER_TEMPLATES = [
       },
       "url": {
         "kind": "url",
-        "internal": "mysql://root:${password}@${host}:${port}/${database}",
-        "public": "mysql://root:${password}@${publicHost}:${publicPort}/${database}"
+        "internal": "mysql://root:${password}@${host}:${port}/${database}"
       },
       "cli": {
         "kind": "command",
-        "internal": "mariadb -h ${host} -P ${port} -u root -p'${password}' ${database}",
-        "public": "mariadb -h ${publicHost} -P ${publicPort} -u root -p'${password}' ${database}"
+        "internal": "mariadb -h ${host} -P ${port} -u root -p'${password}' ${database}"
       },
       "environment": {
         "DATABASE_URL": "url"

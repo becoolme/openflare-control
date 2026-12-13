@@ -1845,6 +1845,21 @@ maybe('standalone containers e2e', () => {
         { name: 'MARIADB_ROOT_HOST', value: '%' },
       ])
     )
+    // Public TCP carries no verified TLS identity, so an exposed MariaDB port
+    // must not produce a public URL or CLI that hands out the root password.
+    const mariadbPw = mariadb.body.data.generatedSecrets[0].value
+    const mariadbExposed = await call('POST', `${base}/tpl-mariadb/public-ports`, {
+      portName: 'mysql',
+      allowCidrs: ['198.51.100.0/24'],
+    })
+    expect(mariadbExposed.status).toBe(201)
+    const mariadbPublic = await call('GET', `${base}/tpl-mariadb`)
+    expect(mariadbPublic.body.data.container.template.connection).toEqual({
+      internal: `mysql://root:***@tpl-mariadb.internal:3306/app`,
+      public: null,
+      cli: "mariadb -h tpl-mariadb.internal -P 3306 -u root -p'***' app",
+    })
+    expect(JSON.stringify(mariadbPublic.body.data.container)).not.toContain(mariadbPw)
 
     const mongo = await call('POST', base, {
       name: 'tpl-mongo',

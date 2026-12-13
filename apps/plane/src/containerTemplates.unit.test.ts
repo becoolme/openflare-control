@@ -153,12 +153,15 @@ describe('container templates', () => {
       ],
       ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
+    // MariaDB deliberately omits the public form: the raw host-port splice
+    // has no verified TLS identity, so a rendered public string would hand the
+    // root password to a downgradable channel. The client hint stays internal.
     expect(
       templateConnection('mariadb', 'db', mariadbSpec, { address: '203.0.113.10', hostPort: 20002 })
     ).toEqual({
       internal: 'mysql://root:***@db.internal:3306/shop',
-      public: 'mysql://root:***@203.0.113.10:20002/shop',
-      cli: "mariadb -h 203.0.113.10 -P 20002 -u root -p'***' shop",
+      public: null,
+      cli: "mariadb -h db.internal -P 3306 -u root -p'***' shop",
     })
     const mongo = expand({ name: 'mongo', template: { id: 'mongodb', major: '8' } }).body
     expect(
