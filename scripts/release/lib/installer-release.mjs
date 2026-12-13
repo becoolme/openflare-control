@@ -411,17 +411,92 @@ export function parseGitHubRemote(remoteUrl) {
   return null
 }
 
-async function downloadAsset({ owner, repo, tag, asset, fetchImpl }) {
-  const url = releaseAssetUrl({ owner, repo, tag, asset })
-  const response = await fetchImpl(url, { redirect: 'follow' })
-  if (response.status === 404) return { missing: true, url }
-  if (!response.ok) {
-    throw new InstallerReleaseError(
-      'E_DOWNLOAD',
-      `${asset}: unexpected HTTP ${response.status} from ${url}`
+export const RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS = 120_000
+export const RELEASE_ASSET_MAX_BYTES = 8 * 1024 * 1024
+
+function downloadError(asset, message) {
+  return new InstallerReleaseError('E_DOWNLOAD', `${asset}: ${message}`)
+}
+
+async function discardResponseBody(response) {
+  await response?.body?.cancel?.().catch(() => {})
+}
+
+async function readBoundedAssetText(response, asset, maxBytes) {
+  const declared = Number(response.headers?.get?.('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await discardResponseBody(response)
+    throw downloadError(
+      asset,
+      `response declares ${declared} bytes, exceeding the ${maxBytes} byte release asset limit`
     )
   }
-  return { missing: false, url, text: await response.text() }
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    throw downloadError(asset, 'response body is not readable as a byte stream')
+  }
+
+  const reader = response.body.getReader()
+  const chunks = []
+  let total = 0
+  let tooLarge = false
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        tooLarge = true
+        await reader.cancel().catch(() => {})
+        break
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (tooLarge) {
+    throw downloadError(asset, `response exceeded the ${maxBytes} byte release asset limit`)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+async function downloadAsset({ owner, repo, tag, asset, fetchImpl, timeoutMs, maxBytes }) {
+  const url = releaseAssetUrl({ owner, repo, tag, asset })
+  let response
+  try {
+    response = await fetchImpl(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (error) {
+    throw downloadError(
+      asset,
+      `download failed from ${url}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  if (response?.status === 404) {
+    await discardResponseBody(response)
+    return { missing: true, url }
+  }
+  if (!response?.ok) {
+    await discardResponseBody(response)
+    throw new InstallerReleaseError(
+      'E_DOWNLOAD',
+      `${asset}: unexpected HTTP ${response?.status ?? 'no response'} from ${url}`
+    )
+  }
+
+  let text
+  try {
+    text = await readBoundedAssetText(response, asset, maxBytes)
+  } catch (error) {
+    if (error instanceof InstallerReleaseError) throw error
+    throw downloadError(
+      asset,
+      `unable to read response from ${url}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  return { missing: false, url, text }
 }
 
 // Verify the installer asset contract of a published GitHub release.
@@ -436,33 +511,33 @@ export async function verifyReleaseInstallerAssets({
   tag,
   fetchImpl = fetch,
   expectedBundle = null,
+  downloadTimeoutMs = RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS,
+  maxAssetBytes = RELEASE_ASSET_MAX_BYTES,
 }) {
   assertStableReleaseTag(tag)
+  if (!Number.isSafeInteger(downloadTimeoutMs) || downloadTimeoutMs < 1) {
+    fail('E_DOWNLOAD', 'release asset download timeout must be a positive integer')
+  }
+  if (!Number.isSafeInteger(maxAssetBytes) || maxAssetBytes < 1) {
+    fail('E_DOWNLOAD', 'release asset byte limit must be a positive integer')
+  }
   const errors = []
   const warnings = []
+  const download = (asset) =>
+    downloadAsset({
+      owner,
+      repo,
+      tag,
+      asset,
+      fetchImpl,
+      timeoutMs: downloadTimeoutMs,
+      maxBytes: maxAssetBytes,
+    })
 
-  const installSh = await downloadAsset({ owner, repo, tag, asset: 'install.sh', fetchImpl })
-  const sha256Asset = await downloadAsset({
-    owner,
-    repo,
-    tag,
-    asset: 'install.sh.sha256',
-    fetchImpl,
-  })
-  const installShBundle = await downloadAsset({
-    owner,
-    repo,
-    tag,
-    asset: 'install.sh.sigstore.json',
-    fetchImpl,
-  })
-  const digestsBundle = await downloadAsset({
-    owner,
-    repo,
-    tag,
-    asset: 'image-digests.txt.sigstore.json',
-    fetchImpl,
-  })
+  const installSh = await download('install.sh')
+  const sha256Asset = await download('install.sh.sha256')
+  const installShBundle = await download('install.sh.sigstore.json')
+  const digestsBundle = await download('image-digests.txt.sigstore.json')
   for (const result of [installSh, sha256Asset, installShBundle, digestsBundle]) {
     if (result.missing) {
       errors.push(
@@ -506,14 +581,8 @@ export async function verifyReleaseInstallerAssets({
   // checksums before users rely on them. Verify each extra pair with the same
   // filename-anchored rule as install.sh.
   for (const assetName of ['ofctl', 'install']) {
-    const asset = await downloadAsset({ owner, repo, tag, asset: assetName, fetchImpl })
-    const checksum = await downloadAsset({
-      owner,
-      repo,
-      tag,
-      asset: `${assetName}.sha256`,
-      fetchImpl,
-    })
+    const asset = await download(assetName)
+    const checksum = await download(`${assetName}.sha256`)
     for (const result of [asset, checksum]) {
       if (result.missing) {
         errors.push(
@@ -531,7 +600,7 @@ export async function verifyReleaseInstallerAssets({
     }
   }
 
-  const digests = await downloadAsset({ owner, repo, tag, asset: 'image-digests.txt', fetchImpl })
+  const digests = await download('image-digests.txt')
   let digestCount = 0
   if (digests.missing) {
     errors.push('release carries no image-digests.txt — build-time digests were not recorded')
