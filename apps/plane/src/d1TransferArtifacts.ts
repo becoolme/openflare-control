@@ -20,6 +20,12 @@ export const D1_TRANSFER_SHA256_HEADER = 'x-openflare-d1-transfer-sha256'
 export const D1_TRANSFER_BYTES_HEADER = 'x-openflare-d1-transfer-bytes'
 /** Default both-directions cap, matched by of-sql's transferMaxBytes. */
 export const DEFAULT_D1_TRANSFER_MAX_BYTES = 256 * 1024 * 1024
+/** Per-op cap on genuine export artifact upload attempts. Honest clients
+ * retry a handful of times after a network failure; repeated fresh bodies
+ * for one op would otherwise turn the shared artifact volume into scratch
+ * space. Idempotent replays of an already committed artifact are not
+ * attempts and stay unlimited. */
+export const D1_TRANSFER_MAX_UPLOAD_ATTEMPTS = 10
 
 const cellShape = /^[a-z0-9][a-z0-9-]{0,62}$/
 export const D1_TRANSFER_ARTIFACT_ID_SHAPE = /^[0-9a-z]{26}$/

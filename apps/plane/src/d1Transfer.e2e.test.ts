@@ -18,6 +18,7 @@ import { testMetricsStore } from './metrics/testing.js'
 import {
   D1_TRANSFER_ARTIFACT_ID_SHAPE,
   D1_TRANSFER_BYTES_HEADER,
+  D1_TRANSFER_MAX_UPLOAD_ATTEMPTS,
   D1_TRANSFER_SHA256_HEADER,
   MemoryD1TransferArtifactStore,
   pruneD1TransferArtifacts,
@@ -64,11 +65,24 @@ class MemoryBundles implements BundleStore {
   }
 }
 
+class CountingD1TransferArtifactStore extends MemoryD1TransferArtifactStore {
+  puts = 0
+  deletes = 0
+  override async putStream(cellId: string, artifactId: string, source: Readable, maxBytes: number) {
+    this.puts++
+    return super.putStream(cellId, artifactId, source, maxBytes)
+  }
+  override async delete(cellId: string, artifactId: string) {
+    this.deletes++
+    return super.delete(cellId, artifactId)
+  }
+}
+
 maybe('d1 transfer management+internal API', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
   let app: ReturnType<typeof createApp>
-  let artifactStore: MemoryD1TransferArtifactStore
+  let artifactStore: CountingD1TransferArtifactStore
   const suffix = Math.random().toString(16).slice(2, 10)
   const cell = `dt${suffix}`
   const team = `team-${suffix}`
@@ -82,7 +96,7 @@ maybe('d1 transfer management+internal API', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     store = createPlaneStore(pool)
-    artifactStore = new MemoryD1TransferArtifactStore()
+    artifactStore = new CountingD1TransferArtifactStore()
     app = createApp({
       metrics: testMetricsStore(),
       store,
@@ -312,6 +326,123 @@ maybe('d1 transfer management+internal API', () => {
   function cellJson() {
     return { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   }
+
+  it('replays store no duplicate object and upload attempts are budgeted', async () => {
+    // #1001: before the row pre-check every request streamed a fresh copy
+    // into the shared volume (up to 256 MiB) before looking at the metadata
+    // row. An idempotent replay orphaned a duplicate and a conflicting digest
+    // leaked the fresh object outright.
+    const objectsBefore = (await artifactStore.list()).length
+    const putsBefore = artifactStore.puts
+    const replayDb = `rp${suffix}rrrrrrrrrrrrrrrr`.slice(0, 26).padEnd(26, 'r')
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4) on conflict do nothing`,
+      [replayDb, team, cell, 'replaydb']
+    )
+    const created = await call('POST', `${base}/d1/databases/${replayDb}/export`, { mode: 'full' })
+    expect(created.status).toBe(202)
+    const opId = created.body.data.opId as string
+    const upload = (bytes: Uint8Array, digest: string) =>
+      callBytes('PUT', `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`, bytes, {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: digest,
+        [D1_TRANSFER_BYTES_HEADER]: String(bytes.byteLength),
+      })
+    const script = new TextEncoder().encode('CREATE TABLE r(id);\n')
+    const digest = sha256(script)
+
+    const first = await upload(script, digest)
+    expect(first.status).toBe(200)
+    const firstId = (await first.json()).data.artifactId
+    expect(D1_TRANSFER_ARTIFACT_ID_SHAPE.test(firstId)).toBe(true)
+    expect((await artifactStore.list()).length).toBe(objectsBefore + 1)
+    expect(artifactStore.puts).toBe(putsBefore + 1)
+
+    // Same-digest replay: answers from the committed row and stores nothing.
+    const replay = await upload(script, digest)
+    expect(replay.status).toBe(200)
+    expect((await replay.json()).data.artifactId).toBe(firstId)
+    expect((await artifactStore.list()).length).toBe(objectsBefore + 1)
+    expect(artifactStore.puts).toBe(putsBefore + 1)
+
+    // Conflicting digest: refused before a single byte lands.
+    const other = new TextEncoder().encode('CREATE TABLE other(id);\n')
+    const conflict = await upload(other, sha256(other))
+    expect(conflict.status).toBe(409)
+    expect((await artifactStore.list()).length).toBe(objectsBefore + 1)
+    expect(artifactStore.puts).toBe(putsBefore + 1)
+    const { rows: artifactRows } = await pool.query(
+      'select artifact_id, sha256 from plane_d1_transfer_artifacts where op_id=$1',
+      [opId]
+    )
+    expect(artifactRows).toHaveLength(1)
+    expect(artifactRows[0]!.sha256).toBe(digest)
+
+    // Replays never consume the attempt budget: more replays than the budget
+    // still answer from the row.
+    for (let i = 0; i < D1_TRANSFER_MAX_UPLOAD_ATTEMPTS + 5; i++) {
+      expect((await upload(script, digest)).status, `replay ${i + 1}`).toBe(200)
+    }
+    expect((await artifactStore.list()).length).toBe(objectsBefore + 1)
+    expect(artifactStore.puts).toBe(putsBefore + 1)
+
+    // Retire the first op (export is single-flight per database) and probe the
+    // budget with junk bytes that pass the metadata check but fail the digest
+    // check and are deleted inline.
+    await pool.query(`update plane_cell_ops set status='DONE' where id=$1`, [opId])
+    const created2 = await call('POST', `${base}/d1/databases/${replayDb}/export`, {
+      mode: 'full',
+    })
+    expect(created2.status).toBe(202)
+    const op2 = created2.body.data.opId as string
+    const putsBeforeJunk = artifactStore.puts
+    const deletesBeforeJunk = artifactStore.deletes
+    const junk = new TextEncoder().encode('junk')
+    const junkDigest = sha256(new TextEncoder().encode('not-junk'))
+    for (let i = 0; i < D1_TRANSFER_MAX_UPLOAD_ATTEMPTS; i++) {
+      const res = await callBytes(
+        'PUT',
+        `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${op2}`,
+        junk,
+        {
+          ...cellAuth,
+          'content-type': 'application/octet-stream',
+          [D1_TRANSFER_SHA256_HEADER]: junkDigest,
+          [D1_TRANSFER_BYTES_HEADER]: String(junk.byteLength),
+        }
+      )
+      expect(res.status, `junk attempt ${i + 1}`).toBe(400)
+    }
+    // Each junk upload is a genuine attempt: it allocated once and deleted
+    // the failed object inline.
+    expect(artifactStore.puts).toBe(putsBeforeJunk + D1_TRANSFER_MAX_UPLOAD_ATTEMPTS)
+    expect(artifactStore.deletes).toBe(deletesBeforeJunk + D1_TRANSFER_MAX_UPLOAD_ATTEMPTS)
+    // Over budget: refused before the body is stored or deleted.
+    const overBudget = await callBytes(
+      'PUT',
+      `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${op2}`,
+      script,
+      {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: digest,
+        [D1_TRANSFER_BYTES_HEADER]: String(script.byteLength),
+      }
+    )
+    expect(overBudget.status).toBe(409)
+    expect((await overBudget.json()).error.code).toBe('OF_OP_UPLOAD_ATTEMPTS_EXCEEDED')
+    expect(artifactStore.puts).toBe(putsBeforeJunk + D1_TRANSFER_MAX_UPLOAD_ATTEMPTS)
+    expect(artifactStore.deletes).toBe(deletesBeforeJunk + D1_TRANSFER_MAX_UPLOAD_ATTEMPTS)
+    const { rows: op2Artifacts } = await pool.query(
+      'select artifact_id from plane_d1_transfer_artifacts where op_id=$1',
+      [op2]
+    )
+    expect(op2Artifacts).toHaveLength(0)
+    // Junk bodies were deleted inline; only the committed object remains.
+    expect((await artifactStore.list()).length).toBe(objectsBefore + 1)
+  })
 
   it('import asset upload, dispatch binding, and cell download verify end-to-end', async () => {
     const script = new TextEncoder().encode('INSERT INTO t VALUES (42);\n')

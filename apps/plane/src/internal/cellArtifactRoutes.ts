@@ -12,6 +12,7 @@ import {
 import {
   D1_TRANSFER_ARTIFACT_ID_SHAPE,
   D1_TRANSFER_BYTES_HEADER,
+  D1_TRANSFER_MAX_UPLOAD_ATTEMPTS,
   D1_TRANSFER_SHA256_HEADER,
   DEFAULT_D1_TRANSFER_MAX_BYTES,
   mintD1TransferArtifactId,
@@ -204,18 +205,77 @@ export function registerCellArtifactRoutes(
         throw new OfControlError(400, 'Transfer artifact body is empty')
       }
 
-      // Serialize retries of the same op while bytes stream in: concurrent
-      // replicas cannot interleave a new object with older metadata.
+      // Serialize retries of the same op: concurrent replicas cannot
+      // interleave a new object with older metadata, and the existence check
+      // below stays race-free for the lock's duration.
       const uploaded = await withAdvisoryLocks(
         deps,
         [`d1-transfer-artifact:${opId}`],
         async (client) => {
+          // Decide before a single byte is stored. Every request used to mint
+          // a fresh artifact id and stream a complete copy before looking at
+          // the metadata row, so a replay left a duplicate orphan and a
+          // conflict leaked the fresh object entirely — unbounded writes at
+          // up to 256 MiB each on the plane's shared artifact volume (#1001).
+          await client.query('begin')
+          try {
+            const current = await client.query(
+              `select status, expires_at from plane_cell_ops
+                 where cell_id=$1 and id=$2 and kind='EXPORT' for update`,
+              [cellId, opId]
+            )
+            const row = current.rows[0] as { status: string; expires_at: unknown } | undefined
+            if (!row || row.status !== 'PENDING') {
+              throw new OfControlError(409, 'D1 export op is already terminal')
+            }
+            if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
+              throw new OfControlError(410, 'D1 export op has expired')
+            }
+            const existing = await client.query(
+              `select artifact_id, sha256, bytes from plane_d1_transfer_artifacts where op_id=$1`,
+              [opId]
+            )
+            const prior = existing.rows[0] as
+              { artifact_id: string; sha256: string; bytes: number | string } | undefined
+            if (prior) {
+              if (prior.sha256 !== digest) {
+                throw new OfControlError(409, 'D1 export op already has a different artifact')
+              }
+              await client.query('commit')
+              // Idempotent replay: the bytes are already stored, so the body
+              // streams nowhere and no duplicate object is written.
+              return { artifactId: prior.artifact_id, bytes: Number(prior.bytes), replay: true }
+            }
+            // Bound genuine attempts on the op row itself. A client that keeps
+            // streaming fresh bodies for one export is not retrying; replays
+            // above never reach this counter.
+            const attempts = await client.query(
+              `update plane_cell_ops set upload_attempts = upload_attempts + 1
+                 where cell_id=$1 and id=$2 returning upload_attempts`,
+              [cellId, opId]
+            )
+            const attempt = Number(
+              (attempts.rows[0] as { upload_attempts: number } | undefined)?.upload_attempts
+            )
+            if (!Number.isSafeInteger(attempt) || attempt > D1_TRANSFER_MAX_UPLOAD_ATTEMPTS) {
+              throw new OfControlError(
+                409,
+                'D1 export op exceeded the upload attempt budget',
+                'OF_OP_UPLOAD_ATTEMPTS_EXCEEDED'
+              )
+            }
+            await client.query('commit')
+          } catch (error) {
+            await client.query('rollback').catch(() => undefined)
+            throw error
+          }
+
           const { Readable } = await import('node:stream')
           const source = Readable.fromWeb(c.req.raw.body as never)
           // Mint the artifact id up front: export rows are keyed by their op,
           // and the id is what every later consumer (signed download URL)
           // addresses.
-          let artifactId = mintD1TransferArtifactId()
+          const artifactId = mintD1TransferArtifactId()
           let stored: { sha256: string; bytes: number }
           try {
             stored = await store.putStream(cellId, artifactId, source, maxBytes)
@@ -230,8 +290,15 @@ export function registerCellArtifactRoutes(
             await store.delete(cellId, artifactId)
             throw new OfControlError(400, 'Transfer artifact digest mismatch')
           }
+          // Once `commit` is sent the outcome can be ambiguous (the server may
+          // have committed before a connection failure), so the fresh object
+          // is only deleted while the transaction is provably uncommitted.
+          let commitStarted = false
           try {
             await client.query('begin')
+            // Re-check under the lock: a crash between the pre-check and this
+            // insert must never overwrite a committed row, and a fresh object
+            // written next to an existing row is an orphan.
             const current = await client.query(
               `select status, expires_at from plane_cell_ops
                  where cell_id=$1 and id=$2 and kind='EXPORT' for update`,
@@ -244,9 +311,6 @@ export function registerCellArtifactRoutes(
             if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
               throw new OfControlError(410, 'D1 export op has expired')
             }
-            // Retry-safe: an earlier attempt that stored bytes but crashed
-            // before commit leaves no row; a committed row with the same
-            // digest is the idempotent replay, anything else is a conflict.
             const existing = await client.query(
               `select artifact_id, sha256 from plane_d1_transfer_artifacts where op_id=$1`,
               [opId]
@@ -257,8 +321,7 @@ export function registerCellArtifactRoutes(
                 throw new OfControlError(409, 'D1 export op already has a different artifact')
               }
               await client.query('commit')
-              // The freshly stored duplicate object is redundant but harmless;
-              // the row keeps pointing at the first artifact id.
+              await store.delete(cellId, artifactId).catch(() => undefined)
               return { artifactId: prior.artifact_id, bytes: stored.bytes, replay: true }
             }
             await client.query(
@@ -267,13 +330,16 @@ export function registerCellArtifactRoutes(
                values ($1,$2,$3,$4,'export',$5,$6,$7)`,
               [artifactId, cellId, op.team_id, op.database_id, opId, digest, stored.bytes]
             )
+            commitStarted = true
             await client.query('commit')
             return { artifactId, bytes: stored.bytes, replay: false }
           } catch (error) {
             await client.query('rollback').catch(() => undefined)
-            if (!(error instanceof OfControlError && error.status === 409)) {
-              // Leave the content-addressed object: it matches the digest and a
-              // retry can only help. Orphaned objects are the prune scan's job.
+            if (!commitStarted) {
+              // The row was never committed, so this object is unreferenced:
+              // deleting it now keeps the volume bounded instead of waiting
+              // for the periodic prune scan.
+              await store.delete(cellId, artifactId).catch(() => undefined)
             }
             throw error
           }
