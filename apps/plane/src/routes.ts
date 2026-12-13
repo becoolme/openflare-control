@@ -156,6 +156,9 @@ export interface AppDeps {
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Test DNS override for Browser Run admission egress checks. Production
+      uses the system resolver; the runner/browser egress revalidates at use time. */
+  browserRunDnsLookup?: import('./outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
   advisories?: import('./advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses. */
