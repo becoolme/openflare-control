@@ -6,6 +6,7 @@ import {
   executeBackup,
   sweepRetention,
   sweepStale,
+  validateJobShape,
 } from './lib/backup.mjs'
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
@@ -50,6 +51,15 @@ if (config.ageRecipients.length > 0) {
 const api = createPlaneApi(config)
 
 async function executeOne(job) {
+  // The claim response is peer input. job.id/job.kind are concatenated into
+  // artifact paths (created, written, moved, recursively deleted as root)
+  // and into request URLs — refuse anything outside the shapes the real
+  // plane mints before either string is used at all. The job is dropped
+  // without a completion report: its id cannot be trusted in the URL either.
+  if (!validateJobShape(job)) {
+    console.error('[backup-runner] refusing a claimed job outside the plane id/kind shapes')
+    return
+  }
   const heartbeat = startJobHeartbeat({ api, job })
   try {
     const artifact = await executeBackup({ config, kind: job.kind, jobId: job.id })

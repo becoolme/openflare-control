@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -57,6 +57,21 @@ export const ARTIFACT_FILE = /^openflare-backup-.*\.tar\.gz(?:\.age)?$/
 /** Job id carried in an artifact filename (retention → row deletion). */
 export const ARTIFACT_JOB_ID =
   /-(?:manual|scheduled|pre-upgrade)-([0-9a-f]{26})\.tar\.gz(?:\.age)?$/
+
+/** The only job id shape the plane mints (a 26-char lowercase ulid/hex). */
+export const JOB_ID = /^[0-9a-f]{26}$/
+/** The only job kinds the plane queues. */
+export const JOB_KINDS = new Set(['manual', 'scheduled', 'pre-upgrade'])
+
+/**
+ * The claimed job is peer input: a malicious or compromised plane could hand
+ * back an id/kind that is path-shaped (`../`), and both strings are
+ * concatenated into artifact paths that are created, written, moved and
+ * deleted as root. Reject anything outside the shapes the real plane mints
+ * before it touches a filesystem or a request URL.
+ */
+export const validateJobShape = (job) =>
+  typeof job?.id === 'string' && JOB_ID.test(job.id) && JOB_KINDS.has(job.kind)
 
 const ageArgs = (recipients, output) => [
   '--encrypt',
@@ -200,7 +215,12 @@ export function checkAgeRecipients({ recipients, ageBin = 'age' }) {
  * @param {import('./config.mjs').config} opts.config — hmm jsdoc-free zone; see config.mjs
  */
 export async function executeBackup({ config, kind, jobId, logger = console }) {
-  const work = join(config.backupDir, `.work-${jobId}`)
+  if (!validateJobShape({ id: jobId, kind }))
+    throw new Error(`refusing a backup job outside the plane's id/kind shapes`)
+  // The staging directory derives from local randomness, never from the
+  // peer-supplied id, so even a validation bypass could not steer the
+  // recursive rm/mkdir at a chosen path.
+  const work = join(config.backupDir, `.work-${randomUUID()}`)
   await rm(work, { recursive: true, force: true })
   await mkdir(work, { recursive: true, mode: 0o700 })
   const started = new Date()

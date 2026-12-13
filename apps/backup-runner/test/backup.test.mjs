@@ -20,9 +20,11 @@ import {
   checksumSidecarContent,
   checksumSidecarName,
   packEncrypted,
+  executeBackup,
   sweepRetention,
   sweepStale,
   tarSourceArgs,
+  validateJobShape,
 } from '../lib/backup.mjs'
 import { effectiveSettings, loadConfig, parseAgeRecipients, scheduleDue } from '../lib/config.mjs'
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
@@ -570,5 +572,43 @@ test('deleteFromS3 signs a DELETE on the upload key and treats 404 as done', asy
     assert.match(seen[0].auth, /^AWS4-HMAC-SHA256 Credential=AKID\//)
   } finally {
     server.close()
+  }
+})
+
+test('executeBackup refuses peer-shaped job ids and kinds before touching the filesystem', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-traverse-'))
+  const canary = join(dir, 'canary-target')
+  await mkdir(canary, { recursive: true })
+  await writeFile(join(canary, 'keep.txt'), 'precious')
+  try {
+    // A malicious plane claiming `../canary-target` as the job id must not
+    // reach the recursive rm/mkdir — the id never even becomes a path.
+    for (const bad of [
+      { id: '../canary-target', kind: 'manual' },
+      { id: 'a'.repeat(26), kind: '../../etc' },
+      { id: '01JABC!!!!!!!!!!!!!!!xyz', kind: 'manual' },
+      { id: 'a'.repeat(26), kind: 'manual\0x' },
+      { id: '', kind: 'manual' },
+    ]) {
+      await assert.rejects(
+        executeBackup({ config: { backupDir: dir }, kind: bad.kind, jobId: bad.id }),
+        /refusing a backup job/
+      )
+    }
+    // Nothing was created, removed or moved: the traversal target and the
+    // backup dir are exactly as before.
+    assert.equal(await readFile(join(canary, 'keep.txt'), 'utf8'), 'precious')
+    assert.deepEqual((await readdir(dir)).sort(), ['canary-target'])
+    // The shape gate itself: exact plane-minted shapes pass, nearby misses fail.
+    assert.equal(validateJobShape({ id: 'a'.repeat(26), kind: 'manual' }), true)
+    assert.equal(validateJobShape({ id: '0'.repeat(26), kind: 'pre-upgrade' }), true)
+    assert.equal(validateJobShape({ id: 'A'.repeat(26), kind: 'manual' }), false)
+    assert.equal(validateJobShape({ id: 'a'.repeat(25), kind: 'manual' }), false)
+    assert.equal(validateJobShape({ id: 'a'.repeat(26), kind: 'cron' }), false)
+    assert.equal(validateJobShape({ id: 'a'.repeat(26) }), false)
+    assert.equal(validateJobShape(null), false)
+    assert.equal(validateJobShape({}), false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })

@@ -64,7 +64,7 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 #    或直接在 .env 设置 OPENFLARE_BACKUP_AGE_RECIPIENTS='age1...'（单引号：ssh 公钥含空格）后重启 backup-runner
 ```
 
-- 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档文件；S3 副本上传的就是密文。打包前的输入（pg_dump、state 副本）在 backup-data 卷上的 0700 暂存目录 `.work-<id>` 里，任务结束即删除，runner 被强杀遗留的暂存目录在下次启动时清理
+- 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档文件；S3 副本上传的就是密文。打包前的输入（pg_dump、state 副本）在 backup-data 卷上的 0700 暂存目录 `.work-<随机 id>` 里（目录名由 runner 本地随机生成，不信任 plane 下发的任务 id），任务结束即删除，runner 被强杀遗留的暂存目录在下次启动时清理
 - 配置了收件人但 age 不可用 / 收件人无效时 runner **启动即失败**，绝不静默回退到明文
 - 安装器拒绝把 identity（`AGE-SECRET-KEY-...`）写进配置；也不要把 identity 放进 `state/`——它本身就在备份里
 - 建议至少两个收件人（例如一把日常 key + 一把锁在保险柜里的 break-glass key），丢失全部 identity 意味着加密备份无法恢复
