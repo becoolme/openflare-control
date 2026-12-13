@@ -197,6 +197,88 @@ describe('compute.desired validation and eviction', () => {
   })
 })
 
+describe('cross-worker workflow uniqueness fixpoint', () => {
+  const wf = (name: string, target: string | undefined, binding: string) => ({
+    name,
+    binding,
+    className: 'WfClass',
+    uniqueKey: 'a'.repeat(64),
+    ...(target ? { serviceWorkerId: target } : {}),
+  })
+  const worker = (workerId: string, teamId: string, workflows: unknown[]) =>
+    view({ workerId, teamId, name: workerId, hostnames: [], workflows: workflows as never })
+
+  it('the defining worker’s own declaration wins over same-name referrers', () => {
+    const built = build([
+      worker('def', 't1', [wf('shared', undefined, 'WF0')]),
+      worker('ref', 't1', [wf('shared', 'def', 'WF0')]),
+    ])
+    const ids = built.payload.tenants[0]!.workers.map((w) => w.workerId)
+    expect(ids).toEqual(['def'])
+    expect(built.excluded).toEqual([
+      { workerId: 'ref', reason: expect.stringContaining('collides') },
+    ])
+  })
+
+  it('the lowest workerId wins among non-defining declarants', () => {
+    const built = build([
+      worker('def', 't1', []),
+      worker('bbb', 't1', [wf('shared', 'def', 'WF0')]),
+      worker('aaa', 't1', [wf('shared', 'def', 'WF0')]),
+    ])
+    const ids = built.payload.tenants[0]!.workers.map((w) => w.workerId).sort()
+    expect(ids).toEqual(['aaa', 'def'])
+    expect(built.excluded).toEqual([
+      { workerId: 'bbb', reason: expect.stringContaining('collides') },
+    ])
+  })
+
+  it('distinct workflow names and distinct targets never collide', () => {
+    const built = build([
+      worker('def', 't1', []),
+      worker('w-a', 't1', [wf('shared', 'def', 'WF0')]),
+      worker('w-b', 't1', [wf('other', 'def', 'WF0')]),
+      worker('w-c', 't1', [wf('shared', 'w-a', 'WF0')]),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers).toHaveLength(4)
+  })
+
+  it('a non-serving defining worker poisons the referrer, not itself', () => {
+    const built = build([
+      worker('def', 't1', []),
+      worker('ref', 't1', [wf('shared', 'gone', 'WF0')]),
+    ])
+    expect(built.excluded).toEqual([
+      { workerId: 'ref', reason: expect.stringContaining('not serving') },
+    ])
+  })
+
+  it('bounded: 256 workers x 32 workflows cascading collisions stay linear per pass', () => {
+    // #997: before the indexed winner map every fixpoint pass rescanned the
+    // whole tenant for every workflow (about 67M inner iterations for this
+    // input even when nothing was dropped), and each of the 255 losing
+    // workers drops in its own pass — the scan cost multiplied by the pass
+    // count. Completing this test at all is the bound: the winner map makes
+    // every pass linear in the tenant's workflow count.
+    const workers = [
+      worker('def', 't1', []),
+      ...Array.from({ length: 255 }, (_, i) => {
+        const id = `w${String(i).padStart(3, '0')}`
+        return worker(id, 't1', [
+          wf('shared', 'def', 'WF0'),
+          ...Array.from({ length: 31 }, (_, j) => wf(`uniq${i}x${j}`, 'def', `WF${j + 1}`)),
+        ])
+      }),
+    ]
+    const built = build(workers)
+    const survivors = built.payload.tenants[0]!.workers.map((w) => w.workerId).sort()
+    expect(survivors).toEqual(['def', 'w000'])
+    expect(built.excluded).toHaveLength(254)
+    expect(built.excluded[0]!.reason).toContain('collides')
+  })
+})
+
 describe('containers wire emission', () => {
   const key = 'a'.repeat(64)
   const image = `registry.example.com/of/app@sha256:${'c'.repeat(64)}`
