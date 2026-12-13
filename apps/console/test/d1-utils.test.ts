@@ -3,13 +3,16 @@ import {
   cellText,
   columnsOf,
   csvCell,
+  isD1OpsPending,
   opFailure,
   quoteIdent,
   quoteText,
+  retryWhileD1OpsPending,
   statementSummary,
   toCsv,
   unwrapD1Statements,
 } from '../app/utils/d1'
+import { ConsoleApiError } from '../app/composables/useConsoleApi'
 
 describe('d1 utils', () => {
   it('unwraps every statement of a multi-statement envelope', () => {
@@ -81,5 +84,64 @@ describe('d1 utils', () => {
     expect(opFailure({ status: 'PENDING' })).toMatch(/no cell is connected/)
     expect(opFailure({ status: 'FAILED', error: 'no such table: t' })).toBe('no such table: t')
     expect(opFailure({ status: 'EXPIRED' })).toBe('op EXPIRED')
+  })
+})
+
+describe('retryWhileD1OpsPending', () => {
+  const pending = () => new ConsoleApiError(409, 'OF_D1_OPS_PENDING', 'REQUEST_REJECTED')
+  /** a fake clock: sleep advances it instead of waiting */
+  const clock = () => {
+    let t = 0
+    return { now: () => t, sleep: async (ms: number) => void (t += ms) }
+  }
+
+  it('recognises only the pending-ops 409', () => {
+    expect(isD1OpsPending(pending())).toBe(true)
+    expect(isD1OpsPending(new ConsoleApiError(409, 'OF_D1_WRITER_FENCED'))).toBe(false)
+    expect(isD1OpsPending(new ConsoleApiError(400, 'OF_D1_OPS_PENDING'))).toBe(false)
+    expect(isD1OpsPending(new Error('OF_D1_OPS_PENDING'))).toBe(false)
+  })
+
+  it('resubmits while the database is busy, then returns the accepted result', async () => {
+    let calls = 0
+    let waits = 0
+    const result = await retryWhileD1OpsPending(
+      async () => {
+        calls++
+        if (calls < 3) throw pending()
+        return { opId: 'op-1' }
+      },
+      { ...clock(), onWait: () => waits++ }
+    )
+    expect(result).toEqual({ opId: 'op-1' })
+    expect(calls).toBe(3)
+    expect(waits).toBe(2)
+  })
+
+  it('rethrows any other error at once', async () => {
+    let calls = 0
+    const boom = new ConsoleApiError(400, 'duplicate migration name')
+    await expect(
+      retryWhileD1OpsPending(async () => {
+        calls++
+        throw boom
+      }, clock())
+    ).rejects.toBe(boom)
+    expect(calls).toBe(1)
+  })
+
+  it('gives up with the 409 once the database stays busy past the timeout', async () => {
+    let calls = 0
+    await expect(
+      retryWhileD1OpsPending(
+        async () => {
+          calls++
+          throw pending()
+        },
+        { ...clock(), timeoutMs: 2_000, intervalMs: 500 }
+      )
+    ).rejects.toSatisfy(isD1OpsPending)
+    // submissions at t = 0, 500, 1000, 1500 and 2000
+    expect(calls).toBe(5)
   })
 })
