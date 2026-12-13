@@ -112,7 +112,7 @@ async function run() {
         <datalist id="ae-declared-datasets"><option v-for="d in declared" :key="d.dataset" :value="d.dataset" /></datalist>
         <div v-if="declared.length" data-testid="ae-declared" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px">
           <span class="muted">Declared by your Workers:</span>
-          <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="`Bound by ${d.workers.join(', ')}`" style="padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--fg)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
+          <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="`Bound by ${d.workers.join(', ')}`" style="padding:2px 8px;border:1px solid var(--b1);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--t1)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
         </div>
         <div v-else-if="!declaredPending && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
         <textarea v-model="sql" class="mono" rows="8" style="width:100%;resize:vertical" spellcheck="false" />
