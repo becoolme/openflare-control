@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -54,9 +54,49 @@ export const checksumSidecarContent = (file, sha256) => `${sha256}  ${file}\n`
 
 /** Every artifact the runner may have written, encrypted or not. */
 export const ARTIFACT_FILE = /^openflare-backup-.*\.tar\.gz(?:\.age)?$/
+/** Job kinds the plane may enqueue and the runner may execute. */
+export const JOB_KINDS = ['manual', 'scheduled', 'pre-upgrade']
 /** Job id carried in an artifact filename (retention → row deletion). */
 export const ARTIFACT_JOB_ID =
   /-(?:manual|scheduled|pre-upgrade)-([0-9a-f]{26})\.tar\.gz(?:\.age)?$/
+/**
+ * The plane generates backup job ids as 26 lowercase hex characters
+ * (`randomBytes(13).toString('hex')`). The runner turns the claimed id into
+ * path components, so anything outside that shape is a hostile or broken
+ * peer, never a job to execute.
+ */
+export const JOB_ID = /^[0-9a-f]{26}$/
+
+const JOB_KIND_SET = new Set(JOB_KINDS)
+
+/**
+ * Whether a claimed job is safe to execute. Both fields are peer-supplied
+ * and reach filesystem paths and plane URLs, so the runner accepts only the
+ * exact shape the plane itself produces.
+ */
+export function isExecutableJob(job) {
+  return (
+    typeof job?.id === 'string' &&
+    JOB_ID.test(job.id) &&
+    typeof job.kind === 'string' &&
+    JOB_KIND_SET.has(job.kind)
+  )
+}
+
+/**
+ * Refuse a job whose id or kind is outside the plane's contract. Throwing
+ * before any filesystem call keeps a compromised plane from choosing what
+ * the runner removes, creates or overwrites. The message names the rule, not
+ * the rejected value, so a hostile id cannot inject into the runner log.
+ */
+export function assertExecutableJob({ id, kind }) {
+  if (typeof id !== 'string' || !JOB_ID.test(id)) {
+    throw new Error('refusing backup job: id is not 26 lowercase hex characters')
+  }
+  if (typeof kind !== 'string' || !JOB_KIND_SET.has(kind)) {
+    throw new Error('refusing backup job: kind is not manual, scheduled or pre-upgrade')
+  }
+}
 
 const ageArgs = (recipients, output) => [
   '--encrypt',
@@ -200,7 +240,13 @@ export function checkAgeRecipients({ recipients, ageBin = 'age' }) {
  * @param {import('./config.mjs').config} opts.config — hmm jsdoc-free zone; see config.mjs
  */
 export async function executeBackup({ config, kind, jobId, logger = console }) {
-  const work = join(config.backupDir, `.work-${jobId}`)
+  // Defense in depth: poll.mjs refuses a malformed claim before execution, and
+  // this function refuses it again so no other caller can reach the paths
+  // below with a peer-chosen string. Both values become path components.
+  assertExecutableJob({ id: jobId, kind })
+  // The staging dir name is a local random value, never the plane job id, so
+  // the id selects nothing on disk even when it passes validation.
+  const work = join(config.backupDir, `.work-${randomUUID()}`)
   await rm(work, { recursive: true, force: true })
   await mkdir(work, { recursive: true, mode: 0o700 })
   const started = new Date()
