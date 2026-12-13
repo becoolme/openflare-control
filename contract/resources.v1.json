@@ -469,7 +469,12 @@
     {
       "id": "installation",
       "owner": "installation",
-      "api": ["POST /api/v1/system/update/start"],
+      "api": [
+        "POST /api/v1/system/update/channel",
+        "POST /api/v1/system/update/edge-mode",
+        "POST /api/v1/system/update/scale-zero",
+        "POST /api/v1/system/update/start"
+      ],
       "bindings": [],
       "runtime": [],
       "inventory": [],

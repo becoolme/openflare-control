@@ -4141,6 +4141,21 @@
       "owner": "installation",
       "api": [
         {
+          "key": "POST /api/v1/system/update/channel",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/update/edge-mode",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/update/scale-zero",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "POST /api/v1/system/update/start",
           "schema": null,
           "typed": false

@@ -5710,6 +5710,54 @@
             "apps/console/test/e2e.backend.test.ts"
           ],
           "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
+        },
+        {
+          "id": "installation-update.channel",
+          "method": "POST",
+          "path": "/api/v1/system/update/channel",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the installation update channel. The step-up middleware resolves installation.update_channel.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+        },
+        {
+          "id": "installation-update.edge-mode",
+          "method": "POST",
+          "path": "/api/v1/system/update/edge-mode",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the edge DNS mode. The step-up middleware resolves installation.edge_mode.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+        },
+        {
+          "id": "installation-update.scale-zero",
+          "method": "POST",
+          "path": "/api/v1/system/update/scale-zero",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to enable or disable tenant scale-to-zero. The step-up middleware resolves installation.scale_zero.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
         }
       ],
       "responseCoverage": [
@@ -5717,6 +5765,45 @@
           "operation": "installation-update.start",
           "method": "POST",
           "path": "/api/v1/system/update/start",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        },
+        {
+          "operation": "installation-update.channel",
+          "method": "POST",
+          "path": "/api/v1/system/update/channel",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        },
+        {
+          "operation": "installation-update.edge-mode",
+          "method": "POST",
+          "path": "/api/v1/system/update/edge-mode",
+          "fields": [
+            "authorized"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up; apps/console/test/e2e.backend.test.ts drives the console path."
+        },
+        {
+          "operation": "installation-update.scale-zero",
+          "method": "POST",
+          "path": "/api/v1/system/update/scale-zero",
           "fields": [
             "authorized"
           ],
@@ -9905,6 +9992,54 @@
         "apps/console/test/e2e.backend.test.ts"
       ],
       "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before taking a pre-upgrade backup and asking the privileged updater sidecar to start. The step-up middleware resolves installation.update.start and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path; the e2e tests cover both modes, single use and the console refusal before the backup queue or updater is touched."
+    },
+    {
+      "id": "installation-update.channel",
+      "method": "POST",
+      "path": "/api/v1/system/update/channel",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the installation update channel. The step-up middleware resolves installation.update_channel.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+    },
+    {
+      "id": "installation-update.edge-mode",
+      "method": "POST",
+      "path": "/api/v1/system/update/edge-mode",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to switch the edge DNS mode. The step-up middleware resolves installation.edge_mode.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+    },
+    {
+      "id": "installation-update.scale-zero",
+      "method": "POST",
+      "path": "/api/v1/system/update/scale-zero",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to enable or disable tenant scale-to-zero. The step-up middleware resolves installation.scale_zero.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
     },
     {
       "id": "member-api-keys.self.list",
@@ -348017,6 +348152,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "44995a9146da9881450b8b8379f0a2a00ddb6d8ab63f1bb3bacdf19d69de6332",
-  "planDigest": "5feeb9e2f4af9ff73c39e2faf9a382ccfeae0377a15e0bb870c6811e124df006"
+  "definitionsDigest": "ccaff4da4537b97bc0d2d8e40677810b4c6d38da5cb90115f1a9d1da2fc7d09e",
+  "planDigest": "596663d75ecce98ee8c262c2b33e5fa6904fc1e804f92d4b877eaf91171ba0bf"
 }
