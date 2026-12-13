@@ -21,6 +21,28 @@ import { spawn } from 'node:child_process'
  * @property {AbortSignal} [signal]
  */
 
+/** Signal the child's whole process group, falling back to the direct child
+ *  when group signalling is unavailable (win32, non-detached spawn, or the
+ *  group already exited).
+ *  @param {import('node:child_process').ChildProcessWithoutNullStreams} child
+ *  @param {string} signal */
+function signalProcessGroup(child, signal) {
+  if (child.pid === undefined) return
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, signal)
+      return
+    } catch {
+      // The process group is already gone; signal the direct child instead.
+    }
+  }
+  try {
+    child.kill(signal)
+  } catch {
+    // The child exited between the deadline and the signal.
+  }
+}
+
 /**
  * Shell-free process execution with bounded capture and timeout enforcement.
  * Injectable interface used by both git and Docker executors.
@@ -43,12 +65,20 @@ export class SpawnProcessRunner {
       /** @type {import('node:child_process').ChildProcessWithoutNullStreams} */
       let child
       try {
+        // Detached makes the child a process-group leader on POSIX, so a
+        // timed-out or aborted run can signal the whole group: docker CLI
+        // plugins, git credential/ssh helpers and shell pipelines die with
+        // the direct child instead of being orphaned while still holding
+        // the stdio pipes open (#983). Windows has no process-group
+        // signalling; the direct-child fallback below is the best available.
+        const canTerminate = timeoutMs > 0 || options.signal !== undefined
         child = spawn(command, args, {
           cwd: options.cwd,
           env: options.env,
           shell: false,
           stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
           windowsHide: true,
+          detached: canTerminate && process.platform !== 'win32',
         })
       } catch (error) {
         reject(error)
@@ -73,19 +103,34 @@ export class SpawnProcessRunner {
       const terminate = () => {
         if (!terminateRequested) {
           terminateRequested = true
-          try {
-            child.kill('SIGTERM')
-          } catch {
-            // The process may already have exited; close decides the result.
-          }
+          signalProcessGroup(child, 'SIGTERM')
         }
         if (forceKill) return
         forceKill = setTimeout(() => {
-          try {
-            child.kill('SIGKILL')
-          } catch {
-            // Already exited.
-          }
+          signalProcessGroup(child, 'SIGKILL')
+          // 'close' waits for stdio teardown, and a surviving grandchild can
+          // pin the pipes open after the direct child is gone — before group
+          // signalling this hung the runner forever. Destroying our ends lets
+          // close fire; the extra timer settles unconditionally in case even
+          // that is not enough, because a force-killed run is already terminal.
+          child.stdout.destroy()
+          child.stderr.destroy()
+          child.stdin?.destroy()
+          setTimeout(() => {
+            if (settled) return
+            settled = true
+            if (timeout) clearTimeout(timeout)
+            clearAbortListener()
+            resolve({
+              code: null,
+              signal: 'SIGKILL',
+              stdout: stdout.text(),
+              stderr: stderr.text(),
+              timedOut,
+              aborted,
+              outputTruncated,
+            })
+          }, 1000)
         }, 2000)
       }
 
