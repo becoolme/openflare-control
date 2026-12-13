@@ -27,9 +27,20 @@ restore_archive_validate_members() {
     restore_archive_error 'python3 is required to validate a system backup archive before extraction'
     return 69
   fi
+  # A gzip bomb expands trivially past every disk the staging directory can
+  # sit on, and a member flood is itself an extraction-time cost — so the
+  # inventory is bounded before anything is written. The defaults are far
+  # beyond any real backup (worker bundles are a handful of small files
+  # each); both are operator-overridable for unusually large installs.
+  RESTORE_MEMBER_MAX=${OPENFLARE_RESTORE_MEMBER_MAX:-200000} \
+  RESTORE_BYTES_MAX=${OPENFLARE_RESTORE_BYTES_MAX:-68719476736} \
   python3 - "$archive" <<'PY'
+import os
 import sys
 import tarfile
+
+member_max = int(os.environ["RESTORE_MEMBER_MAX"])
+bytes_max = int(os.environ["RESTORE_BYTES_MAX"])
 
 archive = sys.argv[1]
 allowed_exact = {"manifest.json", "plane.pgdump"}
@@ -62,9 +73,23 @@ except (OSError, EOFError, tarfile.TarError) as error:
     reject(f"not a readable gzipped tar ({error})")
 
 entries = []
+total_bytes = 0
+member_count = 0
 try:
     with tar:
         for member in tar:
+            member_count += 1
+            if member_count > member_max:
+                reject(
+                    f"archive has more than {member_max} members; "
+                    "a member flood is not restorable"
+                )
+            total_bytes += member.size
+            if total_bytes > bytes_max:
+                reject(
+                    f"archive members expand past {bytes_max} bytes in total; "
+                    "a decompression bomb is not restorable"
+                )
             if member.isreg():
                 kind = "file"
             elif member.isdir():

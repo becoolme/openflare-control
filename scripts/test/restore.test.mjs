@@ -251,6 +251,44 @@ for (const [label, entry, pattern] of [
   })
 }
 
+test('archive member flood is rejected before state is copied or compose runs', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    // The fixture backup carries well under a dozen members; capping the
+    // inventory below that exercises the same rejection the default bound
+    // applies to a pathological member flood.
+    const result = f.run([f.archive, '--sha256', sha], { OPENFLARE_RESTORE_MEMBER_MAX: '4' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /more than 4 members/)
+    assert.match(result.stderr, /not a valid or safe backup archive/)
+    assert.equal(existsSync(f.configRoot), false)
+    const calls = existsSync(f.dockerLog) ? readFileSync(f.dockerLog, 'utf8') : ''
+    assert.doesNotMatch(calls, /docker compose/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('archive decompression bomb is rejected before state is copied or compose runs', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    // Zero-filled members compress to nearly nothing, so a small byte cap
+    // here is the same enforcement the default bound applies to a bomb
+    // expanding past the staging disk.
+    const result = f.run([f.archive, '--sha256', sha], { OPENFLARE_RESTORE_BYTES_MAX: '100' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /expand past 100 bytes/)
+    assert.match(result.stderr, /not a valid or safe backup archive/)
+    assert.equal(existsSync(f.configRoot), false)
+    const calls = existsSync(f.dockerLog) ? readFileSync(f.dockerLog, 'utf8') : ''
+    assert.doesNotMatch(calls, /docker compose/)
+  } finally {
+    f.cleanup()
+  }
+})
+
 function checksumPairFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-restore-checksum-'))
   const archive = join(dir, 'backup.tar.gz')
