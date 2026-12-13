@@ -75,12 +75,14 @@ const np = ({
       app.kubernetes.io/name: of-host`,
   policyTypes = `  policyTypes: ['Ingress', 'Egress']`,
   body = '',
+  annotations = '',
 }) => `---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: ${name}
   namespace: ${namespace}
+${annotations}
 spec:
 ${podSelector}
 ${policyTypes}
@@ -361,7 +363,15 @@ test(
       ns() +
       dep() +
       defaultDeny() +
-      np({ name: 'of-host', body: `${ingress8080}\n${publicEgressBody()}` }) +
+      np({
+        name: 'of-host',
+        // The whole gate also requires the declared cluster-address
+        // inventory (tenantEgressClusterCidrFailures); a private node
+        // CIDR is already covered by the range-based except list.
+        annotations: `  annotations:
+    openflare.io/tenant-egress-cluster-cidrs: '10.0.0.0/16,10.244.0.0/16'`,
+        body: `${ingress8080}\n${publicEgressBody()}`,
+      }) +
       dataEgressGood()
     assert.deepEqual(validateRendered(rendered), [])
   }
