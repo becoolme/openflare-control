@@ -1880,6 +1880,30 @@ maybe('standalone containers e2e', () => {
     })
     expect(refused.status).toBeGreaterThanOrEqual(400)
 
+    // Cleartext-TLS database templates never render a public connection:
+    // exposing their TCP port must leave connection.public null and keep the
+    // public address out of every rendered hint (#969, #995, #1009).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20300,20310]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    for (const n of ['tpl-cache', 'tpl-mariadb', 'tpl-mongo']) {
+      const exposed = await call('POST', `${base}/${n}/public-ports`, {
+        portName: n === 'tpl-cache' ? 'redis' : n === 'tpl-mariadb' ? 'mysql' : 'mongo',
+        allowCidrs: ['198.51.100.0/24'],
+      })
+      expect(exposed.status, n).toBe(201)
+      const view = (await call('GET', `${base}/${n}`)).body.data.container
+      expect(view.template.connection.public, n).toBeNull()
+      expect(JSON.stringify(view.template.connection), n).not.toContain('203.0.113.10')
+    }
+    // Restore the capabilities this test inherits in suite order (the
+    // stop-timeout test leaves tcp ports and the 20400-20410 pool enabled).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20400,20410]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+
     for (const n of ['tpl-db', 'tpl-cache', 'tpl-mysql', 'tpl-mariadb', 'tpl-mongo'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
   })
