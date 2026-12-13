@@ -696,6 +696,25 @@ maybe('standalone containers e2e', () => {
     expect(overContainer.status).toBe(409)
     expect(overContainer.body.error.message).toMatch(/at most 32 custom domains/)
 
+    // At the cap, re-binding a hostname the container already holds stays
+    // idempotent (retry or port change), and an expired PENDING row frees
+    // its slot instead of pinning the container at the cap.
+    const rebind = await call('POST', `${capBase}/${first}/domains`, {
+      hostname: `direct-${digits}.example.test`,
+      portName: 'http',
+    })
+    expect(rebind.status).toBe(201)
+    await pool.query(
+      `update plane_hostnames set verification_expires_at=now() - interval '1 minute'
+        where id=$1`,
+      [`seed-a-0-${digits}`]
+    )
+    const afterExpiry = await call('POST', `${capBase}/${first}/domains`, {
+      hostname: `after-expiry-${digits}.example.test`,
+      portName: 'http',
+    })
+    expect(afterExpiry.status).toBe(201)
+
     // Team cap 128 per cell: the first container holds 32, seed three more
     // containers to 32 each — 128 in total — and a fresh container's very
     // first bind trips the team ceiling even though its own count is zero.

@@ -3549,22 +3549,40 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           400,
           `Invalid request: portName '${body.portName}' must name an http port`
         )
+      // Re-binding a hostname this container already holds is idempotent in
+      // claimHostname (retry, port change, fresh challenge), so it must not
+      // trip the caps. Expired PENDING rows are reclaimable garbage that
+      // claimHostname deletes, so they do not count either.
       const [domainCounts] = await rows(
         client,
         `select count(*) filter (where h.container_id=$1)::int as per_container,
-                count(*)::int as per_team
+                count(*)::int as per_team,
+                exists (
+                  select 1 from plane_hostnames own
+                   where own.container_id=$1 and own.hostname=$4
+                     and not coalesce(own.kind='CUSTOM' and own.status='PENDING'
+                                      and own.verification_expires_at<=now(), false)
+                ) as already_bound
            from plane_hostnames h
            join plane_containers ct on ct.container_id=h.container_id
-          where ct.team_id=$2 and ct.cluster_id=$3 and h.kind='CUSTOM'`,
-        [id, team, c.req.param('cellId')]
+          where ct.team_id=$2 and ct.cluster_id=$3 and h.kind='CUSTOM'
+            and not coalesce(h.status='PENDING' and h.verification_expires_at<=now(), false)`,
+        [id, team, c.req.param('cellId'), host]
       )
-      if (Number(domainCounts?.per_container ?? 0) >= MAX_CUSTOM_DOMAINS_PER_CONTAINER)
+      const alreadyBound = domainCounts?.already_bound === true
+      if (
+        !alreadyBound &&
+        Number(domainCounts?.per_container ?? 0) >= MAX_CUSTOM_DOMAINS_PER_CONTAINER
+      )
         throw new OfControlError(
           409,
           `A container may hold at most ${MAX_CUSTOM_DOMAINS_PER_CONTAINER} custom domains`,
           'OF_CONTAINER_DOMAIN_LIMIT'
         )
-      if (Number(domainCounts?.per_team ?? 0) >= MAX_CUSTOM_DOMAINS_PER_TEAM_PER_CELL)
+      if (
+        !alreadyBound &&
+        Number(domainCounts?.per_team ?? 0) >= MAX_CUSTOM_DOMAINS_PER_TEAM_PER_CELL
+      )
         throw new OfControlError(
           409,
           `A team may hold at most ${MAX_CUSTOM_DOMAINS_PER_TEAM_PER_CELL} custom container domains per cell`,
