@@ -706,6 +706,46 @@ maybe('step-up enforcement e2e', () => {
     )
   })
 
+  it('enforces installation channel, edge-mode and scale-zero hooks', async () => {
+    const { secret, token } = await adminWithTotp()
+    const hooks = [
+      ['installation.update_channel.set', '/api/v1/system/update/channel'],
+      ['installation.edge_mode.set', '/api/v1/system/update/edge-mode'],
+      ['installation.scale_zero.set', '/api/v1/system/update/scale-zero'],
+    ] as const
+    await setPolicy({
+      actions: {
+        ...Object.fromEntries(hooks.map(([action]) => [action, 'always'])),
+        'auth.policy.update': 'always',
+      },
+    })
+    for (const [action, hook] of hooks) {
+      const mutate = (stepUpToken?: string) =>
+        call(
+          'POST',
+          hook,
+          session(token, stepUpToken ? { 'x-openflare-step-up': stepUpToken } : {})
+        )
+
+      const missing = await mutate()
+      expect(missing.status, missing.text).toBe(403)
+      expect(missing.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action,
+        mode: 'always',
+        resource: hook,
+      })
+
+      const minted = await stepUp(token, 'admin', 'admin', secret, { action, resource: hook })
+      expect(minted.status, minted.text).toBe(200)
+      const stepUpToken = minted.body.data.stepUpToken as string
+      expect(stepUpToken).toMatch(/^ofsu_[0-9a-f]{64}$/)
+      expect((await mutate(stepUpToken)).status).toBe(200)
+      // Single use.
+      expect((await mutate(stepUpToken)).status).toBe(403)
+    }
+  })
+
   it('verify refuses step-up bindings it cannot honour', async () => {
     const since = await dbNow()
     const { login, credential } = await newMember('binding')

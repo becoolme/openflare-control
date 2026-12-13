@@ -1516,6 +1516,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/system/update/channel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/update/edge-mode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/update/scale-zero"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/system/update/start"
     },
     {
