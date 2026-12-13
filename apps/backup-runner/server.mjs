@@ -1,4 +1,5 @@
-import { effectiveSettings, loadConfig, scheduleDue } from './lib/config.mjs'
+import { loadConfig, scheduleDue } from './lib/config.mjs'
+import { resolveRetentionPolicy, resolveScheduleSettings } from './lib/retentionPolicy.mjs'
 import {
   ARTIFACT_JOB_ID,
   checksumSidecarName,
@@ -142,11 +143,19 @@ async function sweepAfterAttempt() {
   // plane-side through the internal API (job ids ride in the filenames), and
   // the offsite copies deleted from every current destination.
   try {
-    const settings = await loadSettings()
+    const policy = await resolveRetentionPolicy(
+      () => api('GET', '/api/internal/backup/settings'),
+      config,
+      (message) => console.error(message)
+    )
+    // null means the authoritative retention could not be confirmed: the
+    // sweep fails closed and every restore point survives this round.
+    if (!policy) return
+    console.log(`[backup-runner] retention sweep using ${policy.source} settings`)
     const pruned = await sweepRetention({
       backupDir: config.backupDir,
-      retentionCount: settings.retentionCount,
-      retentionDays: settings.retentionDays,
+      retentionCount: policy.retentionCount,
+      retentionDays: policy.retentionDays,
     })
     if (pruned.length > 0) await pruneOffsite(pruned)
     for (const name of pruned) {
@@ -157,19 +166,6 @@ async function sweepAfterAttempt() {
     }
   } catch (error) {
     console.error(`[backup-runner] retention sweep failed: ${error.message}`)
-  }
-}
-
-/** Plane settings over env defaults; env alone when the plane is unreachable. */
-async function loadSettings() {
-  try {
-    const data = await api('GET', '/api/internal/backup/settings')
-    return effectiveSettings(config, data?.settings)
-  } catch (error) {
-    if (error.status !== 404) {
-      console.error(`[backup-runner] settings fetch failed, using env: ${error.message}`)
-    }
-    return effectiveSettings(config, null)
   }
 }
 
@@ -246,7 +242,10 @@ void jobPoller.pollOnce()
 const bootAt = Date.now()
 let lastEnqueueAt = null
 const scheduleTimer = setInterval(async () => {
-  const { scheduleHours } = await loadSettings()
+  const { scheduleHours } = await resolveScheduleSettings(
+    () => api('GET', '/api/internal/backup/settings'),
+    config
+  )
   if (!scheduleDue({ now: Date.now(), bootAt, lastEnqueueAt, scheduleHours })) return
   lastEnqueueAt = Date.now()
   await scheduleTick()
