@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { stringify } from 'yaml'
+import { parseAllDocuments, stringify } from 'yaml'
 import { ofSqlDataPlaneNetpolFailures } from '../of-k8s-check.mjs'
 
 const sqlPolicy = (ingress) => ({
@@ -48,7 +48,9 @@ const sqlDeployment = (probes) => ({
 })
 
 const execProbe = {
-  exec: { command: ['/bin/bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/8082 || exit 1'] },
+  exec: {
+    command: ['/bin/sh', '-c', "grep -Eq '^ *[0-9]+: 00000000:1F92 [0-9A-F:]+ 0A ' /proc/net/tcp"],
+  },
   periodSeconds: 10,
   failureThreshold: 3,
 }
@@ -60,10 +62,30 @@ const networkProbe = {
 
 const rendered = (...docs) => docs.map((d) => stringify(d)).join('\n---\n')
 
-test('shipped base stays of-host-only and probes over loopback', () => {
+test('shipped base stays of-host-only and probes in-container', () => {
   const netpol = readFileSync('deploy/k8s/base/networkpolicy.yaml', 'utf8')
   const sql = readFileSync('deploy/k8s/base/of-sql.yaml', 'utf8')
   assert.deepEqual(ofSqlDataPlaneNetpolFailures(`${netpol}\n---\n${sql}`), [])
+})
+
+// The openflare-sql image is not known to ship bash, so the shipped
+// probes mirror the compose of-sql healthcheck: /bin/sh + grep for the
+// 0.0.0.0:8082 (0x1F92) LISTEN socket in /proc/net/tcp.
+test('shipped of-sql probes use the /bin/sh /proc/net/tcp listener check', () => {
+  const compose = readFileSync('docker-compose.all-in-one.yml', 'utf8')
+  const composeCheck = "grep -Eq '^ *[0-9]+: 00000000:1F92 [0-9A-F:]+ 0A ' /proc/net/tcp"
+  assert.ok(compose.includes(composeCheck), 'compose of-sql healthcheck shape')
+  const docs = parseAllDocuments(readFileSync('deploy/k8s/base/of-sql.yaml', 'utf8')).map((d) =>
+    d.toJS()
+  )
+  const dep = docs.find((d) => d?.kind === 'Deployment' && d.metadata?.name === 'of-sql')
+  assert.ok(dep, 'of-sql Deployment')
+  const container = dep.spec.template.spec.containers.find((c) => c.name === 'of-sql')
+  assert.ok(container, 'of-sql container')
+  for (const key of ['startupProbe', 'livenessProbe', 'readinessProbe']) {
+    assert.deepEqual(container[key]?.exec?.command, ['/bin/sh', '-c', composeCheck], key)
+  }
+  assert.doesNotMatch(readFileSync('deploy/k8s/base/of-sql.yaml', 'utf8'), /\/bin\/bash|\/dev\/tcp/)
 })
 
 test('a bare :8082 probe rule fails (arbitrary pod reaches the D1 data plane)', () => {

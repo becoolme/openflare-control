@@ -134,15 +134,17 @@ spec:
               containerPort: 8082
             - name: metrics
               containerPort: 9492
-          # Probe the loopback data listener from INSIDE the container.
-          # A kubelet httpGet/tcpSocket probe arrives from the node, which
-          # forces a node-sourced ingress rule on :8082 — and a bare
-          # `ports:` rule there admits every pod in the cluster to the
-          # shared D1 data plane. The exec probe keeps :8082 reachable
-          # only from of-host (NetworkPolicy `of-sql`) while still
-          # exercising the real listener; /healthz and /readyz are plain
-          # 200s once it is bound (of-sql/src/wire.rs), and the runtime
-          # image is debian-slim, so /bin/bash provides `/dev/tcp`.
+          # Probe the data listener from INSIDE the container. A kubelet
+          # httpGet/tcpSocket probe arrives from the node, which forces a
+          # node-sourced ingress rule on :8082 — and a bare `ports:` rule
+          # there admits every pod in the cluster to the shared D1 data
+          # plane. The exec probe keeps :8082 reachable only from of-host
+          # (NetworkPolicy `of-sql`). It uses the same /bin/sh + grep
+          # check as the compose of-sql healthcheck
+          # (docker-compose.all-in-one.yml): listenTcp = 0.0.0.0:8082
+          # (0x1F92) must be in LISTEN state (0A) in /proc/net/tcp.
+          # Nothing beyond /bin/sh and grep is assumed in the
+          # openflare-sql image.
           # MIG-9: the self-check retries in-process (60s default budget)
           # while the port is unbound and connections are refused. Only
           # startupProbe may cover that window: a liveness probe would kill
@@ -154,27 +156,27 @@ spec:
           startupProbe:
             exec:
               command:
-                - /bin/bash
+                - /bin/sh
                 - -c
-                - exec 3<>/dev/tcp/127.0.0.1/8082 || exit 1
+                - "grep -Eq '^ *[0-9]+: 00000000:1F92 [0-9A-F:]+ 0A ' /proc/net/tcp"
             periodSeconds: 10
             failureThreshold: 15
             timeoutSeconds: 2
           livenessProbe:
             exec:
               command:
-                - /bin/bash
+                - /bin/sh
                 - -c
-                - exec 3<>/dev/tcp/127.0.0.1/8082 || exit 1
+                - "grep -Eq '^ *[0-9]+: 00000000:1F92 [0-9A-F:]+ 0A ' /proc/net/tcp"
             periodSeconds: 10
             failureThreshold: 3
             timeoutSeconds: 2
           readinessProbe:
             exec:
               command:
-                - /bin/bash
+                - /bin/sh
                 - -c
-                - exec 3<>/dev/tcp/127.0.0.1/8082 || exit 1
+                - "grep -Eq '^ *[0-9]+: 00000000:1F92 [0-9A-F:]+ 0A ' /proc/net/tcp"
             periodSeconds: 5
             failureThreshold: 3
             timeoutSeconds: 2

@@ -133,8 +133,9 @@ revision fence.
   because its node scope depends on the cluster's node addresses; whether
   the CNI enforces NetworkPolicy on host/pod traffic varies (Calico does,
   several others do not). `of-sql:8082` does not rely on that: its probes
-  are in-container `exec` checks against `127.0.0.1:8082`
-  (`deploy/k8s/base/of-sql.yaml`), so the shared D1 data port stays
+  are in-container `exec` checks (`/bin/sh` + `grep` for the `:8082`
+  LISTEN socket in `/proc/net/tcp`, the same check as the compose
+  healthcheck; `deploy/k8s/base/of-sql.yaml`), so the shared D1 data port stays
   of-host-only and an arbitrary pod cannot reach it. If an overlay switches
   the of-sql probes back to `httpGet`/`tcpSocket`, scope the data port with
   single-address node ipBlocks — one `/32` or `/128` per node/control-plane

@@ -230,7 +230,8 @@ spec:
 ---
 # of-sql: D1 data plane. Ingress ONLY from of-host pods on the data port;
 # vmagent scrapes metrics. Kubelet probes are in-container exec probes
-# against 127.0.0.1:8082 (deploy/k8s/base/of-sql.yaml), so no
+# that check the :8082 listener in /proc/net/tcp
+# (deploy/k8s/base/of-sql.yaml), so no
 # node-sourced ingress rule is needed and an arbitrary pod can never
 # reach the shared D1 service. Egress: DNS only (it persists to its own
 # PVC — nothing else needed).
