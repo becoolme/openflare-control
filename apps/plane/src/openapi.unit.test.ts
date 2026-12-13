@@ -139,6 +139,11 @@ describe('OpenAPI management spec', () => {
     expect(op('POST', '/api/v1/api-keys')).toMatchObject({ 'x-mcp': false })
     expect(op('POST', '/api/v1/auth/sign-in')).toMatchObject({ 'x-mcp': false })
     expect(op('POST', '/api/v1/cells/:cellId/token')).toMatchObject({ 'x-mcp': false })
+    // Backup history rows presign bearer download URLs: an export surface,
+    // not bookkeeping.
+    expect(op('GET', '/api/v1/backups/volumes/:volumeId/history')).toMatchObject({
+      'x-mcp': false,
+    })
     // The container preview link decrypts the access token into accessUrl —
     // the same persistent-secret refusal as its Worker sibling.
     expect(

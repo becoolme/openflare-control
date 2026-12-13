@@ -2,7 +2,6 @@
 import { ConsoleApiError } from '../../composables/useConsoleApi'
 
 definePageMeta({
-  nav: 'Metrics',
   crumbs: () => [{ label: 'kit' }, { label: 'api coverage' }],
 })
 

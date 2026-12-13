@@ -71,9 +71,10 @@ maybe('assets', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     assets = new MemoryAssetStore()
+    const store = createPlaneStore(pool)
     app = createApp({
       metrics: testMetricsStore(),
-      store: createPlaneStore(pool),
+      store,
       pool,
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
@@ -82,6 +83,9 @@ maybe('assets', () => {
       assetStore: assets,
     })
     await provisionCellToken(cell)
+    // The cell has acked with its inventory; null capabilities fail closed
+    // (#911), so an ASSETS version needs the reported `assets` bit.
+    await store.recordCellCapabilities(cell, { cron: true, assets: true })
   })
   afterAll(async () => {
     await pool.end()

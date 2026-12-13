@@ -334,6 +334,21 @@ test('entry, extracted, and compressed caps are enforced while streaming', async
   )
 })
 
+test('pax headers count against entry and extracted caps while packing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'build-context-pax-caps-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await writeFile(join(root, `${'d'.repeat(120)}.txt`), '12345')
+
+  await assert.rejects(
+    packRepositoryContext(root, collector().sink, { maxEntries: 1 }),
+    (error) => error instanceof RunnerError && error.code === 'GIT_CONTEXT_TOO_LARGE'
+  )
+  await assert.rejects(
+    packRepositoryContext(root, collector().sink, { maxExtractedBytes: 5 }),
+    (error) => error instanceof RunnerError && error.code === 'GIT_CONTEXT_TOO_LARGE'
+  )
+})
+
 test('an empty tree still packs to a valid empty archive', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'build-context-empty-'))
   t.after(() => rm(root, { recursive: true, force: true }))

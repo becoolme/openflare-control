@@ -162,7 +162,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
     OPENFLARE_TRUST_MODE
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
@@ -248,6 +248,7 @@ installer_init_defaults() {
   OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=${OPENFLARE_IMPORT_ACME_JSON_DRY_RUN:-0}
   TRAEFIK_LOG_LEVEL=${TRAEFIK_LOG_LEVEL:-WARN}
   OPENFLARE_BACKUP_AGE_RECIPIENTS=${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-}
   PLANE_RESERVED_WORKER_LABELS=${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
 
   INSTALLER_ENV_FILE_EXPLICIT=0
@@ -747,7 +748,10 @@ installer_parse_args() {
         # /proc/pid/cmdline for the entire multi-minute install. Use the
         # OPENFLARE_CLOUDFLARE_*_API_TOKEN environment variables or the
         # interactive hidden prompt instead.
-        die_usage 'E_CLI' "$arg is refused because tokens in argv are world-readable; use the environment variable or interactive prompt"
+        # The refusal names only the flag: interpolating the raw argument
+        # would copy the token from transient /proc/pid/cmdline exposure
+        # into persistent scrollback and captured logs.
+        die_usage 'E_CLI' "${arg%%=*} is refused because tokens in argv are world-readable; use the environment variable or interactive prompt"
         ;;
       --create-dns|--create-dns-records)
         OPENFLARE_CREATE_DNS_RECORDS=1
@@ -1017,7 +1021,10 @@ installer_parse_args() {
         break
         ;;
       --*)
-        die_usage 'E_CLI' "unknown option: $arg"
+        # Strip any =<value> here too: a misspelled secret flag like
+        # --cloudflare-zone-api-tokn=<value> lands in this branch, and the
+        # refusal must not copy the value into scrollback and logs either.
+        die_usage 'E_CLI' "unknown option: ${arg%%=*}"
         ;;
       *)
         die_usage 'E_CLI' "unexpected positional argument: $arg"
