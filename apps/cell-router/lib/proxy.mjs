@@ -377,7 +377,12 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
 /**
  * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string } }} opts
  */
-export function createUpgradeHandler({ resolve, connectTimeoutMs = 5000 }) {
+export function createUpgradeHandler({ resolve, connectTimeoutMs = 5000, maxTunnels = 4096 }) {
+  // Live tunnel count across the whole server. A tunnel is counted from the
+  // moment its upgrade is accepted (the connect phase already pins a client
+  // fd) until the client socket closes — close always fires exactly once,
+  // and every terminal path above ends or destroys the socket.
+  let activeTunnels = 0
   /**
    * @param {object} req node IncomingMessage
    * @param {object} socket node net.Socket
@@ -418,6 +423,18 @@ export function createUpgradeHandler({ resolve, connectTimeoutMs = 5000 }) {
       )
       return
     }
+    if (activeTunnels >= maxTunnels) {
+      // Shedding load here keeps the edge alive for the tunnels already
+      // established; 503 because the condition is transient by design.
+      socket.end(
+        'HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: websocket tunnel capacity exhausted\n'
+      )
+      return
+    }
+    activeTunnels += 1
+    socket.once('close', () => {
+      activeTunnels -= 1
+    })
     const endpoints = resolution.endpoints ?? [resolution.endpoint]
     const connect = (index) => {
       const { host: upHost, port } = endpoints[index]

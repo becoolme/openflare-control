@@ -61,10 +61,10 @@ function rawHttp(port, requestText) {
 }
 
 /** Spin up the router with a static table; returns {url, close}. */
-async function startRouter(table, fallbackCell = 'local') {
+async function startRouter(table, fallbackCell = 'local', { maxTunnels } = {}) {
   const resolve = (host) => resolveUpstream(table, host, fallbackCell)
   const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs: 2000 }))
-  server.on('upgrade', createUpgradeHandler({ resolve }))
+  server.on('upgrade', createUpgradeHandler({ resolve, ...(maxTunnels ? { maxTunnels } : {}) }))
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   server.unref()
   return {
@@ -379,6 +379,72 @@ test('websocket upgrade tunnels bidirectionally', async () => {
   })
   assert.equal(result, 'hello')
   await router.close()
+})
+
+test('websocket tunnels are bounded by the concurrent tunnel cap', async () => {
+  // #988: idle tunnels are legitimate for hibernated workers, so liveness is
+  // never policed — but an unauthenticated client could otherwise open
+  // tunnels without limit and pin two file descriptors each. Past the cap a
+  // new upgrade is refused with 503 while established tunnels keep working,
+  // and closing a tunnel hands its slot back.
+  const wsUpstream = net.createServer((socket) => {
+    socket.once('data', () => {
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+      )
+    })
+  })
+  await new Promise((r) => wsUpstream.listen(0, '127.0.0.1', r))
+  wsUpstream.unref()
+  upstreams.push({
+    close: () =>
+      new Promise((r) => {
+        wsUpstream.closeAllConnections?.()
+        wsUpstream.close(() => r())
+      }),
+  })
+
+  const router = await startRouter(
+    tableWith({
+      cells: { local: [`127.0.0.1:${wsUpstream.address().port}`] },
+      routes: { 'ws.example.com': 'local' },
+    }),
+    'local',
+    { maxTunnels: 1 }
+  )
+
+  const upgrade = () =>
+    new Promise((resolve, reject) => {
+      const socket = net.connect({ host: '127.0.0.1', port: router.port }, () => {
+        socket.write(
+          'GET /ws HTTP/1.1\r\nhost: ws.example.com\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n'
+        )
+      })
+      let buffer = ''
+      socket.setEncoding('latin1')
+      socket.on('data', (chunk) => {
+        buffer += chunk
+        if (buffer.includes('\r\n\r\n')) {
+          socket.removeAllListeners('data')
+          resolve({ socket, status: buffer.split('\r\n')[0] })
+        }
+      })
+      socket.on('error', reject)
+      setTimeout(() => reject(new Error('upgrade timeout')), 5000).unref()
+    })
+
+  const first = await upgrade()
+  assert.match(first.status, /101 Switching Protocols/)
+
+  const second = await upgrade()
+  assert.match(second.status, /503 Service Unavailable/)
+  assert.equal(first.socket.destroyed, false, 'the established tunnel survives the refusal')
+  first.socket.destroy()
+  await new Promise((r) => setTimeout(r, 50))
+
+  const third = await upgrade()
+  assert.match(third.status, /101 Switching Protocols/, 'a closed tunnel hands its slot back')
+  third.socket.destroy()
 })
 
 test('unroutable websocket upgrade receives the 503 response bytes, not a bare reset', async () => {

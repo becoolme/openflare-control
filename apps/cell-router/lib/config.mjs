@@ -89,5 +89,12 @@ export function loadConfig(env = process.env) {
       5_000,
       3_600_000
     ),
+    // Concurrent WebSocket tunnel cap. Idle tunnels are legitimate
+    // (hibernated workers), so liveness is never policed — but every tunnel
+    // pins two file descriptors, and an unauthenticated client can open
+    // them without limit through the fallback cell. The cap refuses new
+    // upgrades past the bound instead of letting the edge exhaust its
+    // descriptors and stop accepting connections for every tenant.
+    maxTunnels: integerInRange(env.EDGE_MAX_TUNNELS, 'EDGE_MAX_TUNNELS', 4096, 16, 1_000_000),
   }
 }
