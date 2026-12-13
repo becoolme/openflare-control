@@ -432,11 +432,12 @@ Implemented since the first draft of this analysis:
   (`assertTemplateImage` in `apps/plane/src/containerTemplates.ts`).
 - Internal connection-string rendering for every database template, with
   password masking and client command hints; public connection hints are
-  rendered only for templates whose public path can negotiate TLS (PostgreSQL
-  uses `sslmode=prefer`). Redis, MongoDB, MariaDB and MySQL deliberately omit
-  the public URL and CLI because a mapped public TCP port has no verified TLS
-  identity, so the hint would hand credentials to a cleartext listener
-  (`templateConnection` in `apps/plane/src/containerTemplates.ts`).
+  rendered only for templates that define a public form. Redis, MongoDB and
+  MariaDB deliberately omit the public URL and CLI because a mapped public TCP
+  port has no verified TLS identity, so the hint would hand credentials to a
+  cleartext listener. MySQL and PostgreSQL require explicit opt-in on each
+  exposed port for unverified public connections (`templateConnection` in
+  `apps/plane/src/containerTemplates.ts`).
 - Raw TCP ports in the strict spec and per-cell capability gating
   (`packages/control/src/standaloneDesired.ts`,
   `apps/plane/src/store.ts`; becoolme/openflare#321).

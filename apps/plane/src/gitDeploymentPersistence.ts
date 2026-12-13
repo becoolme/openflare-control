@@ -606,6 +606,12 @@ export interface GitDeploymentArtifactAccessOptions {
   action: string
   /** Artifact deploy must reject a prior cancellation before any activation. */
   rejectCancelRequested?: boolean
+  /** Activation must re-prove the source authorization: the binding and the
+   * GitHub installation/forge connection the job was queued under must still
+   * be ACTIVE, or revocation mid-build would not stop the queued commit from
+   * activating. Upload/log operations stay exempt so post-revocation
+   * forensics keep flowing. */
+  requireActiveSource?: boolean
 }
 
 /**
@@ -646,6 +652,34 @@ export async function lockGitDeploymentForArtifactAccess(
       'deployment supersede was requested before activation',
       'OF_GIT_DEPLOYMENT_SUPERSEDED'
     )
+  }
+  if (options.requireActiveSource) {
+    // Re-prove the enqueue-time authorization under the job lock: binding
+    // disabled/deleted or installation/connection suspended after the claim
+    // must defeat activation, or revocation is meaningless for in-flight jobs.
+    // The claim-time fence applies the same predicates, so a revoked job can
+    // neither activate now nor be re-claimed after its lease lapses.
+    const source = await client.query(
+      `select b.status as binding_status,
+              coalesce(i.status, gc.status) as source_status
+         from plane_git_deployments d
+         left join plane_git_repositories b on b.binding_id=d.binding_id
+         left join plane_github_installations i on i.installation_id=b.installation_id
+         left join plane_git_connections gc on gc.connection_id=d.connection_id
+        where d.deployment_id=$1`,
+      [deploymentId]
+    )
+    const state = source.rows[0] as SqlRow | undefined
+    if (
+      text(state?.binding_status) !== 'ACTIVE' ||
+      nullableText(state?.source_status) !== 'ACTIVE'
+    ) {
+      throw new OfControlError(
+        409,
+        'deployment source binding or installation is no longer active',
+        'OF_GIT_DEPLOYMENT_SOURCE_REVOKED'
+      )
+    }
   }
   return row
 }

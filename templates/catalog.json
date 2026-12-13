@@ -67,12 +67,12 @@
         "url": {
           "kind": "url",
           "internal": "postgres://${user}:${password}@${host}:${port}/${database}",
-          "public": "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer"
+          "unverifiedPublic": "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer"
         },
         "cli": {
           "kind": "command",
           "internal": "psql \"${internalUrl}\"",
-          "public": "psql \"${publicUrl}\""
+          "unverifiedPublic": "psql \"${publicUrl}\""
         },
         "environment": {
           "DATABASE_URL": "url"
@@ -282,11 +282,13 @@
         },
         "url": {
           "kind": "url",
-          "internal": "mysql://root:${password}@${host}:${port}/${database}"
+          "internal": "mysql://root:${password}@${host}:${port}/${database}",
+          "unverifiedPublic": "mysql://root:${password}@${publicHost}:${publicPort}/${database}"
         },
         "cli": {
           "kind": "command",
-          "internal": "mysql -h ${host} -P ${port} -u root -p'${password}' ${database}"
+          "internal": "mysql -h ${host} -P ${port} -u root -p'${password}' ${database}",
+          "unverifiedPublic": "mysql -h ${publicAddress} -P ${publicPort} -u root -p ${database}"
         },
         "environment": {
           "DATABASE_URL": "url"

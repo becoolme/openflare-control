@@ -51,11 +51,11 @@ outputs:
   url:
     kind: url
     internal: postgres://${user}:${password}@${host}:${port}/${database}
-    public: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer
+    unverifiedPublic: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer
   cli:
     kind: command
     internal: psql "${internalUrl}"
-    public: psql "${publicUrl}"
+    unverifiedPublic: psql "${publicUrl}"
   environment:
     DATABASE_URL: url
 env:

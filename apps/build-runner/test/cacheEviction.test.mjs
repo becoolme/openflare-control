@@ -130,6 +130,7 @@ function managerConfig(overrides = {}) {
     targetBytes: Number.MAX_SAFE_INTEGER,
     ttlMs: DAY,
     perOwnerMaxBytes: 0,
+    perOwnerMaxEntries: 0,
     evictionIntervalMs: 60_000,
     ...overrides,
   }
@@ -176,6 +177,33 @@ async function metadataExists(cacheRoot, id) {
     () => false
   )
 }
+
+test('the per-owner identity ceiling evicts the oldest identities of one owner', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-owner-ids-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const older = storageId('a')
+    const middle = storageId('b')
+    const newer = storageId('c')
+    await writeState(cacheRoot, { storageId: older, lastUsedAt: START - 3 * HOUR })
+    await writeState(cacheRoot, { storageId: middle, lastUsedAt: START - 2 * HOUR })
+    await writeState(cacheRoot, { storageId: newer, lastUsedAt: START - HOUR })
+
+    const { manager: eviction } = manager(cacheRoot, { perOwnerMaxEntries: 2 })
+    const result = await eviction.run('manual')
+
+    assert.deepEqual(
+      result.plan.evictions.map((entry) => [entry.storageId, entry.reason]),
+      [[older, 'lru']]
+    )
+    assert.equal(await stateExists(cacheRoot, older), false)
+    assert.equal(await metadataExists(cacheRoot, older), false)
+    assert.equal(await stateExists(cacheRoot, middle), true)
+    assert.equal(await stateExists(cacheRoot, newer), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('TTL removes only expired state and leaves recent and unrelated entries', async () => {
   const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-ttl-'))

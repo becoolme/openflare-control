@@ -1642,9 +1642,19 @@ on the next retention pass. Caller-selected `expiresAt` values are capped at
 five minutes. Op API responses do not expose op payloads at all.
 
 Browser Run quick actions are navigation-capable code execution against a
-tenant browser session and can reach anything the cell network can reach. They
-are intentionally not exposed through the generic `/cell-ops` submission route;
-only the dedicated route can mint the server-derived host/token payload.
+tenant browser session, but their network access is restricted to public egress.
+The control plane rejects loopback, link-local, private/internal, cloud-metadata,
+unqualified and cluster-service URL hosts before minting an op, including hostnames
+whose DNS answers are non-public. The runner repeats the host policy before
+navigation and uses request-stage interception for redirects and page-initiated
+HTTP and WebSocket subrequests; inline HTML renders have network access disabled.
+The browser engine's public-only outbound path validates resolved addresses at
+connect time. Because this enforcement is embedded in the platform-managed runner,
+quick actions refuse a runner whose bundle predates the current control plane;
+reprovision it with the runner endpoint after an upgrade. Quick actions are
+intentionally not exposed through the generic `/cell-ops`
+submission route; only the dedicated route can mint the server-derived host/token
+payload.
 
 Queue `delivered` counts accepted ACKs committed with message deletion. DO
 `activeInstances` counts distinct stores open in the serving workerd, including

@@ -136,6 +136,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   /** mutable d1 handler table (fakeCell.on() only reaches the cell channel) */
   const d1: Record<string, OpHandler | undefined> = {
     EXECUTE: (op) => {
+      if (holdExecuteFor.has(op.databaseId!)) return undefined
       const tables = dbTables(op.databaseId!)
       /** rows for one statement of the (possibly multi-statement) SQL */
       const one = (sql: string, params: unknown[] = []): Record<string, unknown>[] => {
@@ -271,6 +272,8 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     },
   }
   const holdMigrationsFor = new Set<string>()
+  /** databases whose EXECUTE (query) ops the fake cell leaves PENDING */
+  const holdExecuteFor = new Set<string>()
   /* per-database head position for the fake Time Travel implementation */
   const ttStates = new Map<string, { epoch: number; lsn: number }>()
   const ttState = (db: string) => {
@@ -956,18 +959,22 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   it('D1Migrations: apply (MIGRATIONS_APPLY) success + failure, status table, refresh', async () => {
     const db = await createD1(`mig-db-${suffix}`)
     const id = db.database_id!
+    // The plane refuses MIGRATIONS_APPLY with 409 OF_D1_OPS_PENDING while any op
+    // is pending, and the detail page fires a schema query on load. Hold that
+    // query PENDING so the first apply always meets the 409: the panel must
+    // wait and resubmit instead of failing the click.
+    holdExecuteFor.add(id)
     const page = await openPage(`/d1/mig-db-${suffix}?id=${id}&tab=migrations`)
     const section = page
       .locator('section.card')
       .filter({ has: page.getByLabel('Migration SQL file') })
     await shown(section)
-    // the plane refuses MIGRATIONS_APPLY with 409 OF_D1_OPS_PENDING while any op
-    // is pending, and the detail page fires a schema query on load: let it settle
-    await settleOps(id)
+    // a seen op is an inserted op: the schema query now provably blocks the gate
+    await cell.waitFor((op) => op.kind === 'EXECUTE' && op.databaseId === id)
     const apply = section.getByRole('button', { name: 'Apply migration' })
     expect(await apply.isDisabled()).toBe(true)
 
-    // success
+    // success, after the pending schema query drains
     const sql1 = 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);'
     await section.getByLabel('Migration SQL file').setInputFiles({
       name: '0001_notes.sql',
@@ -975,7 +982,11 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       buffer: Buffer.from(sql1),
     })
     await apply.click()
+    await shown(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
+    expect(opsOf('MIGRATIONS_APPLY', (op) => op.databaseId === id)).toHaveLength(0)
+    holdExecuteFor.delete(id)
     await shown(section.getByRole('status').filter({ hasText: 'DONE' }))
+    await gone(section.getByRole('status').filter({ hasText: 'Waiting for a pending operation' }))
     const applied = section.locator('tr').filter({ hasText: '0001_notes.sql' })
     await shown(applied)
     expect(await applied.textContent()).toContain('Applied')

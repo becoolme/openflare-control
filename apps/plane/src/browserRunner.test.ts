@@ -96,3 +96,186 @@ describe('browser-run runner token check', () => {
     expect((await authorize(token, '')).status).toBe(401)
   })
 })
+
+type FakeCdpMessage = {
+  id?: number
+  method?: string
+  params?: Record<string, unknown>
+  sessionId?: string
+}
+
+class FakeCdpSocket {
+  readonly sent: FakeCdpMessage[] = []
+  private readonly listeners = new Map<string, Set<(event: { data: string }) => void>>()
+
+  constructor(
+    private readonly paused?: {
+      url: string
+      resourceType?: string
+    }
+  ) {}
+
+  addEventListener(type: string, listener: (event: { data: string }) => void) {
+    let listeners = this.listeners.get(type)
+    if (!listeners) {
+      listeners = new Set()
+      this.listeners.set(type, listeners)
+    }
+    listeners.add(listener)
+  }
+
+  accept() {}
+
+  close() {}
+
+  send(raw: string) {
+    const message = JSON.parse(raw) as FakeCdpMessage
+    this.sent.push(message)
+    queueMicrotask(() => {
+      this.emit({ id: message.id, result: this.resultFor(message) })
+      if (message.method === 'Fetch.enable' && this.paused) {
+        this.emit({
+          method: 'Fetch.requestPaused',
+          sessionId: message.sessionId,
+          params: {
+            requestId: 'intercepted-1',
+            request: { url: this.paused.url, method: 'GET', headers: {} },
+            resourceType: this.paused.resourceType ?? 'Image',
+            frameId: 'frame-1',
+          },
+        })
+      }
+    })
+  }
+
+  private resultFor(message: FakeCdpMessage): Record<string, unknown> {
+    if (message.method === 'Target.createTarget') return { targetId: 'target-1' }
+    if (message.method === 'Target.attachToTarget') return { sessionId: 'session-1' }
+    if (message.method === 'Page.getFrameTree') {
+      return { frameTree: { frame: { id: 'frame-1' } } }
+    }
+    if (message.method === 'Runtime.evaluate') {
+      const expression = String(message.params?.expression ?? '')
+      if (expression.includes('location.href')) {
+        return { result: { value: 'https://public.example/\ncomplete' } }
+      }
+      if (expression.includes('document.documentElement.outerHTML')) {
+        return { result: { value: '<html><body>rendered</body></html>' } }
+      }
+    }
+    return {}
+  }
+
+  private emit(message: Record<string, unknown>) {
+    const data = JSON.stringify(message)
+    for (const listener of [...(this.listeners.get('message') ?? [])]) listener({ data })
+  }
+}
+
+async function runEmbeddedQuickAction(
+  input: Record<string, unknown>,
+  paused?: { url: string; resourceType?: string }
+) {
+  const token = 'browser-run-token-0123456789abcdef'
+  const socket = new FakeCdpSocket(paused)
+  let browserConnects = 0
+  const runner = await loadRunner()
+  const response = await runner.default.fetch(
+    new Request('https://runner.example/__openflare/browser-run', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'content', input }),
+    }),
+    {
+      BROWSER_RUN_TOKEN: token,
+      BROWSER: {
+        fetch: async () => {
+          browserConnects += 1
+          return { status: 101, webSocket: socket }
+        },
+      },
+    }
+  )
+  // Give interception verdicts (which are intentionally fire-and-forget) one
+  // macrotask to be written before assertions inspect the fake socket.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  return {
+    browserConnects,
+    payload: (await response.json()) as Record<string, unknown>,
+    response,
+    sent: socket.sent,
+  }
+}
+
+describe('browser-run runner egress guard', () => {
+  it('rejects blocked initial URLs before opening the browser websocket', async () => {
+    for (const url of [
+      'http://127.0.0.1:8787/internal',
+      'http://2130706433/internal',
+      'http://192.168.1.10/internal',
+      'http://[fd00:ec2::254]/metadata',
+      'http://service.internal/',
+      'http://of-sql.openflare.svc:8082/',
+      'http://node-service/',
+    ]) {
+      const result = await runEmbeddedQuickAction({ url })
+      expect(result.response.status, url).toBe(502)
+      expect(String(result.payload.error), url).toContain(
+        'blocked by the Browser Run egress policy'
+      )
+      expect(result.browserConnects, url).toBe(0)
+    }
+  })
+
+  it('enables request-stage interception before navigation', async () => {
+    const result = await runEmbeddedQuickAction({ url: 'https://public.example/' })
+    expect(result.response.status).toBe(200)
+    const methods = result.sent.map((message) => message.method)
+    const enable = result.sent.find((message) => message.method === 'Fetch.enable')
+    expect(enable?.params?.patterns).toEqual([{ urlPattern: '*', requestStage: 'Request' }])
+    expect(methods.indexOf('Fetch.enable')).toBeGreaterThanOrEqual(0)
+    expect(methods.indexOf('Fetch.enable')).toBeLessThan(methods.indexOf('Page.navigate'))
+  })
+
+  it('fails an intercepted redirect or subrequest to a blocked destination', async () => {
+    const result = await runEmbeddedQuickAction(
+      { url: 'https://public.example/' },
+      { url: 'http://169.254.169.254/latest/meta-data', resourceType: 'Document' }
+    )
+    expect(result.response.status).toBe(200)
+    const failed = result.sent.find((message) => message.method === 'Fetch.failRequest')
+    expect(failed?.params).toEqual({ requestId: 'intercepted-1', errorReason: 'AccessDenied' })
+    expect(result.sent.some((message) => message.method === 'Fetch.continueRequest')).toBe(false)
+  })
+
+  it('fails intercepted websocket traffic to cluster-internal names', async () => {
+    const result = await runEmbeddedQuickAction(
+      { url: 'https://public.example/' },
+      { url: 'wss://of-sql.openflare.svc:8082/socket', resourceType: 'WebSocket' }
+    )
+    expect(result.response.status).toBe(200)
+    expect(result.sent.some((message) => message.method === 'Fetch.failRequest')).toBe(true)
+    expect(result.sent.some((message) => message.method === 'Fetch.continueRequest')).toBe(false)
+  })
+
+  it('continues an intercepted public subresource for a URL render', async () => {
+    const result = await runEmbeddedQuickAction(
+      { url: 'https://public.example/' },
+      { url: 'https://cdn.example.com/app.js', resourceType: 'Script' }
+    )
+    expect(result.response.status).toBe(200)
+    const continued = result.sent.find((message) => message.method === 'Fetch.continueRequest')
+    expect(continued?.params).toEqual({ requestId: 'intercepted-1' })
+    expect(result.sent.some((message) => message.method === 'Fetch.failRequest')).toBe(false)
+  })
+
+  it('denies even public network subrequests for inline HTML renders', async () => {
+    const result = await runEmbeddedQuickAction(
+      { html: '<html><body>inline</body></html>' },
+      { url: 'https://cdn.example.com/app.js', resourceType: 'Script' }
+    )
+    expect(result.response.status).toBe(200)
+    expect(result.sent.some((message) => message.method === 'Fetch.failRequest')).toBe(true)
+    expect(result.sent.some((message) => message.method === 'Fetch.continueRequest')).toBe(false)
+  })
+})
