@@ -1091,11 +1091,12 @@ vectorize wire variant.
 
 ### Analytics Engine SQL query
 
-| Method | Path                                      | Purpose                                                                                                     |
-| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/v1/cells/:cell/analytics/query`     | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB) |
-| GET    | `/api/v1/cells/:cell/analytics/ops/:opId` | single query-op readback (status/result/error)                                                              |
-| GET    | `/api/v1/cells/:cell/analytics/ops`       | recent query ops, `?teamId=` filter                                                                         |
+| Method | Path                                             | Purpose                                                                                                         |
+| ------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/cells/:cell/analytics/query`            | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB)     |
+| GET    | `/api/v1/cells/:cell/analytics/ops/:opId`        | single query-op readback (status/result/error)                                                                  |
+| GET    | `/api/v1/cells/:cell/analytics/datasets?teamId=` | datasets declared by the team's `ANALYTICS_ENGINE` bindings on active worker versions, with the binding workers |
+| GET    | `/api/v1/cells/:cell/analytics/ops`              | recent query ops, `?teamId=` filter                                                                             |
 
 The result arrives inline in the op outcome (`rowsJson`, `rows`,
 `truncated`); clients normally poll the generic `/ops/:opId?waitMs=`
@@ -1155,8 +1156,11 @@ least-recently-used handle.
 oldest day files when the store exceeds the cap. `PLANE_LOGS_MAINTAIN_MS`
 (default 300000) controls the maintenance cadence. Client IP handling is
 controlled by `PLANE_LOGS_CLIENT_IP=full|truncate|off` (default `full`);
-`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. IP and country fields
-are present only when the cell ingress forwards them.
+`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. The mode also covers the
+same address in `meta.clientIp` and in the allowlisted `cf-connecting-ip`,
+`x-real-ip` and `x-forwarded-for` request headers: `truncate` rewrites each
+value, and `off` drops them. IP and country fields are present only when the
+cell ingress forwards them.
 
 A worker may opt in to masked request body capture with the version setting
 `observability.requestBodyCapture` (default off, with optional
@@ -1194,9 +1198,14 @@ parameterized; raw SQL fragments are rejected. Request URL query-string
 values in log metadata are redacted before storage, and request headers are
 limited to a fixed allowlist.
 
-`invocations` and `logs/stats` aggregate matching rows in memory, so they
-default to the last 24 hours when `since` is absent. `logs/stats` also rejects
-a range wider than 10,000 buckets at the requested `interval`.
+`invocations` and `logs/stats` aggregate matching rows, so they default to
+the last 24 hours when `since` is absent and reject windows older or wider
+than 7 days. Invocations are selected with a per-day SQL limit before the
+exact per-invocation aggregation runs for the returned page. `logs/stats`
+also rejects a range wider than 10,000 buckets at the requested `interval`,
+and requests whose grouped rows exceed 100,000 or whose distinct `groupBy`
+values exceed 1,000; narrow the time range or filters, or choose a
+lower-cardinality `groupBy` (such as `level` or `country`).
 
 Tenant isolation is enforced in the query layer rather than by trusting
 `workerId`: member credentials are restricted to their team grants, worker

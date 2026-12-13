@@ -3,6 +3,62 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "analytics-engine-datasets",
+      "version": 1,
+      "owner": "analytics-engine",
+      "operations": [
+        {
+          "id": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "source": "admin/services/analytics.ts#registerAnalyticsService",
+          "input": [],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/analyticsQuery.e2e.test.ts"
+          ],
+          "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "io": "query",
+          "fields": [
+            "teamId"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The route parses teamId with the shared team id schema; the e2e suite covers a valid team, an unknown team (404) and a missing teamId (400)."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "analytics.datasets.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/analytics/datasets",
+          "fields": [
+            "datasets[].dataset",
+            "datasets[].workers"
+          ],
+          "owner": "analytics-engine",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/analyticsQuery.e2e.test.ts seeds active, inactive and other-team worker versions and asserts the exact list."
+        }
+      ],
+      "file": "analytics-engine-datasets.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "app-catalog",
       "version": 1,
       "owner": "containers",
@@ -9725,6 +9781,21 @@
     }
   ],
   "operations": [
+    {
+      "id": "analytics.datasets.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/datasets",
+      "source": "admin/services/analytics.ts#registerAnalyticsService",
+      "input": [],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/analyticsQuery.e2e.test.ts"
+      ],
+      "description": "Lists the Analytics Engine datasets a team declares through ANALYTICS_ENGINE bindings on its active worker versions in one cell, with the workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet."
+    },
     {
       "id": "app-catalog.list",
       "method": "GET",
@@ -348132,6 +348203,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "67d3e72a76d1417dc32e548973cf71a7f42533db4076a58a8634aabf4a40b5eb",
-  "planDigest": "70344f008adfc1ca7356cdd4712a8b86e60c47e614592145eb2eeeb7420656b9"
+  "definitionsDigest": "9216c8c41ce2addee58649b1c4009927cae6f066ec35fa9832343fdfb2701b88",
+  "planDigest": "2cc893363e840c0dba9c66662a498cc0ebc514245455fce62aafc6c3c8a9692b"
 }

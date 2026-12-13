@@ -198,7 +198,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     ).toEqual(['none', 'none', 'none'])
     await menu.getByRole('menuitem', { name: 'Copy URL' }).click()
     await expect.poll(() => clipboard(page)).toBe(`https://${main}.workers.example.com`)
-    await page.getByText(`copied https://${main}.workers.example.com`).waitFor()
+    await page.getByText('copied', { exact: true }).waitFor()
     expect(await menu.count()).toBe(0)
 
     // the menu also opens on right-click; Open details navigates

@@ -174,6 +174,47 @@ describe('compute.desired validation and eviction', () => {
     expect(built.excluded[0]?.reason).toContain('bindings')
   })
 
+  it('bounds the final wire binding count including versionMetadata and JSON vars', () => {
+    const stored = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        name: `B${i}`,
+        type: 'VAR' as const,
+        resourceId: 'v',
+        permissionRead: true,
+        permissionWrite: false,
+      }))
+    // Stored bindings at the cap plus any synthesized binding push the
+    // wire list over OF_MAX_BINDINGS_PER_WORKER (64): the offending
+    // worker is excluded, a healthy worker on the same tenant still
+    // serves, and no over-limit list is signed.
+    for (const overLimit of [
+      view({ bindings: stored(64) as never, versionMetadata: 'META' }),
+      view({ bindings: stored(64) as never, jsonVars: { EXTRA: 1 } }),
+      view({ bindings: stored(64) as never, versionMetadata: 'META', jsonVars: { EXTRA: 1 } }),
+      view({ bindings: stored(63) as never, versionMetadata: 'META', jsonVars: { EXTRA: 1 } }),
+    ]) {
+      const built = buildWith([overLimit, view({ workerId: 'w2', name: 'other', hostnames: [] })])
+      expect(built.excluded).toEqual([
+        expect.objectContaining({
+          workerId: 'w1',
+          reason: expect.stringContaining('bindings capacity'),
+        }),
+      ])
+      expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['w2'])
+    }
+    // Exactly 64 wire bindings still publish.
+    for (const atLimit of [
+      view({ bindings: stored(64) as never }),
+      view({ bindings: stored(63) as never, versionMetadata: 'META' }),
+      view({ bindings: stored(63) as never, jsonVars: { EXTRA: 1 } }),
+      view({ bindings: stored(62) as never, versionMetadata: 'META', jsonVars: { EXTRA: 1 } }),
+    ]) {
+      const built = buildWith([atLimit])
+      expect(built.excluded).toEqual([])
+      expect(built.payload.tenants[0]!.workers[0]!.bindings).toHaveLength(64)
+    }
+  })
+
   it('evicts tenants over the cell memory budget (stable one kept)', () => {
     // A tenant's committed memory is capped at 512 MB, so the budget fits the
     // first tenant exactly and must evict the second.
@@ -468,5 +509,41 @@ describe('containers wire emission', () => {
       expect(rejected.payload.tenants[0]!.workers).toEqual([])
       expect(rejected.excluded).toHaveLength(1)
     }
+  })
+
+  it('releases the queue-consumer claim when a later validation step excludes the worker', () => {
+    const queueId = 'q'.repeat(26).replace(/q/g, 'a')
+    const consumer = {
+      queueId,
+      queueName: 'jobs',
+      deadLetterQueueId: null,
+      maxBatchSize: null,
+      maxBatchTimeoutMs: null,
+      maxRetries: null,
+      retryDelaySeconds: null,
+      maxConcurrency: null,
+    }
+    // The earlier-sorting worker claims the queue mid-validation but then
+    // throws on an invalid tail consumer; the legitimate consumer of the
+    // same queue must still serve — the claim must die with the exclusion.
+    const poisoned = view({
+      workerId: 'aa-poisoned',
+      name: 'aa-poisoned',
+      queueConsumers: [consumer],
+      tailConsumers: ['no-such-worker'],
+      hostnames: [],
+    })
+    const legitimate = view({
+      workerId: 'zz-legit',
+      name: 'zz-legit',
+      queueConsumers: [consumer],
+      hostnames: [],
+    })
+    const built = build([poisoned, legitimate])
+    expect(built.excluded.map((e) => e.workerId)).toEqual(['aa-poisoned'])
+    const tenant = built.payload.tenants.find((t) => t.tenantId === 't1')
+    const serving = tenant?.workers.map((w) => w.workerId) ?? []
+    expect(serving).toEqual(['zz-legit'])
+    expect(tenant?.workers[0]?.queueConsumers).toHaveLength(1)
   })
 })
