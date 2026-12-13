@@ -1539,6 +1539,178 @@ export function portNameFailures(rendered) {
   return out
 }
 
+/// Opt-in label the platform (or the operator) sets on CNPG pods that a
+/// Hyperdrive `database` binding is allowed to dial. CNPG propagates it
+/// from `spec.inheritedMetadata.labels`.
+export const HYPERDRIVE_TARGET_LABEL = 'openflare.io/hyperdrive-target'
+/// Dedicated data namespace the shipped policy scopes Hyperdrive CNPG
+/// egress to. Overlays that run CNPG elsewhere patch the peer and this
+/// check accepts any single explicitly named namespace.
+export const HYPERDRIVE_DATA_NAMESPACE = 'of-data'
+
+const isCnpgPodSelector = (selector) =>
+  (selector?.matchExpressions ?? []).some(
+    (e) => e?.key === 'cnpg.io/cluster' && e?.operator === 'Exists'
+  )
+
+/// A CNPG peer accepted as a Hyperdrive target: one explicit namespace,
+/// the opt-in label, and a dedicated 5432-only rule.
+const isCnpgPeer = (peer, ports) =>
+  !peer?.ipBlock &&
+  isCnpgPodSelector(peer?.podSelector) &&
+  peer?.podSelector?.matchLabels?.[HYPERDRIVE_TARGET_LABEL] === 'true' &&
+  typeof peer?.namespaceSelector?.matchLabels?.['kubernetes.io/metadata.name'] === 'string' &&
+  peer.namespaceSelector.matchLabels['kubernetes.io/metadata.name'].length > 0 &&
+  ports.size === 1 &&
+  ports.has(5432)
+
+/// Hyperdrive CNPG egress peers must be narrowed to one explicit data
+/// namespace and to CNPG pods carrying the platform opt-in label. The
+/// original rule used `namespaceSelector: {}`, which let the shared cell
+/// pod dial every tenant's CNPG Postgres in every namespace — a tenant
+/// Hyperdrive binding is not allowed to widen the pod at all.
+export function hyperdriveEgressPeerFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const hostPolicies = docs.filter(
+    (d) =>
+      d.kind === 'NetworkPolicy' &&
+      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
+  )
+  for (const np of hostPolicies) {
+    const tag = `NetworkPolicy ${np.metadata?.name}`
+    for (const r of np.spec?.egress ?? []) {
+      const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+      if (!ports.has(5432) || !Array.isArray(r.to)) continue
+      for (const peer of r.to) {
+        if (peer?.ipBlock || !isCnpgPodSelector(peer?.podSelector)) continue
+        const namespace = peer?.namespaceSelector?.matchLabels?.['kubernetes.io/metadata.name']
+        if (!peer?.namespaceSelector || typeof namespace !== 'string' || !namespace) {
+          out.push(
+            `${tag} CNPG egress peer must select exactly one data namespace (namespaceSelector.matchLabels['kubernetes.io/metadata.name']) — an empty namespaceSelector admits every tenant's Postgres on TCP 5432`
+          )
+        }
+        if (peer?.podSelector?.matchLabels?.[HYPERDRIVE_TARGET_LABEL] !== 'true') {
+          out.push(
+            `${tag} CNPG egress peer must select only pods labelled ${HYPERDRIVE_TARGET_LABEL}="true" (cnpg.io/cluster Exists alone admits every CNPG cluster in the namespace)`
+          )
+        }
+        if (ports.size !== 1) {
+          out.push(
+            `${tag} CNPG egress peer must have its own TCP 5432-only egress rule (ports {${[...ports].join(',')}})`
+          )
+        }
+      }
+    }
+  }
+  return out
+}
+
+/// The optional database-side `of-hyperdrive-ingress` policy the platform
+/// may apply per Hyperdrive binding. The narrowed egress peer above is the
+/// deciding control; when an overlay ships this policy the gate pins its
+/// shape: it may admit the cell's of-host pods (and CNPG's own peers), but
+/// never an empty namespace selector or a bare 5432 port-only rule.
+export function hyperdriveIngressNetpolFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out
+  }
+  const policy = docs.find(
+    (d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'of-hyperdrive-ingress'
+  )
+  if (!policy) return out
+  const tag = 'NetworkPolicy of-hyperdrive-ingress'
+  const spec = policy.spec ?? {}
+  // The database-side policy must live where the egress peer points.
+  const targetNamespaces = new Set()
+  for (const np of docs.filter(
+    (d) =>
+      d.kind === 'NetworkPolicy' &&
+      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
+  )) {
+    for (const r of np.spec?.egress ?? []) {
+      const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+      if (!ports.has(5432)) continue
+      for (const peer of r.to ?? []) {
+        if (!isCnpgPodSelector(peer?.podSelector)) continue
+        const namespace = peer?.namespaceSelector?.matchLabels?.['kubernetes.io/metadata.name']
+        if (typeof namespace === 'string' && namespace) targetNamespaces.add(namespace)
+      }
+    }
+  }
+  if (targetNamespaces.size && !targetNamespaces.has(policy.metadata?.namespace)) {
+    out.push(
+      `${tag} must live in the data namespace the egress peer targets (${[...targetNamespaces].join(', ')}), not '${policy.metadata?.namespace}'`
+    )
+  }
+  if (!(spec.policyTypes ?? []).includes('Ingress')) {
+    out.push(`${tag} must declare policyTypes: [Ingress]`)
+  }
+  if (!isCnpgPodSelector(spec.podSelector)) {
+    out.push(`${tag} podSelector must select CNPG pods (cnpg.io/cluster Exists)`)
+  }
+  if (spec.podSelector?.matchLabels?.[HYPERDRIVE_TARGET_LABEL] !== 'true') {
+    out.push(`${tag} podSelector must require ${HYPERDRIVE_TARGET_LABEL}="true"`)
+  }
+  let admitsHost = false
+  for (const r of spec.ingress ?? []) {
+    const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+    if (!ports.size || !ports.has(5432)) continue
+    if (!Array.isArray(r.from) || !r.from.length) {
+      out.push(`${tag} ingress rule for TCP 5432 must not admit every source (no \`from:\`)`)
+      continue
+    }
+    for (const peer of r.from) {
+      if (peer?.ipBlock) {
+        out.push(`${tag} ingress peer for TCP 5432 must not be an ipBlock`)
+        continue
+      }
+      if (peer?.namespaceSelector) {
+        const namespace = peer.namespaceSelector.matchLabels?.['kubernetes.io/metadata.name']
+        if (typeof namespace !== 'string' || !namespace) {
+          out.push(
+            `${tag} cross-namespace ingress peer for TCP 5432 must name its namespace explicitly (an empty namespaceSelector admits every tenant)`
+          )
+        }
+        if (peer.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host') {
+          if (namespace !== 'openflare-system') {
+            out.push(
+              `${tag} of-host peer must come from namespace openflare-system, not '${namespace}'`
+            )
+          }
+          admitsHost = true
+        }
+        continue
+      }
+      if (!peer?.podSelector) {
+        out.push(
+          `${tag} ingress peer for TCP 5432 must carry a podSelector or an explicit namespaceSelector`
+        )
+        continue
+      }
+      if (peer.podSelector.matchLabels?.['app.kubernetes.io/name'] === 'of-host') {
+        out.push(
+          `${tag} of-host peer must be a namespaceSelector+podSelector pair (openflare-system/of-host)`
+        )
+        admitsHost = true
+      }
+    }
+  }
+  if (!admitsHost) {
+    out.push(`${tag} has no ingress rule admitting openflare-system/of-host pods on TCP 5432`)
+  }
+  return out
+}
+
 /// MIG-10/MIG-14: tenant egress (tenant worker fetch() + raw-TCP
 /// connect() via workerd outbound-network) needs TCP 43+80+443 to
 /// PUBLIC space only — never an unrestricted (no `to:`) egress rule at
@@ -1596,27 +1768,14 @@ export function tenantEgressNetpolFailures(rendered) {
       // MIG-15: the tenant pg-wire TCP data plane (internalTcpTargets →
       // provider pgproxy → tenant gateway :5432) must never widen the pod
       // egress surface — TCP 5432 egress may ONLY reach the platform's
-      // postgres-tenant-gateway pods, never another namespace/pod/segment.
+      // postgres-tenant-gateway pods or a scoped Hyperdrive CNPG target,
+      // never another namespace/pod/segment. The CNPG peer shape is
+      // validated in detail by hyperdriveEgressPeerFailures().
       if (ports.has(5432)) {
         const peers = r.to ?? []
         const isGatewayPeer = (p) =>
           p?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'postgres-tenant-gateway'
-        // Hyperdrive `database` bindings: the ONE other admitted peer is a
-        // CNPG pod (cnpg.io/cluster Exists), TCP 5432 only; the database-side
-        // per-binding ingress NetworkPolicy decides real admission.
-        const isCnpgPeer = (p) => {
-          const exprs = p?.podSelector?.matchExpressions
-          return (
-            !p?.ipBlock &&
-            !p?.podSelector?.matchLabels &&
-            Array.isArray(exprs) &&
-            exprs.length === 1 &&
-            exprs[0].key === 'cnpg.io/cluster' &&
-            exprs[0].operator === 'Exists' &&
-            ports.size === 1
-          )
-        }
-        if (!peers.length || peers.some((p) => !isGatewayPeer(p) && !isCnpgPeer(p))) {
+        if (!peers.length || peers.some((p) => !isGatewayPeer(p) && !isCnpgPeer(p, ports))) {
           out.push(
             `${tag} egress rule on TCP 5432 must target only postgres-tenant-gateway pods or CNPG pods (cnpg.io/cluster Exists, 5432 only) — the pg-wire data plane may not reach other in-cluster segments`
           )
@@ -1739,6 +1898,8 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...vectorizeFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),
+    ...hyperdriveEgressPeerFailures(rendered),
+    ...hyperdriveIngressNetpolFailures(rendered),
     ...portNameFailures(rendered),
     ...portNameFormatFailures(rendered),
     ...durabilityFailures(rendered, { template })

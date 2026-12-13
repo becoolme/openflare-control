@@ -186,18 +186,28 @@ spec:
         # podSelector so no other in-cluster 5432 is reachable.
         - { port: 5432, protocol: TCP }
     # Hyperdrive `database` bindings: pg-wire proxy → a standalone CNPG
-    # `<cluster>-rw` Service (any namespace, TCP 5432 only). This rule is
-    # deliberately coarse — real admission is decided by the DATABASE-side
-    # per-binding ingress NetworkPolicy (component of-hyperdrive-ingress,
-    # created/reclaimed by the platform; project namespaces stay
-    # default-deny otherwise). The provider only dials targets present in
-    # the signed desired snapshot, and workerd's own connect() stays blocked
-    # by the private-range deny in the tenant egress rule above (this rule
-    # is not reachable from tenant JS: only the host's provider dials it).
+    # `<cluster>-rw` Service, TCP 5432 only. Scoped to the dedicated data
+    # namespace AND to CNPG pods carrying the platform's opt-in label:
+    # a CNPG cluster in any other namespace or without
+    # `openflare.io/hyperdrive-target: "true"` is unreachable from the cell
+    # pod, so a tenant cannot expose another tenant's Postgres by pointing
+    # a Hyperdrive origin at `<cluster>-rw.<tenant-ns>.svc`.
+    # The operator labels the provisioned cluster through
+    # `spec.inheritedMetadata.labels`; docs/kubernetes.md has the contract
+    # and the optional per-binding `of-hyperdrive-ingress` policy.
+    # The provider only dials targets present in the signed desired
+    # snapshot, workerd's own connect() stays blocked by the private-range
+    # deny in the tenant egress rule above, and the plane refuses private
+    # or cluster-shaped Hyperdrive origins by default (this rule is not
+    # reachable from tenant JS: only the host's provider dials it).
     # Appended LAST so index-based overlay patches stay valid.
     - to:
-        - namespaceSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: of-data
           podSelector:
+            matchLabels:
+              openflare.io/hyperdrive-target: 'true'
             matchExpressions:
               - { key: cnpg.io/cluster, operator: Exists }
       ports:
