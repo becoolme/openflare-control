@@ -475,6 +475,20 @@ if (
 ) {
   throw new Error('PLANE_D1_TRANSFER_MAX_BYTES must be an integer between 1048576 and 1073741824')
 }
+const d1TransferTeamQuotaBytes = Number(
+  process.env.PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES ?? 4 * 256 * 1024 * 1024
+)
+if (!Number.isSafeInteger(d1TransferTeamQuotaBytes) || d1TransferTeamQuotaBytes < 1) {
+  throw new Error('PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES must be a positive integer')
+}
+const d1TransferTeamMaxArtifacts = Number(process.env.PLANE_D1_TRANSFER_TEAM_MAX_ARTIFACTS ?? 64)
+if (
+  !Number.isSafeInteger(d1TransferTeamMaxArtifacts) ||
+  d1TransferTeamMaxArtifacts < 1 ||
+  d1TransferTeamMaxArtifacts > 4096
+) {
+  throw new Error('PLANE_D1_TRANSFER_TEAM_MAX_ARTIFACTS must be an integer between 1 and 4096')
+}
 const browserRunArtifactMaxBytes = Number(
   process.env.PLANE_BROWSER_ARTIFACT_MAX_BYTES ?? 8 * 1024 * 1024
 )
@@ -662,6 +676,8 @@ const app = createApp({
   browserRunArtifactMaxBytes,
   d1TransferArtifactStore,
   d1TransferArtifactMaxBytes,
+  d1TransferTeamQuotaBytes,
+  d1TransferTeamMaxArtifacts,
   containerUploadStore,
   imageBuilds,
   maxBundleBytes,
