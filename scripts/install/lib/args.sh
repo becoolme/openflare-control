@@ -747,7 +747,10 @@ installer_parse_args() {
         # /proc/pid/cmdline for the entire multi-minute install. Use the
         # OPENFLARE_CLOUDFLARE_*_API_TOKEN environment variables or the
         # interactive hidden prompt instead.
-        die_usage 'E_CLI' "$arg is refused because tokens in argv are world-readable; use the environment variable or interactive prompt"
+        # The refusal names only the flag: interpolating the raw argument
+        # would copy the token from transient /proc/pid/cmdline exposure
+        # into persistent scrollback and captured logs.
+        die_usage 'E_CLI' "${arg%%=*} is refused because tokens in argv are world-readable; use the environment variable or interactive prompt"
         ;;
       --create-dns|--create-dns-records)
         OPENFLARE_CREATE_DNS_RECORDS=1
@@ -1017,7 +1020,10 @@ installer_parse_args() {
         break
         ;;
       --*)
-        die_usage 'E_CLI' "unknown option: $arg"
+        # Strip any =<value> here too: a misspelled secret flag like
+        # --cloudflare-zone-api-tokn=<value> lands in this branch, and the
+        # refusal must not copy the value into scrollback and logs either.
+        die_usage 'E_CLI' "unknown option: ${arg%%=*}"
         ;;
       *)
         die_usage 'E_CLI' "unexpected positional argument: $arg"

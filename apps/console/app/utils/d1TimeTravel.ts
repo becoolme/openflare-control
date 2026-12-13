@@ -56,17 +56,28 @@ export interface TimeTravelOp {
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
+/** ECMAScript Date range: `new Date(ms)` throws for |ms| beyond ±8.64e15.
+ *  Timestamps reaching the console travel through peers the plane cannot
+ *  fully vouch for (a cell reports outcome fields), and ops stored before
+ *  the plane-side cap still exist — so ms-of-epoch fields are range-checked
+ *  here too instead of trusting any finite number. */
+export const DATE_RANGE_MS = 8640000000000000
+const inDateRange = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= DATE_RANGE_MS ? v : null
+
 /** Tolerant parse of a cell-reported outcome; null when the shape is not an outcome. */
 export function parseTimeTravelOutcome(result: unknown): TimeTravelOutcome | null {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return null
   const r = result as Record<string, unknown>
   const resolvedLsn = num(r.resolvedLsn)
-  const resolvedAtMs = num(r.resolvedAtMs)
+  // A resolvedAtMs outside the Date range cannot be rendered at all, so the
+  // outcome is corrupt as a whole rather than merely missing an annotation.
+  const resolvedAtMs = inDateRange(r.resolvedAtMs)
   const previousLsn = num(r.previousLsn)
   if (resolvedLsn === null || resolvedAtMs === null || previousLsn === null) return null
   return {
     databaseId: typeof r.databaseId === 'string' ? r.databaseId : '',
-    targetMs: num(r.targetMs),
+    targetMs: inDateRange(r.targetMs),
     resolvedEpoch: num(r.resolvedEpoch) ?? 0,
     resolvedLsn,
     resolvedAtMs,
@@ -87,7 +98,8 @@ export function parseTimeTravelPayload(payload: unknown): TimeTravelPayload | nu
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
   const p = payload as Record<string, unknown>
   const out: TimeTravelPayload = {}
-  if (typeof p.atMs === 'number' && Number.isFinite(p.atMs)) out.atMs = p.atMs
+  const atMs = inDateRange(p.atMs)
+  if (atMs !== null) out.atMs = atMs
   if (typeof p.bookmark === 'string') out.bookmark = p.bookmark
   if (typeof p.dryRun === 'boolean') out.dryRun = p.dryRun
   return out
@@ -102,11 +114,15 @@ export function discardedCommits(outcome: TimeTravelOutcome): number {
 
 /** `1700000000000` → `2023-11-14 22:13:20 UTC` — pinned, locale-independent. */
 export function formatUtcMs(ms: number): string {
+  // Out-of-range input renders as the same dash an absent value does: throwing
+  // here would take the whole history view down for every console user.
+  if (!Number.isFinite(ms) || Math.abs(ms) > DATE_RANGE_MS) return '—'
   return new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 }
 
 /** Browser-local rendering for the "and locally" hint next to UTC instants. */
 export function formatLocalMs(ms: number): string {
+  if (!Number.isFinite(ms) || Math.abs(ms) > DATE_RANGE_MS) return '—'
   return new Date(ms).toLocaleString('en-US', {
     year: 'numeric',
     month: 'short',
