@@ -526,6 +526,12 @@ function djangoWsgiModule(files: readonly string[]): string | null {
   return wsgi.replace(/\.py$/, '').replace(/\//g, '.')
 }
 
+const SAFE_GO_COMMAND_SEGMENT = /^[A-Za-z0-9._-]+$/
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
 function goMainPackage(files: readonly string[]): {
   packagePath: string
   evidence: string
@@ -535,15 +541,24 @@ function goMainPackage(files: readonly string[]): {
     return { packagePath: '.', evidence: 'main.go present at the app root', uncertain: false }
   const commandMains = files.filter((file) => /^cmd\/[^/]+\/main\.go$/.test(file))
   if (commandMains.length === 1) {
-    const packagePath = `./${commandMains[0]!.replace(/\/main\.go$/, '')}`
-    return { packagePath, evidence: `${commandMains[0]} is the Go entry point`, uncertain: false }
+    const segment = /^cmd\/([^/]+)\/main\.go$/.exec(commandMains[0]!)?.[1]
+    if (segment && SAFE_GO_COMMAND_SEGMENT.test(segment)) {
+      const packagePath = `./${commandMains[0]!.replace(/\/main\.go$/, '')}`
+      return {
+        packagePath,
+        evidence: `${commandMains[0]} is the Go entry point`,
+        uncertain: false,
+      }
+    }
   }
   return {
     packagePath: '.',
     evidence:
       commandMains.length > 1
         ? 'multiple Go command entry points; building the module root'
-        : 'no Go main package found; building the module root',
+        : commandMains.length === 1
+          ? 'unsafe Go command directory name; building the module root'
+          : 'no Go main package found; building the module root',
     uncertain: true,
   }
 }
@@ -693,7 +708,7 @@ function goDetection(
     packageManagerVersion: null,
     runtimeVersion: runtime.version,
     install: null,
-    build: `go build -trimpath -ldflags="-s -w" -o /out/app ${mainPackage.packagePath}`,
+    build: `go build -trimpath -ldflags="-s -w" -o /out/app ${shellQuote(mainPackage.packagePath)}`,
     start: '/app/app',
     outputDir: null,
     port: FRAMEWORK_PORTS.go,
