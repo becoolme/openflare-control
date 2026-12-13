@@ -627,6 +627,83 @@ maybe('standalone containers e2e', () => {
     }
   })
 
+  it('rechecks credential scope on rollback and retained-image patches (#915)', async () => {
+    // Its own team and cell: render-inputs projects credentials for the
+    // whole cell, and the shared cell's inventory is counted exactly by the
+    // render-inputs test, so this fixture must not add to it.
+    const team2 = `credroll-team-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: team2, name: team2 })).status).toBe(201)
+    const cell2 = `credroll-cell-${suffix}`
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
+      [cell2]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell2, createHash('sha256').update(TOKEN).digest('hex')]
+    )
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [cell2]
+    )
+    const base2 = `/api/v1/cells/${cell2}/teams/${team2}/containers`
+    // A credential scoped exactly to the image's repository.
+    const cred = await call('POST', `/api/v1/teams/${team2}/registry-credentials`, {
+      name: 'narrow-me',
+      registry: 'ghcr.io',
+      username: 'bot',
+      password: 'pat-narrow',
+      repositoryPrefix: 'acme/',
+    })
+    expect(cred.status).toBe(201)
+    const ref = cred.body.data.credentialRef as string
+
+    const created = await call('POST', base2, {
+      ...createBody('credroll'),
+      image: 'ghcr.io/acme/api:1.2.3',
+      imageCredentialRef: ref,
+    })
+    expect(created.status).toBe(201)
+    const firstDeploymentId = created.body.data.deployment.deploymentId as string
+
+    // Move the active deployment forward so the first one is a rollback target.
+    const patched = await call('PATCH', `${base2}/credroll`, {
+      image: `ghcr.io/acme/api@${DIGEST2}`,
+    })
+    expect(patched.status).toBe(200)
+
+    // The credential owner narrows the scope after admission: the image is
+    // now outside what the credential grants.
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/sub/' where credential_ref=$1`,
+      [ref]
+    )
+
+    // A retained-image patch re-signs the same spec — it must now fail.
+    const retained = await call('PATCH', `${base2}/credroll`, {
+      env: [{ name: 'STILL', value: 'here' }],
+    })
+    expect(retained.status).toBe(422)
+    expect(retained.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // Rollback to the credentialed deployment must fail the same way.
+    const rolled = await rollbackWithConfirmation(`${base2}/credroll`, firstDeploymentId)
+    expect(rolled.status).toBe(422)
+    expect(rolled.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // Widening back restores both paths — the check is against the live
+    // credential, not a snapshot.
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/' where credential_ref=$1`,
+      [ref]
+    )
+    const restored = await call('PATCH', `${base2}/credroll`, {
+      env: [{ name: 'STILL', value: 'here' }],
+    })
+    expect(restored.status).toBe(200)
+  })
+
   it('verifies a custom domain and routes it', async () => {
     await pool.query(
       `update plane_hostnames set verification_token='txt-ok' where hostname='shop.customer.test'`
