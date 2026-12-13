@@ -20,6 +20,14 @@ export const D1_TRANSFER_SHA256_HEADER = 'x-openflare-d1-transfer-sha256'
 export const D1_TRANSFER_BYTES_HEADER = 'x-openflare-d1-transfer-bytes'
 /** Default both-directions cap, matched by of-sql's transferMaxBytes. */
 export const DEFAULT_D1_TRANSFER_MAX_BYTES = 256 * 1024 * 1024
+/** Per-team aggregate byte ceiling across every live transfer artifact
+ * (import + export share one disk) plus in-flight upload reservations:
+ * four times the single-artifact cap, so one team's imports can never fill
+ * the plane-local store and stop transfers for everyone. */
+export const DEFAULT_D1_TRANSFER_TEAM_QUOTA_BYTES = 4 * DEFAULT_D1_TRANSFER_MAX_BYTES
+/** Per-team live-artifact count ceiling: row+file overhead is bounded even
+ * when every artifact is tiny. */
+export const DEFAULT_D1_TRANSFER_TEAM_MAX_ARTIFACTS = 64
 
 const cellShape = /^[a-z0-9][a-z0-9-]{0,62}$/
 export const D1_TRANSFER_ARTIFACT_ID_SHAPE = /^[0-9a-z]{26}$/
