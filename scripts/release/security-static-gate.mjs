@@ -29,13 +29,15 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const requiredTokens = [
   {
     file: 'scripts/restore.sh',
-    why: 'root restore requires an independent artifact digest, safe staged extraction, and the release compose template instead of archive-supplied orchestration',
+    why: 'root restore requires an independent artifact digest, safe staged extraction, digest-pinned network-isolated helper containers, and the release compose template instead of archive-supplied orchestration',
     tokens: [
       'root restore requires --sha256 HEX',
       '--skip-verify is accepted only with --verify-only',
       'restore_archive_extract',
       'ignoring archived state/docker-compose.yml',
       'COMPOSE_FILE="${REPO_ROOT}/docker-compose.all-in-one.yml"',
+      "ALPINE_IMAGE='alpine:3.22@sha256:",
+      '--network none --read-only',
     ],
   },
   {
