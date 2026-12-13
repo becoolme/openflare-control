@@ -40,6 +40,8 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 
 两条规则任一命中即删除，删除同时作用于本地文件与各异地目的地上的副本（含 `.sha256` 旁文件）；**最新一份成功备份永远不删**。
 
+在 Backups 页手动删除一条备份同样传播：plane 把 job 行标记为删除墓碑（操作面即刻不可见、不可下载），backup-runner 在下一次保留扫描时消费墓碑——删除本地工件与 `.sha256` 旁文件、删除各异地目的地上的副本，然后才丢弃墓碑行。runner 离线期间墓碑保留，传播在 runner 恢复后补做；plane 永不回答时什么都不删。无工件的失败任务没有可传播的内容，立即硬删除。
+
 ## 异地副本（可选，数据库动态配置）
 
 目的地不是环境变量——它们是 plane 数据库里的行，通过 console Backups 页或 `POST /api/v1/backup-destinations` 管理：
@@ -68,7 +70,7 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 - 没有收件人（且没有显式 `BACKUP_ALLOW_PLAINTEXT=1`）时每个备份任务**直接失败**、不写任何产物；配置了收件人但 age 不可用 / 收件人无效时 runner **启动即失败**，绝不静默回退到明文
 - 安装器拒绝把 identity（`AGE-SECRET-KEY-...`）写进配置；也不要把 identity 放进 `state/`——它本身就在备份里
 - 建议至少两个收件人（例如一把日常 key + 一把锁在保险柜里的 break-glass key），丢失全部 identity 意味着加密备份无法恢复
-- 开启前产生的旧备份仍是明文（console 会提示数量），按保留策略自然淘汰，或在 Backups 页手动删除；已上传到 S3 的旧明文对象需在桶里自行删除
+- 开启前产生的旧备份仍是明文（console 会提示数量），按保留策略自然淘汰，或在 Backups 页手动删除；手动删除现在会传播到各地异地目的地（见上文），只有删除传播之前遗留的极旧对象才需在桶里自行清理
 - **同样覆盖** updater 升级前的数据库快照：配置了 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 时，updater 把 `pg_dump` 直接流式送进 `age`（`pg_dump | age -r … -o <job>-postgres.sql.age.partial`，成功后原子改名并设为 0600），updater 卷上从不出现明文 dump；收件人无效、identity 被误填或 age 失败时升级在 preflight / backup 阶段（任何变更之前）失败，绝不回退到明文。自动回滚只回退镜像、checkout 和 `.env` 版本钉，从不读取这份 dump，所以 updater 不需要也不持有 identity。未配置收件人时仍写明文 `<job>-postgres.sql`（0600，目录 0700，job 日志给出 WARNING）；明文与加密 dump 共用一个保留数（最近 5 份），开启加密前的明文 dump 会随后续升级轮转掉，也可手动删除。恢复：`age -d -i openflare-backup.agekey <job>-postgres.sql.age | docker compose exec -T postgres psql -U of of_plane`（只恢复到同版本、一致的数据库）
 
 ## 恢复

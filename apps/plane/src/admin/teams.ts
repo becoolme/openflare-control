@@ -313,6 +313,17 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
                  ))`,
         [id]
       )
+      // Log rows key on the deterministic worker id (`team:name`), not on any
+      // live worker row — the workers are long deleted by the time the team
+      // can be. Left behind, a recreated team re-attaching a same-named
+      // worker would inherit the dead tenant's retained logs.
+      await client.query("delete from plane_logs where worker_id like $1 || ':%'", [id])
+      // Alert state rows carry team_id for every team-scoped rule (user
+      // rules copy the rule's team, container_mem copies the series label);
+      // the rules themselves cascade with the team, but their state rows
+      // have no foreign key. A recreated team id would otherwise inherit the
+      // dead tenant's firing/resolved history.
+      await client.query('delete from plane_metric_alerts where team_id=$1', [id])
       await client.query('delete from plane_flagship_apps where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
@@ -352,6 +363,21 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       throw error
     } finally {
       client.release()
+    }
+    // The logstore is a separate SQLite store, so it cannot join the
+    // postgres transaction; purge it best-effort after commit. A failure
+    // here leaves rows a recreated team could read — surface it loudly
+    // rather than swallowing it like the payload-file best-effort above,
+    // because unlike those files these rows stay queryable through the API.
+    if (deps.logstore) {
+      try {
+        deps.logstore.deleteTeamRows(id)
+      } catch (error) {
+        console.error(
+          `team ${id} deleted but its logstore rows survive: ` +
+            (error instanceof Error ? error.message : String(error))
+        )
+      }
     }
     if (assetRows && deps.assetStore) {
       for (const row of assetRows.manifests) {

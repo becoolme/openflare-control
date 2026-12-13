@@ -11,7 +11,7 @@ interface FakeRollupClient {
 }
 
 function rollupPool(opts: {
-  hosts: Array<{ cell_id: string; hostname: string }>
+  hosts: Array<{ cell_id: string; hostname: string; claim_id?: string }>
   locked?: boolean
   /** Throw on the Nth path-day insert (1-based across the whole rollup). */
   failOnPathInsert?: number
@@ -40,7 +40,11 @@ function rollupPool(opts: {
 }
 
 const hosts = (n: number) =>
-  Array.from({ length: n }, (_, i) => ({ cell_id: 'cell-1', hostname: `h${i}.example.com` }))
+  Array.from({ length: n }, (_, i) => ({
+    cell_id: 'cell-1',
+    hostname: `h${i}.example.com`,
+    claim_id: `claim-${i}`,
+  }))
 
 describe('rollupTrafficDay', () => {
   it('commits per batch instead of one transaction for the whole day', async () => {

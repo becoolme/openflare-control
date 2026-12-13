@@ -167,6 +167,10 @@ current minute buckets. Ranges are aligned outward to whole buckets.
 `requestsByStatus` and `requestsByMethod`. `points`, `hosts`, `topPaths` and
 `topCountries` carry the same dimensions per bucket, host and top-N row. The
 request is refused when the hostname is not currently attached to the team.
+Analytics belong to one hostname claim rather than to the DNS name forever:
+deleting or releasing the claim deletes its minute and daily rows, a later
+claim starts with empty analytics, and a late cell snapshot whose bucket
+predates that claim is dropped instead of being attributed to the new owner.
 
 - `approximate` is true when the runtime hit a cardinality or memory cap and
   folded low-volume keys into `other`. It is never hidden as exact data.
@@ -1149,6 +1153,10 @@ outside the system backup set like the metrics store. Rows are idempotent on
 `(cell, worker, boot, seq)` and carry the owning `team_id` resolved at ingest.
 `PLANE_LOG_RETENTION_DAYS` (default 7, maximum 365) deletes expired day files;
 log records timestamped before that retention window are refused at ingest.
+Deleting a team also purges its log rows immediately in both stores — log rows
+key on the deterministic worker id (`team:name`), so without the purge a
+recreated team id with a same-named worker would inherit the dead tenant's
+retained logs.
 A single ingest batch may open at most 8 day files (the newest days win) and
 the store keeps at most 16 day databases open at once, evicting the
 least-recently-used handle.

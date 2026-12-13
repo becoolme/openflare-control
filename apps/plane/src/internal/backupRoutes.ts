@@ -291,15 +291,43 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
     return c.json({ data: { completed: true } })
   })
 
+  // Operator-deleted backups waiting for artifact propagation. The runner
+  // consumes this feed on every sweep: unlink the artifact and its offsite
+  // copies, then drop the row through the DELETE below. Each entry carries
+  // the per-destination upload keys the job recorded, so the offsite delete
+  // targets the objects actually uploaded (not what a destination's current
+  // prefix would imply) while the row still exists to retry from. Bounded
+  // like the history list — 200 rows is several sweeps' worth even at one
+  // artifact per pass, and the feed is re-read every time.
+  app.get('/api/internal/backup/jobs/deleted', async (c) => {
+    const list = await deps.pool.query(
+      `select id, artifact_file, uploads from plane_backup_jobs
+        where status='deleted' and artifact_file is not null
+        order by requested_at asc limit 200`
+    )
+    return c.json({
+      data: {
+        deleted: (list.rows as { id: string; artifact_file: string; uploads: unknown }[]).map(
+          (row) => ({
+            id: row.id,
+            artifactFile: row.artifact_file,
+            uploads: Array.isArray(row.uploads) ? row.uploads : [],
+          })
+        ),
+      },
+    })
+  })
+
   // Retention pruning: the runner unlinks artifact files itself (it owns
   // the directory write access) and drops the matching rows here — backup
   // history is exactly the extant restore-point set plus unpruned failures.
+  // Rows in 'deleted' are the operator-tombstone half of the same flow.
   app.delete('/api/internal/backup/jobs/:id', async (c) => {
     // Return the recorded per-destination upload keys with the deletion:
     // retention must delete the objects the job actually uploaded, not the
     // keys the destination's current prefix would imply.
     const deleted = await deps.pool.query(
-      "delete from plane_backup_jobs where id=$1 and status in ('done','failed') returning uploads",
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed','deleted') returning uploads",
       [c.req.param('id')]
     )
     const row = deleted.rows[0] as { uploads?: unknown } | undefined
