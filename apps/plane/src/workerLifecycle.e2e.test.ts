@@ -461,4 +461,41 @@ maybe('worker lifecycle e2e', () => {
       }
     }
   )
+  it('refuses to PATCH or DELETE a platform-managed sys- worker', async () => {
+    // sys-* workers are created by platform features (r2 public buckets,
+    // browser runner) through internal writes, never the management API.
+    // Seed one directly the same way and drive the mutation endpoints.
+    const sysName = 'sys-r2-fixture'
+    const sysId = `${team}:${sysName}`
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
+       values ($1,$2,$3,$4,'src/index.ts','2025-01-01')`,
+      [sysId, team, cell, sysName]
+    )
+    try {
+      const target = `${base}/teams/${team}/workers/${sysName}`
+      for (const body of [
+        { status: 'SUSPENDED' },
+        { status: 'DELETED' },
+        { entrypoint: 'src/evil.ts' },
+        { compatibilityDate: '2020-01-01' },
+      ]) {
+        const res = await call('PATCH', target, body)
+        expect(res.status).toBe(403)
+        expect(JSON.stringify(res.body)).toContain('managed by the platform')
+      }
+      expect((await call('DELETE', target)).status).toBe(403)
+      const row = await pool.query(
+        'select status, entrypoint, compatibility_date from plane_workers where id=$1',
+        [sysId]
+      )
+      expect(row.rows[0]).toEqual({
+        status: 'ACTIVE',
+        entrypoint: 'src/index.ts',
+        compatibility_date: '2025-01-01',
+      })
+    } finally {
+      await pool.query('delete from plane_workers where id=$1', [sysId])
+    }
+  })
 })
