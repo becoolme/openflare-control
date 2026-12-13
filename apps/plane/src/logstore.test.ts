@@ -784,7 +784,8 @@ describe('push parsing and tail hub', () => {
           },
         },
       ],
-      () => 'team-a'
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
 
