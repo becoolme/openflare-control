@@ -394,6 +394,69 @@ describe('LogStore', () => {
     }
   })
 
+  it('scrubs the client IP copies in meta and forwarding headers', () => {
+    const meta = {
+      clientIp: '203.0.113.99',
+      headers: {
+        'cf-connecting-ip': '203.0.113.99',
+        'x-real-ip': '2001:db8:abcd:1234::1',
+        'x-forwarded-for': '203.0.113.99, 198.51.100.7',
+        'user-agent': 'vitest',
+      },
+    }
+    const cases = [
+      {
+        mode: 'truncate' as const,
+        clientIp: '203.0.113.0',
+        headers: {
+          'cf-connecting-ip': '203.0.113.0',
+          'x-real-ip': '2001:db8:abcd::',
+          'x-forwarded-for': '203.0.113.0, 198.51.100.0',
+          'user-agent': 'vitest',
+        },
+      },
+      {
+        mode: 'off' as const,
+        clientIp: null,
+        headers: { 'user-agent': 'vitest' },
+      },
+    ]
+    for (const expected of cases) {
+      const f = fixture({ clientIpMode: expected.mode })
+      try {
+        const written = f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+        const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
+        expect(row.clientIp).toBe(expected.clientIp)
+        expect(row.meta?.clientIp).toBe(expected.clientIp)
+        expect(row.meta?.headers).toEqual(expected.headers)
+        // The tail publishes the writeBatch result, so it must be scrubbed too.
+        expect(written[0]!.meta).toEqual(row.meta)
+        expect(JSON.stringify(row.meta)).not.toContain('203.0.113.99')
+        expect(JSON.stringify(row.meta)).not.toContain('198.51.100.7')
+        // The inbound record is not mutated.
+        expect(meta.clientIp).toBe('203.0.113.99')
+      } finally {
+        f.cleanup()
+      }
+    }
+  })
+
+  it('keeps the raw meta client IP when the mode is full', () => {
+    const f = fixture({ clientIpMode: 'full' })
+    try {
+      const meta = {
+        clientIp: '203.0.113.99',
+        headers: { 'cf-connecting-ip': '203.0.113.99' },
+      }
+      f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+      const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
+      expect(row.meta?.clientIp).toBe('203.0.113.99')
+      expect(row.meta?.headers).toEqual({ 'cf-connecting-ip': '203.0.113.99' })
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('refuses a push batch that would create hundreds of past day files', () => {
     const f = fixture({ retentionDays: 7 })
     try {

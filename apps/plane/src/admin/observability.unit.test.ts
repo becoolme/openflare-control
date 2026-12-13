@@ -178,3 +178,65 @@ describe('observability member API key team scope', () => {
     }
   })
 })
+
+describe('observability client IP privacy', () => {
+  it('does not return the raw client IP from stored log meta', async () => {
+    const logstore = testLogStore({ clientIpMode: 'truncate' })
+    try {
+      logstore.writeBatch('cell-1', 'boot-1', [
+        {
+          ...record(TEAM_A, 'a'),
+          meta: {
+            clientIp: '203.0.113.99',
+            headers: {
+              'cf-connecting-ip': '203.0.113.99',
+              'x-forwarded-for': '203.0.113.99, 198.51.100.7',
+              'user-agent': 'vitest',
+            },
+          },
+        },
+      ])
+      const pool = {
+        query: async (sql: string) => {
+          if (sql.includes('plane_team_members')) return { rows: [{ team_id: TEAM_A }] }
+          return { rows: [] }
+        },
+      }
+      const app = new Hono()
+      app.onError((error, c) => {
+        if (!(error instanceof OfControlError)) throw error
+        return c.json(
+          { data: null, error: { code: error.errorCode, message: error.message } },
+          error.status as 400
+        )
+      })
+      app.use('*', async (c, next) => {
+        c.set('member', { login: 'alice', credentialHash: 'hash' })
+        await next()
+      })
+      registerObservability(app, {
+        pool,
+        logstore,
+        tailHub: new TailHub(),
+      } as unknown as AdminDeps)
+
+      const res = await app.request(`/api/v1/observability/logs?team=${TEAM_A}`)
+      const text = await res.text()
+      expect(res.status).toBe(200)
+      expect(text).not.toContain('203.0.113.99')
+      expect(text).not.toContain('198.51.100.7')
+      const body = JSON.parse(text) as {
+        data: { logs: Array<{ clientIp: string; meta: Record<string, unknown> }> }
+      }
+      expect(body.data.logs[0]!.clientIp).toBe('203.0.113.0')
+      expect(body.data.logs[0]!.meta.clientIp).toBe('203.0.113.0')
+      expect(body.data.logs[0]!.meta.headers).toEqual({
+        'cf-connecting-ip': '203.0.113.0',
+        'x-forwarded-for': '203.0.113.0, 198.51.100.0',
+        'user-agent': 'vitest',
+      })
+    } finally {
+      logstore.close()
+    }
+  })
+})
