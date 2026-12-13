@@ -12,7 +12,9 @@
  * connection — the registry and its token realm — goes over HTTPS through the
  * SSRF-pinned DNS lookup shared with the MCP CIMD fetcher, so a user-supplied
  * registry name can never reach loopback, RFC 1918, link-local or metadata
- * addresses, including via DNS rebinding.
+ * addresses, including via DNS rebinding. An already digest-pinned image
+ * makes no manifest request, but it is parsed and its registry host is held
+ * to the same egress rule before it is accepted.
  */
 import { request as httpsRequest } from 'node:https'
 import { lookup as dnsLookup } from 'node:dns/promises'
@@ -22,6 +24,7 @@ import {
   createPinnedLookup,
   globallyRoutableIp,
   privateNetworkOrPublicIp,
+  resolvesGloballyRoutable,
   type AddressGuard,
 } from './outboundUrl.js'
 
@@ -151,6 +154,32 @@ function digestRef(image: string, digest: string): string {
   const colon = name.lastIndexOf(':')
   if (colon > slash) name = name.slice(0, colon)
   return `${name}@${digest}`
+}
+
+/** Tagless form of an already digest-pinned reference, used for scope and
+ * name validation. The common pinned compose spelling
+ * `name:tag@sha256:<hex>` validates as `name@sha256:<hex>`; a present tag
+ * must still be a valid tag. Callers have already checked
+ * `validContainerImageDigestRef`. */
+function canonicalDigestRef(image: string): string {
+  const at = image.indexOf('@')
+  const name = image.slice(0, at)
+  const slash = name.lastIndexOf('/')
+  const colon = name.lastIndexOf(':')
+  if (colon > slash && !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(name.slice(colon + 1)))
+    throw new OfControlError(422, `Invalid image reference '${image}'`, 'OF_IMAGE_INVALID')
+  return digestRef(image, image.slice(at + 1))
+}
+
+/** Hostname part of a parsed registry (`host[:port]`). `parseImageReference`
+ * rejects IPv6 literals, so a trailing `:port` is the only colon that can
+ * appear; DNS lookups take the bare hostname, as Node's connect lookup does
+ * for the tag path. */
+function registryHostname(registry: string): string {
+  const colon = registry.lastIndexOf(':')
+  return colon > 0 && /^[0-9]+$/.test(registry.slice(colon + 1))
+    ? registry.slice(0, colon)
+    : registry
 }
 
 interface HttpResult {
@@ -355,8 +384,34 @@ export function createImageDigestResolver(opts: ManifestResolverOptions = {}): R
   const resolved = manifestResolverOptions(opts)
   return async (image, resolveOpts) => {
     const credential = resolveOpts?.credential
-    if (credential) assertCredentialScope(image, credential)
-    if (validContainerImageDigestRef(image)) return image
+    const isDigestRef = validContainerImageDigestRef(image)
+    const candidate = isDigestRef ? canonicalDigestRef(image) : image
+    if (credential) assertCredentialScope(candidate, credential)
+    if (isDigestRef) {
+      // A digest ref skips the manifest request below, so it must not skip
+      // validation either: parse the name the same way the tag path does
+      // (rejecting shell metacharacters and other malformed repositories)
+      // and hold the registry host to the same egress rule — IP literals,
+      // internal/loopback/metadata names and names resolving to non-public
+      // addresses are refused, widened only for an exact configured
+      // private-registry host. Otherwise the cell would be told to pull
+      // from an internal address the tag path refuses.
+      const parsed = parseImageReference(candidate)
+      const guard = registryAddressGuard(parsed.registry, resolved.allowedPrivateRegistryHosts)
+      if (
+        !(await resolvesGloballyRoutable(
+          registryHostname(parsed.registry),
+          resolved.resolve,
+          guard
+        ))
+      )
+        throw new OfControlError(
+          422,
+          `Invalid image reference '${image}': registry host '${parsed.registry}' must resolve only to public addresses`,
+          'OF_IMAGE_INVALID'
+        )
+      return image
+    }
     const failure = (why: string) =>
       new OfControlError(
         422,

@@ -15,6 +15,8 @@ const credential = {
   repositoryPrefix: 'acme/',
 }
 const DIGEST = 'sha256:' + 'c'.repeat(64)
+const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
+const privateDns = async () => [{ address: '10.0.0.5', family: 4 }]
 
 describe('image resolver credential scope', () => {
   it('normalizes registry hosts like the cell runner', () => {
@@ -77,12 +79,110 @@ describe('image resolver credential scope', () => {
   })
 
   it('checks scope before short-circuiting digest-pinned images', async () => {
-    const resolve = createImageDigestResolver()
+    const resolve = createImageDigestResolver({ resolve: publicDns })
     await expect(resolve(`ghcr.io/acme/api@${DIGEST}`, { credential })).resolves.toBe(
       `ghcr.io/acme/api@${DIGEST}`
     )
+    await expect(resolve(`ghcr.io/acme/api:v1@${DIGEST}`, { credential })).resolves.toBe(
+      `ghcr.io/acme/api:v1@${DIGEST}`
+    )
     await expect(resolve(`ghcr.io/other/api@${DIGEST}`, { credential })).rejects.toMatchObject({
       errorCode: 'OF_REGISTRY_CREDENTIAL_SCOPE',
+    })
+  })
+
+  it('parses digest-pinned names instead of returning them unchecked', async () => {
+    const resolve = createImageDigestResolver({ resolve: publicDns })
+    await expect(resolve(`ghcr.io/acme/api@${DIGEST}`)).resolves.toBe(`ghcr.io/acme/api@${DIGEST}`)
+    await expect(resolve(`nginx@${DIGEST}`)).resolves.toBe(`nginx@${DIGEST}`)
+    // The pinned compose spelling name:tag@digest is accepted as submitted.
+    await expect(resolve(`postgres:16@${DIGEST}`)).resolves.toBe(`postgres:16@${DIGEST}`)
+    await expect(resolve(`ghcr.io/acme/api:v1@${DIGEST}`)).resolves.toBe(
+      `ghcr.io/acme/api:v1@${DIGEST}`
+    )
+    for (const image of [
+      `ghcr.io/Acme/Api@${DIGEST}`,
+      `ghcr.io/acme/api$(id)@${DIGEST}`,
+      `ghcr.io/acme/api:bad$(id)@${DIGEST}`,
+      `ghcr.io/acme/api;id@${DIGEST}`,
+      `ghcr.io/acme/api|id@${DIGEST}`,
+    ])
+      await expect(resolve(image), image).rejects.toMatchObject({ errorCode: 'OF_IMAGE_INVALID' })
+  })
+
+  it('refuses digest-pinned images on non-public registry hosts', async () => {
+    const resolve = createImageDigestResolver({ resolve: publicDns })
+    for (const host of [
+      '127.0.0.1',
+      '127.0.0.1:5000',
+      '10.0.0.5',
+      '172.16.0.9',
+      '192.168.1.7',
+      '169.254.169.254',
+      '100.64.0.1',
+      'localhost',
+      'localhost:5000',
+      'metadata.google.internal',
+      'registry.internal',
+      'registry.local',
+    ])
+      await expect(resolve(`${host}/team/app@${DIGEST}`), host).rejects.toMatchObject({
+        errorCode: 'OF_IMAGE_INVALID',
+      })
+    await expect(resolve(`127.0.0.1:5000/team/app:v1@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_INVALID',
+    })
+  })
+
+  it('refuses digest-pinned hosts that resolve to non-public addresses', async () => {
+    const rebinding = createImageDigestResolver({ resolve: privateDns })
+    await expect(rebinding(`evil.example.com/team/app@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_INVALID',
+    })
+
+    const unresolvable = createImageDigestResolver({
+      resolve: async () => {
+        throw new Error('ENOTFOUND')
+      },
+    })
+    await expect(unresolvable(`missing.example.com/team/app@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_INVALID',
+    })
+  })
+
+  it('looks up the bare hostname for a registry with a port', async () => {
+    const seen: string[] = []
+    const resolve = createImageDigestResolver({
+      resolve: async (hostname: string) => {
+        seen.push(hostname)
+        return [{ address: '93.184.215.14', family: 4 }]
+      },
+    })
+    await expect(resolve(`registry.example.com:5000/team/app@${DIGEST}`)).resolves.toBe(
+      `registry.example.com:5000/team/app@${DIGEST}`
+    )
+    expect(seen).toEqual(['registry.example.com'])
+  })
+
+  it('allows private resolutions only for the configured private registry host', async () => {
+    const allowed = createImageDigestResolver({
+      resolve: privateDns,
+      allowedPrivateRegistryHosts: ['registry.example.test'],
+    })
+    await expect(allowed(`registry.example.test/team/app@${DIGEST}`)).resolves.toBe(
+      `registry.example.test/team/app@${DIGEST}`
+    )
+    await expect(allowed(`evil.example.com/team/app@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_INVALID',
+    })
+
+    // Even the configured host never resolves to a metadata address.
+    const metadata = createImageDigestResolver({
+      resolve: async () => [{ address: '169.254.169.254', family: 4 }],
+      allowedPrivateRegistryHosts: ['registry.example.test'],
+    })
+    await expect(metadata(`registry.example.test/team/app@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_INVALID',
     })
   })
 })
