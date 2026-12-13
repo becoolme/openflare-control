@@ -6,7 +6,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN go build -trimpath -ldflags="-s -w" -o /out/app .
+RUN go build -trimpath -ldflags="-s -w" -o /out/app '.'
 
 FROM debian:bookworm-slim AS runtime
 ENV HOST=0.0.0.0

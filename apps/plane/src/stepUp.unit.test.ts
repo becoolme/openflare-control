@@ -97,6 +97,9 @@ const RECOMMENDED_GRACE = [
   'backups.delete',
   'backups.restore',
   'installation.update.start',
+  'installation.update_channel.set',
+  'installation.edge_mode.set',
+  'installation.scale_zero.set',
   'notifications.channel.create',
   'notifications.channel.update',
   'notifications.channel.delete',
@@ -195,9 +198,18 @@ describe('step-up action catalog', () => {
     expect(stepUpAction('auth.policy.update')?.routes).toEqual(['PUT /api/v1/auth/step-up/policy'])
     const reserved = STEP_UP_ACTIONS.filter((a) => a.routes.length === 0).map((a) => a.id)
     expect(reserved.sort()).toEqual(['backups.restore'])
-    // The console's updater proxy is not a plane route; its step-up hook is.
+    // The console's updater proxy is not a plane route; its step-up hooks are.
     expect(stepUpAction('installation.update.start')?.routes).toEqual([
       'POST /api/v1/system/update/start',
+    ])
+    expect(stepUpAction('installation.update_channel.set')?.routes).toEqual([
+      'POST /api/v1/system/update/channel',
+    ])
+    expect(stepUpAction('installation.edge_mode.set')?.routes).toEqual([
+      'POST /api/v1/system/update/edge-mode',
+    ])
+    expect(stepUpAction('installation.scale_zero.set')?.routes).toEqual([
+      'POST /api/v1/system/update/scale-zero',
     ])
   })
 

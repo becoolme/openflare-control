@@ -31,6 +31,11 @@ export interface GitHubWebhookDeps {
   previews?: GitWebhookPreviewDeps
   /** Compare-API fallback for truncated or forced push payloads. */
   compare?: PushCompareDeps
+  /**
+   * Verify that a fork label event's sender may approve a preview. Called
+   * outside the receipt transaction; a rejection ignores the label.
+   */
+  authorizePreviewLabel?: (event: GitWebhookEvent) => Promise<boolean>
 }
 
 export interface GitProviderWebhookDeps {
@@ -50,6 +55,11 @@ export interface GitProviderWebhookDeps {
   previews?: GitWebhookPreviewDeps
   /** Compare-API fallback for truncated or forced push payloads. */
   compare?: PushCompareDeps
+  /**
+   * Verify that a fork label event's sender may approve a preview. Called
+   * outside the receipt transaction; a rejection ignores the label.
+   */
+  authorizePreviewLabel?: (event: GitWebhookEvent) => Promise<boolean>
 }
 
 /** Resolve the optional integration secret through the plane's file-first convention. */
@@ -93,7 +103,16 @@ export function registerGitProviderWebhook(
     // Compare-API fallback happens before the receipt transaction: an outbound
     // HTTP call must not hold database row locks. A failure clears the set, so
     // the conservative route deploys every service.
-    const event = await resolvePushChangedFiles(deps.pool, scoped, deps.compare ?? {})
+    let event = await resolvePushChangedFiles(deps.pool, scoped, deps.compare ?? {})
+    // A label is an approval only after the sender's repository permission is
+    // verified. The check also runs outside the receipt transaction; an
+    // unknown or read-only actor leaves the preview awaiting approval.
+    if (deps.previews && event.pullRequest?.kind === 'label' && event.pullRequest.isFork) {
+      const authorized = deps.authorizePreviewLabel
+        ? await deps.authorizePreviewLabel(event).catch(() => false)
+        : false
+      event = { ...event, labelApprovalAuthorized: authorized }
+    }
     const result = await processGitWebhook(
       deps.pool,
       event,
@@ -145,6 +164,7 @@ export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void 
       ),
     ...(deps.previews ? { previews: deps.previews } : {}),
     ...(deps.compare ? { compare: deps.compare } : {}),
+    ...(deps.authorizePreviewLabel ? { authorizePreviewLabel: deps.authorizePreviewLabel } : {}),
   })
 }
 
@@ -156,6 +176,11 @@ export interface GitConnectionWebhookDeps {
   previews?: GitWebhookPreviewDeps
   /** Compare-API fallback for truncated or forced push payloads. */
   compare?: PushCompareDeps
+  /**
+   * Verify that a fork label event's sender may approve a preview. Called
+   * outside the receipt transaction; a rejection ignores the label.
+   */
+  authorizePreviewLabel?: (event: GitWebhookEvent) => Promise<boolean>
 }
 
 /**
@@ -192,6 +217,7 @@ export function registerGitConnectionWebhook(
     pool: deps.pool,
     ...(deps.previews ? { previews: deps.previews } : {}),
     compare: { ...(deps.compare ?? {}), secrets: deps.secrets },
+    ...(deps.authorizePreviewLabel ? { authorizePreviewLabel: deps.authorizePreviewLabel } : {}),
     resolveSecret: async (c) => {
       const result = await deps.pool.query(
         `select webhook_secret from plane_git_connections

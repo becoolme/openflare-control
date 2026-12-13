@@ -1,0 +1,70 @@
+# Runtime settings inventory
+
+Review of control 5637e2bd and the public-port change. Scope covers the
+production Compose inputs, service configuration readers in apps and packages,
+and the installer/updater settings they consume. Excludes CI, test fixtures,
+worker bindings, temporary job variables, and Runtime-only settings outside
+this repo. Names in braces expand independently. Rows below are proposals
+except where marked implemented. Do not copy the process environment into
+a settings API.
+
+## Implemented and partially implemented
+
+| Area                        | Current behavior                                                                                                                            | Next action                                                                                                                                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL and MySQL        | Expose or edit a public port in the container overview. The URL and command are opt-in per allocation.                                      | No environment switch. This governs display only. The server and client still control TLS.                                                                                                         |
+| Worker logging              | Worker preferences exist. The instance policy is visible in the logs UI.                                                                    | Edit the instance ceiling separately. A worker cannot override a disabled capture policy.                                                                                                          |
+| Edge mode and scale to zero | [Settings](../apps/console/app/pages/settings.vue) submits updater jobs for `OPENFLARE_CLOUDFLARE_EDGE_MODE` and `OPENFLARE_SCALE_TO_ZERO`. | Reuse the existing controls. Add `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` to the same form. [Updater](../apps/updater/lib/scaleZero.mjs) still writes the env file. Live changes require Runtime support. |
+| Service capabilities        | Installer selects `OPENFLARE_ENABLE_CONTAINERS`, `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` and Compose profiles.                             | Show installed capabilities and prerequisites. Adding services remains a deployment operation.                                                                                                     |
+
+## First migrations within the plane
+
+Use instance-admin permissions for global policy. Where resource overrides
+are allowed, show the effective value and its origin. Never change existing
+capture or deletion policies during upgrade.
+
+| Console location        | Inputs to migrate                                                                                                                                                                                                            | Application point                                                                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Observability → Privacy | `PLANE_LOGS_CLIENT_IP`, `PLANE_LOGS_REQUEST_BODY`                                                                                                                                                                            | Next ingest. Enforce the instance rule before persistence. See [log policy](../apps/plane/src/logstore/config.ts).                                                                       |
+| Observability → Alerts  | `PLANE_ALERT_{DISK_RATIO,DISK_FOR_MS,MEM_RATIO,MEM_FOR_MS,CONTAINER_MEM_RATIO,CONTAINER_MEM_FOR_MS,CELL_SILENT_PERIODS}`, `PLANE_CERT_EXPIRY_WARN_DAYS`                                                                      | Next evaluation. Reset pending windows when thresholds change. See [alerts](../apps/plane/src/metrics/alerts.ts).                                                                        |
+| System → Data retention | `PLANE_{LOG,OPS,ASSET,BUNDLE,AUDIT,BUILD,GIT_DEPLOYMENT,GIT_WEBHOOK,GIT_WEBHOOK_IGNORED}_RETENTION_DAYS`, `PLANE_{PUBLICATION_KEEP,VERSION_KEEP,GIT_DEPLOYMENT_KEEP,BUILD_IMAGE_KEEP,TRAFFIC_MINUTE_HOURS,TRAFFIC_DAY_DAYS}` | Preview deletion impact before reducing retention. Apply on next sweep. Preserve per-field zero semantics and keep minimums from [retention](../apps/plane/src/retention.ts).            |
+| Observability → Metrics | `PLANE_METRICS_<bucket>_{RAW_HOURS,5M_DAYS,1H_DAYS}` for WORKER, TENANT, CELL, RESOURCE, HOST and CONTAINER                                                                                                                  | Reload [bucket policies](../apps/plane/src/metrics/config.ts) before maintenance. Ignore deprecated `PLANE_METRICS_RETENTION_DAYS`. Keep MAX_SERIES and MAX_BYTES as hard ceilings.      |
+| System → Notifications  | `PLANE_SMTP_{HOST,PORT,FROM,USER,PASS,SECURE,REQUIRE_TLS}`                                                                                                                                                                   | Encrypt credentials, return only configured status, support test delivery and replace the transport after validation. Reuse [mail validation](../apps/plane/src/notifications/email.ts). |
+| Security → Sessions     | `PLANE_CONSOLE_SESSION_{TTL_S,IDLE_TTL_S}`                                                                                                                                                                                   | Apply to new sessions. Make invalidation of existing sessions explicit.                                                                                                                  |
+| Domains → Certificates  | `PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, `PLANE_TLS_PROBE_{INTERVAL_MS,PENDING_MS,TIMEOUT_MS}`                                                                                                                                    | Reschedule probes and apply takeover on next renewal. Keep CA and DNS trust under operator control.                                                                                      |
+| System → Monitoring     | `PLANE_HOST_METRICS`, `PLANE_R2_STATS_INTERVAL_MS`, `PLANE_TABLE_GROWTH_MS`, `PLANE_NOTIFICATIONS_{CHECK_MS,INTERVAL_MS}`                                                                                                    | Replace timers without duplicate jobs. Distinguish disabled collection from unavailable host mounts.                                                                                     |
+
+## Coordinated migrations
+
+| Console location             | Inputs to migrate                                                                                                                                                                                                                                                           | Dependency                                                                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backups                      | `OPENFLARE_BACKUP_{SCHEDULE_HOURS,RETENTION_COUNT,RETENTION_DAYS}` → runner `BACKUP_*` equivalents                                                                                                                                                                          | Runner reads a versioned schedule on each poll. Preserve last successful backup. Rotate `OPENFLARE_BACKUP_AGE_RECIPIENTS` separately with recovery verification.                      |
+| Builds → Defaults and quotas | `PLANE_BUILD_{CPU,MEMORY_MB,DISK_MB,PIDS_LIMIT,TIMEOUT_MS,OUTPUT_LIMIT_BYTES,MAX_IMAGE_BYTES}`, `PLANE_{MAX_BUNDLE_BYTES,IMAGE_STORAGE_BYTES,CONTAINER_UPLOAD_MAX_BYTES,CONTAINER_UPLOAD_STORAGE_BYTES,CONTAINER_UPLOAD_TTL_MS}`, `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES` | Snapshot policy on each new job or upload. Keep runner, registry and host ceilings authoritative.                                                                                     |
+| Builds → Features            | `PLANE_IMAGE_BUILDS`, `BUILD_CACHE_MODE`, `GIT_RUNNER_{COMMIT_STATUS,VERIFY_PROBE}`, `GIT_BUILDER_{CPUS,MEMORY,PIDS_LIMIT,TIMEOUT_MS,OUTPUT_LIMIT_BYTES,WORKSPACE_LIMIT_BYTES,WORKSPACE_LIMIT_ENTRIES}`                                                                     | Check installed registry, credentials, runner and cache before enabling. Pass defaults to the runner per job. Keep isolation and egress enforcement outside tenant control.           |
+| Security → MCP               | `PLANE_MCP_{ENABLED,ALLOWED_ORIGINS,ACCESS_TOKEN_TTL_S,REFRESH_TOKEN_TTL_S,RATE_LIMIT_WINDOW_MS,RATE_LIMIT,REGISTER_RATE_LIMIT,AUTHORIZE_RATE_LIMIT,TOKEN_RATE_LIMIT,REVOKE_RATE_LIMIT,SANDBOX_MAX_CONCURRENT,SANDBOX_MAX_CONCURRENT_PER_PRINCIPAL}`                        | Gate existing routes at request time, validate origins, update limiters across replicas and define token revocation. Keep public URL and proxy trust tied to ingress.                 |
+| Updates → Advisories         | `OPENFLARE_ADVISORY_FEED_ENABLED`, `PLANE_ADVISORY_FEED_ENABLED`, `OPENFLARE_ADVISORY_REFRESH_MS`, `PLANE_ADVISORY_REFRESH_MS`, `OPENFLARE_UPDATE_CHANNEL`                                                                                                                  | Merge aliases using [existing precedence](../apps/plane/src/advisories.ts). Coordinate plane and updater. Keep trust keys and release verification pinned.                            |
+| Integrations                 | `PLANE_ERROR_EXPORT_URL`, `PLANE_GIT_CATALOG_URL`, `PLANE_GITHUB_WEBHOOK_URL`, `OPENFLARE_GITHUB_APP_ID`, `PLANE_DOMAIN_CONNECT_{PROVIDER_ID,SERVICE_ID,KEY_NAME,REDIRECT_URI,SYNC_PUB_KEY_DOMAIN}`                                                                         | Validate destinations, authorize changes separately, test connectivity, rotate associated keys via secret storage. Never return embedded credentials.                                 |
+| Domains and TCP pools        | `WORKERS_DOMAIN`, `PLANE_DEFAULT_WORKER_DOMAIN`, `PLANE_PREVIEW_DOMAIN`, `PLANE_RESERVED_WORKER_LABELS`, `OF_STANDALONE_PUBLIC_TCP_{ADDRESS,PORTS}`                                                                                                                         | Show effective value per cell. Require DNS, certificate, port-conflict and active allocation checks before orchestrated changes. A database write alone cannot reconfigure listeners. |
+
+## Keep in deployment configuration
+
+- Boot and recovery credentials, signing and encryption roots, token files,
+  database DSNs, S3 keys, CA files and secret mounts. Examples include
+  `PLANE_ADMIN_TOKEN`, `PLANE_SECRETS_KEY`, `PLANE_SIGNING_SECRET` and `DATABASE_URL`.
+- Network topology, bind addresses, proxies, Docker sockets, UID/GID,
+  image digests, registry trust, storage paths and runtime isolation.
+  Keep insecure development overrides and unsigned release flags out of the UI.
+- Database pool and migration parameters, worker leases, heartbeats,
+  sweep budgets, queue bounds, shutdown grace and process memory ceilings.
+  Show sanitized diagnostics where useful. Avoid generic environment editors.
+- Code constants such as `PLANE_TEAM_ASSET_QUOTA` and `PLANE_ASSET_FILES_MAX`
+  are not environment variables. Review separately if product limits change.
+
+## Rollout checks
+
+Import existing effective settings once on upgrade. Persist only validated
+typed values. Use a version check on writes, redact audit diffs, and refresh
+all replicas. For runners expose desired and applied versions. A failed
+apply must keep the prior working configuration. Test a second replica,
+restart persistence, denied writes, rollback and secret redaction. An ordinary
+feature setting should never require SSH or an operator-managed restart.

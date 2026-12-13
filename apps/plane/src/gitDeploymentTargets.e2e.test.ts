@@ -12,7 +12,7 @@ const maybe = databaseUrl ? describe : describe.skip
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 
 function connectionFor(database: string) {
-  const url = new URL(databaseUrl!)
+  const url = new URL(databaseUrl ?? 'postgresql://skipped/')
   url.pathname = `/${database}`
   return url.toString()
 }

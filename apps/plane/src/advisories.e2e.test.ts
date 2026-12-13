@@ -205,6 +205,48 @@ maybe('signed release advisories', () => {
     expect(newer.payload.revision).toBe(5)
   })
 
+  it('keeps the maximal revision when concurrent refreshes race', async () => {
+    // Replica race: both services read the floor before either writes, then
+    // the older envelope lands last. The compare-and-set must keep revision 7.
+    await service.refresh() // floor at revision 5
+    let releaseOlder!: (response: Response) => void
+    let releaseNewer!: (response: Response) => void
+    const olderFetch = () =>
+      new Promise<Response>((resolve) => {
+        releaseOlder = resolve
+      })
+    const newerFetch = () =>
+      new Promise<Response>((resolve) => {
+        releaseNewer = resolve
+      })
+    const older = new AdvisoryService(pool, config(), { fetchImpl: olderFetch, now: () => NOW })
+    const newer = new AdvisoryService(pool, config(), { fetchImpl: newerFetch, now: () => NOW })
+    // Both refreshes read the floor (5) before either envelope resolves.
+    const olderRefresh = older.refresh().catch(() => {})
+    const newerRefresh = newer.refresh().catch(() => {})
+    // Wait until both fetches are in flight, then land the newer revision
+    // first and the replayed older revision last.
+    while (!releaseNewer || !releaseOlder) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    releaseNewer(
+      new Response(JSON.stringify(signed(feed({ revision: 7 }))), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    )
+    await newerRefresh
+    releaseOlder(
+      new Response(JSON.stringify(signed(feed({ revision: 6 }))), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    )
+    await olderRefresh
+    const stored = await pool.query('select revision from plane_advisory_feed_state where id=1')
+    expect(Number(stored.rows[0]?.revision)).toBe(7)
+  })
+
   it('accepts the stored document again but refuses a different one at the same revision', async () => {
     await service.refresh()
     await service.refresh()

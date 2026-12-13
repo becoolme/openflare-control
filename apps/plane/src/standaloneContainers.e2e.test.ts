@@ -663,6 +663,83 @@ maybe('standalone containers e2e', () => {
     }
   })
 
+  it('rechecks credential scope on rollback and retained-image patches (#915)', async () => {
+    // Its own team and cell: render-inputs projects credentials for the
+    // whole cell, and the shared cell's inventory is counted exactly by the
+    // render-inputs test, so this fixture must not add to it.
+    const team2 = `credroll-team-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: team2, name: team2 })).status).toBe(201)
+    const cell2 = `credroll-cell-${suffix}`
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
+      [cell2]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell2, createHash('sha256').update(TOKEN).digest('hex')]
+    )
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [cell2]
+    )
+    const base2 = `/api/v1/cells/${cell2}/teams/${team2}/containers`
+    // A credential scoped exactly to the image's repository.
+    const cred = await call('POST', `/api/v1/teams/${team2}/registry-credentials`, {
+      name: 'narrow-me',
+      registry: 'ghcr.io',
+      username: 'bot',
+      password: 'pat-narrow',
+      repositoryPrefix: 'acme/',
+    })
+    expect(cred.status).toBe(201)
+    const ref = cred.body.data.credentialRef as string
+
+    const created = await call('POST', base2, {
+      ...createBody('credroll'),
+      image: 'ghcr.io/acme/api:1.2.3',
+      imageCredentialRef: ref,
+    })
+    expect(created.status).toBe(201)
+    const firstDeploymentId = created.body.data.deployment.deploymentId as string
+
+    // Move the active deployment forward so the first one is a rollback target.
+    const patched = await call('PATCH', `${base2}/credroll`, {
+      image: `ghcr.io/acme/api@${DIGEST2}`,
+    })
+    expect(patched.status).toBe(200)
+
+    // The credential owner narrows the scope after admission: the image is
+    // now outside what the credential grants.
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/sub/' where credential_ref=$1`,
+      [ref]
+    )
+
+    // A retained-image patch re-signs the same spec — it must now fail.
+    const retained = await call('PATCH', `${base2}/credroll`, {
+      env: [{ name: 'STILL', value: 'here' }],
+    })
+    expect(retained.status).toBe(422)
+    expect(retained.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // Rollback to the credentialed deployment must fail the same way.
+    const rolled = await rollbackWithConfirmation(`${base2}/credroll`, firstDeploymentId)
+    expect(rolled.status).toBe(422)
+    expect(rolled.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // Widening back restores both paths — the check is against the live
+    // credential, not a snapshot.
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='acme/' where credential_ref=$1`,
+      [ref]
+    )
+    const restored = await call('PATCH', `${base2}/credroll`, {
+      env: [{ name: 'STILL', value: 'here' }],
+    })
+    expect(restored.status).toBe(200)
+  })
+
   it('verifies a custom domain and routes it', async () => {
     await pool.query(
       `update plane_hostnames set verification_token='txt-ok' where hostname='shop.customer.test'`
@@ -682,6 +759,55 @@ maybe('standalone containers e2e', () => {
       portName: 'nope',
     })
     expect(taken.status).toBe(400)
+  })
+
+  it('lets a challenger container pre-empt an unverified squatting domain claim', async () => {
+    const host = `ctr-preempt-${suffix}.test`
+    const squatter = await call(
+      'POST',
+      base,
+      createBody('squatter', { domains: [{ hostname: host, portName: 'http' }] })
+    )
+    expect(squatter.status).toBe(201)
+    expect(
+      squatter.body.data.container.hostnames.find((h: any) => h.hostname === host)?.status
+    ).toBe('PENDING')
+
+    // A second team creates a plain container and attaches the squatted
+    // name: not refused — it receives its own proof challenge.
+    const otherTeam = `ctr-pre-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherTeam, name: otherTeam })).status
+    ).toBe(201)
+    const otherBase = `/api/v1/cells/${cell}/teams/${otherTeam}/containers`
+    const challenger = await call('POST', otherBase, createBody('challenger'))
+    expect(challenger.status).toBe(201)
+    const attach = await call('POST', `${otherBase}/challenger/domains`, {
+      hostname: host,
+      portName: 'http',
+    })
+    expect(attach.status).toBe(201)
+    expect(attach.body.data.status).toBe('PENDING')
+    const token = attach.body.data.verification?.value as string
+    expect(typeof token).toBe('string')
+
+    // Proving the TXT record transfers the name to the challenger outright.
+    dnsTxt.set(`_openflare.${host}`, [[token]])
+    const verify = await call('POST', `${otherBase}/challenger/domains/${host}/verify`)
+    expect(verify.status).toBe(200)
+    const rows = await pool.query(
+      'select container_id, status from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(rows.rows).toHaveLength(1)
+    expect(rows.rows[0].container_id).toBe(challenger.body.data.container.containerId)
+    expect(rows.rows[0].status).toBe('VERIFIED')
+    // The squatter's stale claim token verifies nothing any more.
+    expect((await call('POST', `${base}/squatter/domains/${host}/verify`)).status).toBe(409)
+
+    await call('DELETE', `${otherBase}/challenger`)
+    await call('DELETE', `${base}/squatter`)
+    await call('DELETE', `/api/v1/teams/${otherTeam}`)
   })
 
   it('returns a signed Domain Connect apply URL for a container custom domain', async () => {
@@ -1629,7 +1755,19 @@ maybe('standalone containers e2e', () => {
         'acknowledge this by sending confirmOpenToInternet: true in the request body'
     )
 
+    expect(
+      (await call('POST', `${base}/pg/public-ports`, { ...expose, showUnverifiedConnection: true }))
+        .status
+    ).toBe(400)
     const ok = await call('POST', `${base}/pg/public-ports`, expose)
+    expect(
+      (
+        await call('PATCH', `${base}/pg/public-ports/pg`, {
+          allowCidrs: expose.allowCidrs,
+          showUnverifiedConnection: true,
+        })
+      ).status
+    ).toBe(400)
     expect(ok.status).toBe(201)
     expect(ok.body.data.publicPort).toMatchObject({
       portName: 'pg',
@@ -1851,6 +1989,14 @@ maybe('standalone containers e2e', () => {
   })
 
   it('creates database containers from templates', async () => {
+    await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
+      cell,
+      JSON.stringify({
+        standaloneContainers: true,
+        containerTcpPorts: true,
+        standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20100, 20110] },
+      }),
+    ])
     const tplBase = `/api/v1/cells/${cell}/teams/${team}/container-templates`
     const catalog = await call('GET', tplBase)
     expect(catalog.status).toBe(200)
@@ -1897,6 +2043,7 @@ maybe('standalone containers e2e', () => {
     expect(ctr.template).toEqual({
       id: 'postgres',
       major: '18',
+      unverifiedConnectionPort: 'pg',
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
@@ -1937,20 +2084,25 @@ maybe('standalone containers e2e', () => {
       409
     )
 
-    // Public access surfaces in the masked connection info.
-    await pool.query(
-      `update plane_cells set capabilities=jsonb_set(capabilities,
-         '{standaloneContainersPublicTcp,portRange}', '[20100,20110]') where cell_id=$1`,
-      [cell]
-    )
     const exposed = await call('POST', `${base}/tpl-db/public-ports`, {
       portName: 'pg',
       allowCidrs: ['198.51.100.0/24'],
     })
     expect(exposed.status).toBe(201)
-    expect(
-      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection.public
-    ).toBe('postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer')
+    const connection = async () =>
+      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection
+    expect((await connection()).public).toBeNull()
+    const editPort = (showUnverifiedConnection?: boolean) =>
+      call('PATCH', `${base}/tpl-db/public-ports/pg`, {
+        allowCidrs: ['198.51.100.0/24'],
+        showUnverifiedConnection,
+      })
+    expect((await editPort(true)).status).toBe(200)
+    expect((await editPort()).status).toBe(200)
+    const publicUrl = 'postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer'
+    expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
+    expect((await editPort(false)).status).toBe(200)
+    expect((await connection()).public).toBeNull()
 
     const redis = await call('POST', base, {
       name: 'tpl-cache',
@@ -1985,9 +2137,22 @@ maybe('standalone containers e2e', () => {
     // must not produce a public URL or CLI that hands out the root password.
     const mysqlExposed = await call('POST', `${base}/tpl-mysql/public-ports`, {
       portName: 'mysql',
+      showUnverifiedConnection: true,
       allowCidrs: ['198.51.100.0/24'],
     })
     expect(mysqlExposed.status).toBe(201)
+    const enabled = (await call('GET', `${base}/tpl-mysql`)).body.data.container
+    expect(enabled.template.unverifiedConnectionPort).toBe('mysql')
+    expect(enabled.publicPorts[0].showUnverifiedConnection).toBe(true)
+    expect(enabled.template.connection.public).toContain('mysql://root:***@203.0.113.10:')
+    expect(
+      (
+        await call('PATCH', `${base}/tpl-mysql/public-ports/mysql`, {
+          allowCidrs: ['198.51.100.0/24'],
+          showUnverifiedConnection: false,
+        })
+      ).status
+    ).toBe(200)
     const mysqlPublic = await call('GET', `${base}/tpl-mysql`)
     expect(mysqlPublic.body.data.container.template.connection).toEqual({
       internal: `mysql://root:***@tpl-mysql.internal:3306/shop`,

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { Context, Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -206,9 +207,12 @@ function sameFingerprint(a: unknown, b: string | null): boolean {
   return timingSafeEqual(Buffer.from(a), Buffer.from(b))
 }
 
-/** Revoke every live session of one principal; returns how many ended. */
+/** Revoke every live session of one principal; returns how many ended.
+ * Accepts a transaction client so callers that must end the sessions
+ * atomically with sibling writes (the admin member-MFA reset) commit or
+ * roll back as one. */
 export async function revokePrincipalSessions(
-  deps: AdminDeps,
+  deps: AdminDeps | PoolClient,
   kind: SessionPrincipalKind,
   login: string,
   exceptHash?: string
@@ -222,6 +226,20 @@ export async function revokePrincipalSessions(
       returning id_hash`,
     [kind, login, exceptHash ?? null]
   )
+  if (revoked.length > 0) {
+    // A pending CLI login approval is only as live as the session that
+    // granted it: revoke the codes minted under the sessions that just
+    // ended, so incident response does not depend on the 120-second
+    // exchange window closing first. (The exchange re-checks session
+    // liveness as well; this hook ends the pending rows immediately and
+    // covers revocation paths that update the rows directly.)
+    await rows(
+      deps,
+      `delete from plane_cli_auth_codes
+        where used_at is null and approver_session_hash = any($1::text[])`,
+      [revoked.map((row) => String(row.id_hash))]
+    )
+  }
   return revoked.length
 }
 

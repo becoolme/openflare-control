@@ -711,7 +711,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
 
       // ---- update channel: exact-confirm switch, then return to stable so
       // the rest of the platform-update scenario remains on the stable train
-      await expect.poll(() => page.getByText('Update channel').isVisible()).toBe(true)
+      await expect.poll(() => page.getByText(/Update channel/).isVisible()).toBe(true)
       await page.getByRole('button', { name: 'Switch to rc' }).click()
       const channelDlg = page.getByRole('alertdialog', { name: 'Switch update channel' })
       await expect.poll(() => channelDlg.textContent()).toContain('Switch update channel to rc?')

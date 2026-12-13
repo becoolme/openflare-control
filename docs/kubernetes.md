@@ -127,29 +127,52 @@ revision fence.
 
 ## Probe ingress, storage class and test-only manifests (#65)
 
-- **Kubelet probes and NetworkPolicy (M4/L12).** Kubelet probes that use
-  `httpGet`/`tcpSocket` originate from the node, not a pod label. The
-  `of-host:9090` health listener keeps a bare `ports:` entry in the base
-  because its node scope depends on the cluster's node addresses; whether
-  the CNI enforces NetworkPolicy on host/pod traffic varies (Calico does,
-  several others do not). `of-sql:8082` does not rely on that: its probes
-  are in-container `exec` checks (`/bin/sh` + `grep` for the `:8082`
-  LISTEN socket in `/proc/net/tcp`, the same check as the compose
-  healthcheck; `deploy/k8s/base/of-sql.yaml`), so the shared D1 data port stays
-  of-host-only and an arbitrary pod cannot reach it. If an overlay switches
-  the of-sql probes back to `httpGet`/`tcpSocket`, scope the data port with
-  single-address node ipBlocks — one `/32` or `/128` per node/control-plane
-  address:
+- **Kubelet probes and NetworkPolicy (M4/L12).** The cell policy must admit
+  kubelet probes, and probes originate from the node rather than from a pod
+  label — a selector cannot express them. They still must not be admitted
+  from every source.
+  - `of-host:9090` (cell-controller health/readiness) is scoped in
+    `deploy/k8s/base/networkpolicy.yaml` to single-address `ipBlock` peers:
+    the node IPs and the per-node CNI gateway addresses. The base ships two
+    `REPLACE_ME…/32` placeholders; every deployable overlay replaces them,
+    and `scripts/of-k8s-check.mjs` rejects a bare rule, a broad CIDR, a
+    pod/namespace selector, or a placeholder that survives a deployable
+    render. A single node IP is not enough on a multi-node cluster: the pod
+    is single-replica with a RWO PVC and can be rescheduled onto any node,
+    and same-node probe traffic leaves through the node's CNI gateway
+    (`ip route get <podIP>` names the source — for flannel that is the
+    per-node `cni0`, `10.42.x.1`). List one entry per node, for both the
+    node IP and the gateway:
 
-  ```yaml
-  - from:
-      - ipBlock: { cidr: 192.0.2.10/32 } # node/control-plane IP; repeat per node
-    ports: [{ port: 8082, protocol: TCP }]
-  ```
+    ```yaml
+    - from:
+        - ipBlock: { cidr: 192.0.2.10/32 } # node IP
+        - ipBlock: { cidr: 10.42.1.1/32 } # that node's CNI gateway
+      ports: [{ port: 9090, protocol: TCP }]
+    ```
 
-  Never use the pod CIDR here: tenant workloads live in it.
-  `scripts/of-k8s-check.mjs` renders and validates the policy; a bare or
-  broad `:8082` ingress peer fails the gate.
+    Whether the CNI enforces NetworkPolicy on host/pod traffic varies (Calico
+    does, several others do not), so this rule is the portable floor, not a
+    guarantee: the health listener itself stays unauthenticated.
+
+  - `of-sql:8082` does not need a node-sourced rule at all: its probes are
+    in-container `exec` checks (`/bin/sh` + `grep` for the `:8082` LISTEN
+    socket in `/proc/net/tcp`, the same check as the compose healthcheck;
+    `deploy/k8s/base/of-sql.yaml`), so the shared D1 data port stays
+    of-host-only and an arbitrary pod cannot reach it. If an overlay switches
+    the of-sql probes back to `httpGet`/`tcpSocket`, scope the data port with
+    single-address node ipBlocks — one `/32` or `/128` per node/control-plane
+    address:
+
+    ```yaml
+    - from:
+        - ipBlock: { cidr: 192.0.2.10/32 } # node/control-plane IP; repeat per node
+      ports: [{ port: 8082, protocol: TCP }]
+    ```
+
+    Never use the pod CIDR here: tenant workloads live in it.
+    `scripts/of-k8s-check.mjs` renders and validates the policy; a bare or
+    broad `:8082` ingress peer fails the gate.
 
 - **of-host startup observability (M7).** The metrics listener
   (`host-metrics`, :9494) binds _before_ the initial-snapshot wait, so

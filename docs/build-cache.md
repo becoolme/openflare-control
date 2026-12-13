@@ -487,19 +487,20 @@ works. The same test covers `169.254.170.2`, `100.100.100.200`,
 
 ### 8.1 Configuration
 
-| Setting                                | Default       | Meaning                                             |
-| -------------------------------------- | ------------- | --------------------------------------------------- |
-| `BUILD_CACHE_MODE`                     | `per-project` | `off` or `per-project`; no shared mode.             |
-| `BUILD_CACHE_MAX_PERCENT`              | `20`          | Share of the cache filesystem used as the hard cap. |
-| `BUILD_CACHE_MAX_BYTES`                | `0`           | Absolute override; `0` uses the percentage.         |
-| `BUILD_CACHE_MIN_BYTES`                | `2 GiB`       | Floor when the percentage is small.                 |
-| `BUILD_CACHE_TTL_HOURS`                | `168`         | Idle state older than this is eviction-eligible.    |
-| `BUILD_CACHE_TARGET_PERCENT`           | `90`          | Evict down to this share of the cap (hysteresis).   |
-| `BUILD_CACHE_PER_OWNER_MAX_BYTES`      | `0`           | Optional per-owner ceiling; `0` means global only.  |
-| `BUILD_CACHE_EVICTION_INTERVAL_MS`     | `900000`      | Periodic eviction pass; also runs after builds.     |
-| `BUILD_CACHE_WORKER_IDLE_MS`           | `600000`      | Stop an idle worker without deleting its state.     |
-| `BUILD_CACHE_METRICS_PORT`             | `9496`        | Loopback Prometheus endpoint port (§9.2); `0` off.  |
-| `BUILD_CACHE_METRICS_MAX_OWNER_LABELS` | `100`         | Owner label sets exported before `other`.           |
+| Setting                                | Default       | Meaning                                                    |
+| -------------------------------------- | ------------- | ---------------------------------------------------------- |
+| `BUILD_CACHE_MODE`                     | `per-project` | `off` or `per-project`; no shared mode.                    |
+| `BUILD_CACHE_MAX_PERCENT`              | `20`          | Share of the cache filesystem used as the hard cap.        |
+| `BUILD_CACHE_MAX_BYTES`                | `0`           | Absolute override; `0` uses the percentage.                |
+| `BUILD_CACHE_MIN_BYTES`                | `2 GiB`       | Floor when the percentage is small.                        |
+| `BUILD_CACHE_TTL_HOURS`                | `168`         | Idle state older than this is eviction-eligible.           |
+| `BUILD_CACHE_TARGET_PERCENT`           | `90`          | Evict down to this share of the cap (hysteresis).          |
+| `BUILD_CACHE_PER_OWNER_MAX_BYTES`      | `0`           | Optional per-owner ceiling; `0` means global only.         |
+| `BUILD_CACHE_PER_OWNER_MAX_ENTRIES`    | `64`          | Retained identities per owner; `0` means no count ceiling. |
+| `BUILD_CACHE_EVICTION_INTERVAL_MS`     | `900000`      | Periodic eviction pass; also runs after builds.            |
+| `BUILD_CACHE_WORKER_IDLE_MS`           | `600000`      | Stop an idle worker without deleting its state.            |
+| `BUILD_CACHE_METRICS_PORT`             | `9496`        | Loopback Prometheus endpoint port (§9.2); `0` off.         |
+| `BUILD_CACHE_METRICS_MAX_OWNER_LABELS` | `100`         | Owner label sets exported before `other`.                  |
 
 The effective hard cap is computed once at startup from the filesystem that
 contains the cache root:
@@ -533,8 +534,12 @@ An eviction pass is single-flight per runner:
    owner in the queued-build snapshot.
 3. Mark idle states whose `lastUsedAt` is older than the TTL.
 4. Delete TTL-expired states in oldest-first order.
-5. If a per-owner ceiling is configured, delete idle states above it in
-   least-recently-used order even when global usage is under the cap.
+5. If a per-owner byte ceiling is configured, delete idle states above it in
+   least-recently-used order even when global usage is under the cap. Then
+   delete idle states above the per-owner identity ceiling (default `64`) in
+   least-recently-used order. The identity ceiling bounds how many tiny
+   metadata documents one owner can retain; a byte ceiling alone never selects
+   them. Protected state counts as retained and is never selected.
 6. If total size is still above the target, delete remaining idle states in
    least-recently-used order until the target is met.
 7. If the protected set alone exceeds the hard cap, stop admitting new cache
@@ -626,6 +631,13 @@ size 3.2 GiB, secret generation changed: no, evictions this pass: 0
 The summary may include the owner ids, the public cache scope prefix, sizes,
 counts and a changed/unchanged flag. It never includes the secret generation,
 storage id, secret values or context bytes.
+
+To set the changed/unchanged flag, the runner compares the claimed generation
+with the newest readable metadata for the same owner and cache scope. It reads
+at most 256 metadata documents per acquire, in name order, so the identity
+history one tenant retains cannot make every build on a shared runner pay for
+the whole directory. A directory beyond that bound is still safe; the flag is a
+redacted diagnostic and never affects cache attachment.
 
 ### 9.2 Metrics
 
