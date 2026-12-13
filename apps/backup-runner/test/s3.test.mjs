@@ -203,3 +203,60 @@ test('a large s3 error body is canceled after its bounded prefix', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('#919 multipart upload aborts mid-flight when shouldContinue vetoes a part', async () => {
+  const { dir, file } = await artifactFile()
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url)
+    calls.push({ method: init.method, url: parsed })
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return new Response(
+        '<InitiateMultipartUploadResult><UploadId>up-1</UploadId></InitiateMultipartUploadResult>',
+        { status: 200 }
+      )
+    }
+    if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      const number = parsed.searchParams.get('partNumber')
+      return new Response('', { status: 200, headers: { etag: `"etag-${number}"` } })
+    }
+    if (init.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-1') {
+      return new Response('', { status: 204 })
+    }
+    throw new Error(`unexpected request ${init.method} ${url}`)
+  }
+  try {
+    // The destination is revoked after the first part: the veto trips before
+    // part two, the upload never completes, and the multipart session is aborted.
+    let part = 0
+    const shouldContinue = async () => {
+      part += 1
+      return part <= 1
+    }
+    await assert.rejects(
+      uploadToS3(target, file, 'artifact.tar.gz', {
+        fetchImpl,
+        multipartThresholdBytes: 1,
+        partBytes: 2,
+        shouldContinue,
+      }),
+      /aborted by the caller/
+    )
+    assert.ok(
+      !calls.some(
+        (c) =>
+          c.method === 'POST' &&
+          c.url.searchParams.get('uploadId') === 'up-1' &&
+          !c.url.searchParams.has('uploads')
+      ),
+      'never completes'
+    )
+    const abort = calls.find((c) => c.method === 'DELETE')
+    assert.ok(abort, 'multipart abort issued')
+    assert.equal(abort.url.searchParams.get('uploadId'), 'up-1')
+    // Only the first part went out before the veto.
+    assert.equal(calls.filter((c) => c.url.searchParams.has('partNumber')).length, 1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

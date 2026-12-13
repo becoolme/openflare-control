@@ -225,7 +225,7 @@ async function uploadMultipart(
   key,
   filePath,
   size,
-  { fetchImpl, partBytes = S3_MULTIPART_PART_BYTES } = {}
+  { fetchImpl, partBytes = S3_MULTIPART_PART_BYTES, shouldContinue } = {}
 ) {
   if (!Number.isSafeInteger(partBytes) || partBytes < 1) {
     throw new Error('S3 multipart part size must be a positive integer')
@@ -238,6 +238,12 @@ async function uploadMultipart(
       let offset = 0
       let number = 1
       while (offset < size) {
+        // A caller-provided veto (for example a destination disabled while
+        // parts are in flight) abandons the upload: the catch below issues
+        // the multipart abort so no orphaned parts bill in the bucket.
+        if (shouldContinue && !(await shouldContinue())) {
+          throw new Error('S3 multipart upload aborted by the caller')
+        }
         const length = Math.min(partBytes, size - offset)
         const part = Buffer.allocUnsafe(length)
         const { bytesRead } = await handle.read(part, 0, length, offset)
@@ -275,12 +281,13 @@ export async function uploadToS3(
     fetchImpl,
     multipartThresholdBytes = S3_MULTIPART_THRESHOLD_BYTES,
     partBytes = S3_MULTIPART_PART_BYTES,
+    shouldContinue,
   } = {}
 ) {
   const size = (await stat(filePath)).size
   const key = s3ObjectKey(s3, name)
   if (size > multipartThresholdBytes) {
-    await uploadMultipart(s3, key, filePath, size, { fetchImpl, partBytes })
+    await uploadMultipart(s3, key, filePath, size, { fetchImpl, partBytes, shouldContinue })
     return { key, bytes: size, multipart: true }
   }
   const payloadHash = await hashFile(filePath)
