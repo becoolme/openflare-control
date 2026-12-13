@@ -1230,7 +1230,7 @@ EOF
 }
 
 ofctl_restore_script_or_die() {
-  local candidate
+  local candidate install_dir
   if [[ -n ${OPENFLARE_RESTORE_SCRIPT:-} ]]; then
     candidate=$(ofctl_abs_path "$OPENFLARE_RESTORE_SCRIPT")
     [[ -f $candidate && -r $candidate ]] || \
@@ -1238,16 +1238,18 @@ ofctl_restore_script_or_die() {
     printf '%s' "$candidate"
     return 0
   fi
-  for candidate in \
-    "${OPENFLARE_INSTALL_DIR:-}/scripts/restore.sh" \
-    "$PWD/scripts/restore.sh" \
-    "/opt/openflare/scripts/restore.sh"; do
-    [[ -n $candidate && -f $candidate && -r $candidate ]] || continue
+  # A restore script grants root code execution. Resolve it only from the
+  # configured release checkout (default /opt/openflare), never from the
+  # operator's current directory: a planted $PWD/scripts/restore.sh must not
+  # be picked up on a fresh recovery host that has no release checkout yet.
+  install_dir=${OPENFLARE_INSTALL_DIR:-/opt/openflare}
+  candidate="$install_dir/scripts/restore.sh"
+  if [[ -f $candidate && -r $candidate ]]; then
     printf '%s' "$candidate"
     return 0
-  done
+  fi
   die_unavailable 'E_RESTORE_SCRIPT' \
-    'scripts/restore.sh was not found; run ofctl from a release checkout (or set OPENFLARE_RESTORE_SCRIPT) so the existing restore procedure can be applied'
+    "scripts/restore.sh was not found under the release checkout ($install_dir); install the release there or set OPENFLARE_INSTALL_DIR or OPENFLARE_RESTORE_SCRIPT to a trusted copy"
 }
 
 ofctl_restore_exec_or_die() {

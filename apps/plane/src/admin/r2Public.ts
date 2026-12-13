@@ -21,6 +21,7 @@ import {
   validateManagedHostname,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { assertReleaseCooldownClear } from '../hostnames.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
   activateVersionInTransaction,
@@ -448,7 +449,7 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
     const workerId = r2PublicWorkerId(bucket)
     const [challenge] = await rows(
       deps,
-      `select id, verification_token from plane_hostnames
+      `select id, verification_token, team_id from plane_hostnames
           where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
       [workerId, host]
     )
@@ -475,6 +476,9 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
         target: { workerId, requestTeamId: bucket.team_id },
       },
       async (client) => {
+        // The claim was PENDING at insert, so it never faced the release
+        // cooldown: becoming routable is the moment the window must bite.
+        await assertReleaseCooldownClear(client, host, (challenge.team_id as string | null) ?? null)
         const updated = await client.query(
           `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
                verification_error=null, verification_token=null, verification_expires_at=null,

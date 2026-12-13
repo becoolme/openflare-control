@@ -123,6 +123,8 @@ export interface AppDeps {
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  d1TransferTeamQuotaBytes?: number
+  d1TransferTeamMaxArtifacts?: number
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('./containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */

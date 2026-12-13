@@ -444,5 +444,6 @@ describe('capability gating for the new binding kinds', () => {
     expect(types('WORKER_LOADER')).toEqual(['workerLoader'])
     expect(types('BROWSER')).toEqual(['browser'])
     expect(types('AI')).toEqual(['ai'])
+    expect(types('R2')).toEqual(['r2'])
   })
 })

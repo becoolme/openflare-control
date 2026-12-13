@@ -89,10 +89,44 @@ maybe('d1 time travel e2e', () => {
       { atMs: 'now' },
       { bookmark: '' },
       { atMs: 1, unexpected: true },
+      // One past the largest ECMAScript Date: rendering the stored op in the
+      // console would throw RangeError and break the whole history view.
+      { atMs: 8640000000000001 },
+      { atMs: Number.MAX_SAFE_INTEGER },
+      // Inside the Date range but meaningfully in the future: not a commit
+      // timestamp, only a poison pill for the ops listing.
+      { atMs: Date.now() + 60 * 60 * 1000 },
     ]) {
       const res = await tt(body)
       expect(res.status).toBe(400)
     }
+  })
+
+  it('accepts a target within the client clock skew and stores it', async () => {
+    // Just inside the future skew allowance: drifted client clocks must not
+    // be rejected. A past timestamp is covered by the payload test below.
+    const atMs = Date.now() + 60 * 1000
+    const res = await tt({ atMs, dryRun: true })
+    expect(res.status).toBe(202)
+    const row = await pool.query('select payload from plane_d1_ops where id=$1', [
+      res.body.data.opId,
+    ])
+    expect(row.rows[0].payload).toEqual({ atMs, dryRun: true })
+
+    // Ack it terminal so the pending op does not conflict the rest of the suite.
+    const dispatch = await call('GET', `/api/internal/clusters/${cell}/of/d1-ops`)
+    const seq = dispatch.body.data.ops.find((o: any) => o.id === res.body.data.opId)?.seq
+    expect(seq).toBeGreaterThan(0)
+    const ack = await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
+      acks: [
+        {
+          seq,
+          status: 'DONE',
+          result: { newEpoch: 1, newLsn: 1, previousBookmark: 'pb', newBookmark: 'nb' },
+        },
+      ],
+    })
+    expect(ack.status).toBe(200)
   })
 
   it('enqueues with payload passthrough and blocks on pending ops', async () => {
