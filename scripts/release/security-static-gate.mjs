@@ -414,7 +414,7 @@ const requiredTokens = [
   {
     file: 'packages/runner-core/src/process.mjs',
     why: 'runner subprocesses are argv-based, shell-free, time-bounded, and output-capped',
-    tokens: ['shell: false', 'maxOutputBytes', 'timeoutMs', 'SIGKILL'],
+    tokens: ['shell: false', 'maxOutputBytes', 'timeoutMs', 'SIGKILL', 'detached', '-child.pid'],
   },
   {
     file: 'apps/git-runner/lib/gitClone.mjs',

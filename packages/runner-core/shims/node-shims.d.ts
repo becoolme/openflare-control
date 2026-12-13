@@ -16,9 +16,11 @@ declare const process: {
   pid: number
   execPath: string
   exitCode: number | undefined
+  platform: string
   cwd(): string
   getuid?(): number
   getgid?(): number
+  kill(pid: number, signal?: string | number): void
   on(signal: string, listener: () => void): void
 }
 
@@ -163,15 +165,19 @@ declare module 'node:util' {
 
 declare module 'node:child_process' {
   export interface ChildProcessWithoutNullStreams {
+    pid: number | undefined
     stdin: {
       on(event: 'error', listener: (error: Error) => void): void
       end(data: string): void
+      destroy(error?: Error): void
     } | null
     stdout: {
       on(event: 'data', listener: (chunk: Uint8Array) => void): void
+      destroy(error?: Error): void
     }
     stderr: {
       on(event: 'data', listener: (chunk: Uint8Array) => void): void
+      destroy(error?: Error): void
     }
     kill(signal?: string): boolean
     on(event: 'error', listener: (error: Error) => void): void
@@ -186,6 +192,7 @@ declare module 'node:child_process' {
       shell?: false
       stdio?: ['ignore' | 'pipe', 'pipe', 'pipe']
       windowsHide?: boolean
+      detached?: boolean
     }
   ): ChildProcessWithoutNullStreams
 }
@@ -193,6 +200,7 @@ declare module 'node:child_process' {
 declare module 'node:test' {
   export type TestBody = () => void | Promise<void>
   export function test(name: string, body: TestBody): void
+  export function test(name: string, options: { skip?: boolean }, body: TestBody): void
   export default test
 }
 

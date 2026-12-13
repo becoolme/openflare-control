@@ -21,6 +21,47 @@ import { spawn } from 'node:child_process'
  * @property {AbortSignal} [signal]
  */
 
+/** Grace period between SIGTERM and SIGKILL when termination is requested
+ *  (timeout, abort, or output cap). A well-behaved tool uses the TERM to
+ *  clean up; the KILL escalation bounds how long a wedged process group can
+ *  survive past the deadline. */
+const KILL_GRACE_MS = 2000
+
+/** Window after SIGKILL for the child's 'close' event to report its actual
+ *  exit code, signal and final output. If 'close' still has not arrived —
+ *  for example because a descendant that escaped the process group holds
+ *  the inherited stdout/stderr pipes, or a process is stuck in an
+ *  uninterruptible state — the run settles anyway and destroys stdio, so
+ *  the caller is never pinned waiting for a close that may never fire. */
+const CLOSE_GRACE_AFTER_KILL_MS = 250
+
+/** Signal the child's whole process group. Children spawned for a bounded
+ *  run are detached, which makes the child a process-group leader on POSIX:
+ *  git/docker/buildctl helper descendants die with the direct child instead
+ *  of being orphaned into the runner. Falls back to the direct child when
+ *  group signalling is not available (win32, or the group already exited).
+ *  Only a detached child is a group leader, so the group is signalled only
+ *  when `groupLeader` is set; otherwise the signal goes to the direct child.
+ *  @param {import('node:child_process').ChildProcessWithoutNullStreams} child
+ *  @param {string} signal
+ *  @param {boolean} groupLeader */
+function signalProcessGroup(child, signal, groupLeader) {
+  if (child.pid === undefined) return
+  if (groupLeader && process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, signal)
+      return
+    } catch {
+      // The process group is already gone; fall through to the direct child.
+    }
+  }
+  try {
+    child.kill(signal)
+  } catch {
+    // The child exited between the deadline and the signal.
+  }
+}
+
 /**
  * Shell-free process execution with bounded capture and timeout enforcement.
  * Injectable interface used by both git and Docker executors.
@@ -38,6 +79,12 @@ export class SpawnProcessRunner {
     }
     const timeoutMs = options.timeoutMs ?? 0
     const outputLimit = options.maxOutputBytes ?? 256 * 1024
+    // Detached (a process-group leader on POSIX) only when a timeout or an
+    // AbortSignal can terminate the run, mirroring the updater's exec
+    // helpers; without a way to request termination the child keeps the
+    // runner's process group. Output-cap termination without either still
+    // settles via the post-SIGKILL fallback below.
+    const detached = process.platform !== 'win32' && (timeoutMs > 0 || options.signal !== undefined)
 
     return new Promise((resolve, reject) => {
       /** @type {import('node:child_process').ChildProcessWithoutNullStreams} */
@@ -49,6 +96,7 @@ export class SpawnProcessRunner {
           shell: false,
           stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
           windowsHide: true,
+          detached,
         })
       } catch (error) {
         reject(error)
@@ -66,41 +114,11 @@ export class SpawnProcessRunner {
       let timedOut = false
       let aborted = false
       let outputTruncated = false
-      /** @type {ReturnType<typeof setTimeout> | undefined} */
-      let forceKill
       let terminateRequested = false
-
-      const terminate = () => {
-        if (!terminateRequested) {
-          terminateRequested = true
-          try {
-            child.kill('SIGTERM')
-          } catch {
-            // The process may already have exited; close decides the result.
-          }
-        }
-        if (forceKill) return
-        forceKill = setTimeout(() => {
-          try {
-            child.kill('SIGKILL')
-          } catch {
-            // Already exited.
-          }
-        }, 2000)
-      }
-
-      const abortSignal = options.signal
-      const onAbort = () => {
-        aborted = true
-        terminate()
-      }
-      if (abortSignal?.aborted) {
-        aborted = true
-        terminate()
-      } else {
-        abortSignal?.addEventListener('abort', onAbort, { once: true })
-      }
-      const clearAbortListener = () => abortSignal?.removeEventListener('abort', onAbort)
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
+      let timeout
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
+      let settleFallback
 
       let capturedOutputBytes = 0
       /** @param {string} streamName @returns {{ push(chunk: Uint8Array): void, text(): string }} */
@@ -137,8 +155,74 @@ export class SpawnProcessRunner {
       child.stdout.on('data', (chunk) => stdout.push(chunk))
       child.stderr.on('data', (chunk) => stderr.push(chunk))
 
-      /** @type {ReturnType<typeof setTimeout> | undefined} */
-      let timeout
+      const abortSignal = options.signal
+      const clearAbortListener = () => abortSignal?.removeEventListener('abort', onAbort)
+
+      /**
+       * @param {number | null} code
+       * @param {string | null} signal
+       */
+      function settleFromClose(code, signal) {
+        if (settled) return
+        settled = true
+        if (timeout) clearTimeout(timeout)
+        if (settleFallback) clearTimeout(settleFallback)
+        // The SIGKILL escalation timer is deliberately not cleared here: if
+        // the direct child exited on SIGTERM but a group descendant ignored
+        // it, the escalation still fires and mops up the group. It is
+        // unref'd, so it never keeps the runner alive on its own, and
+        // signalling an already-gone group is a harmless no-op.
+        clearAbortListener()
+        resolve({
+          code,
+          signal,
+          stdout: stdout.text(),
+          stderr: stderr.text(),
+          timedOut,
+          aborted,
+          outputTruncated,
+        })
+      }
+
+      function terminate() {
+        if (terminateRequested) return
+        terminateRequested = true
+        signalProcessGroup(child, 'SIGTERM', detached)
+        const escalation = /** @type {{ unref?: () => void }} */ (
+          /** @type {unknown} */ (
+            setTimeout(() => {
+              signalProcessGroup(child, 'SIGKILL', detached)
+              if (settled) return
+              settleFallback = setTimeout(() => {
+                for (const stream of [child.stdin, child.stdout, child.stderr]) {
+                  try {
+                    stream?.destroy()
+                  } catch {
+                    // The stream may already be destroyed.
+                  }
+                }
+                settleFromClose(null, 'SIGKILL')
+              }, CLOSE_GRACE_AFTER_KILL_MS)
+            }, KILL_GRACE_MS)
+          )
+        )
+        // Unref'd so the escalation (which may outlive settlement to mop up
+        // the group) never keeps the runner alive on its own. The shim/DOM
+        // lib types setTimeout as a number; Node timers expose unref.
+        escalation.unref?.()
+      }
+
+      const onAbort = () => {
+        aborted = true
+        terminate()
+      }
+      if (abortSignal?.aborted) {
+        aborted = true
+        terminate()
+      } else {
+        abortSignal?.addEventListener('abort', onAbort, { once: true })
+      }
+
       if (timeoutMs > 0) {
         timeout = setTimeout(() => {
           timedOut = true
@@ -150,25 +234,12 @@ export class SpawnProcessRunner {
         if (settled) return
         settled = true
         if (timeout) clearTimeout(timeout)
-        if (forceKill) clearTimeout(forceKill)
+        if (settleFallback) clearTimeout(settleFallback)
         clearAbortListener()
         reject(error)
       })
       child.on('close', (code, signal) => {
-        if (settled) return
-        settled = true
-        if (timeout) clearTimeout(timeout)
-        if (forceKill) clearTimeout(forceKill)
-        clearAbortListener()
-        resolve({
-          code,
-          signal,
-          stdout: stdout.text(),
-          stderr: stderr.text(),
-          timedOut,
-          aborted,
-          outputTruncated,
-        })
+        settleFromClose(code, signal)
       })
     })
   }
