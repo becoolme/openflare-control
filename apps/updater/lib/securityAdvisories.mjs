@@ -139,7 +139,7 @@ export class AdvisoryFeedStore {
     } catch (error) {
       throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt', error)
     }
-    const revision = Number(parsed?.revision)
+    const revision = parsed?.revision
     if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(revision) || revision < 1) {
       throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt')
     }

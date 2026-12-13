@@ -170,18 +170,24 @@ test('corrupt state fails closed and is not replaced by a correctly signed feed'
 })
 
 test('state without a valid revision fails closed and is not replaced', async () => {
-  const stateFile = join(dir, 'invalid-revision.json')
-  await writeFile(stateFile, JSON.stringify({ revision: 0, envelope: null }))
-  let fetchCalls = 0
-  const store = new AdvisoryFeedStore(stateFile, config(), {
-    fetchImpl: async (...args) => {
-      fetchCalls += 1
-      return responseFor(signed(feed({ revision: 7 })))(...args)
-    },
-    now: () => NOW,
-  })
-  await assert.rejects(store.refresh(), /corrupt; refusing to replace it/)
-  assert.equal(fetchCalls, 0)
+  for (const [name, revision] of [
+    ['zero', 0],
+    ['string', '7'],
+    ['boolean', true],
+  ]) {
+    const stateFile = join(dir, `invalid-revision-${name}.json`)
+    await writeFile(stateFile, JSON.stringify({ revision, envelope: null }))
+    let fetchCalls = 0
+    const store = new AdvisoryFeedStore(stateFile, config(), {
+      fetchImpl: async (...args) => {
+        fetchCalls += 1
+        return responseFor(signed(feed({ revision: 7 })))(...args)
+      },
+      now: () => NOW,
+    })
+    await assert.rejects(store.refresh(), /corrupt; refusing to replace it/)
+    assert.equal(fetchCalls, 0)
+  }
 })
 
 test('unreadable state fails closed and is not replaced by a correctly signed feed', async () => {
