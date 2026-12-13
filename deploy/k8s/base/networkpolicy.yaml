@@ -64,10 +64,23 @@ spec:
       ports:
         - { port: 8080, protocol: TCP }
     # cell-controller health port — kubelet probes (node-level, not
-    # pod-labeled). M4/L12: bare `ports:` = any source. Whether a CNI
-    # enforces that on host->pod traffic varies; scope it with an ipBlock for
-    # the node/pod CIDR — see docs/kubernetes.md "Probe ingress".
-    - ports:
+    # pod-labeled). A bare `ports:` entry admits EVERY pod in the cluster,
+    # so any tenant workload could read cell health/readiness/convergence
+    # state and flood the listener that gates pod readiness. The source is
+    # therefore scoped to the nodes' own addresses: each entry is exactly
+    # one /32 (v4) or /128 (v6) address — the node IPs (host-network CNIs)
+    # and the per-node CNI gateway addresses (`ip route get <podIP>` shows
+    # the source, e.g. the flannel/cni0 `10.42.x.1` for same-node probes).
+    # The pod is single-replica with a RWO PVC and can be scheduled on any
+    # node, so a multi-node cluster needs ONE ENTRY PER NODE — a single
+    # node IP would break the cell on reschedule. Both REPLACE_ME
+    # placeholders are filled by every deployable overlay; of-k8s-check
+    # fails a bare rule, a broad CIDR and a surviving placeholder — see
+    # docs/kubernetes.md "Probe ingress".
+    - from:
+        - ipBlock: { cidr: REPLACE_ME_KUBELET_NODE_IP/32 }
+        - ipBlock: { cidr: REPLACE_ME_KUBELET_CNI_GATEWAY/32 }
+      ports:
         - { port: 9090, protocol: TCP }
     # B12: metrics scrape — vmagent only, never tenant or public pods.
     # Host :9494, provider :9493, controller :9495.

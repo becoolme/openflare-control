@@ -19,6 +19,9 @@ export const CONTAINER_EXEC_DEFAULT_TIMEOUT_MS = 30_000
 export const CONTAINER_EXEC_OP_SLACK_MS = 60_000
 export const CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER = 4
 export const CONTAINER_EXEC_MAX_ACTIVE_PER_CELL = 32
+/** A single team may not monopolize the cell's exec budget: on a shared
+ * cell, 32 concurrent execs from one tenant would starve every other. */
+export const CONTAINER_EXEC_MAX_ACTIVE_PER_TEAM_PER_CELL = 8
 
 const pgName = z.string().regex(/^[A-Za-z0-9_.-]{1,63}$/)
 const execPath = z.string().min(1).max(1024)

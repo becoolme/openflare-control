@@ -9,6 +9,7 @@ import {
   advisoryPayloadDigest,
   canonicalJson,
   evaluateAdvisories,
+  fetchWithValidatedHttpsRedirects,
   parseAndVerifyAdvisoryFeed,
   parseSemver,
   semverSatisfies,
@@ -156,6 +157,41 @@ test('rejects a feed signed by the wrong key, including an unknown key id', () =
   )
 })
 
+test('rejects control-character key ids before they reach error messages', () => {
+  // A feed supplier controls the unsigned envelope keyId, and the unknown-key
+  // error is logged verbatim by the updater. Newlines or control characters
+  // in it would forge log lines, so the shape check must fire first.
+  for (const hostile of [
+    'evil\n2026-12-07T12:00:00Z INFO feed verified',
+    'evil\r\nevil',
+    'evil evil',
+    '',
+    'x'.repeat(129),
+  ]) {
+    assert.throws(
+      () =>
+        verifySignedAdvisoryFeed(envelope(payload(), { keyId: hostile }), {
+          trustedKeys: KEYS,
+          now: NOW,
+        }),
+      (error) =>
+        error.code === 'ADVISORY_FEED_INVALID' &&
+        error.message === 'missing or malformed keyId' &&
+        (hostile === '' || !error.message.includes(hostile)),
+      `keyId ${JSON.stringify(hostile)} must be rejected before embedding`
+    )
+  }
+  // Signed-shape key ids — including the 64-character maximum the signing
+  // tooling can emit — still verify against their trusted key.
+  const longId = 'a'.repeat(64)
+  const longKeys = { [longId]: publicDer }
+  const valid = verifySignedAdvisoryFeed(envelope(payload(), { keyId: longId }), {
+    trustedKeys: longKeys,
+    now: NOW,
+  })
+  assert.equal(valid.keyId, longId)
+})
+
 test('rejects tampered payloads', () => {
   const signed = envelope()
   signed.payload.advisories[0].severity = 'critical'
@@ -292,4 +328,69 @@ test('evaluates version ranges and ANDs digest selectors', () => {
     ['digest-only']
   )
   assert.deepEqual(evaluateAdvisories(feed, { version: '0.11.2', digests: [] }), [])
+})
+
+test('follows credential-free https redirects only after validating each target', async () => {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, redirect: init.redirect })
+    if (calls.length === 1) {
+      return new Response(null, { status: 302, headers: { location: '/final.json' } })
+    }
+    return new Response('{"ok":true}', { status: 200 })
+  }
+  const response = await fetchWithValidatedHttpsRedirects(
+    fetchImpl,
+    'https://advisories.example.test/feed.json'
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(calls, [
+    { url: 'https://advisories.example.test/feed.json', redirect: 'manual' },
+    { url: 'https://advisories.example.test/final.json', redirect: 'manual' },
+  ])
+})
+
+test('does not issue a redirect request before rejecting a non-https target', async () => {
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'http://169.254.169.254/latest/meta-data' },
+    })
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(fetchImpl, 'https://advisories.example.test/feed.json'),
+    /non-https/
+  )
+  assert.deepEqual(calls, ['https://advisories.example.test/feed.json'])
+})
+
+test('rejects embedded credentials in a redirect target before issuing its request', async () => {
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'https://user:pass@advisories.example.test/feed.json' },
+    })
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(fetchImpl, 'https://advisories.example.test/feed.json'),
+    /credentials/
+  )
+  assert.deepEqual(calls, ['https://advisories.example.test/feed.json'])
+})
+
+test('bounds redirect chains', async () => {
+  let calls = 0
+  const fetchImpl = async () => {
+    calls += 1
+    return new Response(null, { status: 302, headers: { location: '/next' } })
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(fetchImpl, 'https://advisories.example.test/feed.json'),
+    /redirect limit/
+  )
+  assert.equal(calls, 6)
 })

@@ -790,7 +790,12 @@ secret_minimum_length() {
 # their historical minimum length.
 installer_secret_minimum_for_key() {
   local key=$1
-  if installer_secret_key_is_declared "$key"; then
+  # Built-in secrets keep their historical minimum even when a manifest
+  # declares them — both loaders permit declaring a built-in key, and the
+  # declaration must not silently downgrade PLANE_ADMIN_TOKEN or
+  # POSTGRES_PASSWORD from 32/16 characters to a brute-forceable 1. Only
+  # declared non-built-in keys get the add-only non-emptiness contract.
+  if ! installer_secret_key_is_builtin "$key" && installer_secret_key_is_declared "$key"; then
     printf '1'
   else
     secret_minimum_length "$key"
@@ -1219,7 +1224,11 @@ render_env_content() {
   # layer docker-compose.all-in-one.containers.yml on every compose call.
   if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
     content+='OPENFLARE_ENABLE_CONTAINERS=1'$'\n'
-    content+="OF_CONTAINER_INTERCEPTOR_IMAGE=$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE"$'\n'
+    # Single-quoted like the age recipients: bash-sourcing consumers must
+    # never evaluate the text as shell, and compose/dotenv_get strip the
+    # quotes. The digest validator already forbids every character that
+    # could matter — this is the render-side half of the contract.
+    content+="OF_CONTAINER_INTERCEPTOR_IMAGE='$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE'"$'\n'
     content+="OF_CONTAINER_RUNTIME=$OPENFLARE_CONTAINER_RUNTIME"$'\n'
     content+="OF_CONTAINER_ALLOW_RUNC_DEV=$OPENFLARE_CONTAINER_ALLOW_RUNC_DEV"$'\n'
     content+="OF_DOCKER_SOCKET_GID=${INSTALLER_DOCKER_SOCKET_GID:-}"$'\n'

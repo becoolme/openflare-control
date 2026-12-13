@@ -48,6 +48,7 @@ export interface TemplateOutput {
   readonly env?: string
   readonly internal?: string
   readonly public?: string
+  readonly unverifiedPublic?: string
 }
 
 export interface TemplateOutputs {
@@ -377,7 +378,8 @@ export function templateConnection(
   name: string,
   spec: Pick<ContainerSpec, 'env' | 'ports'>,
   publicEndpoint: { address: string; hostPort: number } | null,
-  password = '***'
+  password = '***',
+  allowUnverified = false
 ): TemplateConnection | null {
   const t = containerTemplate(templateId)
   if (!t) return null
@@ -397,6 +399,7 @@ export function templateConnection(
     database: database ?? '',
   }
   if (publicEndpoint) {
+    vars.publicAddress = publicEndpoint.address
     vars.publicHost = hostOf(publicEndpoint.address)
     vars.publicPort = String(publicEndpoint.hostPort)
   }
@@ -404,16 +407,18 @@ export function templateConnection(
     template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
   const internal = render(t.outputs.url.internal ?? '')
   // Templates that cannot offer a verified-TLS public path (Redis, MongoDB,
-  // MariaDB, MySQL) omit the public form entirely; rendering it anyway would
-  // hand out credentials over a cleartext endpoint. Returning null keeps
-  // credentials and client hints on the internal form instead of rendering
-  // an empty string.
-  const publicUrl = publicEndpoint && t.outputs.url.public ? render(t.outputs.url.public) : null
+  // MariaDB) omit the public form entirely; rendering it anyway would hand out
+  // credentials over a cleartext endpoint. PostgreSQL and MySQL only carry an
+  // `unverifiedPublic` form, rendered when the port owner opted in. Returning
+  // null keeps credentials and client hints on the internal form instead of
+  // rendering an empty string.
+  const { url, cli: command } = t.outputs
+  const form = url.public ? 'public' : allowUnverified ? 'unverifiedPublic' : null
+  const pattern = form && url[form]
+  const publicUrl = publicEndpoint && pattern ? render(pattern) : null
   vars.internalUrl = internal
   if (publicUrl) vars.publicUrl = publicUrl
-  const cliTemplate =
-    publicUrl && t.outputs.cli.public ? t.outputs.cli.public : (t.outputs.cli.internal ?? '')
-  const cli = render(cliTemplate)
+  const cli = render((publicUrl && form ? command[form] : undefined) ?? command.internal ?? '')
   return { internal, public: publicUrl, cli }
 }
 

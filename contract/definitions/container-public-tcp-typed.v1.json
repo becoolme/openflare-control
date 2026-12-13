@@ -8,7 +8,7 @@
       "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
       "method": "PATCH",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
-      "fields": ["allowCidrs", "confirmOpenToInternet"],
+      "fields": ["allowCidrs", "showUnverifiedConnection", "confirmOpenToInternet"],
       "owner": "containers",
       "basis": {
         "kind": "status-quo"
@@ -32,7 +32,7 @@
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
-      "fields": ["allowCidrs", "confirmOpenToInternet", "portName"],
+      "fields": ["allowCidrs", "showUnverifiedConnection", "confirmOpenToInternet", "portName"],
       "owner": "containers",
       "basis": {
         "kind": "status-quo"
@@ -80,6 +80,7 @@
       "fields": [
         "containers[].publicPorts[].address",
         "containers[].publicPorts[].allowCidrs[]",
+        "containers[].publicPorts[].showUnverifiedConnection",
         "containers[].publicPorts[].createdAt",
         "containers[].publicPorts[].createdBy",
         "containers[].publicPorts[].hostPort",
@@ -94,6 +95,7 @@
         "containers[].template.connection.public",
         "containers[].template.id",
         "containers[].template.major",
+        "containers[].template.unverifiedConnectionPort",
         "containers[].template.passwordEnv"
       ],
       "owner": "containers",
@@ -109,6 +111,7 @@
       "fields": [
         "container.publicPorts[].address",
         "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].showUnverifiedConnection",
         "container.publicPorts[].createdAt",
         "container.publicPorts[].createdBy",
         "container.publicPorts[].hostPort",
@@ -123,6 +126,7 @@
         "container.template.connection.public",
         "container.template.id",
         "container.template.major",
+        "container.template.unverifiedConnectionPort",
         "container.template.passwordEnv"
       ],
       "owner": "containers",
@@ -138,6 +142,7 @@
       "fields": [
         "publicPorts[].address",
         "publicPorts[].allowCidrs[]",
+        "publicPorts[].showUnverifiedConnection",
         "publicPorts[].createdAt",
         "publicPorts[].createdBy",
         "publicPorts[].hostPort",
@@ -161,6 +166,7 @@
       "fields": [
         "container.publicPorts[].address",
         "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].showUnverifiedConnection",
         "container.publicPorts[].createdAt",
         "container.publicPorts[].createdBy",
         "container.publicPorts[].hostPort",
@@ -175,6 +181,7 @@
         "container.template.connection.public",
         "container.template.id",
         "container.template.major",
+        "container.template.unverifiedConnectionPort",
         "container.template.passwordEnv"
       ],
       "owner": "containers",
@@ -190,6 +197,7 @@
       "fields": [
         "publicPort.address",
         "publicPort.allowCidrs[]",
+        "publicPort.showUnverifiedConnection",
         "publicPort.createdAt",
         "publicPort.createdBy",
         "publicPort.hostPort",
@@ -217,6 +225,7 @@
         "connection.public",
         "container.publicPorts[].address",
         "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].showUnverifiedConnection",
         "container.publicPorts[].createdAt",
         "container.publicPorts[].createdBy",
         "container.publicPorts[].hostPort",
@@ -231,6 +240,7 @@
         "container.template.connection.public",
         "container.template.id",
         "container.template.major",
+        "container.template.unverifiedConnectionPort",
         "container.template.passwordEnv",
         "generatedSecrets[].name",
         "generatedSecrets[].value"
@@ -248,6 +258,7 @@
       "fields": [
         "container.publicPorts[].address",
         "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].showUnverifiedConnection",
         "container.publicPorts[].createdAt",
         "container.publicPorts[].createdBy",
         "container.publicPorts[].hostPort",
@@ -262,6 +273,7 @@
         "container.template.connection.public",
         "container.template.id",
         "container.template.major",
+        "container.template.unverifiedConnectionPort",
         "container.template.passwordEnv"
       ],
       "owner": "containers",
@@ -277,6 +289,7 @@
       "fields": [
         "publicPort.address",
         "publicPort.allowCidrs[]",
+        "publicPort.showUnverifiedConnection",
         "publicPort.createdAt",
         "publicPort.createdBy",
         "publicPort.hostPort",

@@ -104,6 +104,13 @@ const ingress8080 = `  ingress:
       ports:
         - { port: 8080, protocol: TCP }`
 
+// cell-controller health port, scoped to a single node address exactly as
+// the rendered base policy must be once its REPLACE_ME entries are filled.
+const probeIngress9090 = `    - from:
+        - ipBlock: { cidr: 10.0.0.5/32 }
+      ports:
+        - { port: 9090, protocol: TCP }`
+
 const dataEgressBody = `  egress:
     - to:
         - namespaceSelector:
@@ -370,7 +377,7 @@ test(
         // CIDR is already covered by the range-based except list.
         annotations: `  annotations:
     openflare.io/tenant-egress-cluster-cidrs: '10.0.0.0/16,10.244.0.0/16'`,
-        body: `${ingress8080}\n${publicEgressBody()}`,
+        body: `${ingress8080}\n${probeIngress9090}\n${publicEgressBody()}`,
       }) +
       dataEgressGood()
     assert.deepEqual(validateRendered(rendered), [])

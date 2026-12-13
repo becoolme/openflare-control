@@ -22,6 +22,7 @@ describe('build-cache configuration', () => {
       ttlMs: 168 * 3_600_000,
       targetPercent: 90,
       perOwnerMaxBytes: 0,
+      perOwnerMaxEntries: 64,
       evictionIntervalMs: 900_000,
       workerIdleMs: 600_000,
       filesystemTotalBytes: FILESYSTEM,
@@ -71,6 +72,7 @@ describe('build-cache configuration', () => {
       BUILD_CACHE_TTL_HOURS: '24',
       BUILD_CACHE_TARGET_PERCENT: '50',
       BUILD_CACHE_PER_OWNER_MAX_BYTES: '1024',
+      BUILD_CACHE_PER_OWNER_MAX_ENTRIES: '32',
       BUILD_CACHE_EVICTION_INTERVAL_MS: '5000',
       BUILD_CACHE_WORKER_IDLE_MS: '60000',
     })
@@ -82,6 +84,7 @@ describe('build-cache configuration', () => {
       ttlMs: 24 * 3_600_000,
       targetPercent: 50,
       perOwnerMaxBytes: 1024,
+      perOwnerMaxEntries: 32,
       evictionIntervalMs: 5000,
       workerIdleMs: 60_000,
       capBytes: 25 * GIB,
@@ -100,6 +103,8 @@ describe('build-cache configuration', () => {
     ['BUILD_CACHE_TARGET_PERCENT', '0'],
     ['BUILD_CACHE_TARGET_PERCENT', '101'],
     ['BUILD_CACHE_PER_OWNER_MAX_BYTES', '-5'],
+    ['BUILD_CACHE_PER_OWNER_MAX_ENTRIES', '-1'],
+    ['BUILD_CACHE_PER_OWNER_MAX_ENTRIES', '10001'],
     ['BUILD_CACHE_EVICTION_INTERVAL_MS', '10'],
     ['BUILD_CACHE_WORKER_IDLE_MS', '0'],
   ])('rejects %s=%s', (variable, value) => {

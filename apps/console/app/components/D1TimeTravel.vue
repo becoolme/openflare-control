@@ -70,6 +70,11 @@ const gated = computed(() => pendingOps.value.length > 0)
  *  until it drains (the initial schema query of the detail page is a pending
  *  op too, so a one-shot load would constantly show a stuck gate). */
 let gatePoll: ReturnType<typeof setTimeout> | null = null
+// Clearing only the pending timer is not enough: a loadOps already in flight
+// reschedules from its .finally after disposal. The disposed flag mirrors the
+// settings.vue/deployments.vue poll guards so no timer is ever armed again
+// once the scope is gone.
+let gatePollDisposed = false
 watch(
   gated,
   (isGated) => {
@@ -79,6 +84,7 @@ watch(
     }
     if (isGated) {
       const tick = () => {
+        if (gatePollDisposed) return
         gatePoll = setTimeout(() => {
           void loadOps().finally(tick)
         }, 2_500)
@@ -92,6 +98,7 @@ watch(
   { immediate: true }
 )
 onScopeDispose(() => {
+  gatePollDisposed = true
   if (gatePoll) clearTimeout(gatePoll)
 })
 

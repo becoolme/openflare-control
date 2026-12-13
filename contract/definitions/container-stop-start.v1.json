@@ -48,6 +48,7 @@
         "container.projectName",
         "container.publicPorts[].address",
         "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].showUnverifiedConnection",
         "container.publicPorts[].createdAt",
         "container.publicPorts[].createdBy",
         "container.publicPorts[].hostPort",
@@ -66,6 +67,7 @@
         "container.template.connection.public",
         "container.template.id",
         "container.template.major",
+        "container.template.unverifiedConnectionPort",
         "container.template.passwordEnv",
         "container.updatedAt",
         "revision"
@@ -106,6 +108,7 @@
         "container.projectName",
         "container.publicPorts[].address",
         "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].showUnverifiedConnection",
         "container.publicPorts[].createdAt",
         "container.publicPorts[].createdBy",
         "container.publicPorts[].hostPort",
@@ -124,6 +127,7 @@
         "container.template.connection.public",
         "container.template.id",
         "container.template.major",
+        "container.template.unverifiedConnectionPort",
         "container.template.passwordEnv",
         "container.updatedAt",
         "revision"

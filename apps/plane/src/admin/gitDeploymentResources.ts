@@ -93,6 +93,8 @@ function conflict(message: string): never {
 }
 
 const BINDING_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
+const MAX_RESOURCE_BINDINGS = 64
+
 const RESOURCE_ID_SHAPE = /^[a-z0-9]{26}$/
 const PLANE_WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 const SERVICE_RESOURCE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -802,6 +804,35 @@ async function translateBindings(
     out.push(binding)
   }
 
+  // Count logical binding entries before any lookup or creation. Every
+  // object-family entry and capability-array item either produces exactly
+  // one output binding or rejects the request, so a total beyond the cap
+  // can never be accepted — enforcing it up front keeps an oversized
+  // manifest from costing a database round trip (or a resource creation)
+  // per entry inside the job-row lock before the same rejection.
+  let logicalEntries = 0
+  for (const key of [
+    'kv',
+    'r2',
+    'd1',
+    'queue',
+    'service',
+    'secretsStore',
+    'sendEmail',
+    'ratelimit',
+    'analyticsEngine',
+  ] as const) {
+    const value = bindings[key]
+    if (isPlainObject(value)) logicalEntries += Object.keys(value).length
+  }
+  for (const key of ['workerLoaders', 'unsafeEvals', 'images', 'browser', 'ai'] as const) {
+    const value = bindings[key]
+    if (Array.isArray(value)) logicalEntries += value.length
+  }
+  if (logicalEntries > MAX_RESOURCE_BINDINGS) {
+    invalid(`control-plane deploy accepts at most ${MAX_RESOURCE_BINDINGS} resource bindings`)
+  }
+
   await translateKvFamily(ctx, objectEntries(bindings.kv, 'bindings.kv'), push)
   await translateR2Family(ctx, objectEntries(bindings.r2, 'bindings.r2'), push)
   await translateD1Family(ctx, objectEntries(bindings.d1, 'bindings.d1'), push)
@@ -824,8 +855,10 @@ async function translateBindings(
   translateCapabilityArray(bindings.browser, 'browser', 'BROWSER', 'browser', push)
   translateCapabilityArray(bindings.ai, 'ai', 'AI', 'ai', push)
 
-  if (out.length > 64) {
-    invalid('control-plane deploy accepts at most 64 resource bindings')
+  // Backstop: unreachable while every entry yields exactly one binding,
+  // but stays as the exactness guarantee should a family ever fan out.
+  if (out.length > MAX_RESOURCE_BINDINGS) {
+    invalid(`control-plane deploy accepts at most ${MAX_RESOURCE_BINDINGS} resource bindings`)
   }
   out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   return out

@@ -106,6 +106,8 @@ export interface BuildCacheConfig {
   readonly ttlMs: number
   readonly targetPercent: number
   readonly perOwnerMaxBytes: number
+  /** Retained identities per owner; `0` disables the ceiling. */
+  readonly perOwnerMaxEntries: number
   readonly evictionIntervalMs: number
   readonly workerIdleMs: number
   readonly filesystemTotalBytes: number
@@ -265,6 +267,8 @@ export interface BuildCacheEvictionInput {
   readonly ttlMs: number
   /** `0` disables the per-owner ceiling. */
   readonly perOwnerMaxBytes?: number
+  /** `0` disables the per-owner identity-count ceiling. */
+  readonly perOwnerMaxEntries?: number
   readonly now: number
   readonly protectedStorageIds?: readonly string[]
   /** Queued or building owners from the plane snapshot. */

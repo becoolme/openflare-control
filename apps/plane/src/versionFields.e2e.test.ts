@@ -32,6 +32,9 @@ class MemoryBundles implements BundleStore {
   async has(key: string) {
     return this.objects.has(key)
   }
+  async delete(key: string) {
+    this.objects.delete(key)
+  }
   async get(key: string) {
     const body = this.objects.get(key)
     if (!body) return null
@@ -51,6 +54,7 @@ maybe('version-scoped fields', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
   let app: ReturnType<typeof createApp>
+  const bundles = new MemoryBundles()
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `fields-${suffix}`
   const team = `team-${suffix}`
@@ -83,7 +87,7 @@ maybe('version-scoped fields', () => {
       metrics: testMetricsStore(),
       store,
       pool,
-      bundleStore: new MemoryBundles(),
+      bundleStore: bundles,
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('version-fields-signing-secret-0123456789abcdef'),
       secrets: SECRETS,
@@ -735,6 +739,76 @@ maybe('version-scoped fields', () => {
     expect(detail.worker.activeVersionId).toBe(active.versionId)
     expect(detail.activeCompatibility).toEqual({ date: policy.maxDate, flags: ['nodejs_compat'] })
   })
+  it('stores no bundle bytes or rows when a deploy-source deploy fails', async () => {
+    const target = 'reclaim-' + suffix
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + target + '/workers/app'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: false,
+      kv: true,
+      jsonBindings: true,
+    })
+    const source = (label: string) => ({
+      modules: [
+        { name: 'main.js', type: 'esModule', text: `// ${label}-${suffix}\nexport default {}` },
+      ],
+      compatibilityDate: '2025-04-01',
+      compatibilityFlags: ['nodejs_compat'],
+    })
+    const rows = async () =>
+      Number((await pool.query('select count(*) as n from plane_bundle_objects')).rows[0].n)
+
+    // Positive control: a successful deploy persists exactly one bundle.
+    const beforeSuccess = { bytes: bundles.objects.size, rows: await rows() }
+    const initial = await call('POST', path + '/deploy-source', source('initial'))
+    expect(initial.status, JSON.stringify(initial.body)).toBe(201)
+    expect(bundles.objects.size).toBe(beforeSuccess.bytes + 1)
+    expect(await rows()).toBe(beforeSuccess.rows + 1)
+
+    // A second successful deploy moves the active version forward.
+    const second = await call('POST', path + '/deploy-source', {
+      ...source('second'),
+      baseVersionId: initial.body.data.version.versionId,
+    })
+    expect(second.status, JSON.stringify(second.body)).toBe(201)
+
+    // Failing deploy one — rejected by the in-transaction concurrency
+    // check (the base version is stale now): no bytes are even written.
+    const beforeStale = { bytes: bundles.objects.size, rows: await rows() }
+    const stale = await call('POST', path + '/deploy-source', {
+      ...source('stale'),
+      baseVersionId: initial.body.data.version.versionId,
+    })
+    expect(stale.status).toBe(409)
+    expect(bundles.objects.size).toBe(beforeStale.bytes)
+    expect(await rows()).toBe(beforeStale.rows)
+
+    // Failing deploy two — passes every cheap check and is rejected deep
+    // inside version creation (the referenced K2 stream is not declared):
+    // the byte write already happened, so the failure cleanup must reclaim
+    // it and the registry row must roll back.
+    const beforeKv = { bytes: bundles.objects.size, rows: await rows() }
+    const broken = await call('POST', path + '/deploy-source', {
+      ...source('broken'),
+      bindings: [{ name: 'STREAM', type: 'K2', resourceId: 'k2-no-such-stream-0000000' }],
+    })
+    expect(broken.status).toBe(400)
+    expect(bundles.objects.size).toBe(beforeKv.bytes)
+    expect(await rows()).toBe(beforeKv.rows)
+
+    // The store still serves the successful deploys: cleanup never touches
+    // referenced digests.
+    const referenced = await pool.query(
+      'select count(*)::int as n from plane_versions v join plane_bundle_objects b on b.digest=v.bundle_sha256 where v.worker_id=$1',
+      [`${target}:app`]
+    )
+    expect(Number(referenced.rows[0].n)).toBeGreaterThanOrEqual(2)
+  })
+
   it('edits typed variables on the existing bundle with an active-version fence', async () => {
     const target = 'json-' + suffix
     const root = '/api/v1/cells/' + target

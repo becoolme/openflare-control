@@ -12,6 +12,7 @@ import {
   AdvisoryFeedError,
   advisoryPayloadDigest,
   evaluateAdvisories,
+  fetchWithValidatedHttpsRedirects,
   normalizeAdvisoryDigests,
   parseAndVerifyAdvisoryFeed,
 } from 'openflare-advisory-feed'
@@ -54,6 +55,15 @@ function statePayloadDigest(state) {
   } catch {
     return null
   }
+}
+
+function advisoryStateError(code, condition, cause = undefined) {
+  const error = new Error(
+    `advisory feed state is ${condition}; refusing to replace it because the persisted revision floor is unknown`
+  )
+  error.code = code
+  error.cause = cause
+  return error
 }
 
 function parseInstalledDigests(raw) {
@@ -122,30 +132,17 @@ export class AdvisoryFeedStore {
       text = await readFile(this.stateFile, 'utf8')
     } catch (error) {
       if (error?.code === 'ENOENT') return null
-      // An unreadable state file drops the persisted revision floor, so the
-      // next refresh accepts any correctly signed revision. Say so loudly.
-      console.warn(
-        `[openflare-updater] advisory feed state ${this.stateFile} is unreadable; the revision floor is reset:`,
-        error instanceof Error ? error.message : error
-      )
-      return null
+      throw advisoryStateError('ADVISORY_STATE_UNREADABLE', 'unreadable', error)
     }
     let parsed
     try {
       parsed = JSON.parse(text)
     } catch (error) {
-      console.warn(
-        `[openflare-updater] advisory feed state ${this.stateFile} is not valid JSON; the revision floor is reset:`,
-        error instanceof Error ? error.message : error
-      )
-      return null
+      throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt', error)
     }
-    const revision = Number(parsed?.revision)
+    const revision = parsed?.revision
     if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(revision) || revision < 1) {
-      console.warn(
-        `[openflare-updater] advisory feed state ${this.stateFile} has no valid revision; the revision floor is reset`
-      )
-      return null
+      throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt')
     }
     return { revision, envelope: parsed.envelope, fetchedAt: parsed.fetchedAt ?? null }
   }
@@ -157,19 +154,11 @@ export class AdvisoryFeedStore {
   }
 
   async fetchEnvelope() {
-    const response = await this.fetchImpl(this.config.feedUrl, {
+    const response = await fetchWithValidatedHttpsRedirects(this.fetchImpl, this.config.feedUrl, {
       headers: { accept: 'application/json', 'user-agent': 'openflare-updater-advisories/1' },
-      redirect: 'follow',
       signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     })
     if (!response.ok) throw new Error(`advisory feed fetch failed: HTTP ${response.status}`)
-    if (response.url) {
-      const finalUrl = new URL(response.url)
-      if (finalUrl.protocol !== 'https:') {
-        await response.body?.cancel?.().catch?.(() => undefined)
-        throw new Error('advisory feed redirected to a non-https URL')
-      }
-    }
     const body = await readBoundedResponseBody(response, FEED_MAX_BYTES, 'advisory feed')
     return body.toString('utf8')
   }
@@ -212,7 +201,20 @@ export class AdvisoryFeedStore {
         advisories: [],
       }
     }
-    const state = await this.readState()
+    let state
+    try {
+      state = await this.readState()
+    } catch (error) {
+      if (error?.code !== 'ADVISORY_STATE_UNREADABLE' && error?.code !== 'ADVISORY_STATE_CORRUPT') {
+        throw error
+      }
+      return {
+        status: 'unavailable',
+        error: `advisory feed unavailable: ${error.message}`,
+        feed: null,
+        advisories: [],
+      }
+    }
     if (!state) {
       return {
         status: 'unavailable',

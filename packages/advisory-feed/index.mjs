@@ -261,7 +261,12 @@ export function verifySignedAdvisoryFeed(
   if (!isPlainObject(raw)) fail('ADVISORY_FEED_INVALID', 'signed feed must be an object')
   if (raw.schemaVersion !== 1) fail('ADVISORY_FEED_INVALID', 'unsupported envelope schemaVersion')
   if (raw.algorithm !== 'ed25519') fail('ADVISORY_FEED_INVALID', 'unsupported signature algorithm')
-  if (typeof raw.keyId !== 'string' || !raw.keyId) fail('ADVISORY_FEED_INVALID', 'missing keyId')
+  // The keyId is embedded in error messages that updaters log verbatim, so
+  // it must never carry control characters — this allowlist matches the
+  // shape the signing tooling already enforces when issuing feeds.
+  if (typeof raw.keyId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(raw.keyId)) {
+    fail('ADVISORY_FEED_INVALID', 'missing or malformed keyId')
+  }
   const trusted = trustedKeys?.[raw.keyId]
   if (typeof trusted !== 'string' || !trusted) {
     fail('ADVISORY_FEED_UNKNOWN_KEY', `feed is signed by an untrusted key: ${raw.keyId}`)
@@ -611,4 +616,61 @@ export function evaluateAdvisories(feed, { version: installedVersion, digests = 
 
 export function normalizeAdvisoryDigests(input) {
   return normalizeDigests(input)
+}
+
+const ADVISORY_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const DEFAULT_MAX_REDIRECTS = 5
+
+function credentialFreeHttpsUrl(raw, base, initial) {
+  let url
+  try {
+    url = base === undefined ? new URL(raw) : new URL(raw, base)
+  } catch {
+    throw new Error(
+      initial ? 'advisory feed URL is invalid' : 'advisory feed redirect target is invalid'
+    )
+  }
+  if (url.protocol !== 'https:') {
+    throw new Error(
+      initial ? 'advisory feed URL must use https' : 'advisory feed redirected to a non-https URL'
+    )
+  }
+  if (url.username || url.password) {
+    throw new Error(
+      initial
+        ? 'advisory feed URL must not embed credentials'
+        : 'advisory feed redirect target must not embed credentials'
+    )
+  }
+  return url.toString()
+}
+
+async function cancelResponseBody(response) {
+  const body = response.body
+  if (body && typeof body.cancel === 'function') await body.cancel().catch(() => undefined)
+}
+
+export async function fetchWithValidatedHttpsRedirects(
+  fetchImpl,
+  feedUrl,
+  init = {},
+  { maxRedirects = DEFAULT_MAX_REDIRECTS } = {}
+) {
+  if (typeof fetchImpl !== 'function') throw new Error('a fetch implementation is required')
+  if (!Number.isSafeInteger(maxRedirects) || maxRedirects < 0) {
+    throw new Error('maxRedirects must be a non-negative integer')
+  }
+  let url = credentialFreeHttpsUrl(feedUrl, undefined, true)
+  for (let redirects = 0; ; redirects++) {
+    const response = await fetchImpl(url, { ...init, redirect: 'manual' })
+    if (!ADVISORY_REDIRECT_STATUSES.has(response.status)) {
+      if (response.url) credentialFreeHttpsUrl(response.url, undefined, false)
+      return response
+    }
+    await cancelResponseBody(response)
+    if (redirects >= maxRedirects) throw new Error('advisory feed exceeded the redirect limit')
+    const location = response.headers?.get?.('location')
+    if (!location) throw new Error('advisory feed redirect is missing a location')
+    url = credentialFreeHttpsUrl(location, url, false)
+  }
 }

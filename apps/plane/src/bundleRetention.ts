@@ -158,6 +158,47 @@ async function deleteBundleObject(
 }
 
 /**
+ * Best-effort byte cleanup for a deploy that stored bundle bytes and then
+ * failed before its transaction committed. The registry row rolls back with
+ * that transaction, so the digest is collectable exactly while no committed
+ * registry row or version names it. Publications need no separate probe:
+ * every publication that names a digest keeps the registry row alive under
+ * the sweep's live-set rule, so the row exists whenever a publication does.
+ * The plane-bundles lock serializes the check+delete with in-flight
+ * same-digest deploys — and because registration precedes the byte write in
+ * those deploys, a deploy that still intends to use the digest either holds
+ * the lock here (its row is committed before cleanup re-checks) or rewrites
+ * the bytes with its own unconditional put afterwards.
+ */
+export async function deleteFailedDeployBytes(
+  pool: Pool,
+  store: BundleStore,
+  digest: string
+): Promise<boolean> {
+  if (!store.delete || !/^[0-9a-f]{64}$/.test(digest)) return false
+  const client = await pool.connect()
+  try {
+    // Serializes with bundle registration, version admission and the
+    // retention sweep, which all take the same key.
+    await client.query('select pg_advisory_lock(hashtextextended($1,0))', [BUNDLE_MUTATION_LOCK])
+    const { rows } = await client.query(
+      `select exists(select 1 from plane_bundle_objects b where b.digest=$1)
+           or exists(select 1 from plane_versions v where v.bundle_sha256=$1)
+         as referenced`,
+      [digest]
+    )
+    if ((rows[0] as { referenced?: unknown } | undefined)?.referenced !== false) return false
+    await store.delete(bundleKeyFor(digest))
+    return true
+  } finally {
+    await client
+      .query('select pg_advisory_unlock(hashtextextended($1,0))', [BUNDLE_MUTATION_LOCK])
+      .catch(() => undefined)
+    client.release()
+  }
+}
+
+/**
  * GC registry rows and backing bytes whose last reference disappeared. The
  * grace window keeps a just-uploaded-but-not-yet-deployed bundle (failed
  * deploy, retry) from being reclaimed in the same pass.
