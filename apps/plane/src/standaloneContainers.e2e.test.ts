@@ -1569,6 +1569,7 @@ maybe('standalone containers e2e', () => {
     const before = await collectRenderInputs(pool, cell, cipher)
     expect(before.containerRegistry?.[ref]).toEqual({
       schema: 'of-container-registry-credential/v1',
+      tenantId: team,
       registry: 'ghcr.io',
       username: 'bot',
       password: 'pat-1',
@@ -1587,8 +1588,11 @@ maybe('standalone containers e2e', () => {
     expect(rotated.status).toBe(200)
     expect(rotated.body.data.revision).toBe(2)
     const after = await collectRenderInputs(pool, cell, cipher)
-    expect(after.containerRegistry?.[ref]?.password).toBe('pat-2')
-    expect(after.containerRegistry?.[ref]?.credentialRevision).toBe(2)
+    expect(after.containerRegistry?.[ref]).toMatchObject({
+      tenantId: team,
+      password: 'pat-2',
+      credentialRevision: 2,
+    })
     expect(after.fingerprint).not.toBe(before.fingerprint)
 
     expect((await call('DELETE', `${creds}/${ref}`)).status).toBe(409)

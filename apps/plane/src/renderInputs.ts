@@ -15,6 +15,7 @@ import { decryptEnvSnapshot } from './containerRollbackState.js'
  * team credential's `credentialRef`. */
 export interface ContainerRegistryInput {
   schema: 'of-container-registry-credential/v1'
+  tenantId: string
   registry: string
   username: string
   password: string
@@ -347,6 +348,7 @@ export async function collectRenderInputs(
   // credential, whatever ref string it carries.
   const registryRows = await pool.query<{
     credential_ref: string
+    team_id: string
     registry: string
     username: string
     password: string
@@ -384,7 +386,7 @@ export async function collectRenderInputs(
         where mig.target_cell_id=$1 and mig.state = any($2::text[])
           and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
      )
-     select distinct r.credential_ref, r.registry, r.username, r.password,
+     select distinct r.credential_ref, r.team_id, r.registry, r.username, r.password,
             r.repository_prefix, r.revision
        from refs join plane_registry_credentials r
          on r.credential_ref=refs.ref and r.team_id=refs.team_id
@@ -395,6 +397,7 @@ export async function collectRenderInputs(
   for (const row of registryRows.rows)
     containerRegistry[row.credential_ref] = {
       schema: 'of-container-registry-credential/v1',
+      tenantId: row.team_id,
       registry: row.registry,
       username: row.username,
       password: secrets.decrypt(row.password),

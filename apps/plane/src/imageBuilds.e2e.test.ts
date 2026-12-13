@@ -1154,6 +1154,7 @@ maybe('internal image-build runner queue e2e', () => {
     const render = await collectRenderInputs(pool, cell, secrets)
     expect(render.containerRegistry?.[row.credential_ref]).toEqual({
       schema: 'of-container-registry-credential/v1',
+      tenantId: team,
       registry: REGISTRY,
       username: expectedPull.username,
       password: expectedPull.password,
@@ -1323,6 +1324,7 @@ maybe('internal image-build runner queue e2e', () => {
     expect(rotated.revision).toBe(afterRotation.max_revision)
     const rotatedRender = await collectRenderInputs(pool, cell, secrets)
     expect(rotatedRender.containerRegistry?.[row.credential_ref]).toMatchObject({
+      tenantId: team,
       credentialRevision: 2,
       username: buildRegistryCredential(rotatedCredentialSecret, {
         purpose: 'pull',
@@ -1349,6 +1351,7 @@ maybe('internal image-build runner queue e2e', () => {
     expect(secondCellCause.rows[0].cause).toBe('CONTAINER_BUILD_REGISTRY_CREDENTIAL_ROTATED')
     const secondCellRender = await collectRenderInputs(pool, secondCell, secrets)
     expect(secondCellRender.containerRegistry?.[row.credential_ref]).toMatchObject({
+      tenantId: team,
       credentialRevision: 2,
       password: buildRegistryCredential(rotatedCredentialSecret, {
         purpose: 'pull',
