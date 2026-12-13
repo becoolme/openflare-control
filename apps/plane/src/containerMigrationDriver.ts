@@ -554,16 +554,19 @@ async function settleExecution(
     const publicationRevision =
       result.publicationRevision ?? prepared.resumption?.publicationRevision ?? null
     // A periodic reconciler may observe the same unfinished external evidence
-    // many times. Only the transition into PENDING or changed progress is an
-    // event; otherwise polling would append an unbounded event stream even
-    // though neither the step nor the migration changed.
+    // many times, and a tenant-controlled workload can make that evidence
+    // change on every sweep by flapping readiness. Persist the latest progress
+    // on the step row, but append the PENDING event only on the transition into
+    // PENDING. Otherwise polling would grow the shared append-only event table
+    // without bound even though the step never reached a new status.
+    const previousPending = prepared.resumption?.status === 'PENDING' ? prepared.resumption : null
     const unchanged =
-      prepared.resumption?.status === 'PENDING' &&
-      canonicalContainerMigrationJson(prepared.resumption.output) ===
+      previousPending !== null &&
+      canonicalContainerMigrationJson(previousPending.output) ===
         canonicalContainerMigrationJson(output) &&
-      prepared.resumption.cellOpId === cellOpId &&
-      prepared.resumption.publicationCellId === publicationCellId &&
-      prepared.resumption.publicationRevision === publicationRevision
+      previousPending.cellOpId === cellOpId &&
+      previousPending.publicationCellId === publicationCellId &&
+      previousPending.publicationRevision === publicationRevision
     if (!unchanged) {
       await tx.updateStepAttempt(prepared.stepKey, prepared.attempt, {
         status: 'PENDING',
@@ -574,13 +577,15 @@ async function settleExecution(
         publicationRevision,
         finished: false,
       })
-      await tx.appendMigrationEvent(migration, {
-        kind: 'step',
-        stepKey: prepared.stepKey,
-        attempt: prepared.attempt,
-        status: 'PENDING',
-        details: { output },
-      })
+      if (previousPending === null) {
+        await tx.appendMigrationEvent(migration, {
+          kind: 'step',
+          stepKey: prepared.stepKey,
+          attempt: prepared.attempt,
+          status: 'PENDING',
+          details: { output },
+        })
+      }
     }
     return { kind: 'pending', ...base }
   }

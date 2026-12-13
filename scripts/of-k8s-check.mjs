@@ -1562,43 +1562,81 @@ function ipBlockIsSingleAddress(ipBlock) {
 
 /// MIG-9: trusted TCP-peer CIDRs from the rendered of-host.toml —
 /// `forwardedProtoTrusted` and `clientIp.trustedCidrs` are the two
-/// peer-trust lists the ingress honors; the NP `from` set must stay
-/// inside their union (NP is authoritative on disagreement — a source
-/// it admits but the toml does NOT trust is drift, fail closed).
-function trustedIngressCidrs(docs) {
-  const out = []
+/// peer-trust lists the ingress honors. When either list is nonempty,
+/// ipBlock peers must stay inside their union (NP is authoritative on
+/// disagreement — a source it admits but the toml does NOT trust is
+/// drift, fail closed). Each entry keeps its field name so
+/// reverse-containment failures say which trust list is too broad.
+function ingressTrustState(docs) {
+  const entries = []
+  let requiresForwardedProtoTrusted = false
+  let requiresClientIpTrusted = false
   for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
     for (const [k, v] of Object.entries(d.data ?? {})) {
       if (k !== 'of-host.toml') continue
       try {
         const toml = parseToml(String(v))
-        for (const c of toml?.ingress?.forwardedProtoTrusted ?? []) out.push(c)
-        for (const c of toml?.ingress?.clientIp?.trustedCidrs ?? []) out.push(c)
+        const ingress = toml?.ingress ?? {}
+        if (ingress.forwardedProto === 'trusted-proxy-header') {
+          requiresForwardedProtoTrusted = true
+        }
+        if (['trusted-xff', 'cloudflare'].includes(ingress.clientIp?.mode)) {
+          requiresClientIpTrusted = true
+        }
+        for (const c of ingress.forwardedProtoTrusted ?? []) {
+          entries.push({ cidr: String(c), field: 'ingress.forwardedProtoTrusted' })
+        }
+        for (const c of ingress.clientIp?.trustedCidrs ?? []) {
+          entries.push({ cidr: String(c), field: 'ingress.clientIp.trustedCidrs' })
+        }
       } catch {
         // unparseable toml is configContractFailures' business — here
         // an unresolvable trust set simply admits nothing.
       }
     }
   }
-  return out
+  return { entries, requiresForwardedProtoTrusted, requiresClientIpTrusted }
+}
+
+/// True when a CIDR string names exactly one IP address.
+function cidrIsSingleAddress(cidr) {
+  return ipBlockIsSingleAddress({ cidr })
+}
+
+/// True when two CIDR strings name the same single-address network.
+/// Comparison goes through parseIp rather than string equality so v6
+/// canonicalization and IPv4-mapped forms cannot bypass containment.
+function cidrSameAddress(a, b) {
+  return cidrContainedBy(a, b) && cidrContainedBy(b, a)
+}
+
+/// True when a single-address ipBlock's admitted set still contains the
+/// exact trusted address (a matching `except` would make it empty).
+function ipBlockAdmitsExactAddress(ipBlock, cidr) {
+  return (
+    cidrSameAddress(ipBlock.cidr, cidr) &&
+    !(ipBlock.except ?? []).some((ex) => cidrSameAddress(ex, cidr))
+  )
 }
 
 /// MIG-8: tenant port :8080 must only be reachable from the front
 /// proxy. Without a `from:` any pod in the cluster could hit :8080 and
-/// forge the x-forwarded-* headers that of-host's forwardedProtoTrusted
-/// honors (trusted CIDRs = exactly the range this rule admits; the
-/// NetworkPolicy is authoritative on disagreement). Checked on parsed
-/// YAML only when the of-host policy renders — policy-only fixtures
-/// and renders without the policy are other checks' business. A
-/// Deployment of-host rendered with NetworkPolicies but NOT the
-/// of-host one means an overlay deleted it — fail closed. The named
-/// policy must also ATTACH to the of-host pod (namespace + podSelector
-/// matching the pod template labels + policyTypes covering Ingress):
-/// a retargeted selector attaches to no pod and its rules protect
-/// nothing, however valid they look.
+/// forge the x-forwarded-* headers that trusted ingress modes honor.
+/// Checked on parsed YAML only when the of-host policy renders —
+/// policy-only fixtures and renders without the policy are other
+/// checks' business. A Deployment of-host rendered with
+/// NetworkPolicies but NOT the of-host one means an overlay deleted it
+/// — fail closed.
+/// The named policy must also ATTACH to the of-host pod (namespace +
+/// podSelector matching the pod template labels + policyTypes covering
+/// Ingress): a retargeted selector attaches to no pod and its rules
+/// protect nothing, however valid they look.
 /// MIG-9: ipBlock peers are allowed for hostNetwork proxies (pod
 /// selectors never match host-network traffic) — each must be a single
-/// /32 or /128 address inside the toml's trusted CIDR set.
+/// /32 or /128 address inside the toml's trusted CIDR set. Reverse
+/// containment also applies: every trusted CIDR must itself be a
+/// single address exactly admitted by one of those ipBlocks, so a
+/// whole pod CIDR can never become a trusted-proxy set.
 export function tenantIngressNetpolFailures(rendered) {
   const out = []
   let docs
@@ -1624,6 +1662,8 @@ export function tenantIngressNetpolFailures(rendered) {
     out.push('NetworkPolicy of-host has no ingress rule covering tenant port 8080')
     return out
   }
+  const trust = ingressTrustState(docs)
+  const admittedProxyBlocks = []
   for (const r of covering) {
     const tag = 'NetworkPolicy of-host :8080 ingress'
     if (!Array.isArray(r.from) || !r.from.length) {
@@ -1640,18 +1680,18 @@ export function tenantIngressNetpolFailures(rendered) {
     // openflare-system pods, a bare namespaceSelector = every pod in that
     // namespace, and a broad ipBlock = a whole CIDR — none of those is
     // a pinned proxy.
-    const trusted = trustedIngressCidrs(docs)
     for (const peer of r.from) {
       if (peer?.ipBlock) {
-        if (!ipBlockIsSingleAddress(peer.ipBlock)) {
+        const singleAddress = ipBlockIsSingleAddress(peer.ipBlock)
+        if (singleAddress) admittedProxyBlocks.push(peer.ipBlock)
+        if (!singleAddress) {
           out.push(
             `${tag} ipBlock must be a single address (/32 or /128, single-address except only) — ${JSON.stringify(peer.ipBlock)}`
           )
-        } else if (!trusted.length) {
-          out.push(
-            `${tag} ipBlock ${peer.ipBlock.cidr} cannot be verified — of-host.toml carries no trusted ingress CIDRs`
-          )
-        } else if (!trusted.some((t) => cidrContainedBy(peer.ipBlock.cidr, t))) {
+        } else if (
+          trust.entries.length &&
+          !trust.entries.some((t) => cidrContainedBy(peer.ipBlock.cidr, t.cidr))
+        ) {
           out.push(
             `${tag} ipBlock ${peer.ipBlock.cidr} is outside the trusted CIDRs of of-host.toml (forwardedProtoTrusted ∪ clientIp.trustedCidrs) — NP/toml drift`
           )
@@ -1663,6 +1703,42 @@ export function tenantIngressNetpolFailures(rendered) {
           `${tag} \`from:\` peers must be namespaceSelector+podSelector pairs or single-address ipBlocks — no bare selectors or broad CIDRs`
         )
       }
+    }
+  }
+  // Reverse containment: trusting a whole pod CIDR would let every pod
+  // that can reach :8080 choose trusted-proxy headers, while a selector
+  // peer cannot prove which dynamic pod IPs the static toml meant.
+  // Trusted entries therefore must be single addresses exactly mirrored
+  // by single-address ipBlock peers in the admission set.
+  if (
+    trust.requiresForwardedProtoTrusted &&
+    !trust.entries.some((t) => t.field === 'ingress.forwardedProtoTrusted')
+  ) {
+    out.push(
+      'of-host.toml enables trusted-proxy-header but carries no trusted ingress CIDRs in ingress.forwardedProtoTrusted'
+    )
+  }
+  if (
+    trust.requiresClientIpTrusted &&
+    !trust.entries.some((t) => t.field === 'ingress.clientIp.trustedCidrs')
+  ) {
+    out.push(
+      'of-host.toml enables client-IP trust but carries no trusted ingress CIDRs in ingress.clientIp.trustedCidrs'
+    )
+  }
+  const seenTrusted = new Set()
+  for (const { cidr, field } of trust.entries) {
+    const key = `${field}\0${cidr}`
+    if (seenTrusted.has(key)) continue
+    seenTrusted.add(key)
+    if (!cidrIsSingleAddress(cidr)) {
+      out.push(
+        `of-host.toml ${field} entry ${cidr} fails reverse containment — trusted ingress CIDRs must be single addresses (/32 or /128) exactly admitted by NetworkPolicy of-host :8080 ipBlock peers`
+      )
+    } else if (!admittedProxyBlocks.some((block) => ipBlockAdmitsExactAddress(block, cidr))) {
+      out.push(
+        `of-host.toml ${field} entry ${cidr} fails reverse containment — NetworkPolicy of-host :8080 has no exactly matching single-address ipBlock peer`
+      )
     }
   }
   return out
@@ -2354,6 +2430,136 @@ export function ofSqlDataPlaneNetpolFailures(rendered) {
   return out
 }
 
+/// SSRF-by-shape: the tenant public egress rules deny cluster space by
+/// RANGE only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, ...).
+/// A node whose address (or a pod CIDR) is public-shaped is outside every
+/// one of those ranges, so the range-based `except` lists never exclude it
+/// and tenant fetch()/connect() can reach node-hosted services on TCP
+/// 43/80/443. The base `of-host` policy therefore carries a MANDATORY
+/// kustomize patch point: annotation
+/// `openflare.io/tenant-egress-cluster-cidrs` lists the cluster's node
+/// addresses/CIDRs and pod CIDR (comma separated, IP or CIDR per entry).
+/// This check requires the annotation in a deployable render and requires
+/// every declared entry to be covered by the public ipBlock `except`
+/// lists; a public-shaped entry that is missing is reported as such so the
+/// operator sees that no private-range deny protects it.
+export const TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION = 'openflare.io/tenant-egress-cluster-cidrs'
+
+export function tenantEgressClusterCidrFailures(rendered, { template = false } = {}) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const hostPolicies = docs.filter(
+    (d) =>
+      d.kind === 'NetworkPolicy' &&
+      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
+  )
+  if (!hostPolicies.length) return out // the egress check reports the missing policy
+  const tag = 'NetworkPolicy of-host'
+
+  const declared = new Map()
+  for (const np of hostPolicies) {
+    const value = np.metadata?.annotations?.[TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION]
+    if (value !== undefined && value !== null) declared.set(String(value).trim(), np.metadata?.name)
+  }
+  if (!declared.size) {
+    if (template) return out
+    out.push(
+      `${tag} has no ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} annotation — the cluster's node addresses and pod CIDR are undeclared, so tenant egress to a public-shaped node address cannot be reviewed; patch the required overlay patch point (docs/kubernetes.md "Tenant egress and cluster addresses")`
+    )
+    return out
+  }
+  if (declared.size > 1) {
+    out.push(
+      `${tag} declares ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} with conflicting values (${[...declared.values()].join(', ')}) — one cluster-network inventory per render`
+    )
+    return out
+  }
+  const declaration = [...declared.keys()][0]
+  if (!declaration || /REPLACE_ME/.test(declaration)) {
+    if (template) return out
+    out.push(
+      `${tag} ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} still carries the placeholder — patch it with the real node addresses/CIDRs and pod CIDR before applying (docs/kubernetes.md "Tenant egress and cluster addresses")`
+    )
+    return out
+  }
+
+  // Every public tenant egress rule is an independent path to a node
+  // address: one rule admitting the address is enough, so each must
+  // exclude it on its own.
+  const publicRules = []
+  for (const np of hostPolicies) {
+    for (const r of np.spec?.egress ?? []) {
+      const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+      if (ports.size && ![43, 80, 443].some((p) => ports.has(p))) continue
+      for (const peer of r.to ?? []) {
+        const ib = peer?.ipBlock
+        if (ib?.cidr === '0.0.0.0/0' || ib?.cidr === '::/0') publicRules.push(ib)
+      }
+    }
+  }
+  if (!publicRules.length) return out // tenant public egress is the other check's business
+
+  let fixture
+  try {
+    fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
+          import.meta.url
+        )
+      )
+    )
+  } catch (error) {
+    // Fail closed: without the deny-range fixture the "public-shaped"
+    // distinction cannot be made, so silence would hide the finding.
+    out.push(
+      `egress deny-range fixture unreadable (${error?.code ?? error}) — set OPENFLARE_DIR to the runtime checkout; tenant egress to node addresses is unreviewed`
+    )
+    return out
+  }
+  // A declared CIDR that is contained by ANY deny range is already cut
+  // out of the public ipBlock — it is never tenant-reachable. Anything
+  // else is exactly the finding this check exists for.
+  const deniedRanges = [...fixture.ipv4, ...fixture.ipv6].map((r) => r.cidr)
+  const containingDenyRange = (cidr) => deniedRanges.find((range) => cidrContainedBy(cidr, range))
+
+  const seen = new Set()
+  for (const raw of declaration
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    // Accept a bare address as a single-host CIDR (`/32` or `/128`).
+    const entry = raw.includes('/') ? raw : `${raw}/${parseIp(raw)?.bits ?? 32}`
+    const match = entry.match(/^(.+)\/(\d+)$/)
+    const addr = match && parseIp(match[1])
+    if (!match || !addr || Number(match[2]) > addr.bits) {
+      out.push(
+        `${tag} ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} entry '${raw}' is not an IP/CIDR — list node addresses and the pod CIDR, one per comma-separated entry`
+      )
+      continue
+    }
+    const familyCidr = addr.bits === 32 ? '0.0.0.0/0' : '::/0'
+    for (const ib of publicRules.filter((r) => r.cidr === familyCidr)) {
+      if ((ib.except ?? []).some((ex) => cidrContainedBy(entry, ex))) continue
+      const denyRange = containingDenyRange(entry)
+      const shape = denyRange
+        ? `inside the ${denyRange} deny range but that range is missing from the except list`
+        : 'public-shaped (outside every private/reserved deny range)'
+      const message = `${tag} ${TENANT_EGRESS_CLUSTER_CIDRS_ANNOTATION} entry ${entry} is ${shape} and missing from the ${ib.cidr} except list — tenant fetch()/connect() on TCP 43/80/443 can reach node/pod addresses; add it to 'except' in an overlay patch`
+      if (!seen.has(message)) {
+        seen.add(message)
+        out.push(message)
+      }
+    }
+  }
+  return out
+}
+
 /// Posture assertions on the rendered YAML — returns failure strings.
 /// `template` selects the placeholder-carrying template rules (see the
 /// header); the default is the deployable rule set.
@@ -2442,6 +2648,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...ofSqlDataPlaneNetpolFailures(rendered),
     ...hyperdriveEgressPeerFailures(rendered),
     ...hyperdriveIngressNetpolFailures(rendered),
+    ...tenantEgressClusterCidrFailures(rendered, { template }),
     ...networkPolicyAttachmentFailures(rendered),
     ...portNameFailures(rendered),
     ...portNameFormatFailures(rendered),

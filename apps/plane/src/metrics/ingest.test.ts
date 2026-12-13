@@ -272,6 +272,87 @@ describe('reportToPoints', () => {
     expect(new Set(bucket(inSkew, 'container').map((p) => p.ts))).toEqual(new Set([TS]))
   })
 
+  it('clamps future report and resource timestamps on every bucket', () => {
+    const now = TS
+    const future = now + 60 * 60_000
+    const limit = now + 5 * 60_000
+    const out = reportToPoints(
+      report({
+        sampledAtMs: future,
+        pods: [
+          pod('a', {
+            workers: [worker({ requests: 1 })],
+            tenants: [
+              {
+                tenantId: 't1',
+                cpuSeconds: 1,
+                memoryRssBytes: 2,
+                doStorage: [],
+                hibernatedSeconds: 0,
+              },
+            ],
+          }),
+        ],
+        resources: {
+          sampledAtMs: future,
+          d1: {
+            '01jqqm3b4y6zq8f0v2w5x7k9ae': {
+              sizeBytes: 16384,
+              pageCount: 4,
+              pageSize: 4096,
+              tableCount: 1,
+              tables: ['t'],
+              indexCount: 0,
+              userVersion: 0,
+              queries: {
+                reads: 1,
+                writes: 2,
+                rowsRead: 3,
+                rowsWritten: 4,
+                errors: { constraint: 0, syntax: 0, timeout: 0, busy: 0, other: 0 },
+                latency: { count: 1, sumSeconds: 0.1, buckets: [] },
+              },
+            },
+          },
+          queues: {},
+          workflows: {},
+          durableObjects: {
+            'team:api': {
+              Counter: {
+                declared: true,
+                instances: [],
+                instanceCount: 1,
+                storageBytes: 1,
+                truncated: false,
+                sampledAtMs: future,
+                usage: {
+                  rowsRead: 1,
+                  rowsWritten: 1,
+                  kvRowsReadEstimated: 0,
+                  kvRowsWrittenEstimated: 0,
+                  deleteAllCalls: 0,
+                  requests: { http: 1, rpc: 0, alarm: 0, wsUpgrade: 0, wsMessagesIn: 0 },
+                  activeSeconds: 1,
+                  complete: true,
+                },
+              },
+            },
+          },
+          errors: [],
+        },
+      }),
+      now
+    )
+    for (const name of ['worker', 'tenant', 'cell', 'resource'] as const) {
+      const pts = bucket(out, name)
+      expect(pts.length).toBeGreaterThan(0)
+      expect(
+        new Set(pts.map((p) => p.ts)),
+        `bucket ${name} must clamp every point to the skew ceiling`
+      ).toEqual(new Set([limit]))
+    }
+  })
+
   it('omits absent optional host and container fields', () => {
     const out = reportToPoints(
       report({
@@ -622,6 +703,46 @@ describe('ingestCellReport', () => {
       ['c1', 8_000],
       ['c2', 2_000],
     ])
+  })
+
+  it('bounds container series when overflow labels co-vary', () => {
+    store.close()
+    store = new MetricsStore(dir, { now: () => TS, log: () => {} })
+    for (const [name, bucketOpts] of Object.entries(bucketDefaults({}))) {
+      store.registerBucket(
+        name as BucketName,
+        name === 'container' ? { ...bucketOpts, maxSeries: 7 } : bucketOpts
+      )
+    }
+    const containers = Array.from({ length: 50 }, (_, n) => ({
+      ...container,
+      instance: `i${n}`,
+    }))
+    ingestCellReport(store, report({ containers }))
+
+    const rows = store
+      .bucketHandle('container')
+      .db.prepare('select labels from series order by id')
+      .all() as Array<{ labels: string }>
+    const labels = rows.map((row) => JSON.parse(row.labels) as Record<string, string>)
+    expect(labels).toHaveLength(14)
+    const overflow = labels.filter((l) => l.container_id === '_overflow')
+    expect(overflow).toHaveLength(7)
+    expect(overflow.every((l) => l.cell === 'c1')).toBe(true)
+    expect(overflow.every((l) => !('team_id' in l) && !('instance' in l))).toBe(true)
+    expect(new Set(labels.map((l) => l.instance).filter(Boolean))).toEqual(new Set(['i0']))
+
+    const grouped = store.query('container', {
+      metric: 'cpu_seconds',
+      match: { cell: 'c1' },
+      from: TS - 60_000,
+      to: TS + 60_000,
+      groupBy: ['container_id'],
+    })
+    expect(
+      grouped.find((s) => s.labels.container_id === '_overflow')?.points.find((p) => p.v !== null)
+        ?.v
+    ).toBe(49 * container.cpuSeconds)
   })
 
   it('uses the cell id as host node when the node is empty', () => {

@@ -9,6 +9,15 @@ const OVERFLOW_LABEL: Record<BucketName, string> = {
   container: 'container_id',
 }
 
+const OVERFLOW_KEEP_LABELS: Record<BucketName, string[]> = {
+  worker: ['cell'],
+  tenant: ['cell'],
+  cell: [],
+  resource: ['cell'],
+  host: ['cell'],
+  container: ['cell'],
+}
+
 function optionalPositive(env: NodeJS.ProcessEnv, name: string): number | undefined {
   const raw = env[name]?.trim()
   if (!raw) return undefined
@@ -37,6 +46,7 @@ export function bucketDefaults(env: NodeJS.ProcessEnv): Record<BucketName, Bucke
       },
       maxSeries: positive(env, `${prefix}MAX_SERIES`, name === 'worker' ? 200_000 : 50_000),
       overflowLabel: OVERFLOW_LABEL[name],
+      overflowKeepLabels: OVERFLOW_KEEP_LABELS[name],
       ...(maxBytes === undefined ? {} : { maxBytes }),
     }
   }

@@ -97,11 +97,11 @@ export async function seedScaleFixture(
     progress('hostnames')
     await client.query(
       `insert into plane_hostnames
-         (id, hostname, worker_id, status, kind, verified_at, route_enabled,
+         (id, hostname, worker_id, status, kind, claimed_at, verified_at, route_enabled,
           tls_status, tls_checked_at, cert_expires_at, team_id)
        select $1||'-host-'||lpad(i::text,6,'0'), $1||'-'||i||'.scale.example',
               $1||'-w-'||lpad(i::text,6,'0'), 'VERIFIED', 'CUSTOM',
-              now()-interval '40 days', true,
+              now()-interval '41 days', now()-interval '40 days', true,
               case when i%10=0 then 'FAILED' else 'ACTIVE' end,
               now() - ((i%720)::text||' hours')::interval,
               now() + interval '60 days',
@@ -164,11 +164,12 @@ export async function seedScaleFixture(
     await client.query(
       `insert into plane_traffic_minute
          (cell_id, hostname, bucket, requests, bytes_in, bytes_out,
-          status_2xx, status_4xx, status_5xx, method_get, method_post, visitors, received_at)
+          status_2xx, status_4xx, status_5xx, method_get, method_post, visitors, claim_id, received_at)
        select $1||'-cell-'||lpad((1+((h-1)%$2::int))::text,2,'0'),
               $1||'-'||h||'.scale.example',
               date_trunc('hour', now()) - (b * $3::int * interval '1 minute'),
-              10+b, 1000+b, 5000+b, 9, 1, 0, 10, 0, 5, now()
+              10+b, 1000+b, 5000+b, 9, 1, 0, 10, 0, 5,
+              $1||'-host-'||lpad(h::text,6,'0'), now()
          from generate_series(1,$4::int) h
          cross join generate_series(0,$5::int - 1) b`,
       [

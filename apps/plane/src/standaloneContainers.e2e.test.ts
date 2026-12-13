@@ -59,6 +59,11 @@ maybe('standalone containers e2e', () => {
   const cell = `ctr-${suffix}`
   const bareCell = `ctr-bare-${suffix}`
   const team = `ctr-team-${suffix}`
+  // Hostnames are globally unique across teams and keep a release cooldown,
+  // so this file must not reuse fixed names from an earlier run on the
+  // same database.
+  const workerDomain = `apps-${suffix}.example.test`
+  const customDomainZone = `customer-${suffix}.test`
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
@@ -121,7 +126,7 @@ maybe('standalone containers e2e', () => {
       adminToken: TOKEN,
       secrets: cipher,
       signing,
-      defaultWorkerDomain: 'apps.example.test',
+      defaultWorkerDomain: workerDomain,
       domainConnect: {
         config: {
           providerId: 'service.example',
@@ -223,7 +228,7 @@ maybe('standalone containers e2e', () => {
         secrets: [{ name: 'DB_PASSWORD', value: 'hunter2' }],
         volumes: [{ name: 'data', mountPath: '/data', sizeGb: 5 }],
         autoDomain: true,
-        domains: [{ hostname: 'shop.customer.test', portName: 'http' }],
+        domains: [{ hostname: `shop.${customDomainZone}`, portName: 'http' }],
       })
     )
     expect(res.status).toBe(201)
@@ -249,9 +254,11 @@ maybe('standalone containers e2e', () => {
     })
     expect(typeof revision).toBe('number')
     const hosts = Object.fromEntries(container.hostnames.map((h: any) => [h.hostname, h]))
-    expect(hosts['shop.apps.example.test']).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
-    expect(hosts['shop.customer.test']).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
-    expect(hosts['shop.customer.test'].verification.name).toBe('_openflare.shop.customer.test')
+    expect(hosts[`shop.${workerDomain}`]).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
+    expect(hosts[`shop.${customDomainZone}`]).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
+    expect(hosts[`shop.${customDomainZone}`].verification.name).toBe(
+      `_openflare.shop.${customDomainZone}`
+    )
 
     const project = await call('GET', `/api/v1/teams/${team}/projects/shop`)
     expect(project.status).toBe(200)
@@ -276,7 +283,7 @@ maybe('standalone containers e2e', () => {
     const secretEnv = ctr.env.find((e: any) => e.name === 'DB_PASSWORD')
     expect(secretEnv.secretRef).toBe(`ctrsec:${ctr.containerId}:DB_PASSWORD`)
     expect(ctr.env.find((e: any) => e.name === 'MODE').value).toBe('prod')
-    expect(ctr.routes.map((r: any) => r.hostname)).toEqual(['shop.apps.example.test'])
+    expect(ctr.routes.map((r: any) => r.hostname)).toEqual([`shop.${workerDomain}`])
     const inputs = await collectRenderInputs(pool, cell, cipher)
     expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
   })
@@ -386,7 +393,7 @@ maybe('standalone containers e2e', () => {
     expect(held).toMatchObject({ containerId, deploymentId, stopped: true })
     expect(held.publicTcp).toBeUndefined()
     expect(held.volumes).toEqual([{ volumeId, mountPath: '/data', readOnly: false }])
-    expect(held.routes.map((r: any) => r.hostname)).toContain('sleeper.apps.example.test')
+    expect(held.routes.map((r: any) => r.hostname)).toContain(`sleeper.${workerDomain}`)
     expect(
       (await call('GET', `${base}/sleeper/deployments`)).body.data.deployments.map(
         (d: any) => d.deploymentId
@@ -742,20 +749,20 @@ maybe('standalone containers e2e', () => {
 
   it('verifies a custom domain and routes it', async () => {
     await pool.query(
-      `update plane_hostnames set verification_token='txt-ok' where hostname='shop.customer.test'`
+      `update plane_hostnames set verification_token='txt-ok' where hostname='shop.${customDomainZone}'`
     )
-    const res = await call('POST', `${base}/shop/domains/shop.customer.test/verify`)
+    const res = await call('POST', `${base}/shop/domains/shop.${customDomainZone}/verify`)
     expect(res.status).toBe(200)
     const envelope = await desired()
     const tenant = envelope.payload.tenants.find((t: any) => t.tenantId === team)
     const ctr = tenant.standaloneContainers.find((x: any) => x.name === 'shop')
     expect(ctr.routes.map((r: any) => r.hostname).sort()).toEqual([
-      'shop.apps.example.test',
-      'shop.customer.test',
+      `shop.${workerDomain}`,
+      `shop.${customDomainZone}`,
     ])
     // A worker can never claim a container's hostname.
     const taken = await call('POST', `${base}/shop/domains`, {
-      hostname: 'shop.customer.test',
+      hostname: `shop.${customDomainZone}`,
       portName: 'nope',
     })
     expect(taken.status).toBe(400)
@@ -831,7 +838,7 @@ maybe('standalone containers e2e', () => {
     expect(apply.searchParams.get('domain')).toBe('customer.test')
     expect(apply.searchParams.get('host')).toBe(`shop-${suffix}`)
     expect(apply.searchParams.get('verificationToken')).toBe(token)
-    expect(apply.searchParams.get('cnameTarget')).toBe(`${name}.apps.example.test`)
+    expect(apply.searchParams.get('cnameTarget')).toBe(`${name}.${workerDomain}`)
     expect(apply.searchParams.get('key')).toBe('_dcpubkeyv1')
     const rawQuery = offer.body.data.applyUrl.slice(offer.body.data.applyUrl.indexOf('?') + 1)
     expect(rawQuery.slice(rawQuery.indexOf('&key='))).toMatch(/^&key=_dcpubkeyv1&sig=[^&]+$/)
@@ -979,7 +986,7 @@ maybe('standalone containers e2e', () => {
   })
 
   it('completes a deploy when the custom domain TLS check fails and records the audit', async () => {
-    const host = 'shop.customer.test'
+    const host = `shop.${customDomainZone}`
     // Outside the issuance grace window, a DNS failure is a concrete FAILED
     // verdict rather than propagation-pending evidence.
     await pool.query(
@@ -1060,7 +1067,7 @@ maybe('standalone containers e2e', () => {
   })
 
   it('serializes a post-deploy audit and the retry sweep for the same hostname', async () => {
-    const host = 'shop.customer.test'
+    const host = `shop.${customDomainZone}`
     // The preceding manual-check test left this verdict just outside the
     // per-host floor. The sweep itself is cadence-based, so make the stored
     // verdict honestly due before asking the sweep to contend for the lock.
@@ -1708,8 +1715,12 @@ maybe('standalone containers e2e', () => {
     ])
     expect(created.body.data.container.publicPorts).toEqual([])
     expect(
-      (await call('POST', `${base}/pg/domains`, { hostname: 'pg.customer.test', portName: 'pg' }))
-        .status
+      (
+        await call('POST', `${base}/pg/domains`, {
+          hostname: `pg.${customDomainZone}`,
+          portName: 'pg',
+        })
+      ).status
     ).toBe(400)
 
     let tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
@@ -2037,7 +2048,7 @@ maybe('standalone containers e2e', () => {
     expect(pw.name).toBe('POSTGRES_PASSWORD')
     expect(pw.value).toMatch(/^[A-Za-z0-9]{32}$/)
     expect(created.body.data.connection.internal).toBe(
-      `postgres://postgres:${pw.value}@tpl-db.internal:5432/shop`
+      `postgres://app:${pw.value}@tpl-db.internal:5432/shop`
     )
     const ctr = created.body.data.container
     expect(ctr.template).toEqual({
@@ -2046,9 +2057,9 @@ maybe('standalone containers e2e', () => {
       unverifiedConnectionPort: 'pg',
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
-        internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
+        internal: 'postgres://app:***@tpl-db.internal:5432/shop',
         public: null,
-        cli: 'psql "postgres://postgres:***@tpl-db.internal:5432/shop"',
+        cli: 'psql "postgres://app:***@tpl-db.internal:5432/shop"',
       },
     })
     expect(ctr.secrets).toEqual(['POSTGRES_PASSWORD'])
@@ -2099,7 +2110,7 @@ maybe('standalone containers e2e', () => {
       })
     expect((await editPort(true)).status).toBe(200)
     expect((await editPort()).status).toBe(200)
-    const publicUrl = 'postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer'
+    const publicUrl = 'postgres://app:***@203.0.113.10:20100/shop?sslmode=prefer'
     expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
     expect((await editPort(false)).status).toBe(200)
     expect((await connection()).public).toBeNull()
@@ -2328,14 +2339,14 @@ maybe('standalone containers e2e', () => {
       volumes: [{ name: 'notes-data', mountPath: '/data', sizeGb: 2 }],
     })
     expect(notes.body.data.container.hostnames.map((h: any) => h.hostname)).toContain(
-      'ct-notes.apps.example.test'
+      `ct-notes.${workerDomain}`
     )
     const notesEnv = notes.body.data.container.spec.env
     expect(notesEnv).toEqual(
       expect.arrayContaining([
         { name: 'TIMEZONE', value: 'Europe/Berlin' },
-        { name: 'NOTES_HOST', value: 'ct-notes.apps.example.test' },
-        { name: 'PUBLIC_URL', value: 'https://ct-notes.apps.example.test/' },
+        { name: 'NOTES_HOST', value: `ct-notes.${workerDomain}` },
+        { name: 'PUBLIC_URL', value: `https://ct-notes.${workerDomain}/` },
       ])
     )
     expect(JSON.stringify(notes.body.data.container.spec)).not.toContain('__OPENFLARE_GENERATED_')
@@ -2347,15 +2358,15 @@ maybe('standalone containers e2e', () => {
     expect(storage.status, JSON.stringify(storage.body)).toBe(201)
     expect(storage.body.data.container.hostnames.map((h: any) => [h.hostname, h.kind])).toEqual(
       expect.arrayContaining([
-        ['p9001-ct-storage.apps.example.test', 'MANAGED'],
-        ['p9000-ct-storage.apps.example.test', 'MANAGED'],
+        [`p9001-ct-storage.${workerDomain}`, 'MANAGED'],
+        [`p9000-ct-storage.${workerDomain}`, 'MANAGED'],
       ])
     )
     expect(storage.body.data.container.spec.env).toEqual(
       expect.arrayContaining([
         {
           name: 'STORAGE_CONSOLE_URL',
-          value: 'http://p9001-ct-storage.apps.example.test',
+          value: `http://p9001-ct-storage.${workerDomain}`,
         },
       ])
     )
@@ -2584,7 +2595,7 @@ maybe('standalone containers e2e', () => {
     expect(revealed.headers.get('cache-control')).toBe('no-store')
     expect(revealed.body.data).toMatchObject({ name: 'POSTGRES_PASSWORD', value: pw.value })
     expect(revealed.body.data.connection.internal).toBe(
-      `postgres://postgres:${pw.value}@reveal-db.internal:5432/shop`
+      `postgres://app:${pw.value}@reveal-db.internal:5432/shop`
     )
     expect(revealed.body.data.connection.cli).toContain(pw.value)
 

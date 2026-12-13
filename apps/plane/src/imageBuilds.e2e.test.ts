@@ -205,8 +205,12 @@ maybe('internal image-build runner queue e2e', () => {
     return runnerCall('POST', '/api/internal/image-builds/jobs/claim', { runnerId }, target)
   }
 
-  async function createContainer(name: string, target: ReturnType<typeof createApp> = app) {
-    const res = await call(target, 'POST', `/api/v1/cells/${cell}/teams/${team}/containers`, {
+  async function createContainer(
+    name: string,
+    target: ReturnType<typeof createApp> = app,
+    cellBase = base
+  ) {
+    const res = await call(target, 'POST', cellBase, {
       name,
       image: 'ghcr.io/acme/api:1.2.3',
       ports: [{ name: 'http', containerPort: 8080 }],
@@ -217,10 +221,10 @@ maybe('internal image-build runner queue e2e', () => {
     return res.body.data
   }
 
-  async function uploadContext(name: string, label = name) {
+  async function uploadContext(name: string, label = name, cellBase = base) {
     const bytes = contextBytes(label)
     const sha256 = createHash('sha256').update(bytes).digest('hex')
-    const uploadResponse = await app.request(`${base}/${name}/uploads`, {
+    const uploadResponse = await app.request(`${cellBase}/${name}/uploads`, {
       method: 'POST',
       headers: { authorization: `Bearer ${ADMIN_TOKEN}`, 'content-type': 'application/gzip' },
       body: bytes as unknown as BodyInit,
@@ -378,9 +382,13 @@ maybe('internal image-build runner queue e2e', () => {
     return { handed, stored }
   }
 
-  async function enqueueBuildForContainer(name: string, source: Record<string, unknown> = {}) {
-    const context = await uploadContext(name, `${name}-${randomBytes(4).toString('hex')}`)
-    const deployed = await call(app, 'POST', `${base}/${name}/deployments`, {
+  async function enqueueBuildForContainer(
+    name: string,
+    source: Record<string, unknown> = {},
+    cellBase = base
+  ) {
+    const context = await uploadContext(name, `${name}-${randomBytes(4).toString('hex')}`, cellBase)
+    const deployed = await call(app, 'POST', `${cellBase}/${name}/deployments`, {
       source: {
         upload: context.upload.uploadId,
         dockerfile: 'docker/Dockerfile.web',
@@ -400,9 +408,13 @@ maybe('internal image-build runner queue e2e', () => {
     }
   }
 
-  async function uploadAndEnqueue(name: string, source: Record<string, unknown> = {}) {
-    const created = await createContainer(name)
-    return { created, ...(await enqueueBuildForContainer(name, source)) }
+  async function uploadAndEnqueue(
+    name: string,
+    source: Record<string, unknown> = {},
+    cellBase = base
+  ) {
+    const created = await createContainer(name, app, cellBase)
+    return { created, ...(await enqueueBuildForContainer(name, source, cellBase)) }
   }
 
   async function cancelDeployment(
@@ -2019,6 +2031,149 @@ maybe('internal image-build runner queue e2e', () => {
       )
       expect(blobs.rows[0].n).toBe(0)
       expectBuildFailureFanout(await buildFailureNotifications(job.buildId))
+    } finally {
+      await pool.query('update plane_team_quotas set image_storage_bytes=null where team_id=$1', [
+        team,
+      ])
+      await pool.query('delete from plane_team_image_blobs where team_id=$1', [team])
+    }
+  })
+
+  it('serializes concurrent over-quota completions for one team across cells', async () => {
+    const firstName = 'complete-storage-race-a'
+    const secondName = 'complete-storage-race-b'
+    const secondCell = `bld2-${suffix}`
+    const secondBase = `/api/v1/cells/${secondCell}/teams/${team}/containers`
+    const firstDigest = 'sha256:' + '1'.repeat(64)
+    const secondDigest = 'sha256:' + '2'.repeat(64)
+    const deleted: any[] = []
+    let verifying = 0
+    let openGate: () => void = () => {}
+    const bothVerifying = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+    const quotaApp = makeApp(true, {
+      manifestVerifier: async (input) => {
+        verifying += 1
+        if (verifying === 2) openGate()
+        // Hold both completions until each has verified its manifest so the
+        // activation transactions overlap and the team lock has to decide.
+        await bothVerifying
+        return {
+          declaredBlobs: [
+            {
+              digest: 'sha256:' + (input.containerName === firstName ? 'e' : 'f').repeat(64),
+              size: 100,
+            },
+          ],
+        }
+      },
+      manifestDeleter: async (input) => {
+        deleted.push(input)
+      },
+    })
+    expect((await call(quotaApp, 'POST', '/api/v1/cells', { cellId: secondCell })).status).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [secondCell]
+    )
+    await pool.query('delete from plane_team_image_blobs where team_id=$1', [team])
+    try {
+      expect(
+        (
+          await call(quotaApp, 'PATCH', `/api/v1/teams/${team}`, {
+            quotas: { imageStorageBytes: 150 },
+          })
+        ).status
+      ).toBe(200)
+      const first = await uploadAndEnqueue(firstName)
+      const second = await uploadAndEnqueue(secondName, {}, secondBase)
+      // Both builds belong to the same team but different cells, so the
+      // per-cell transaction locks cannot serialize them by themselves.
+      const containerCells = await pool.query(
+        'select cluster_id from plane_containers where container_id = any($1::text[])',
+        [[first.created.container.containerId, second.created.container.containerId]]
+      )
+      expect(containerCells.rows.map((row: any) => row.cluster_id).sort()).toEqual(
+        [cell, secondCell].sort()
+      )
+      const jobs = new Map<string, any>()
+      for (const fixture of [first, second]) {
+        const claimed = await claim(quotaApp)
+        expect(claimed.status).toBe(200)
+        const job = claimed.body.data.job
+        expect(job.buildId).toBe(fixture.build.buildId)
+        for (const state of ['BUILDING', 'PUSHING']) {
+          const transition = await runnerCall(
+            'POST',
+            `/api/internal/image-builds/jobs/${job.buildId}/state`,
+            { runnerId: 'runner-one', attempt: job.attempt, state },
+            quotaApp
+          )
+          expect(transition.status).toBe(200)
+        }
+        jobs.set(job.buildId, job)
+      }
+
+      // The two builds live in different cells, so only the per-team quota
+      // lock can keep them from both spending the last free bytes.
+      const [firstResult, secondResult] = await Promise.all([
+        complete(jobs.get(first.build.buildId), firstName, { digest: firstDigest }, quotaApp),
+        complete(jobs.get(second.build.buildId), secondName, { digest: secondDigest }, quotaApp),
+      ])
+      expect([firstResult.status, secondResult.status].sort()).toEqual([200, 429])
+      const firstWon = firstResult.status === 200
+      const winner = firstWon ? first : second
+      const loser = firstWon ? second : first
+      const winnerName = firstWon ? firstName : secondName
+      const loserName = firstWon ? secondName : firstName
+      const refused = firstWon ? secondResult : firstResult
+      expect(refused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+      expect(refused.body.error.message).toContain('imageStorageBytes')
+      expect(refused.body.error.message).toContain('200/150')
+
+      // Exactly one completion charged the team; the other left no ledger row.
+      const usage = await pool.query(
+        `select coalesce(sum(bytes),0)::bigint as total, count(*)::int as n
+           from plane_team_image_blobs where team_id=$1`,
+        [team]
+      )
+      expect(Number(usage.rows[0].total)).toBe(100)
+      expect(usage.rows[0].n).toBe(1)
+
+      const states = await pool.query(
+        `select c.name, c.active_deployment_id, b.status as build_status,
+                b.error_code, d.status as deployment_status
+           from plane_image_builds b
+           join plane_containers c on c.container_id=b.container_id
+           join plane_container_deployments d on d.build_id=b.build_id
+          where b.build_id = any($1::text[])`,
+        [[first.build.buildId, second.build.buildId]]
+      )
+      const byName = Object.fromEntries(states.rows.map((row: any) => [row.name, row]))
+      expect(byName[winnerName]).toMatchObject({
+        active_deployment_id: winner.deployment.deploymentId,
+        build_status: 'SUCCEEDED',
+        error_code: null,
+        deployment_status: 'ACTIVE',
+      })
+      expect(byName[loserName]).toMatchObject({
+        // The refused completion leaves the container on its previous active
+        // deployment instead of activating the over-quota build.
+        active_deployment_id: loser.created.container.activeDeploymentId,
+        build_status: 'FAILED',
+        error_code: 'BUILD_STORAGE_QUOTA_EXCEEDED',
+        deployment_status: 'FAILED',
+      })
+
+      // The refused manifest is deleted so its tag no longer resolves.
+      expect(deleted).toHaveLength(1)
+      expect(deleted[0]).toMatchObject({
+        teamId: team,
+        repository: `${team}/${loserName}`,
+        tag: `build-${loser.build.buildId}`,
+        digest: firstWon ? secondDigest : firstDigest,
+      })
     } finally {
       await pool.query('update plane_team_quotas set image_storage_bytes=null where team_id=$1', [
         team,

@@ -33,6 +33,7 @@ export const TOKEN = 'console-e2e-admin-token-000000000001'
 /** The console admin password (`CONSOLE_AUTH_PASSWORD`). The plane checks it
  *  on sign-in as login `admin`. */
 export const PASSWORD = 'console-e2e-password'
+const hyperdriveDnsLookup = async () => [{ address: '93.184.215.14', family: 4 }]
 /** Only for a console booted with `legacyBasicAuth`. */
 export const AUTH = 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64')
 
@@ -139,6 +140,7 @@ export async function bootHarness(
     adminToken: TOKEN,
     consolePassword: PASSWORD,
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
+    hyperdriveDnsLookup,
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
     metrics: testMetricsStore(),
     logstore,

@@ -45,6 +45,8 @@ describe('container templates', () => {
       { name: 'POSTGRES_USER', value: 'postgres' },
       { name: 'POSTGRES_DB', value: 'app' },
     ])
+    expect(body.command?.[2]).toContain('CREATE ROLE app LOGIN NOSUPERUSER')
+    expect(body.command?.[2]).toContain('ALTER ROLE postgres PASSWORD NULL')
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', portName: 'pg', startPeriodSecs: 30 })
     expect(body.instance).toBe('basic')
   })
@@ -252,12 +254,13 @@ describe('container templates', () => {
     })
     const spec = {
       env: body.env!,
+      ...(body.command ? { command: body.command } : {}),
       ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(templateConnection('postgres', 'db', spec, null)).toEqual({
-      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      internal: 'postgres://app:***@db.internal:5432/shop',
       public: null,
-      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
+      cli: 'psql "postgres://app:***@db.internal:5432/shop"',
     })
     const endpoint = { address: '2001:db8::1', hostPort: 20003 }
     expect(templateConnection('postgres', 'db', spec, endpoint)).toEqual(
@@ -268,7 +271,7 @@ describe('container templates', () => {
       cli: 'mysql -h 2001:db8::1 -P 20003 -u root -p app',
     })
     expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
-      'postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer'
+      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=prefer'
     )
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
@@ -283,6 +286,23 @@ describe('container templates', () => {
       internal: 'redis://:pw@cache.internal:6379',
       public: null,
       cli: "redis-cli -h cache.internal -p 6379 -a 'pw'",
+    })
+  })
+
+  it('keeps legacy PostgreSQL containers on the postgres user in connection strings', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    const legacySpec = {
+      env: body.env!,
+      ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templateConnection('postgres', 'db', legacySpec, null)).toEqual({
+      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
     })
   })
 
@@ -366,6 +386,7 @@ describe('container templates', () => {
       env: 'POSTGRES_PASSWORD',
     })
     expect(postgres.outputs.host).toMatchObject({ kind: 'host' })
+    expect(postgres.outputs.user).toMatchObject({ kind: 'value', value: 'app' })
     expect(postgres.outputs.url).toMatchObject({ kind: 'url' })
     expect(postgres.outputs.environment).toEqual({ DATABASE_URL: 'url' })
     const redis = templateCatalogEntry(containerTemplate('redis')!)

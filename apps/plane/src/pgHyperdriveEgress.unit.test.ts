@@ -2,10 +2,11 @@ import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
 import { OfControlError } from 'openflare-control'
 import type { AdminDeps } from './admin/context.js'
+import type { OutboundDnsLookup } from './outboundUrl.js'
 import { registerHyperdriveService } from './admin/services/hyperdrive.js'
 import { registerPgService } from './admin/services/pg.js'
 
-function testApp() {
+function testApp(hyperdriveDnsLookup?: OutboundDnsLookup) {
   const app = new Hono()
   app.onError((err, c) => {
     if (err instanceof OfControlError) {
@@ -13,10 +14,14 @@ function testApp() {
     }
     return c.json({ error: { message: String(err) } }, 500)
   })
-  const query = vi.fn(async () => ({ rows: [], rowCount: 0 }))
+  const query = vi.fn(async (_sql: unknown): Promise<{ rows: unknown[]; rowCount: number }> => ({
+    rows: [],
+    rowCount: 0,
+  }))
   const deps = {
     pool: { query },
     secrets: { encrypt: (v: string) => v },
+    hyperdriveDnsLookup,
   } as unknown as AdminDeps
   registerHyperdriveService(app, deps)
   registerPgService(app, deps)
@@ -87,6 +92,113 @@ describe('Hyperdrive & PG HTTP endpoint egress policy', () => {
         }
       )
       expect(put.status, `PUT hyperdrive connection ${origin}`).toBe(400)
+    }
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('rejects Hyperdrive origins whose DNS answers include a non-public address before any database lookup or write', async () => {
+    const hyperdriveDnsLookup = vi.fn(async () => [
+      { address: '93.184.215.14', family: 4 },
+      { address: '10.0.0.5', family: 4 },
+    ])
+    const { app, query } = testApp(hyperdriveDnsLookup)
+    const origin = 'postgres://db.example.com:5432/db'
+
+    const created = await app.request('/api/v1/cells/c1/hyperdrive', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ teamId: 'acme', name: 'db', origin }),
+    })
+    expect(created.status).toBe(400)
+    expect(await created.text()).toContain('globally routable')
+
+    const updated = await app.request(
+      '/api/v1/cells/c1/hyperdrive/0123456789abcdef0123456789/connection',
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ origin, user: 'u', password: 'p' }),
+      }
+    )
+    expect(updated.status).toBe(400)
+    expect(await updated.text()).toContain('globally routable')
+    expect(hyperdriveDnsLookup).toHaveBeenCalledTimes(2)
+    expect(hyperdriveDnsLookup).toHaveBeenCalledWith('db.example.com', {
+      all: true,
+      verbatim: true,
+    })
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('accepts Hyperdrive origins when every DNS answer is globally routable', async () => {
+    const hyperdriveDnsLookup = vi.fn(async () => [
+      { address: '93.184.215.14', family: 4 },
+      { address: '2606:2800:21f:cb07:6820:80da:af6b:1167', family: 6 },
+    ])
+    const { app, query } = testApp(hyperdriveDnsLookup)
+    const origin = 'postgres://db.example.com:5432/db'
+    const row = {
+      hyperdrive_id: '0123456789abcdef0123456789',
+      team_id: 'acme',
+      cluster_id: 'c1',
+      name: 'db',
+      origin,
+      caching: true,
+      credential_user: 'u',
+    }
+    query.mockImplementation(async (sql: unknown) => {
+      const text = String(sql)
+      if (text.includes('from plane_teams')) return { rows: [{ one: 1 }], rowCount: 1 }
+      if (
+        text.startsWith('insert into plane_hyperdrives') ||
+        text.startsWith('update plane_hyperdrives')
+      ) {
+        return { rows: [], rowCount: 1 }
+      }
+      if (text.includes('select * from plane_hyperdrives')) return { rows: [row], rowCount: 1 }
+      return { rows: [], rowCount: 0 }
+    })
+
+    const created = await app.request('/api/v1/cells/c1/hyperdrive', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ teamId: 'acme', name: 'db', origin }),
+    })
+    expect(created.status).toBe(201)
+
+    const updated = await app.request(
+      '/api/v1/cells/c1/hyperdrive/0123456789abcdef0123456789/connection',
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ origin, user: 'u', password: 'p' }),
+      }
+    )
+    expect(updated.status, await updated.text()).toBe(200)
+    expect(hyperdriveDnsLookup).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects unresolvable Hyperdrive origin hostnames before any database lookup or write', async () => {
+    const hyperdriveDnsLookup = vi.fn(async () => {
+      throw new Error('ENOTFOUND')
+    })
+    const { app, query } = testApp(hyperdriveDnsLookup)
+    const origin = 'postgres://missing.example.com:5432/db'
+
+    for (const [method, path, body] of [
+      ['POST', '/api/v1/cells/c1/hyperdrive', { teamId: 'acme', name: 'db', origin }],
+      [
+        'PUT',
+        '/api/v1/cells/c1/hyperdrive/0123456789abcdef0123456789/connection',
+        { origin, user: 'u', password: 'p' },
+      ],
+    ] as const) {
+      const res = await app.request(path, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(res.status).toBe(400)
     }
     expect(query).not.toHaveBeenCalled()
   })

@@ -10,6 +10,7 @@ import {
   S3_UPLOAD_MAX_TIMEOUT_MS,
   S3_UPLOAD_MIN_TIMEOUT_MS,
   s3UploadTimeoutMs,
+  scrubCredentialValues,
   uploadToS3,
 } from '../lib/s3.mjs'
 import { createPinnedRequest } from '../lib/pinnedRequest.mjs'
@@ -214,6 +215,54 @@ test('a large s3 error body is canceled after its bounded prefix', async () => {
   }
 })
 
+test('scrubCredentialValues masks exact credential values and skips short anchors', () => {
+  assert.equal(
+    scrubCredentialValues('err <AWSAccessKeyId>AKIDEXAMPLE123</AWSAccessKeyId> end', [
+      'AKIDEXAMPLE123',
+      'secretvalue999',
+    ]),
+    'err <AWSAccessKeyId>[redacted]</AWSAccessKeyId> end'
+  )
+  // Both occurrences of a repeated value go.
+  assert.equal(
+    scrubCredentialValues('aa secretvalue999 bb secretvalue999', ['secretvalue999']),
+    'aa [redacted] bb [redacted]'
+  )
+  // Short values are poor anchors and never substituted; non-strings are ignored.
+  assert.equal(
+    scrubCredentialValues('keep abc123 in place', ['abc123', null, undefined]),
+    'keep abc123 in place'
+  )
+})
+
+test('an s3 upload error never echoes the destination access or secret key', async () => {
+  const { dir, file } = await artifactFile()
+  const accessKey = 'AKIDEXAMPLE999'
+  const secretKey = `sk-credential-${Date.now()}`
+  const echoBody =
+    `<?xml version="1.0"?><Error><Code>SignatureDoesNotMatch</Code>` +
+    `<AWSAccessKeyId>${accessKey}</AWSAccessKeyId>` +
+    `<StringToSign>AWS4-HMAC-SHA256 Credential=${accessKey}/20261213/auto/s3/aws4_request ${secretKey}</StringToSign></Error>`
+  const fetchImpl = async () =>
+    new Response(echoBody, { status: 403, headers: { 'content-type': 'application/xml' } })
+  try {
+    const error = await uploadToS3({ ...target, accessKey, secretKey }, file, 'artifact.tar.gz', {
+      timeoutMs: 5000,
+      fetchImpl,
+    }).then(
+      () => assert.fail('upload must fail'),
+      (e) => e
+    )
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /S3 upload failed: HTTP 403/)
+    assert.equal(error.message.includes(accessKey), false, 'access key echoed into the error')
+    assert.equal(error.message.includes(secretKey), false, 'secret key echoed into the error')
+    assert.match(error.message, /\[redacted\]/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('#919 multipart upload aborts mid-flight when shouldContinue vetoes a part', async () => {
   const { dir, file } = await artifactFile()
   const calls = []
@@ -269,6 +318,39 @@ test('#919 multipart upload aborts mid-flight when shouldContinue vetoes a part'
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('an s3 delete error never echoes the destination access key', async () => {
+  const accessKey = 'AKIDEXAMPLE777'
+  const echoBody = `<Error><AWSAccessKeyId>${accessKey}</AWSAccessKeyId></Error>`
+  const fetchImpl = async () => new Response(echoBody, { status: 403 })
+  const error = await deleteFromS3(
+    { ...target, accessKey, secretKey: 'secretvalue999' },
+    'artifact.tar.gz',
+    { timeoutMs: 5000, fetchImpl }
+  ).then(
+    () => assert.fail('delete must fail'),
+    (e) => e
+  )
+  assert.equal(error.message.includes(accessKey), false, 'access key echoed into the delete error')
+  assert.match(error.message, /\[redacted\]/)
+})
+
+test('a credential straddling the error-text cut is scrubbed before truncation', async () => {
+  const secretKey = 'sk-straddle-secret-0123456789'
+  // The secret starts 10 characters before the 300-character cut: truncating
+  // first would leave a 10-character prefix the exact-match scrub can't see.
+  const echoBody = `${'x'.repeat(290)}${secretKey}</Error>`
+  const fetchImpl = async () => new Response(echoBody, { status: 403 })
+  const error = await deleteFromS3({ ...target, secretKey }, 'artifact.tar.gz', {
+    timeoutMs: 5000,
+    fetchImpl,
+  }).then(
+    () => assert.fail('delete must fail'),
+    (e) => e
+  )
+  assert.equal(error.message.includes(secretKey.slice(0, 10)), false, 'secret prefix leaked')
+  assert.match(error.message, /\[redacted\]/)
 })
 
 test('a recorded key is deleted at exactly that key, with no prefix applied', async () => {

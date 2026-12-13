@@ -100,23 +100,19 @@ alarmWakeGraceMs = 60000
 # MIG-7: workerd derives `request.url`'s scheme from the
 # `x-forwarded-proto` header of-host writes (worker socket
 # `forwardedProtoHeader`); inbound client values are always stripped.
-# Traefik (websecure only) terminates TLS and writes X-Forwarded-Proto;
-# honored only from the pod CIDR — the same source range the
-# NetworkPolicy of-host :8080 `from:` rule admits (Traefik pod IPs).
-# The NetworkPolicy is authoritative on disagreement; keep this list
-# aligned with whatever `from:` admits. See k8s/base/config/
-# of-host.toml for the full rationale and the `fixed-https`
-# alternative.
-forwardedProto = "trusted-proxy-header"
-forwardedProtoTrusted = ["10.42.0.0/16"]
+# Traefik is websecure-only here, so the scheme is fixed to https and
+# no mutable proxy pod-IP range is trusted. See k8s/base/config/
+# of-host.toml for the reverse-containment rule an overlay must meet
+# before switching to `trusted-proxy-header`.
+forwardedProto = "fixed-https"
 
 # MIG-9: `[ingress.clientIp]` typed client-IP trust — "none" (default,
 # inject nothing), "trusted-xff" (peer in trustedCidrs → rightmost
 # non-trusted XFF hop), or "cloudflare" (peer trusted AND adjacent XFF
-# hop inside cloudflareCidrs → honor cf-connecting-ip). trustedCidrs
-# must cover exactly the sources the NetworkPolicy :8080 `from:` rule
-# admits — including /32 ipBlock node-IPs/gateways for hostNetwork
-# proxies (see base/networkpolicy.yaml + of-k8s-check).
+# hop inside cloudflareCidrs → honor cf-connecting-ip). trustedCidrs,
+# when used, must be single addresses exactly admitted by NetworkPolicy
+# :8080 ipBlock peers — the hostNetwork node/gateway addresses, not a
+# pod CIDR (see base/networkpolicy.yaml + of-k8s-check).
 [ingress.clientIp]
 mode = "none"
 

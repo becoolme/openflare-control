@@ -59,6 +59,7 @@ export interface AdminDeps {
   retention?: import('../retention.js').RetentionConfig
   /** At-rest cipher for `plane_secrets.value` — required, no plaintext fallback. */
   secrets: import('../secretsCipher.js').SecretsCipher
+  hyperdriveDnsLookup?: import('../outboundUrl.js').OutboundDnsLookup
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */
   resolveHostnameTxt?: (name: string) => Promise<string[][]>
@@ -151,6 +152,9 @@ export interface AdminDeps {
     pendingWindowMs: number
     /** Sweep cadence — read paths derive verdict staleness from it. */
     intervalMs: number
+    /** Process-wide probe concurrency gate, shared by on-demand checks and
+     * post-deploy audits. Absent: the module default. */
+    limiter?: import('../tlsProbeLimiter.js').TlsProbeLimiter
   }
   /** Imported-certificate takeover window, in days. Defaults to 7. */
   certificateTakeoverDays?: number

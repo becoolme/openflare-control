@@ -1,4 +1,6 @@
 import type { PoolClient } from 'pg'
+import type { OfContainerView } from 'openflare-control'
+import { assertContainerCredentialScopes } from './registryCredentials.js'
 import {
   assertWorkerCompatibility,
   assertSecretsStoreBindings,
@@ -97,6 +99,7 @@ export interface ActivatableVersion {
   readonly queueConsumers?: readonly OfQueueConsumerDraft[] | null
   readonly tailConsumers?: readonly string[] | null
   readonly streamingTailConsumers?: readonly string[] | null
+  readonly containers?: readonly OfContainerView[] | null
 }
 
 type VersionCreationResult = Awaited<ReturnType<typeof createVersion>>
@@ -179,6 +182,9 @@ export async function activateVersionWithVarsAndPublish(
     },
     async (client, tx) => {
       await assertAssetBindingsInTransaction(deps, client, teamIdValue, version.bindings ?? [])
+      // Credential scope can narrow after a version was admitted; activating
+      // it signs the pull again, so the scope proof is repeated here.
+      await assertContainerCredentialScopes(deps, client, teamIdValue, version.containers ?? [])
       await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
     }
   )

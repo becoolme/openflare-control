@@ -23,7 +23,11 @@ import {
   teamId,
   withAdvisoryLocks,
 } from './context.js'
-import { normalizeRegistryHost, type RegistryCredential } from '../imageResolver.js'
+import {
+  assertCredentialScope,
+  normalizeRegistryHost,
+  type RegistryCredential,
+} from '../imageResolver.js'
 import { writeAudit } from './standaloneContainers.js'
 
 type Db = AdminDeps | PoolClient
@@ -140,6 +144,43 @@ export async function loadRegistryCredential(
     username: String(row.username),
     password: deps.secrets.decrypt(String(row.password)),
     repositoryPrefix: String(row.repository_prefix),
+  }
+}
+
+/** Assert every image a worker version's containers pull through a
+ * credential stays inside that credential's registry/repository scope.
+ * Version creation and activation both run this: the credential's scope can
+ * narrow between the two, and the signed desired-state must never carry a
+ * pull the team credential was not granted for. Unknown or foreign refs are
+ * the 422 loadRegistryCredential already raises. */
+export async function assertContainerCredentialScopes(
+  deps: AdminDeps,
+  db: Db,
+  team: string,
+  containers: readonly {
+    schedulingPolicy?: string
+    imageName?: string
+    imageCredentialRef?: string
+    namedImages?: readonly { image: string; credentialRef?: string }[]
+  }[]
+): Promise<void> {
+  const loaded = new Map<string, Promise<RegistryCredential>>()
+  const load = (ref: string) => {
+    let entry = loaded.get(ref)
+    if (!entry) {
+      entry = loadRegistryCredential(deps, db, team, ref)
+      loaded.set(ref, entry)
+    }
+    return entry
+  }
+  for (const container of containers) {
+    if (container.imageCredentialRef && typeof container.imageName === 'string') {
+      assertCredentialScope(container.imageName, await load(container.imageCredentialRef))
+    }
+    for (const named of container.namedImages ?? []) {
+      if (!named.credentialRef) continue
+      assertCredentialScope(named.image, await load(named.credentialRef))
+    }
   }
 }
 

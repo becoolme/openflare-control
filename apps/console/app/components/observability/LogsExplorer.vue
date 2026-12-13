@@ -366,7 +366,7 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
   const workerParts = (row?.workerId ?? rows[0]?.workerId ?? '').split(':')
   const settingsUrl =
     workerParts.length === 2
-      ? `/workers/${encodeURIComponent(workerParts[1]!)}/settings?team=${encodeURIComponent(workerParts[0]!)}`
+      ? `/workers/${encodeURIComponent(workerParts[1]!)}?team=${encodeURIComponent(workerParts[0]!)}&configure=observability`
       : undefined
   const instanceOff = instanceSettings.value?.requestBody === 'off'
   if (!row) {
@@ -489,6 +489,22 @@ const metaOf = (row: LogRow | InvocationRow) =>
   ]
     .filter(Boolean)
     .join(' · ')
+/** Timeline variant of metaOf: the outcome message already names the request, so drop that part. */
+const geoText = computed(() => {
+  const value = summary.value
+  if (!value) return ''
+  const place = [value.country, value.city].filter(Boolean).join(' · ') || '—'
+  return value.asn ? `${place} · AS${value.asn}` : place
+})
+const timelineMetaOf = (row: LogRow) => {
+  const request = row.method && row.url ? `${row.method} ${row.url}` : row.url
+  const meta = metaOf(row)
+  if (!request || !row.message.includes(request)) return meta
+  return meta
+    .split(' · ')
+    .filter((part) => part !== request)
+    .join(' · ')
+}
 </script>
 
 <template>
@@ -762,46 +778,39 @@ const metaOf = (row: LogRow | InvocationRow) =>
           <UiButton size="sm" variant="secondary" @click="closeInvocation">Close</UiButton>
         </div>
 
-        <div v-if="summary" class="inv-meta">
-          <div v-if="summary.trigger"
-            ><span class="dim">trigger</span> <span class="mono">{{ summary.trigger }}</span></div
+        <dl v-if="summary" class="inv-meta">
+          <div v-if="summary.trigger" class="inv-kv"
+            ><dt>trigger</dt><dd class="mono">{{ summary.trigger }}</dd></div
           >
-          <div v-if="summary.duration != null"
-            ><span class="dim">wall</span> <span class="mono">{{ summary.duration }} ms</span></div
+          <div v-if="summary.duration != null" class="inv-kv"
+            ><dt>wall</dt><dd class="mono">{{ `${summary.duration} ms` }}</dd></div
           >
-          <div v-if="summary.cpu != null"
-            ><span class="dim">cpu</span> <span class="mono">{{ summary.cpu }} ms</span></div
+          <div v-if="summary.cpu != null" class="inv-kv"
+            ><dt>cpu</dt><dd class="mono">{{ `${summary.cpu} ms` }}</dd></div
           >
-          <div v-if="summary.version"
-            ><span class="dim">version</span> <span class="mono">{{ summary.version }}</span></div
+          <div v-if="summary.version" class="inv-kv"
+            ><dt>version</dt><dd class="mono">{{ summary.version }}</dd></div
           >
-          <div v-if="summary.clientIp"
-            ><span class="dim">client IP</span>
-            <span class="mono">{{ summary.clientIp }}</span></div
+          <div v-if="summary.clientIp" class="inv-kv"
+            ><dt>client IP</dt><dd class="mono">{{ summary.clientIp }}</dd></div
           >
-          <div v-if="summary.country || summary.city || summary.asn"
-            ><span class="dim">geo</span>
-            <span class="mono"
-              >{{ [summary.country, summary.city].filter(Boolean).join(' · ') || '—'
-              }}<template v-if="summary.asn"> · AS{{ summary.asn }}</template></span
-            ></div
+          <div v-if="summary.country || summary.city || summary.asn" class="inv-kv"
+            ><dt>geo</dt><dd class="mono">{{ geoText }}</dd></div
           >
-          <div v-if="summary.userAgent"
-            ><span class="dim">user agent</span>
-            <span class="mono">{{ summary.userAgent }}</span></div
+          <div v-if="summary.userAgent" class="inv-kv"
+            ><dt>user agent</dt><dd class="mono">{{ summary.userAgent }}</dd></div
           >
-          <div v-if="summary.referer"
-            ><span class="dim">referer</span> <span class="mono">{{ summary.referer }}</span></div
+          <div v-if="summary.referer" class="inv-kv"
+            ><dt>referer</dt><dd class="mono">{{ summary.referer }}</dd></div
           >
-          <div v-if="summary.contentType"
-            ><span class="dim">content type</span>
-            <span class="mono">{{ summary.contentType }}</span></div
+          <div v-if="summary.contentType" class="inv-kv"
+            ><dt>content type</dt><dd class="mono">{{ summary.contentType }}</dd></div
           >
-        </div>
+        </dl>
 
-        <section v-if="requestBodyView" class="rb" aria-label="Request body">
+        <section v-if="requestBodyView" class="inv-sec" aria-label="Request body">
           <div class="rb-head">
-            <span class="inv-timeline-title" style="margin-top: 0">Request body</span>
+            <h3 class="inv-sec-t">Request body</h3>
             <span v-if="requestBodyView.state === 'captured'" class="mono dim rb-summary">
               {{ requestBodyView.summaryText }}
               <template v-if="requestBodyView.truncated"> · truncated</template>
@@ -838,31 +847,29 @@ const metaOf = (row: LogRow | InvocationRow) =>
                 ><span v-else>{{ seg.text }}</span></template
               ></pre>
           </div>
-          <p v-else class="muted rb-empty">
-            {{ requestBodyView.message }}
-            <a
+          <div v-else class="rb-empty">
+            <span class="muted">{{ requestBodyView.message }}</span>
+            <NuxtLink
               v-if="requestBodyView.settingsUrl"
               class="rb-link"
-              :href="requestBodyView.settingsUrl"
-              >Enable it in worker settings</a
+              :to="requestBodyView.settingsUrl"
+              >Enable request body capture →</NuxtLink
             >
-          </p>
+          </div>
         </section>
 
-        <div v-if="drawerError" style="color: var(--err); margin-top: 12px">{{ drawerError }}</div>
-        <template v-else-if="drawer.logs.length">
-          <div class="inv-timeline-title">Log timeline</div>
+        <div v-if="drawerError" style="color: var(--err)">{{ drawerError }}</div>
+        <section v-else-if="drawer.logs.length" class="inv-sec" aria-label="Log timeline">
+          <h3 class="inv-sec-t">Log timeline</h3>
           <div class="inv-timeline">
             <div v-for="row in drawer.logs" :key="row.id" class="inv-row">
-              <div style="display: flex; gap: 8px; align-items: center"
+              <div class="inv-row-h"
                 ><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge
-                ><span class="mono dim" style="font-size: 11px"
-                  >{{ fmt(row.tsMs) }} · {{ row.kind }}</span
-                ></div
+                ><span class="mono dim">{{ fmt(row.tsMs) }} · {{ row.kind }}</span></div
               >
-              <div style="margin-top: 4px; white-space: pre-wrap">{{ row.message }}</div>
-              <div v-if="metaOf(row)" class="muted" style="font-size: 12px; margin-top: 4px">{{
-                metaOf(row)
+              <div class="inv-row-msg">{{ row.message }}</div>
+              <div v-if="timelineMetaOf(row)" class="muted inv-row-meta">{{
+                timelineMetaOf(row)
               }}</div>
               <pre
                 v-if="row.fields"
@@ -877,8 +884,8 @@ const metaOf = (row: LogRow | InvocationRow) =>
                 >{{ JSON.stringify(row.fields, null, 2) }}</pre>
             </div>
           </div>
-        </template>
-        <UiSkeleton v-else width="100%" height="120px" style="margin-top: 16px" />
+        </section>
+        <UiSkeleton v-else width="100%" height="120px" />
         <p class="muted inv-hint"
           >URL query values are redacted and request headers are limited to a fixed allowlist before
           storage. Request bodies are only stored when the worker enables masked capture; sensitive
@@ -898,13 +905,23 @@ const metaOf = (row: LogRow | InvocationRow) =>
   width: min(680px, 94vw);
   border-radius: 0;
   overflow: auto;
-  padding: 16px;
+  padding: 0 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
 }
 .inv-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  margin: 0 -24px;
+  padding: 18px 24px 14px;
+  background: var(--s1, var(--bg));
+  border-bottom: 1px solid var(--b1);
 }
 .inv-title {
   display: flex;
@@ -922,42 +939,73 @@ const metaOf = (row: LogRow | InvocationRow) =>
 }
 .inv-meta {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 6px 14px;
-  margin-top: 14px;
-  padding: 10px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+  padding: 14px 16px;
   border: 1px solid var(--b1);
   border-radius: 8px;
   background: var(--s2);
-  font-size: 12px;
+}
+.inv-kv {
+  min-width: 0;
+}
+.inv-kv dt {
+  font-size: 11px;
+  color: var(--t3, var(--t2));
+  margin-bottom: 3px;
+}
+.inv-kv dd {
+  margin: 0;
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
-.inv-timeline-title {
-  margin-top: 16px;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.inv-timeline {
-  margin-top: 8px;
+.inv-sec {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+.inv-sec-t {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--t2);
+}
+.inv-timeline {
+  display: flex;
+  flex-direction: column;
+}
 .inv-row {
+  padding: 10px 0;
   border-bottom: 1px solid var(--b1);
-  padding-bottom: 9px;
+}
+.inv-row:first-child {
+  padding-top: 0;
+}
+.inv-row-h {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+}
+.inv-row-msg {
+  margin-top: 6px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inv-row-meta {
+  font-size: 12px;
+  margin-top: 3px;
 }
 .inv-hint {
   font-size: 11px;
-  margin: 16px 0 0;
-}
-.rb {
-  margin-top: 16px;
-  border: 1px solid var(--b1);
-  border-radius: 8px;
-  padding: 10px 12px;
+  line-height: 1.5;
+  margin: auto 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--b1);
 }
 .rb-head {
   display: flex;
@@ -967,9 +1015,6 @@ const metaOf = (row: LogRow | InvocationRow) =>
 }
 .rb-summary {
   font-size: 12px;
-}
-.rb-body {
-  margin-top: 8px;
 }
 .rb-pre {
   font-size: 12px;
@@ -1003,11 +1048,21 @@ const metaOf = (row: LogRow | InvocationRow) =>
   font-weight: 700;
 }
 .rb-empty {
-  font-size: 12px;
-  margin: 8px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border: 1px dashed var(--b1);
+  border-radius: 8px;
+  font-size: 12.5px;
 }
 .rb-link {
-  color: var(--accent);
+  color: var(--t1);
+  font-weight: 500;
   text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
 }
 </style>

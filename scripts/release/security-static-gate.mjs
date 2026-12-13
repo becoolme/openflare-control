@@ -197,6 +197,11 @@ const requiredTokens = [
     tokens: ['requireMasterToken(c, deps)'],
   },
   {
+    file: 'apps/plane/src/admin/services/hyperdrive.ts',
+    why: 'Hyperdrive origins reject non-public DNS answers before credentials are stored or replaced',
+    tokens: ['resolvesGloballyRoutable', 'globally routable addresses'],
+  },
+  {
     file: 'apps/plane/src/outboundUrl.ts',
     why: 'single SSRF guard: webhooks/MCP metadata dial only globally routable addresses; forge URLs never reach loopback, link-local or metadata hosts',
     tokens: [
@@ -506,6 +511,15 @@ const requiredTokens = [
     file: 'apps/git-runner/lib/planeClient.mjs',
     why: 'control-plane responses consumed by the runner are byte-capped',
     tokens: ['readBoundedResponseJson'],
+  },
+  {
+    file: 'scripts/upgrade/fixture.mjs',
+    why: 'upgrade release downloads are byte-capped before fixture or digest validation',
+    tokens: [
+      'readBoundedResponseText',
+      'UPGRADE_FIXTURE_MAX_BYTES',
+      'IMAGE_DIGEST_RECORD_MAX_BYTES',
+    ],
   },
   {
     file: 'scripts/release/lib/installer-release.mjs',

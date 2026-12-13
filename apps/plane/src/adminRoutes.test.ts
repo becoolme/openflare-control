@@ -21,6 +21,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'admin-edge-token'
 const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+const hyperdriveDnsLookup = async () => [{ address: '93.184.215.14', family: 4 }]
 const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex')
 
 class MemoryBundles implements BundleStore {
@@ -83,6 +84,7 @@ maybe('management API edges', () => {
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      hyperdriveDnsLookup,
     }
     app = createApp({
       ...deps,
@@ -1310,6 +1312,24 @@ maybe('management API edges', () => {
        values ($1,$2,$3,'wf-name','WF_GET','{}'::jsonb)`,
       [randomUUID(), cell, `${orphanTeam}:ghost`]
     )
+    // Log rows key on the same deterministic worker id: left behind, the
+    // recreated team's same-named worker would read the dead tenant's logs.
+    const controlWorker = `other-team-${suffix}:ghost`
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'b1',1,1,'dead-tenant-log'), ($1,$3,'b1',1,1,'surviving-log')`,
+      [cell, `${orphanTeam}:ghost`, controlWorker]
+    )
+    // Alert state rows key on (rule, subject) with team_id carried for every
+    // team-scoped rule; the rules cascade but the state rows do not.
+    const controlTeam = `other-team-${suffix}`
+    await pool.query(
+      `insert into plane_metric_alerts (rule, subject, team_id, state, started_at)
+       values
+         ($3, 'container:c1:i1', $1, 'firing', now()),
+         ($4, 'container:c2:i2', $2, 'firing', now())`,
+      [orphanTeam, controlTeam, `user:ar_doomed_${suffix}`, `user:ar_control_${suffix}`]
+    )
     // An R2 mount row carries the encrypted remote credentials and the
     // namespace reservation; it outlives its bucket by design, so it must
     // still die with the team or the orphaned reservation reattaches to a
@@ -1336,10 +1356,25 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_asset_objects where team_id=$1) +
          (select count(*)::int from plane_d1_ops where database_id=$2) +
          (select count(*)::int from plane_cell_ops where resource_key=$3) +
-         (select count(*)::int from plane_cell_ops where worker_id like $1 || ':%') as n`,
+         (select count(*)::int from plane_cell_ops where worker_id like $1 || ':%') +
+         (select count(*)::int from plane_logs where worker_id like $1 || ':%') +
+         (select count(*)::int from plane_metric_alerts where team_id=$1) as n`,
       [orphanTeam, doomedDbId, doomedPhysical]
     )
     expect(orphans.rows[0]!.n).toBe(0)
+    // The other team's same-shaped rows are untouched.
+    const surviving = await pool.query(
+      `select count(*)::int as n from plane_logs where worker_id=$1`,
+      [controlWorker]
+    )
+    expect(surviving.rows[0]!.n).toBe(1)
+    const survivingAlerts = await pool.query(
+      `select count(*)::int as n from plane_metric_alerts where team_id=$1`,
+      [controlTeam]
+    )
+    expect(survivingAlerts.rows[0]!.n).toBe(1)
+    await pool.query(`delete from plane_logs where worker_id=$1`, [controlWorker])
+    await pool.query(`delete from plane_metric_alerts where team_id=$1`, [controlTeam])
   })
 
   it('rejects team deletes that are unsafe or unknown', async () => {

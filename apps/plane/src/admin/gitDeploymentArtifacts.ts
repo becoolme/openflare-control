@@ -4,6 +4,10 @@ import {
   OfControlError,
   bundleKeyFor,
   canonicalJson,
+  RUNTIME_MAX_BUNDLE_BYTES,
+  RUNTIME_MAX_MODULE_BYTES,
+  RUNTIME_MAX_MODULES,
+  RUNTIME_MAX_STORED_BYTES,
   verifyRuntimeBundle,
   type RuntimeModuleType,
 } from 'openflare-control'
@@ -45,10 +49,6 @@ const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 // because `verifyRuntimeBundle` intentionally proves digest integrity, not the
 // full artifact acceptance policy.
 const RUNTIME_MAX_MODULE_NAME_BYTES = 512
-const RUNTIME_MAX_MODULES = 1024
-const RUNTIME_MAX_MODULE_BYTES = 64 * 1024 * 1024
-const RUNTIME_MAX_BUNDLE_BYTES = 64 * 1024 * 1024
-const RUNTIME_MAX_STORED_BYTES = 96 * 1024 * 1024
 const RUNTIME_MAX_COMPAT_FLAGS = 32
 
 const artifactModule = z

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { edgeModeState, performEdgeModeSwitch, timedFetch } from '../lib/edgeMode.mjs'
+import { CLOUDFLARE_EDGE_IPV4_CIDRS, CLOUDFLARE_EDGE_IPV6_CIDRS } from '../lib/cloudflareDns.mjs'
 import http from 'node:http'
 
 test('edgeModeState parses mode, trusted IPs and base domain', () => {
@@ -54,10 +55,18 @@ function fixtures() {
       text: async () => JSON.stringify(body),
     })
     if (url.startsWith('https://cloudflare.com/ips-v4')) {
-      return { ok: true, status: 200, text: async () => '104.16.0.0/13\n' }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `${CLOUDFLARE_EDGE_IPV4_CIDRS.join('\n')}\n`,
+      }
     }
     if (url.startsWith('https://cloudflare.com/ips-v6')) {
-      return { ok: true, status: 200, text: async () => '2400:cb00::/32\n' }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `${CLOUDFLARE_EDGE_IPV6_CIDRS.join('\n')}\n`,
+      }
     }
     if (url.includes('/zones?')) {
       return json({ success: true, result: [{ id: 'zone1', name: 'example.com' }] })
@@ -130,7 +139,13 @@ test('switch to proxied flips DNS before converging infrastructure', async () =>
   assert.ok(patchIndex !== -1 && envIndex !== -1)
   assert.ok(patchIndex < envIndex, 'DNS flip must happen before the env rewrite')
   assert.match(envAfter, /OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied/)
-  assert.match(envAfter, /OPENFLARE_TRAEFIK_TRUSTED_IPS=104\.16\.0\.0\/13,2400:cb00::\/32/)
+  const expectedTrustedIps = [...CLOUDFLARE_EDGE_IPV4_CIDRS, ...CLOUDFLARE_EDGE_IPV6_CIDRS].join(
+    ','
+  )
+  assert.ok(
+    envAfter.includes(`OPENFLARE_TRAEFIK_TRUSTED_IPS=${expectedTrustedIps}`),
+    'env file carries the full pinned Cloudflare edge range list'
+  )
 })
 
 test('switch to dns-only converges infrastructure before flipping DNS', async () => {

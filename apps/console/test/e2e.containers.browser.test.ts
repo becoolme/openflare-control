@@ -32,6 +32,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   const noCapCell = `ctr-nocap-${suffix}`
   const team = `acme-${suffix}`
   const T = { timeout: 15_000 }
+  // A real team registry credential: worker versions may only name one the
+  // team owns, scoped to the image's registry/repository (#912).
+  let credentialRef = ''
 
   async function ok(method: string, path: string, body?: unknown) {
     const r = await api(h.consolePort, method, path, body)
@@ -82,12 +85,20 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
       [JSON.stringify({ containers: true }), tplCell]
     )
+    const credential = await ok('POST', `/api/v1/teams/${team}/registry-credentials`, {
+      name: 'ghcr-pull',
+      registry: 'registry.example.com',
+      username: 'bot',
+      password: 'pat-fixture',
+      repositoryPrefix: 'team/',
+    })
+    credentialRef = String(credential.credentialRef)
     await deployWithContainers('sandbox-api', 'Sandbox', [
       {
         className: 'Sandbox',
         schedulingPolicy: 'default',
         imageName: IMAGE,
-        imageCredentialRef: 'ghcr-pull',
+        imageCredentialRef: credentialRef,
         instance: { vcpuMicros: 1_000_000, memoryMib: 4096, diskMb: 8000 },
         maxInstances: 5,
       },
@@ -536,7 +547,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   it('API never leaks the registry credential ref', async () => {
     const r = await api(h.consolePort, 'GET', `/api/v1/cells/${cellId}/containers`)
     expect(r.status).toBe(200)
-    expect(JSON.stringify(r.body)).not.toContain('ghcr-pull')
+    expect(JSON.stringify(r.body)).not.toContain(credentialRef)
   })
 
   it("a worker's Containers tab shows its declaration, history and DO link", async () => {
@@ -547,7 +558,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(body).toContain('1 vCPU · 4 GiB · 8 GB')
     expect(body).toContain('SQLite storage')
     expect(body).toContain('configured') // registry credential present, ref not shown
-    expect(body).not.toContain('ghcr-pull')
+    expect(body).not.toContain(credentialRef)
     expect(body).toContain('not reported yet')
     // One class: no class picker.
     expect(await page.locator('[data-class-link]').count()).toBe(0)

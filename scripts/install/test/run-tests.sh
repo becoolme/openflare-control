@@ -3014,17 +3014,22 @@ test_acme_ca_pem_copy_pipeline() {
   installer_prepare_tls_ca_bundle_or_die
   local staged_cert_marker
   staged_cert_marker=$(sed -n '2p' "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}")
-  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
-    test_fail 'installer TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_ACME_TLS_CA_BUNDLE" || {
+    test_fail 'ACME TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
+  if grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE"; then
+    test_fail 'staged ACME CA leaked into the system-only TLS bundle used for public downloads'
+    return 1
+  fi
   assert_eq 600 "$(file_mode "$INSTALLER_TLS_CA_BUNDLE")" 'installer TLS bundle mode' || return 1
+  assert_eq 600 "$(file_mode "$INSTALLER_ACME_TLS_CA_BUNDLE")" 'installer ACME TLS bundle mode' || return 1
 
   # The operator path is validation/input only. Mutating or deleting it after
   # validation must not change the bytes later published into the config root.
   printf 'mutated after validation\n' >"$pem_one"
   rm -f -- "$pem_two"
   installer_prepare_tls_ca_bundle_or_die
-  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
-    test_fail 'TLS bundle changed after operator PEM mutation/deletion'; return 1; }
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_ACME_TLS_CA_BUNDLE" || {
+    test_fail 'ACME TLS bundle changed after operator PEM mutation/deletion'; return 1; }
   prepare_config_layout
   write_env_configuration
 
@@ -3155,14 +3160,75 @@ test_acme_ca_server_name_tls_rewrite() {
       printf '%s\n' "$rendered" >"$curl_args_log"
       printf '200'
     }
-    preflight_http_connectivity 'ACME CA' 'https://127.0.0.1:1443/dir' pebble
+    preflight_http_connectivity 'ACME CA' 'https://127.0.0.1:1443/dir' pebble acme
   )
-  grep -Fq -- '--cacert ' "$curl_args_log" || {
-    test_fail 'ACME preflight probe did not use the installer CA bundle'; return 1; }
+  grep -Eq -- '--cacert .*/installer-acme-ca-bundle.pem' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use the ACME-augmented CA bundle'; return 1; }
   grep -Fq -- '--connect-to pebble:1443:127.0.0.1:1443' "$curl_args_log" || {
     test_fail 'ACME preflight probe did not use the caServerName connect-to mapping'; return 1; }
   grep -Fq -- 'https://pebble:1443/dir' "$curl_args_log" || {
     test_fail 'ACME preflight probe did not use caServerName as URL/SNI/verification host'; return 1; }
+
+  # Scope separation: a non-ACME probe — even one aimed at the very same
+  # private-CA host — must verify against the system-only bundle, so a staged
+  # private CA can never extend trust to public-internet downloads.
+  (
+    curl() {
+      local rendered='' arg
+      for arg in "$@"; do
+        if [[ -z $rendered ]]; then
+          rendered=$arg
+        else
+          rendered+=" $arg"
+        fi
+      done
+      printf '%s
+' "$rendered" >"$curl_args_log"
+      printf '200'
+    }
+    preflight_http_connectivity Docker 'https://download.docker.com/'
+  )
+  grep -Eq -- '--cacert .*/installer-ca-bundle.pem' "$curl_args_log" || {
+    test_fail 'non-ACME preflight probe did not use the system-only CA bundle'; return 1; }
+  if grep -Eq -- '--cacert .*/installer-acme-ca-bundle.pem' "$curl_args_log"; then
+    test_fail 'non-ACME preflight probe trusted the ACME-augmented CA bundle'
+    return 1
+  fi
+}
+
+test_preflight_network_endpoint_trust_scopes() {
+  test_begin 'network probes use the ACME-augmented bundle only for the ACME server'
+  set_valid_inputs
+  OPENFLARE_ACME_CA_SERVER='https://ca.example.test/directory'
+  local curl_log="$TEST_TMP/preflight-endpoints.log"
+  (
+    curl() {
+      local url='' cacert='' prev='' arg
+      for arg in "$@"; do
+        case $prev in
+          --cacert) cacert=$arg ;;
+        esac
+        case $arg in
+          http*) url=$arg ;;
+        esac
+        prev=$arg
+      done
+      printf '%s cacert=%s\n' "$url" "$cacert" >>"$curl_log"
+      printf '200'
+    }
+    preflight_network_endpoints
+  )
+  local url
+  for url in 'https://github.com/' 'https://ghcr.io/v2/' 'https://api.cloudflare.com/client/v4/'; do
+    grep -Fqx "$url cacert=$INSTALLER_TMPDIR/installer-ca-bundle.pem" "$curl_log" || {
+      test_fail "public endpoint probe did not use the system-only bundle: $url"; return 1; }
+  done
+  grep -Fqx "https://ca.example.test/directory cacert=$INSTALLER_TMPDIR/installer-acme-ca-bundle.pem" "$curl_log" || {
+    test_fail 'ACME server probe did not use the ACME-augmented bundle'; return 1; }
+  if grep -q 'installer-acme-ca-bundle' < <(grep -v '^https://ca.example.test' "$curl_log"); then
+    test_fail 'a non-ACME probe trusted the ACME-augmented bundle'
+    return 1
+  fi
 }
 
 test_edge_certificate_structural_san_matching() {
@@ -3932,9 +3998,9 @@ run_cloudflare_mock_proxied() {
       *'/settings/ssl')
         cf_mock_write_json '{"success":true,"errors":[],"result":{"value":"strict"}}' ;;
       'https://www.cloudflare.com/ips-v4')
-        printf '173.245.48.0/20\n104.16.0.0/13\n' >"$CF_MOCK_OUTFILE" ;;
+        printf '173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22\n' >"$CF_MOCK_OUTFILE" ;;
       'https://www.cloudflare.com/ips-v6')
-        printf '2400:cb00::/32\n2c0f:f248::/32\n' >"$CF_MOCK_OUTFILE" ;;
+        printf '2400:cb00::/32\n2606:4700::/32\n2803:f800::/32\n2405:b500::/32\n2405:8100::/32\n2a06:98c0::/29\n2c0f:f248::/32\n' >"$CF_MOCK_OUTFILE" ;;
       *'cloudflare-dns.com/dns-query?'*)
         cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"104.16.1.1"}]}' ;;
       *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
@@ -3988,7 +4054,7 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "proxied Cloudflare mock failed: $(cat "$err")"
     return 1
   fi
-  if ! printf '%s\n' "$(cat "$out")" | grep -Fqx 'mode=proxied trusted=4 wildcard=true console=true'; then
+  if ! printf '%s\n' "$(cat "$out")" | grep -Fqx 'mode=proxied trusted=22 wildcard=true console=true'; then
     test_fail "unexpected proxied result: $(cat "$out")"
     return 1
   fi
@@ -4002,7 +4068,7 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "proxied Cloudflare mock with explicit SSL-check skip failed: $(cat "$err")"
     return 1
   fi
-  assert_content_line "$(cat "$out")" 'mode=proxied trusted=4 wildcard=true console=true' || return 1
+  assert_content_line "$(cat "$out")" 'mode=proxied trusted=22 wildcard=true console=true' || return 1
   if grep -Eq '/ssl/universal/settings|/ssl/certificate_packs|/settings/ssl' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
     test_fail 'explicit SSL-check skip still queried Cloudflare SSL endpoints'
     return 1
@@ -4011,6 +4077,111 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "explicit SSL-check skip did not emit a durable warning: $(cat "$err")"
     return 1
   }
+}
+
+cf_edge_fetch_case() {
+  local v4_file=$1
+  local v6_file=$2
+  curl() {
+    local outfile='' url='' arg index
+    local -a curl_args=("$@")
+    for ((index = 0; index < ${#curl_args[@]}; index++)); do
+      arg=${curl_args[$index]}
+      case $arg in
+        -o)
+          index=$((index + 1))
+          outfile=${curl_args[$index]}
+          ;;
+        http://*|https://*) url=$arg ;;
+      esac
+    done
+    [[ -n $outfile && -n $url ]] || return 2
+    case $url in
+      *'ips-v4') cat "$v4_file" >"$outfile" ;;
+      *'ips-v6') cat "$v6_file" >"$outfile" ;;
+      *) return 2 ;;
+    esac
+  }
+  INSTALLER_TMPDIR="$TEST_TMP/cf-edge-fetch"
+  mkdir -p "$INSTALLER_TMPDIR"
+  cloudflare_fetch_edge_ip_ranges_or_die
+  local last_index=$((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} - 1))
+  printf 'trusted=%s first=%s last=%s\n' "${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]}" \
+    "${INSTALLER_TRAEFIK_TRUSTED_IPS[0]}" "${INSTALLER_TRAEFIK_TRUSTED_IPS[$last_index]}"
+}
+
+test_cloudflare_edge_ranges_pinned_and_bounded() {
+  test_begin 'fetched Cloudflare edge ranges must be pinned, floored, and complete'
+  local dir="$TEST_TMP/cf-edge-ranges"
+  mkdir -p "$dir"
+  # Independent copy of the published ranges (www.cloudflare.com/ips-v4 and
+  # ips-v6): the pinned set in cloudflare.sh must match this list, so a typo
+  # in either copy fails closed here instead of silently trusting a gap.
+  cat >"$dir/ips-v4.txt" <<'EOF'
+173.245.48.0/20
+103.21.244.0/22
+103.22.200.0/22
+103.31.4.0/22
+141.101.64.0/18
+108.162.192.0/18
+190.93.240.0/20
+188.114.96.0/20
+197.234.240.0/22
+198.41.128.0/17
+162.158.0.0/15
+104.16.0.0/13
+104.24.0.0/14
+172.64.0.0/13
+131.0.72.0/22
+EOF
+  cat >"$dir/ips-v6.txt" <<'EOF'
+2400:cb00::/32
+2606:4700::/32
+2803:f800::/32
+2405:b500::/32
+2405:8100::/32
+2a06:98c0::/29
+2c0f:f248::/32
+EOF
+
+  if ! ( trap - EXIT; cf_edge_fetch_case "$dir/ips-v4.txt" "$dir/ips-v6.txt" ) >"$dir/out" 2>"$dir/err"; then
+    test_fail "pinned Cloudflare edge fetch failed: $(cat "$dir/err")"
+    return 1
+  fi
+  assert_eq 'trusted=22 first=173.245.48.0/20 last=2c0f:f248::/32' "$(cat "$dir/out")" 'pinned edge fetch result' || return 1
+
+  # An attacker-chosen single-host CIDR appended to an otherwise complete
+  # response must be refused before it can become a trusted proxy range.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-attacker.txt"
+  printf '203.0.113.7/32\n' >>"$dir/ips-v4-attacker.txt"
+  expect_failure_with 'not in the pinned expected Cloudflare range set' \
+    cf_edge_fetch_case "$dir/ips-v4-attacker.txt" "$dir/ips-v6.txt" || return 1
+
+  # A broad /8 passes the prefix floor (prefix >= 8) but is not a pinned
+  # Cloudflare range, so it is refused by the membership check.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-broad.txt"
+  printf '1.0.0.0/8\n' >>"$dir/ips-v4-broad.txt"
+  expect_failure_with 'not in the pinned expected Cloudflare range set' \
+    cf_edge_fetch_case "$dir/ips-v4-broad.txt" "$dir/ips-v6.txt" || return 1
+
+  # A range broader than the /8 IPv4 floor is refused by the floor check.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-overbroad.txt"
+  printf '1.0.0.0/7\n' >>"$dir/ips-v4-overbroad.txt"
+  expect_failure_with 'refusing over-broad fetched Cloudflare edge IPv4 range' \
+    cf_edge_fetch_case "$dir/ips-v4-overbroad.txt" "$dir/ips-v6.txt" || return 1
+
+  # A duplicate pinned entry cannot inflate the distinct-range counts.
+  cp "$dir/ips-v4.txt" "$dir/ips-v4-duplicate.txt"
+  printf '173.245.48.0/20\n' >>"$dir/ips-v4-duplicate.txt"
+  expect_failure_with 'duplicate fetched Cloudflare edge range' \
+    cf_edge_fetch_case "$dir/ips-v4-duplicate.txt" "$dir/ips-v6.txt" || return 1
+
+  # A truncated response with only token entries is incomplete, even though
+  # every entry it contains is a real pinned range.
+  printf '104.16.0.0/13\n' >"$dir/ips-v4-truncated.txt"
+  printf '2400:cb00::/32\n' >"$dir/ips-v6-truncated.txt"
+  expect_failure_with 'Cloudflare edge IP range response was incomplete' \
+    cf_edge_fetch_case "$dir/ips-v4-truncated.txt" "$dir/ips-v6-truncated.txt" || return 1
 }
 
 test_cloudflare_name_server_validation_fails_closed() {
@@ -5746,7 +5917,11 @@ setup_edge_postcheck_mocks() {
   installer_controlled_docker() {
     case ${1:-} in
       ps)
-        printf 'traefik-container\n'
+        case "$*" in
+          *'com.docker.compose.service=plane'*) printf 'plane-container\n' ;;
+          *'com.docker.compose.service=traefik'*) printf 'traefik-container\n' ;;
+          *) return 0 ;;
+        esac
         ;;
       cp)
         printf '{"le":{"account":{}}}\n' >"$3"
@@ -5756,6 +5931,11 @@ setup_edge_postcheck_mocks() {
         ;;
       inspect)
         printf 'running\n'
+        ;;
+      port)
+        case ${2:-} in
+          plane-container) printf '127.0.0.1:8787\n[::1]:8787\n127.0.0.1:9999\n[::1]:9999\n' ;;
+        esac
         ;;
       *)
         return 0
@@ -5792,8 +5972,8 @@ setup_edge_postcheck_mocks() {
           ;;
       esac
     done
-    if [[ $url == https://* && $cacert != */installer-ca-bundle.pem ]]; then
-      printf 'HTTPS edge probe missing installer CA bundle: %s\n' "$url" >&2
+    if [[ $url == https://* && $cacert != */installer-acme-ca-bundle.pem ]]; then
+      printf 'HTTPS edge probe missing installer ACME CA bundle: %s\n' "$url" >&2
       return 2
     fi
     printf '%s %s resolve=%s\n' "$method" "$url" "${resolve:-none}" >>"$EDGE_MOCK_LOG"
@@ -5908,8 +6088,8 @@ test_edge_postcheck_success_and_cleanup() {
     test_fail 'unknown-host HTTPS probe missing'; return 1; }
   grep -Eq '^GET https://api\.example\.com/api/v1/workers resolve=none$' "$log" || {
     test_fail 'plane management API exposure probe missing'; return 1; }
-  grep -Eq '^openssl-sclient sni=install-probe-unknown-[^ ]+ verify=install-probe-unknown-[^ ]+ cafile=.*/installer-ca-bundle.pem$' "$log" || {
-    test_fail 'origin certificate check did not use verify_hostname plus the installer CA bundle'; return 1; }
+  grep -Eq '^openssl-sclient sni=install-probe-unknown-[^ ]+ verify=install-probe-unknown-[^ ]+ cafile=.*/installer-acme-ca-bundle.pem$' "$log" || {
+    test_fail 'origin certificate check did not use verify_hostname plus the installer ACME CA bundle'; return 1; }
   local worker_deletes team_deletes
   worker_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/install-probe-[0-9a-f]+/workers/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
   team_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/teams/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
@@ -6030,6 +6210,149 @@ test_plane_api_base_is_loopback_only() {
   assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://[::1]:8787/api/v1/teams' || return 1
   assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://LOCALHOST:8787/api/v1/teams' || return 1
   unset -f plane_probe_with_base
+}
+
+test_plane_api_listener_identity_fails_closed() {
+  test_begin 'plane admin token is refused unless the running plane container owns the loopback port'
+  use_isolated_install_paths plane-listener
+  setup_edge_postcheck_mocks
+  local curl_log="$TEST_TMP/plane-listener-curl.log"
+  local err="$TEST_TMP/plane-listener.err"
+  local probe_err="$TEST_TMP/plane-listener-probe.err"
+  local rc
+
+  # A stopped plane container leaves its published loopback port free for any
+  # local user to claim. The request must fail before curl ever runs, because
+  # writing the bearer token to the curl config is the disclosure step.
+  : >"$curl_log"
+  if (
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'exited\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    if edge_plane_api_request GET /api/v1/teams; then
+      exit 0
+    else
+      rc=$?
+      printf '%s\n' "${EDGE_PLANE_ERROR:-}" >&2
+      exit "$rc"
+    fi
+  ) >/dev/null 2>"$err"; then
+    test_fail 'plane API request was sent while the plane container was stopped'
+    return 1
+  else
+    rc=$?
+  fi
+  assert_eq 98 "$rc" 'stopped plane refusal code' || return 1
+  grep -Fq 'not running' "$err" || {
+    test_fail "stopped plane refusal did not explain the listener identity: $(cat "$err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "the token-bearing request reached a listener while the plane was stopped: $(cat "$curl_log")"
+    return 1
+  }
+
+  # A running plane is still not enough if the requested loopback port is not
+  # the one Docker publishes for it.
+  : >"$curl_log"
+  if (
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'running\n' ;;
+        port) printf '127.0.0.1:8787\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    INSTALLER_PLANE_API_BASE='http://127.0.0.1:9999' edge_plane_api_request GET /api/v1/teams || rc=$?
+    printf '%s\n' "${EDGE_PLANE_ERROR:-}" >&2
+    exit "${rc:-0}"
+  ) >/dev/null 2>"$err"; then
+    test_fail 'plane API request was sent to an unpublished loopback port'
+    return 1
+  else
+    rc=$?
+  fi
+  assert_eq 98 "$rc" 'unpublished port refusal code' || return 1
+  grep -Fq 'does not publish' "$err" || {
+    test_fail "unpublished port refusal did not explain the port mapping: $(cat "$err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "the token-bearing request reached an unpublished port: $(cat "$curl_log")"
+    return 1
+  }
+
+  # The containers-disable guard probes the tenant projection before the env
+  # rewrite. With a stopped plane and an attacker holding the loopback port,
+  # that lookup must be refused before any tenant allocation or deletion can
+  # be read or acted on.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf 'OPENFLARE_ENABLE_CONTAINERS=1\n' >"$OPENFLARE_ENV_FILE"
+  : >"$curl_log"
+  if (
+    OPENFLARE_ENABLE_CONTAINERS=0
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'exited\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$err"; then
+    test_fail 'containers-disable guard accepted an unverified plane listener'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_ROLLBACK_UNKNOWN' "$err" || {
+    test_fail "containers-disable guard did not fail closed: $(cat "$err")"
+    return 1
+  }
+  grep -Fq 'not running' "$err" || {
+    test_fail "containers-disable guard did not report the listener identity: $(cat "$err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "containers-disable guard queried a foreign listener: $(cat "$curl_log")"
+    return 1
+  }
+
+  # The edge post-check allocates a dummy probe tenant before deleting it. A
+  # foreign listener must not receive that allocation (or any later delete).
+  : >"$curl_log"
+  : >"$probe_err"
+  if (
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'exited\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    if ! edge_create_probe_resources; then
+      printf '%s\n' "$EDGE_PROBE_ERROR" >"$probe_err"
+      exit 1
+    fi
+  ) >/dev/null 2>&1; then
+    test_fail 'probe resources were allocated while the plane was stopped'
+    return 1
+  fi
+  grep -Fq 'not running' "$probe_err" || {
+    test_fail "probe allocation was not refused on listener identity: $(cat "$probe_err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "probe allocation or cleanup reached a foreign listener: $(cat $curl_log)"
+    return 1
+  }
 }
 
 wait_for_post_exec_ready() {
@@ -6793,13 +7116,26 @@ doctor_test_run() {
       local IFS=' '
       printf 'docker %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
       case $1 in
-        ps) printf '%s\n' "$DOCTOR_TEST_PS" ;;
+        ps)
+          case "$*" in
+            *'{{.Label'*) printf '%s\n' "$DOCTOR_TEST_PS" ;;
+            *'com.docker.compose.service=plane'*) printf 'oa-plane-1\n' ;;
+            *'com.docker.compose.service=traefik'*) printf 'oa-traefik-1\n' ;;
+            *) return 0 ;;
+          esac
+          ;;
         info)
           if [[ $* == *Runtimes* ]]; then
             printf '%s\n' "${DOCTOR_TEST_RUNTIMES:-{\"runc\":{}}}"
           else
             printf '/var/lib/docker\n'
           fi
+          ;;
+        inspect)
+          printf 'running\n'
+          ;;
+        port)
+          printf '127.0.0.1:8787\n'
           ;;
         exec)
           case "$*" in
@@ -9298,6 +9634,7 @@ main() {
   test_acme_ca_pem_managed_reference_reconfigure
   test_acme_ca_pem_fail_closed
   test_acme_ca_server_name_tls_rewrite
+  test_preflight_network_endpoint_trust_scopes
   test_edge_certificate_structural_san_matching
   test_acme_ca_renderer_rejects_non_managed_paths
   test_preflight_ports_repeat_install_idempotency
@@ -9311,6 +9648,7 @@ main() {
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight
+  test_cloudflare_edge_ranges_pinned_and_bounded
   test_cloudflare_name_server_validation_fails_closed
   test_cloudflare_caa_fail_closed
   test_cloudflare_response_and_dns_answer_negative_paths
@@ -9330,6 +9668,7 @@ main() {
   test_edge_postcheck_residual_cleanup_warning_is_explicit
   test_edge_postcheck_hairpin_fallback_is_explicit
   test_plane_api_base_is_loopback_only
+  test_plane_api_listener_identity_fails_closed
   test_dry_run_install_lock_is_read_only
   test_install_lock_concurrency_and_stale_reclaim
   test_updater_exclusion_active_interrupted_and_unknown

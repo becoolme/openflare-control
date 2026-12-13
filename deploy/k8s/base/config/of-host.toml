@@ -100,18 +100,16 @@ alarmWakeGraceMs = 60000
 # MIG-7: workerd derives `request.url`'s scheme from the
 # `x-forwarded-proto` header of-host writes (worker socket
 # `forwardedProtoHeader`); inbound client values are always stripped.
-# Traefik (websecure only, see base/ingress.yaml) terminates TLS and
-# writes X-Forwarded-Proto; we honor it only from the pod CIDR — the
-# same source range the NetworkPolicy of-host :8080 `from:` rule
-# admits (Traefik pod IPs come from it). The two MUST stay aligned:
-# this list covers exactly the range the NetworkPolicy permits, and on
-# any disagreement the NetworkPolicy is authoritative — a source it
-# denies cannot reach :8080 at all. An overlay that retargets the
-# `from:` selector (different proxy namespace/labels) must keep this
-# list covering that proxy's pod-IP range the same way. Alternative:
-# `fixed-https` — valid only while the Ingress stays websecure-only.
-forwardedProto = "trusted-proxy-header"
-forwardedProtoTrusted = ["10.42.0.0/16"]
+# Traefik (websecure only, see base/ingress.yaml) terminates TLS, so
+# the scheme is fixed to https. A static trusted-CIDR list cannot
+# reverse-contain the dynamic pod IPs a selector-based NetworkPolicy
+# admits; fixed-https removes that trust decision entirely and a pod
+# that reaches :8080 cannot choose the tenant-visible scheme.
+# `trusted-proxy-header` is only for overlays that patch the :8080
+# peers to single-address /32 or /128 ipBlocks (stable hostNetwork
+# node/gateway addresses) and mirror those exact addresses in
+# forwardedProtoTrusted — of-k8s-check enforces both directions.
+forwardedProto = "fixed-https"
 
 # MIG-9: typed upstream client-IP trust (`[ingress.clientIp]`).
 #   mode = "none"        — never inject cf-connecting-ip (fail-closed
@@ -124,10 +122,11 @@ forwardedProtoTrusted = ["10.42.0.0/16"]
 #                          XFF hop adjacent to the trusted proxy lands
 #                          inside cloudflareCidrs (the Cloudflare edge
 #                          ranges — list them here, never fetched).
-# trustedCidrs must enumerate the same sources the NetworkPolicy :8080
-# `from:` admits (hostNetwork proxies: node IPs + flannel gateways as
-# /32 ipBlocks — see overlays/internal-test). of-k8s-check fails the
-# render on drift between the two.
+# trustedCidrs, when a trusting mode is enabled, must enumerate only
+# single-address sources exactly admitted by NetworkPolicy :8080
+# ipBlock peers (hostNetwork proxies: node IPs + flannel gateways as
+# /32 or /128 entries). A selector-admitted dynamic pod CIDR cannot be
+# reverse-contained in this static list; of-k8s-check fails that drift.
 [ingress.clientIp]
 mode = "none"
 

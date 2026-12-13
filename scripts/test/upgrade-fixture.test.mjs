@@ -4,6 +4,8 @@ import {
   buildEnvTemplate,
   composeEnvKeys,
   createReleaseFixture,
+  fetchReleaseFixture,
+  fetchReleaseImageDigests,
   materializeEnvTemplate,
   parseRequirements,
   readReleaseFixture,
@@ -12,6 +14,7 @@ import {
   upgradeEnvKeys,
   validateReleaseFixture,
 } from '../upgrade/fixture.mjs'
+import { HttpResponseTooLargeError } from '../../apps/updater/lib/httpResponse.mjs'
 
 const digest = (name) =>
   `ghcr.io/becoolme/${name}@sha256:${name.length.toString(16).padStart(64, 'a')}`
@@ -172,4 +175,73 @@ test('release fixture accepts rc tags and rejects non-release tags', () => {
       }),
     /incomplete; missing openflare-plane/
   )
+})
+
+function fixtureInput() {
+  return {
+    version: VERSION,
+    commit: COMMIT,
+    composeText: COMPOSE,
+    requirementsText: REQUIREMENTS,
+    imageDigestsText: DIGESTS,
+  }
+}
+
+function countedStream({ chunkBytes, chunks }) {
+  const chunk = new Uint8Array(chunkBytes).fill(120)
+  let pulls = 0
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulls += 1
+      if (pulls > chunks) {
+        controller.close()
+        return
+      }
+      controller.enqueue(chunk)
+    },
+  })
+  return { response: new Response(stream), pulls: () => pulls }
+}
+
+test('fixture downloads accept normal-size streamed release assets', async () => {
+  const fixture = createReleaseFixture(fixtureInput())
+  const downloadedFixture = await fetchReleaseFixture(VERSION, {
+    fetchImpl: async () => new Response(JSON.stringify(fixture)),
+    template: 'https://example.invalid/{tag}/upgrade-fixture.json',
+  })
+  assert.deepEqual(downloadedFixture, fixture)
+
+  const downloadedDigests = await fetchReleaseImageDigests(VERSION, {
+    fetchImpl: async () => new Response(DIGESTS),
+    template: 'https://example.invalid/{tag}/image-digests.txt',
+  })
+  assert.equal(downloadedDigests, DIGESTS)
+})
+
+test('fixture download rejects an oversized streamed body without buffering it', async () => {
+  const body = countedStream({ chunkBytes: 64 * 1024, chunks: 1000 })
+  await assert.rejects(
+    fetchReleaseFixture(VERSION, {
+      fetchImpl: async () => body.response,
+      template: 'https://example.invalid/{tag}/upgrade-fixture.json',
+    }),
+    HttpResponseTooLargeError
+  )
+  // The 1 MiB fixture cap is crossed after sixteen 64 KiB chunks. Allowing a
+  // little reader lookahead still proves the remaining chunks are never read.
+  assert.ok(body.pulls() <= 22, `pulled ${body.pulls()} chunks`)
+})
+
+test('image-digest download rejects an oversized streamed body without buffering it', async () => {
+  const body = countedStream({ chunkBytes: 4096, chunks: 1000 })
+  await assert.rejects(
+    fetchReleaseImageDigests(VERSION, {
+      fetchImpl: async () => body.response,
+      template: 'https://example.invalid/{tag}/image-digests.txt',
+    }),
+    HttpResponseTooLargeError
+  )
+  // 64 KiB cap / 4 KiB chunks; the stream may pre-pull one chunk but the
+  // remaining chunks are never read.
+  assert.ok(body.pulls() <= 22, `pulled ${body.pulls()} chunks`)
 })

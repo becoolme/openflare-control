@@ -30,6 +30,7 @@ const stubs = {
   UiSelect: { template: '<select v-bind="$attrs"><slot /></select>' },
   UiIcon: { template: '<i />' },
   UiSkeleton: { template: '<span />' },
+  NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
 }
 
 async function flush() {
@@ -137,7 +138,7 @@ describe('observability logs URL state', () => {
     expect(text).toContain('https://ref.test/')
     expect(text).toContain('v7')
     expect(text).toContain('No request body was captured for this invocation')
-    expect(text).toContain('Enable it in worker settings')
+    expect(text).toContain('Enable request body capture')
   })
 
   async function mountDrawer(requestBody: unknown) {
@@ -260,7 +261,8 @@ describe('observability logs URL state', () => {
       expect(drawer.text()).toContain(message)
       const link = drawer.find('a.rb-link')
       expect(link.exists()).toBe(true)
-      expect(link.attributes('href')).toBe('/workers/shop/settings?team=team-1')
+      expect(link.attributes('href')).toBe('/workers/shop?team=team-1&configure=observability')
+      expect(link.text()).toBe('Enable request body capture →')
     }
   })
 
