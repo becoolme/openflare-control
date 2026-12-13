@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { publicationFailure } from '~/utils/versionDiff'
 import { useI18n } from '~/composables/useI18n'
@@ -6,7 +7,7 @@ import { useI18n } from '~/composables/useI18n'
  *  the worker's active version pointer and republishes. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
 const { t } = useI18n()

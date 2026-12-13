@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
  *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE/KV_BULK_*). Ops execute on the
  *  cell — an op that is still PENDING after the wait was submitted and will
@@ -6,7 +7,7 @@
  *  "failed". */
 definePageMeta({
   nav: 'KV',
-  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: decodeURIComponent(String(r.params.namespace ?? '')) }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace) }],
 })
 const route = useRoute()
 const router = useRouter()

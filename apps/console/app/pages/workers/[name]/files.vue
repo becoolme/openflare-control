@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import {
   EFFECTIVE_WORKER_CONFIG_FILE,
@@ -9,7 +10,7 @@ import {
  * Saving redeploys the full module set as a new activated version. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'files' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'files' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

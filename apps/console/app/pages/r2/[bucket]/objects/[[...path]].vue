@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import {
   encodeObject,
   decodeObject,
@@ -27,7 +28,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'r2', to: '/r2' },
-    { label: decodeURIComponent(String(r.params.bucket ?? '')) },
+    { label: paramText(r.params.bucket) },
   ],
 })
 const route = useRoute()
