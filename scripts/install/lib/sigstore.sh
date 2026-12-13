@@ -293,12 +293,22 @@ sigstore_verify_release_digest_evidence_or_die() {
   local url err
   url="$(compose_release_image_digests_url).sigstore.json"
   err="$INSTALLER_TMPDIR/release-image-digests.sigstore.curl.err"
-  if ! curl -fsSL --connect-timeout 5 --max-time 30 --max-filesize 262144 \
-      "${INSTALLER_CURL_CA_ARGS[@]}" -o "$bundle_file" "$url" 2>"$err"; then
+  local download_file="$INSTALLER_TMPDIR/release-image-digests.txt.sigstore.download"
+  local pipe_rc=0 size=0
+  curl -fsSL --connect-timeout 5 --max-time 30 --max-filesize 262144 \
+      "${INSTALLER_CURL_CA_ARGS[@]}" "$url" 2>"$err" | head -c 262145 >"$download_file" || pipe_rc=$?
+  [[ -f $download_file ]] && \
+    size=$(stat -c %s "$download_file" 2>/dev/null || stat -f %z "$download_file" 2>/dev/null || echo 0)
+  if (( size > 262144 )); then
+    die_unavailable 'E_RELEASE_SIGNATURE_ASSET' "release evidence sigstore bundle for $tag exceeded the 256 KiB installer bound; refusing to trust unverifiable release evidence"
+  fi
+  if (( pipe_rc != 0 )); then
+    rm -f -- "$download_file"
     print_file_tail_sanitized "$err" 30 >&2
     die_unavailable 'E_RELEASE_SIGNATURE_ASSET' \
       "unable to download the release evidence sigstore bundle for $tag ($url); the release evidence is unverifiable and this installer fails closed. Releases predate signature evidence remain invisible to this installer; the explicit escape hatch is OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 (see docs/image-pinning.md)"
   fi
+  mv -f -- "$download_file" "$bundle_file"
 
   sigstore_verify_blob_or_die "$digest_file" "$bundle_file" "$tag" 'release image digest evidence'
   if [[ $skip_commit_binding != 1 ]]; then
