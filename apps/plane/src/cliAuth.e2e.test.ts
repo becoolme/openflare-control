@@ -14,6 +14,7 @@ import { testMetricsStore } from './metrics/testing.js'
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'cliauth-admin-token-0123456789abcdef'
+const PASSWORD = 'cliauth-console-password-0123456789'
 
 class NoBundles implements BundleStore {
   async put() {
@@ -51,6 +52,7 @@ maybe('cli browser login e2e', () => {
       store: createPlaneStore(pool),
       pool,
       adminToken: ADMIN,
+      consolePassword: PASSWORD,
       signing: resolvePlaneSigningKey('cliauth-signing-secret-test-000000001'),
       secrets: createSecretsCipher('cliauth-secrets-key-test-000000000001'),
       bundleStore: new NoBundles(),
@@ -163,6 +165,187 @@ maybe('cli browser login e2e', () => {
       [label]
     )
     expect(keysAfter.rows[0].n).toBe(keysBefore.rows[0].n + 1)
+  })
+
+  it('a session-approved code dies when the approver session ends', async () => {
+    const freshLogin = () => {
+      const verifier = randomBytes(32).toString('base64url')
+      return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
+    }
+    const signInAdmin = async (): Promise<string> => {
+      const res = await call(
+        'POST',
+        '/api/v1/auth/sign-in',
+        { login: 'admin', password: PASSWORD },
+        { 'content-type': 'application/json' }
+      )
+      expect(res.status, JSON.stringify(res.body)).toBe(201)
+      return res.body.data.token as string
+    }
+    const sessionHeaders = (token: string) => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    })
+
+    // Positive control: a code whose approver session is still live
+    // exchanges normally.
+    const keepToken = await signInAdmin()
+    const positive = freshLogin()
+    const positiveApproval = await call(
+      'POST',
+      '/api/v1/cli-auth/approve',
+      { challenge: positive.challenge, label: `live ${randomBytes(4).toString('hex')}` },
+      sessionHeaders(keepToken)
+    )
+    expect(positiveApproval.status, JSON.stringify(positiveApproval.body)).toBe(200)
+    const positiveExchange = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: positiveApproval.body.data.code, verifier: positive.verifier },
+      anon
+    )
+    expect(positiveExchange.status, JSON.stringify(positiveExchange.body)).toBe(200)
+
+    // Incident response: the approver signs out (or is revoked) inside the
+    // 120-second window — the pending code must die with the session.
+    const token = await signInAdmin()
+    const login = freshLogin()
+    const approved = await call(
+      'POST',
+      '/api/v1/cli-auth/approve',
+      { challenge: login.challenge, label: `dying ${randomBytes(4).toString('hex')}` },
+      sessionHeaders(token)
+    )
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    const out = await call('POST', '/api/v1/auth/sign-out', {}, sessionHeaders(token))
+    expect(out.status, JSON.stringify(out.body)).toBe(200)
+    const exchange = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier: login.verifier },
+      anon
+    )
+    expect(exchange.status).toBe(400)
+    expect(exchange.body.error.code).toBe('OF_CLI_AUTH_INVALID')
+  })
+
+  it('revoking the approver principal sessions deletes pending codes', async () => {
+    const signInAdmin = async (): Promise<string> => {
+      const res = await call(
+        'POST',
+        '/api/v1/auth/sign-in',
+        { login: 'admin', password: PASSWORD },
+        { 'content-type': 'application/json' }
+      )
+      expect(res.status, JSON.stringify(res.body)).toBe(201)
+      return res.body.data.token as string
+    }
+    const sessionHeaders = (token: string) => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    })
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+
+    const approver = await signInAdmin()
+    const approved = await call(
+      'POST',
+      '/api/v1/cli-auth/approve',
+      { challenge, label: `revoke ${randomBytes(4).toString('hex')}` },
+      sessionHeaders(approver)
+    )
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+
+    // A second session of the same principal revokes every other session —
+    // the incident-response path — which must end the pending row itself,
+    // not just the exchange that would use it.
+    const witness = await signInAdmin()
+    const revoked = await call(
+      'POST',
+      '/api/v1/auth/sessions/revoke-others',
+      {},
+      sessionHeaders(witness)
+    )
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200)
+    const stored = await pool.query(
+      'select count(*)::int as n from plane_cli_auth_codes where challenge=$1',
+      [challenge]
+    )
+    expect(stored.rows[0].n).toBe(0)
+    const exchange = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier },
+      anon
+    )
+    expect(exchange.status).toBe(400)
+  })
+
+  it('the master can revoke every pending login code at once', async () => {
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const approved = await call('POST', '/api/v1/cli-auth/approve', {
+      challenge,
+      label: `bulk ${randomBytes(4).toString('hex')}`,
+    })
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+
+    const denied = await call('DELETE', '/api/v1/cli-auth/pending', undefined, anon)
+    expect(denied.status).toBe(401)
+    const revoked = await call('DELETE', '/api/v1/cli-auth/pending')
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200)
+    expect(revoked.body.data.revoked).toBeGreaterThanOrEqual(1)
+    const exchange = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier },
+      anon
+    )
+    expect(exchange.status).toBe(400)
+  })
+
+  it('fingerprint mismatches and legacy rows without approver identity fail closed', async () => {
+    // A token-approved code whose recorded fingerprint no longer matches the
+    // live master credential family (token or console password rotation)
+    // must not mint a key.
+    const rotated = randomBytes(32).toString('base64url')
+    const rotatedChallenge = createHash('sha256').update(rotated).digest('base64url')
+    const approved = await call('POST', '/api/v1/cli-auth/approve', {
+      challenge: rotatedChallenge,
+      label: `rotate ${randomBytes(4).toString('hex')}`,
+    })
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    await pool.query('update plane_cli_auth_codes set approver_fingerprint=$1 where challenge=$2', [
+      '0'.repeat(64),
+      rotatedChallenge,
+    ])
+    const mismatch = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier: rotated },
+      anon
+    )
+    expect(mismatch.status).toBe(400)
+
+    // Rows approved before approver tracking existed carry nulls: the
+    // operator reruns `of login` instead of inheriting untracked approvals.
+    const legacyVerifier = randomBytes(32).toString('base64url')
+    const legacyChallenge = createHash('sha256').update(legacyVerifier).digest('base64url')
+    const legacyCode = randomBytes(32).toString('base64url')
+    await pool.query(
+      `insert into plane_cli_auth_codes (code_hash,challenge,label,expires_at)
+       values ($1,$2,$3, now() + interval '120 seconds')`,
+      [createHash('sha256').update(legacyCode).digest('hex'), legacyChallenge, 'legacy']
+    )
+    const legacy = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: legacyCode, verifier: legacyVerifier },
+      anon
+    )
+    expect(legacy.status).toBe(400)
   })
 
   it('a scoped key cannot approve logins', async () => {

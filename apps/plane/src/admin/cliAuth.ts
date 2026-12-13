@@ -1,8 +1,9 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, requireMasterToken } from './context.js'
+import { type AdminDeps, adminTokenValue, parse, readJson, requireMasterToken } from './context.js'
+import { adminCredentialFingerprint } from './authSessions.js'
 import { auditHint } from '../audit.js'
 
 /**
@@ -30,6 +31,20 @@ const USED_LINK_RETENTION_DAYS = 7
 
 const sha256hex = (s: string) => createHash('sha256').update(s).digest('hex')
 const b64url = (buf: Buffer) => buf.toString('base64url')
+
+/** Fingerprint of the master credential family a token-approved code is
+ * scoped to. Keyed by the admin token and mixing in the console password,
+ * so rotating either voids every token-approved pending code at exchange.
+ * Distinct from the session credential fingerprint: an approver without a
+ * console session (master bearer, legacy Basic relay) has no session row
+ * whose liveness could be rechecked, so the credential family itself is
+ * the revocable state. */
+function approverTokenFingerprint(deps: AdminDeps): string {
+  return createHmac('sha256', adminTokenValue(deps))
+    .update('openflare-cli-auth-approver-v1\0')
+    .update(deps.consolePassword ?? '')
+    .digest('hex')
+}
 
 const approveInput = z
   .object({
@@ -64,11 +79,25 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     // approved at most once: reopening the link after approving is refused.
     // The unique index on `challenge` makes this safe under concurrency: a
     // second approval waits for the first insert and then inserts nothing.
+    // Record what vouches for this approval so a later revocation voids the
+    // code before it is ever exchanged: the exact admin console session, or
+    // — for a direct master-token approval — the master credential family.
+    const session = c.get('consoleSession')
+    const approverSessionHash = session ? String(session.idHash) : null
+    const approverFingerprint = session ? null : approverTokenFingerprint(deps)
     const { rowCount } = await deps.pool.query(
-      `insert into plane_cli_auth_codes (code_hash,challenge,label,expires_at)
-       values ($1,$2,$3, now() + make_interval(secs => $4))
+      `insert into plane_cli_auth_codes
+         (code_hash,challenge,label,expires_at,approver_session_hash,approver_fingerprint)
+       values ($1,$2,$3, now() + make_interval(secs => $4), $5, $6)
        on conflict (challenge) do nothing`,
-      [sha256hex(code), body.challenge, body.label, CODE_TTL_SECONDS]
+      [
+        sha256hex(code),
+        body.challenge,
+        body.label,
+        CODE_TTL_SECONDS,
+        approverSessionHash,
+        approverFingerprint,
+      ]
     )
     auditHint(c, { resourceKind: 'cli_auth', details: { label: body.label } })
     if (!rowCount) {
@@ -81,6 +110,23 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { code, expiresInSeconds: CODE_TTL_SECONDS } })
   })
 
+  // Incident response for a tricked approval: drop every still-redeemable
+  // login code at once, without waiting for the 120-second windows to
+  // close. Master-only, like approval itself.
+  app.delete('/api/v1/cli-auth/pending', async (c) => {
+    requireMasterToken(
+      c,
+      deps,
+      'OF_CLI_AUTH_MASTER_ONLY',
+      'CLI login approval requires the master admin token'
+    )
+    const { rowCount } = await deps.pool.query(
+      'delete from plane_cli_auth_codes where used_at is null'
+    )
+    auditHint(c, { resourceKind: 'cli_auth', details: { pendingRevoked: rowCount ?? 0 } })
+    return c.json({ data: { revoked: rowCount ?? 0 } })
+  })
+
   app.post(CLI_AUTH_EXCHANGE_PATH, async (c) => {
     const body = parse(exchangeInput, await readJson(c))
     const fail = () =>
@@ -91,13 +137,37 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     } = await deps.pool.query(
       `update plane_cli_auth_codes set used_at=now()
         where code_hash=$1 and used_at is null and expires_at>now()
-        returning challenge,label`,
+        returning challenge,label,approver_session_hash,approver_fingerprint`,
       [sha256hex(body.code)]
     )
     if (!row) throw fail()
     const expected = Buffer.from(String(row.challenge))
     const actual = Buffer.from(b64url(createHash('sha256').update(body.verifier).digest()))
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw fail()
+    // The approval is only as live as the principal that granted it: the
+    // one-time code must not outlive the revocation that ended the grant.
+    // A session-approved code dies with that exact session — revocation,
+    // expiry, or a console-password/admin-token rotation that invalidates
+    // the session's credential fingerprint — and a token-approved code
+    // dies when the master credential family rotates. Rows approved before
+    // approver tracking existed carry nulls and fail closed: the code
+    // window is 120 seconds, so the operator simply reruns `of login`.
+    if (row.approver_session_hash !== null && row.approver_session_hash !== undefined) {
+      const live = await deps.pool.query(
+        `select 1 from plane_console_sessions
+          where id_hash=$1 and principal_kind='admin' and revoked_at is null
+            and expires_at>now() and idle_expires_at>now()
+            and credential_fingerprint=$2`,
+        [String(row.approver_session_hash), adminCredentialFingerprint(deps)]
+      )
+      if ((live.rowCount ?? 0) === 0) throw fail()
+    } else if (row.approver_fingerprint !== null && row.approver_fingerprint !== undefined) {
+      const current = Buffer.from(approverTokenFingerprint(deps))
+      const granted = Buffer.from(String(row.approver_fingerprint))
+      if (current.length !== granted.length || !timingSafeEqual(current, granted)) throw fail()
+    } else {
+      throw fail()
+    }
     const id = randomBytes(8).toString('hex')
     const key = `ofk_${randomBytes(24).toString('hex')}`
     const expiresAt = new Date(Date.now() + KEY_TTL_DAYS * 86_400_000).toISOString()
