@@ -4192,6 +4192,55 @@ test_cloudflare_create_dns_edge_mode_dns_only() {
   assert_content_line "$(cat "$out")" 'proxied=false' || return 1
 }
 
+test_cloudflare_name_servers_fail_closed() {
+  test_begin 'Cloudflare zone name server entries are syntax-validated before dig use'
+  dns_server_syntax_valid 'ada.ns.cloudflare.com' || {
+    test_fail 'valid hostname name server refused'
+    return 1
+  }
+  dns_server_syntax_valid '1.1.1.1' || {
+    test_fail 'valid IPv4 name server refused'
+    return 1
+  }
+  local bad
+  for bad in 'evil.ns.example#1053' 'evil ns.example' '-x' 'ns.example:53' '2001:db8::1' 'a..b' '-'; do
+    if dns_server_syntax_valid "$bad"; then
+      test_fail "hostile name server entry accepted: [$bad]"
+      return 1
+    fi
+  done
+
+  INSTALLER_TMPDIR="$TEST_TMP/cf-ns-validation"
+  mkdir -p "$INSTALLER_TMPDIR"
+  cf_mock_prepare_common_inputs
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/zones?name=example.com')
+        cf_mock_write_json '{"success":true,"errors":[],"result":[{"id":"11111111111111111111111111111111","name":"example.com","status":"active","type":"full","paused":false,"name_servers":["ada.ns.cloudflare.com","evil.ns.example#1053"]}]}' ;;
+      *) printf 'unexpected curl URL: %s
+' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  expect_failure_with 'E_CLOUDFLARE_ZONE' cloudflare_lookup_zone_or_die example.com || return 1
+
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/zones?name=example.com')
+        cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+      *) printf 'unexpected curl URL: %s
+' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  cloudflare_lookup_zone_or_die example.com || {
+    test_fail 'valid zone lookup refused'
+    return 1
+  }
+  assert_eq 'ada.ns.cloudflare.com
+bob.ns.cloudflare.com' "${CF_LOOKUP_ZONE_NAME_SERVERS%$'\n'}" 'collected name servers' || return 1
+}
+
 test_cloudflare_write_probe_fails_before_acme_prereqs() {
   test_begin 'DNS Write probe fails before exact-host, CAA, SSL, or ACME-adjacent validation'
   INSTALLER_TMPDIR="$TEST_TMP/cf-write-probe-denied"
@@ -8761,6 +8810,7 @@ main() {
   test_cloudflare_update_dns_preserves_proxy_and_ttl
   test_cloudflare_create_dns_confirmation_and_scope
   test_cloudflare_create_dns_edge_mode_dns_only
+  test_cloudflare_name_servers_fail_closed
   test_cloudflare_write_probe_fails_before_acme_prereqs
   test_dns_mutation_happens_after_release_runnability_verification
   test_cloudflare_mutation_retry_re_reads_state

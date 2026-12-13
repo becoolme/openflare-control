@@ -66,6 +66,24 @@ ipv4_syntax_valid() {
   return 0
 }
 
+# Syntax check for a server value usable as `dig @server`: a plain hostname
+# or IPv4 literal, nothing more. dig interprets `host#port` as a server plus
+# port selection, so '#' and friends must never reach it from an API response
+# the installer operator does not control. IPv6 is rejected outright rather
+# than parsed: Cloudflare name servers are hostnames, and failing closed here
+# beats distinguishing literal colons from port trickery.
+dns_server_syntax_valid() {
+  local value=$1
+
+  ipv4_syntax_valid "$value" && return 0
+  [[ -n $value ]] || return 1
+  ((${#value} <= 253)) || return 1
+  [[ $value != -* ]] || return 1
+  [[ $value != *'#'* && $value != *:* && $value != *[[:space:]]* ]] || return 1
+  [[ $value =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$ ]] || return 1
+  return 0
+}
+
 validate_public_ipv4_or_die() {
   local ip=$1
   local name=${2:-OPENFLARE_PUBLIC_IPV4}

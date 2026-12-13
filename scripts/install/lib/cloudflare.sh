@@ -530,7 +530,10 @@ cloudflare_lookup_zone_or_die() {
   name_server_count=$(json_array_count "$flat" '/result/0/name_servers')
   for ((index = 0; index < name_server_count; index++)); do
     name_server=$(json_path_value "$flat" "/result/0/name_servers/$index" 2>/dev/null || true)
-    [[ -n $name_server ]] && CF_LOOKUP_ZONE_NAME_SERVERS+="$name_server"$'\n'
+    [[ -n $name_server ]] || continue
+    dns_server_syntax_valid "$name_server" || \
+      die_unavailable 'E_CLOUDFLARE_ZONE' "Cloudflare returned an invalid name server entry for $domain"
+    CF_LOOKUP_ZONE_NAME_SERVERS+="$name_server"$'\n'
   done
 }
 
