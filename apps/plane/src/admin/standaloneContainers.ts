@@ -658,6 +658,18 @@ function unverifiedConnectionPort(id: string) {
   return template?.outputs.url.unverifiedPublic ? template.port.name : null
 }
 
+function assertHintSupported(row: Row, portName: string, enabled?: boolean) {
+  if (
+    enabled &&
+    (row.template_id == null || unverifiedConnectionPort(s(row.template_id)) !== portName)
+  )
+    throw new OfControlError(
+      400,
+      'This port does not support unverified connection hints',
+      'OF_UNSUPPORTED_CONNECTION_HINT'
+    )
+}
+
 function templateConnectionOf(
   templateId: string,
   name: string,
@@ -3891,6 +3903,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           400,
           `Invalid request: portName '${body.portName}' must name a tcp port`
         )
+      assertHintSupported(row, body.portName, body.showUnverifiedConnection)
       if (await activePublicPort(client, id, body.portName))
         throw new OfControlError(
           409,
@@ -3987,6 +4000,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           `Port '${portName}' is not exposed`,
           'OF_PUBLIC_PORT_NOT_FOUND'
         )
+      assertHintSupported(row, portName, body.showUnverifiedConnection)
       const [updated] = await rows(
         client,
         `update plane_container_public_ports set allow_cidrs=$2, show_unverified_connection=coalesce($3,show_unverified_connection), updated_at=now()

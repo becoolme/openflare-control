@@ -1478,7 +1478,19 @@ maybe('standalone containers e2e', () => {
         'acknowledge this by sending confirmOpenToInternet: true in the request body'
     )
 
+    expect(
+      (await call('POST', `${base}/pg/public-ports`, { ...expose, showUnverifiedConnection: true }))
+        .status
+    ).toBe(400)
     const ok = await call('POST', `${base}/pg/public-ports`, expose)
+    expect(
+      (
+        await call('PATCH', `${base}/pg/public-ports/pg`, {
+          allowCidrs: expose.allowCidrs,
+          showUnverifiedConnection: true,
+        })
+      ).status
+    ).toBe(400)
     expect(ok.status).toBe(201)
     expect(ok.body.data.publicPort).toMatchObject({
       portName: 'pg',

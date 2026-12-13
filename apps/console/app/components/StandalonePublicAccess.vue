@@ -67,11 +67,14 @@ function publicUrlFor(p: ContainerPublicPort): string | null {
   return endpoint && url && url.includes(`@${endpoint}/`) ? url : null
 }
 const publicUrlInTable = computed(() => exposed.value.some((p) => publicUrlFor(p) !== null))
+let revealGeneration = 0
 watch(
-  () => props.container,
+  [() => props.container, () => props.apiPath, canReveal],
   () => {
+    revealGeneration++
     revealed.value = null
-  }
+  },
+  { flush: 'sync' }
 )
 async function toggleReveal() {
   if (revealed.value) {
@@ -79,7 +82,8 @@ async function toggleReveal() {
     return
   }
   const key = passwordEnv.value
-  if (!key) return
+  if (!key || !canReveal.value) return
+  const generation = revealGeneration
   const result = await revealAction.run(
     () =>
       consoleApi<RevealedSecret>(`${props.apiPath}/secrets/${encodeURIComponent(key)}/reveal`, {
@@ -87,12 +91,13 @@ async function toggleReveal() {
       }),
     { silent: true }
   )
-  if (result !== undefined) revealed.value = result
+  if (result !== undefined && generation === revealGeneration) revealed.value = result
 }
 
 /* ---------- expose / edit dialog ---------- */
 interface Editing {
   portName: string
+  originalHint?: boolean
   existing: boolean
   cidrs: string
   showUnverifiedConnection: boolean
@@ -125,6 +130,7 @@ function openEdit(p: ContainerPublicPort) {
   editing.value = {
     portName: p.portName,
     existing: true,
+    originalHint: p.showUnverifiedConnection ?? false,
     showUnverifiedConnection: p.showUnverifiedConnection ?? false,
     cidrs: p.allowCidrs.join('\n'),
     confirm: false,
@@ -135,7 +141,8 @@ async function save() {
   if (!e || !canSave.value) return
   const body = {
     allowCidrs: parsed.value,
-    ...(props.container.template?.unverifiedConnectionPort === e.portName
+    ...(props.container.template?.unverifiedConnectionPort === e.portName &&
+    e.originalHint !== e.showUnverifiedConnection
       ? { showUnverifiedConnection: e.showUnverifiedConnection }
       : {}),
     ...(wide.value ? { confirmOpenToInternet: true } : {}),
@@ -160,6 +167,13 @@ async function save() {
 }
 
 const removing = ref<string | null>(null)
+watch(
+  () => props.apiPath,
+  () => {
+    editing.value = null
+    removing.value = null
+  }
+)
 async function unexpose() {
   const portName = removing.value
   if (!portName) return
@@ -284,7 +298,6 @@ function listenerLabel(p: ContainerPublicPort): string {
               size="sm"
               style="margin-left: 8px"
               data-test="copy-public"
-              :title="publicUrlFor(p) ?? undefined"
               @click="copy(publicUrlFor(p) ?? publicEndpoint(p)!)"
               >{{ publicUrlFor(p) ? 'Copy URL' : 'Copy' }}</UiButton
             >
