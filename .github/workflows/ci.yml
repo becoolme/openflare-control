@@ -26,8 +26,11 @@ jobs:
   #   reads changed. `e2e` and `cache_e2e` are false when only prose
   #   Markdown changed (docs/ and the repo root, minus files tests read);
   #   quality, control, plane and console still run on those PRs.
-  # - merge_group / workflow_dispatch: everything runs, so the queue tests
-  #   the combined result before it lands.
+  # - merge_group: every lane except `installer` runs, so the queue tests the
+  #   combined result before it lands. `installer` uses the same path filter
+  #   as pull_request, applied to the whole group's diff against its base
+  #   (it fails open: an unreadable or truncated diff runs it).
+  # - workflow_dispatch: everything runs.
   # - push to main: the queue already ran every lane on this exact tree.
   #   Only the jobs that save caches PR runs read (pnpm, rust-cache, the
   #   type=gha layer cache) run: quality, control and the cache_e2e lanes.
@@ -49,23 +52,39 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           emit() {
             printf 'installer=%s\nchecks=%s\ne2e=%s\ncache_e2e=%s\n' "$@" | tee -a "$GITHUB_OUTPUT"
           }
           case "$EVENT" in
-            pull_request) ;;
+            pull_request)
+              # Both sides of a rename count, so renaming code to .md still runs CI.
+              files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
+                --jq '.[] | .filename, (.previous_filename // empty)')
+              if [ -z "$files" ]; then
+                echo "no changed files reported for PR $PR" >&2
+                exit 1
+              fi
+              ;;
+            merge_group)
+              # The compare API lists at most 300 files; at that size (or on
+              # any API error) the installer harness runs.
+              if ! compare=$(gh api "repos/$REPO/compare/$GROUP_BASE...$GROUP_HEAD" \
+                --jq '(.files | length), (.files[] | .filename, (.previous_filename // empty))'); then
+                emit true true true true; exit 0
+              fi
+              count=$(head -n1 <<< "$compare")
+              files=$(tail -n +2 <<< "$compare")
+              if [ -z "$files" ] || [ "$count" -ge 300 ]; then
+                emit true true true true; exit 0
+              fi
+              ;;
             push) emit false false false true; exit 0 ;;
             *) emit true true true true; exit 0 ;;
           esac
-          # Both sides of a rename count, so renaming code to .md still runs CI.
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
-            --jq '.[] | .filename, (.previous_filename // empty)')
-          if [ -z "$files" ]; then
-            echo "no changed files reported for PR $PR" >&2
-            exit 1
-          fi
           installer=false
           code=false
           while IFS= read -r f; do
@@ -85,16 +104,26 @@ jobs:
               *) code=true ;;
             esac
           done <<< "$files"
-          emit "$installer" true "$code" "$code"
+          if [ "$EVENT" = merge_group ]; then
+            emit "$installer" true true true
+          else
+            emit "$installer" true "$code" "$code"
+          fi
 
   # Installer harness (Bash, mocked Cloudflare/Docker; node --test does not
-  # discover it). It takes ~13 minutes, so it runs beside quality instead of
-  # inside it, and only when its inputs changed. Its result is enforced by
-  # the required `image` job, which fails unless this job passed or was
-  # skipped.
+  # discover it). Serially it takes 10-17 minutes, the longest lane, so it
+  # runs beside quality instead of inside it, split round-robin across three
+  # shards, and only when its inputs changed. Its result is enforced by the
+  # required `image` job, which fails unless every shard passed or the job
+  # was skipped.
   installer:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.installer != 'false' }}
+    name: installer (${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -105,6 +134,8 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: bash scripts/install/test/run-tests.sh
+        env:
+          INSTALLER_TEST_SHARD: ${{ matrix.shard }}/3
 
   quality:
     runs-on: ubuntu-24.04
