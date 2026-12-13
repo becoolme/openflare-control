@@ -22,6 +22,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { assertWorkerCompatibility, OfControlError, missingCapabilities } from 'openflare-control'
 import { isPreviewWorkerName } from '../gitPreviews.js'
+import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
@@ -132,14 +133,8 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       // Refuse before any row exists: deploying the template would fail the
       // same check later and leave an empty Worker behind.
       const caps = await deps.store.cellCapabilities(cell)
-      const missing =
-        caps === null ? [] : missingCapabilities(templateRequiredCapabilities(template), caps)
-      if (missing.length > 0)
-        throw new OfControlError(
-          409,
-          `Cell lacks capabilities: ${missing.join(', ')}`,
-          'OF_CELL_CAPABILITY_MISSING'
-        )
+      const missing = missingCapabilities(templateRequiredCapabilities(template), caps)
+      if (missing.length > 0) throw cellCapabilityMissingError(missing, caps)
     }
     if (body.git && !body.creationKey)
       throw new OfControlError(400, 'A creation key is required for Git import')

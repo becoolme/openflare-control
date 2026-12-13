@@ -164,6 +164,18 @@ maybe('service resource API e2e', () => {
   it('manages D1, R2, KV, queues and workflows', async () => {
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
+    // Versions below carry queue consumers, bindings and workflow shapes;
+    // since null capabilities fail closed (#911) the cell records the
+    // inventory this resource sweep exercises.
+    await store.recordCellCapabilities(cell, {
+      cron: true,
+      assets: true,
+      d1: true,
+      queue: true,
+      workflows: true,
+      kv: true,
+      r2: true,
+    })
     const base = `/api/v1/cells/${cell}`
     expect(
       (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: worker })).status
