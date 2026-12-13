@@ -42,6 +42,35 @@ describe('parseTimeTravelOutcome', () => {
     expect(parseTimeTravelOutcome({ results: [{ results: [], success: true }] })).toBeNull()
   })
 
+  it('rejects timestamps outside the ECMAScript Date range instead of crashing the render', () => {
+    // One poisoned op previously took the whole history view down for every
+    // console user: targetText → formatUtcMs → toISOString throws RangeError
+    // beyond ±8.64e15. The parsers now drop or reject such values and the
+    // formatters fall back to the absent-value dash.
+    const poisoned = 9_000_000_000_000_000 // beyond ±8.64e15, finite
+    expect(parseTimeTravelOutcome({ ...outcome, resolvedAtMs: poisoned })).toBeNull()
+    const parsedTarget = parseTimeTravelOutcome({ ...outcome, targetMs: poisoned })
+    expect(parsedTarget).not.toBeNull()
+    expect(parsedTarget?.targetMs).toBeNull()
+    // boundary values exactly at the range edge still parse
+    const atEdge = parseTimeTravelOutcome({ ...outcome, resolvedAtMs: 8_640_000_000_000_000 })
+    expect(atEdge).not.toBeNull()
+
+    expect(parseTimeTravelPayload({ atMs: poisoned })).toEqual({})
+    expect(parseTimeTravelPayload({ atMs: 8_640_000_000_000_000 })).toEqual({
+      atMs: 8_640_000_000_000_000,
+    })
+    // the render path itself never throws, even if a value bypasses the parsers
+    expect(() => formatUtcMs(poisoned)).not.toThrow()
+    expect(formatUtcMs(poisoned)).toBe('—')
+    expect(formatUtcMs(-poisoned)).toBe('—')
+    expect(formatUtcMs(Number.NaN)).toBe('—')
+    expect(formatLocalMs(poisoned)).toBe('—')
+    expect(targetText({ atMs: poisoned })).toBe('—')
+    // valid timestamps render exactly as before
+    expect(formatUtcMs(1_700_000_000_000)).toBe('2023-11-14 22:13:20 UTC')
+  })
+
   it('tolerates missing optional fields', () => {
     const parsed = parseTimeTravelOutcome({
       resolvedLsn: 40,

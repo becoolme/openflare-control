@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import { auditHint } from '../audit.js'
+import { assertNotSystemWorker } from './workerGuards.js'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
@@ -158,6 +159,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -184,6 +189,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(
@@ -213,6 +222,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -239,6 +252,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    // Platform-managed sys-* and preview workers own their configuration
+    // through their own lifecycle (the browser-run runner token, preview
+    // seeds): the general config routes must not overwrite or delete it.
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(

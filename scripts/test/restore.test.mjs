@@ -101,6 +101,7 @@ function backupBytes({ extraEntries = [], maliciousCompose = true } = {}) {
     { type: 'dir', name: 'bundles' },
     { name: 'bundles/test-bundle', content: 'worker bundle bytes\n' },
     { type: 'dir', name: 'assets' },
+    { name: 'assets/test-asset', content: 'worker asset bytes\n' },
     { type: 'dir', name: 'state' },
     { type: 'dir', name: 'state/secrets' },
     {
@@ -216,6 +217,33 @@ test('restore uses the release compose template and drops the archive compose fi
     assert.match(calls, /docker-compose\.all-in-one\.standalone-containers\.yml/)
     assert.doesNotMatch(calls, new RegExp(`${f.configRoot}/docker-compose\\.yml`))
     assert.match(calls, /chown -R 1000:1000 \/dest/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('bundle and asset copies use a digest-pinned, network-isolated, read-only container', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.equal(result.status, 0, result.stderr)
+    const calls = readFileSync(f.dockerLog, 'utf8').trim().split('\n')
+    const copies = calls.filter((call) => /-v [^ ]*:\/dest /.test(call))
+    assert.equal(copies.length, 2, copies.join('\n'))
+    for (const [call, volume] of [
+      [copies[0], 'openflare_plane-bundles'],
+      [copies[1], 'openflare_plane-assets'],
+    ]) {
+      assert.match(
+        call,
+        new RegExp(`^docker run --rm --network none --read-only -v ${volume}:/dest `)
+      )
+      assert.match(call, / alpine:3\.22@sha256:[0-9a-f]{64} sh -c /)
+    }
+    // No copy path may fall back to a mutable tag or a networked bridge.
+    assert.doesNotMatch(calls.join('\n'), /alpine:3 /)
+    assert.doesNotMatch(copies.join('\n'), /--network bridge/)
   } finally {
     f.cleanup()
   }

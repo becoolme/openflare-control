@@ -2,6 +2,7 @@
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
+import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
   intInRange,
@@ -18,7 +19,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'queues', to: '/queues' },
-    { label: decodeURIComponent(String(r.params.name ?? '')) },
+    { label: paramText(r.params.name) },
   ],
 })
 const route = useRoute()

@@ -174,6 +174,47 @@ describe('compute.desired validation and eviction', () => {
     expect(built.excluded[0]?.reason).toContain('bindings')
   })
 
+  it('bounds the final wire binding count including versionMetadata and JSON vars', () => {
+    const stored = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        name: `B${i}`,
+        type: 'VAR' as const,
+        resourceId: 'v',
+        permissionRead: true,
+        permissionWrite: false,
+      }))
+    // Stored bindings at the cap plus any synthesized binding push the
+    // wire list over OF_MAX_BINDINGS_PER_WORKER (64): the offending
+    // worker is excluded, a healthy worker on the same tenant still
+    // serves, and no over-limit list is signed.
+    for (const overLimit of [
+      view({ bindings: stored(64) as never, versionMetadata: 'META' }),
+      view({ bindings: stored(64) as never, jsonVars: { EXTRA: 1 } }),
+      view({ bindings: stored(64) as never, versionMetadata: 'META', jsonVars: { EXTRA: 1 } }),
+      view({ bindings: stored(63) as never, versionMetadata: 'META', jsonVars: { EXTRA: 1 } }),
+    ]) {
+      const built = buildWith([overLimit, view({ workerId: 'w2', name: 'other', hostnames: [] })])
+      expect(built.excluded).toEqual([
+        expect.objectContaining({
+          workerId: 'w1',
+          reason: expect.stringContaining('bindings capacity'),
+        }),
+      ])
+      expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['w2'])
+    }
+    // Exactly 64 wire bindings still publish.
+    for (const atLimit of [
+      view({ bindings: stored(64) as never }),
+      view({ bindings: stored(63) as never, versionMetadata: 'META' }),
+      view({ bindings: stored(63) as never, jsonVars: { EXTRA: 1 } }),
+      view({ bindings: stored(62) as never, versionMetadata: 'META', jsonVars: { EXTRA: 1 } }),
+    ]) {
+      const built = buildWith([atLimit])
+      expect(built.excluded).toEqual([])
+      expect(built.payload.tenants[0]!.workers[0]!.bindings).toHaveLength(64)
+    }
+  })
+
   it('evicts tenants over the cell memory budget (stable one kept)', () => {
     // A tenant's committed memory is capped at 512 MB, so the budget fits the
     // first tenant exactly and must evict the second.
@@ -194,6 +235,88 @@ describe('compute.desired validation and eviction', () => {
     const deletion = { tenantId: 't1', workerId: 'w1', classKey: null, revision: 2 }
     const built = buildWith([view()], { deletions: [deletion, deletion] })
     expect(built.payload.deletions).toHaveLength(1)
+  })
+})
+
+describe('cross-worker workflow uniqueness fixpoint', () => {
+  const wf = (name: string, target: string | undefined, binding: string) => ({
+    name,
+    binding,
+    className: 'WfClass',
+    uniqueKey: 'a'.repeat(64),
+    ...(target ? { serviceWorkerId: target } : {}),
+  })
+  const worker = (workerId: string, teamId: string, workflows: unknown[]) =>
+    view({ workerId, teamId, name: workerId, hostnames: [], workflows: workflows as never })
+
+  it('the defining worker’s own declaration wins over same-name referrers', () => {
+    const built = build([
+      worker('def', 't1', [wf('shared', undefined, 'WF0')]),
+      worker('ref', 't1', [wf('shared', 'def', 'WF0')]),
+    ])
+    const ids = built.payload.tenants[0]!.workers.map((w) => w.workerId)
+    expect(ids).toEqual(['def'])
+    expect(built.excluded).toEqual([
+      { workerId: 'ref', reason: expect.stringContaining('collides') },
+    ])
+  })
+
+  it('the lowest workerId wins among non-defining declarants', () => {
+    const built = build([
+      worker('def', 't1', []),
+      worker('bbb', 't1', [wf('shared', 'def', 'WF0')]),
+      worker('aaa', 't1', [wf('shared', 'def', 'WF0')]),
+    ])
+    const ids = built.payload.tenants[0]!.workers.map((w) => w.workerId).sort()
+    expect(ids).toEqual(['aaa', 'def'])
+    expect(built.excluded).toEqual([
+      { workerId: 'bbb', reason: expect.stringContaining('collides') },
+    ])
+  })
+
+  it('distinct workflow names and distinct targets never collide', () => {
+    const built = build([
+      worker('def', 't1', []),
+      worker('w-a', 't1', [wf('shared', 'def', 'WF0')]),
+      worker('w-b', 't1', [wf('other', 'def', 'WF0')]),
+      worker('w-c', 't1', [wf('shared', 'w-a', 'WF0')]),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers).toHaveLength(4)
+  })
+
+  it('a non-serving defining worker poisons the referrer, not itself', () => {
+    const built = build([
+      worker('def', 't1', []),
+      worker('ref', 't1', [wf('shared', 'gone', 'WF0')]),
+    ])
+    expect(built.excluded).toEqual([
+      { workerId: 'ref', reason: expect.stringContaining('not serving') },
+    ])
+  })
+
+  it('bounded: 256 workers x 32 workflows cascading collisions stay linear per pass', () => {
+    // #997: before the indexed winner map every fixpoint pass rescanned the
+    // whole tenant for every workflow (about 67M inner iterations for this
+    // input even when nothing was dropped), and each of the 255 losing
+    // workers drops in its own pass — the scan cost multiplied by the pass
+    // count. Completing this test at all is the bound: the winner map makes
+    // every pass linear in the tenant's workflow count.
+    const workers = [
+      worker('def', 't1', []),
+      ...Array.from({ length: 255 }, (_, i) => {
+        const id = `w${String(i).padStart(3, '0')}`
+        return worker(id, 't1', [
+          wf('shared', 'def', 'WF0'),
+          ...Array.from({ length: 31 }, (_, j) => wf(`uniq${i}x${j}`, 'def', `WF${j + 1}`)),
+        ])
+      }),
+    ]
+    const built = build(workers)
+    const survivors = built.payload.tenants[0]!.workers.map((w) => w.workerId).sort()
+    expect(survivors).toEqual(['def', 'w000'])
+    expect(built.excluded).toHaveLength(254)
+    expect(built.excluded[0]!.reason).toContain('collides')
   })
 })
 
@@ -386,5 +509,41 @@ describe('containers wire emission', () => {
       expect(rejected.payload.tenants[0]!.workers).toEqual([])
       expect(rejected.excluded).toHaveLength(1)
     }
+  })
+
+  it('releases the queue-consumer claim when a later validation step excludes the worker', () => {
+    const queueId = 'q'.repeat(26).replace(/q/g, 'a')
+    const consumer = {
+      queueId,
+      queueName: 'jobs',
+      deadLetterQueueId: null,
+      maxBatchSize: null,
+      maxBatchTimeoutMs: null,
+      maxRetries: null,
+      retryDelaySeconds: null,
+      maxConcurrency: null,
+    }
+    // The earlier-sorting worker claims the queue mid-validation but then
+    // throws on an invalid tail consumer; the legitimate consumer of the
+    // same queue must still serve — the claim must die with the exclusion.
+    const poisoned = view({
+      workerId: 'aa-poisoned',
+      name: 'aa-poisoned',
+      queueConsumers: [consumer],
+      tailConsumers: ['no-such-worker'],
+      hostnames: [],
+    })
+    const legitimate = view({
+      workerId: 'zz-legit',
+      name: 'zz-legit',
+      queueConsumers: [consumer],
+      hostnames: [],
+    })
+    const built = build([poisoned, legitimate])
+    expect(built.excluded.map((e) => e.workerId)).toEqual(['aa-poisoned'])
+    const tenant = built.payload.tenants.find((t) => t.tenantId === 't1')
+    const serving = tenant?.workers.map((w) => w.workerId) ?? []
+    expect(serving).toEqual(['zz-legit'])
+    expect(tenant?.workers[0]?.queueConsumers).toHaveLength(1)
   })
 })

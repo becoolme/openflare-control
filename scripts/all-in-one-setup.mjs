@@ -10,6 +10,7 @@
 
 import { randomBytes } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -43,6 +44,10 @@ const writeDatabaseUrlSecret = (postgresPassword) => {
     `postgresql://of:${postgresPassword}@postgres:5432/of_plane`,
     { mode: 0o600 }
   )
+  // The mode option applies only at creation: a pre-existing permissive
+  // database_url would keep its group/other bits otherwise, and the file
+  // carries the Postgres password.
+  chmodSync(join(configRoot, 'secrets', 'database_url'), 0o600)
   // The plane container reads this bind-mounted file as uid 1000. Dev setups
   // are either on macOS (ownership transparently mapped) or on Linux where
   // the first user is uid 1000 already; enforce the contract when root.
@@ -115,11 +120,22 @@ if (existsSync(target) && !force) {
     console.log('.env already has the updater keys; no changes made.')
     process.exit(0)
   }
-  const mode = statSync(target).mode & 0o777
+  // Additions include freshly generated credentials, so a group/other
+  // readable .env must not stay readable once it carries them: strip the
+  // group/other bits exactly like reconcile demands, preserve the owner
+  // bits as they are, and say so when the mode actually changes.
+  const inherited = statSync(target).mode & 0o777
+  const mode = inherited & ~0o077
   const tmp = `${target}.setup-${process.pid}.tmp`
   writeFileSync(tmp, `${before.replace(/\n?$/, '\n')}${additions.join('\n')}\n`, { mode })
+  chmodSync(tmp, mode)
   renameSync(tmp, target)
+  chmodSync(target, mode)
   console.log(`updated ${target} without rotating existing secrets`)
+  if (mode !== inherited)
+    console.log(
+      `tightened ${target} permissions from ${inherited.toString(8)} to ${mode.toString(8)} — the file now carries generated credentials`
+    )
   process.exit(0)
 }
 

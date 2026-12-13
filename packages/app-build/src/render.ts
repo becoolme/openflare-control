@@ -6,6 +6,7 @@ import {
   type AppOutputMode,
   type RenderedAppDockerfile,
 } from './types.js'
+import { validAppRelativePath } from './validate.js'
 
 const DEFAULT_PORTS: Record<AppFramework, number> = {
   nuxt: 3000,
@@ -368,6 +369,13 @@ export function renderAppDockerfile(
   const framework = detection.framework
   if (!framework) throw new Error('cannot render a Dockerfile without a detected framework')
 
+  const outputDir = overrides.outputDir ?? detection.outputDir ?? DEFAULT_OUTPUT_DIRS[framework]
+  if (!validAppRelativePath(outputDir, true)) {
+    throw new Error(
+      `outputDir must be a relative path inside the app root: ${JSON.stringify(outputDir)}`
+    )
+  }
+
   const state: RenderState = {
     framework,
     outputMode: detection.outputMode ?? 'node',
@@ -376,7 +384,7 @@ export function renderAppDockerfile(
     install: overrides.install ?? detection.install,
     build: overrides.build ?? detection.build,
     start: overrides.start ?? detection.start,
-    outputDir: overrides.outputDir ?? detection.outputDir ?? DEFAULT_OUTPUT_DIRS[framework],
+    outputDir,
     packageManager: detection.packageManager,
     packageManagerVersion: detection.packageManagerVersion,
     manifestFiles: detection.manifestFiles,

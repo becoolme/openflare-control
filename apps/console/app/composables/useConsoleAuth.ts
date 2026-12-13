@@ -96,17 +96,31 @@ export function useConsoleAuth() {
     return loading
   }
 
-  async function signOut() {
+  /**
+   * End the session and send the browser to sign-in — but only once the
+   * server confirms it. The session cookie is HttpOnly, so the page cannot
+   * clear it itself: when the request never reaches the console server
+   * (offline, timeout, a blocked or failed response) the cookie survives and
+   * the next load() would silently restore the session. Presenting a
+   * signed-out state anyway would leave the next person at this browser
+   * signed in as the previous user, so a failure keeps the session presented
+   * as active and reports `false` for the caller to surface.
+   */
+  async function signOut(): Promise<boolean> {
     try {
-      await fetch('/api/v1/auth/sign-out', {
+      const res = await fetch('/api/v1/auth/sign-out', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'x-openflare-console-request': '1' },
       })
-    } finally {
-      principal.value = null
-      window.location.assign('/sign-in')
+      const body = await readJson<{ data?: { signedOut?: boolean } }>(res)
+      if (!res.ok || body?.data?.signedOut !== true) return false
+    } catch {
+      return false
     }
+    principal.value = null
+    window.location.assign('/sign-in')
+    return true
   }
 
   return { principal, legacyBasicAuth, enrollmentRequired, loaded, refresh, signOut }
