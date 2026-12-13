@@ -3,6 +3,10 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     environment: 'node',
+    // Only the sources. CI builds dist/ (with compiled *.test.js) before this
+    // runs, and vitest 4 no longer excludes dist/ by default; collecting both
+    // would run every e2e file twice against the same database.
+    include: ['src/**/*.test.ts'],
     // These tests share one Postgres database; keep them serial.
     fileParallelism: false,
     pool: 'forks',
