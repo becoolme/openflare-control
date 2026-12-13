@@ -450,6 +450,7 @@ export class PlaneStore {
     quotaBytes?: number
     legacyManifestBytes?: number
     validateObjects?: () => Promise<void>
+    persistManifest?: () => Promise<void>
   }): Promise<void> {
     const total =
       input.totalBytes ??
@@ -474,6 +475,12 @@ export class PlaneStore {
         throw new OfControlError(409, 'Asset quota exceeded')
       }
       await input.validateObjects?.()
+      // Re-store the manifest bytes inside the team-lock critical section.
+      // The upload writes them before the lock is taken, so retention can
+      // delete an expired same-digest row and its bytes in the gap; writing
+      // them again here, where the sweep cannot interleave, keeps a claimed
+      // row and its bytes atomically paired.
+      await input.persistManifest?.()
       await client.query(
         `insert into plane_asset_manifests
            (team_id, digest, total_bytes, objects, last_referenced_at)
