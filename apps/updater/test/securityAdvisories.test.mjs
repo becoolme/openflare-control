@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -149,18 +149,57 @@ test('accepts the same document at the floor revision but rejects a different on
   assert.equal(state.advisories[0].severity, 'high')
 })
 
-test('warns when an unreadable state file resets the revision floor', async (t) => {
-  const warnings = []
-  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')))
+test('corrupt state fails closed and is not replaced by a correctly signed feed', async () => {
   const stateFile = join(dir, 'corrupt.json')
   await writeFile(stateFile, '{not json')
+  let fetchCalls = 0
   const store = new AdvisoryFeedStore(stateFile, config(), {
-    fetchImpl: responseFor(signed(feed())),
+    fetchImpl: async (...args) => {
+      fetchCalls += 1
+      return responseFor(signed(feed({ revision: 7 })))(...args)
+    },
     now: () => NOW,
   })
-  assert.equal(await store.readState(), null)
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /not valid JSON; the revision floor is reset/)
+  await assert.rejects(store.refresh(), /corrupt; refusing to replace it/)
+  assert.equal(fetchCalls, 0)
+  await assert.rejects(store.readState(), /corrupt; refusing to replace it/)
+  const state = await store.current({ version: '0.10.4' })
+  assert.equal(state.status, 'unavailable')
+  assert.match(state.error, /state is corrupt/)
+  assert.deepEqual(state.advisories, [])
+})
+
+test('state without a valid revision fails closed and is not replaced', async () => {
+  const stateFile = join(dir, 'invalid-revision.json')
+  await writeFile(stateFile, JSON.stringify({ revision: 0, envelope: null }))
+  let fetchCalls = 0
+  const store = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: async (...args) => {
+      fetchCalls += 1
+      return responseFor(signed(feed({ revision: 7 })))(...args)
+    },
+    now: () => NOW,
+  })
+  await assert.rejects(store.refresh(), /corrupt; refusing to replace it/)
+  assert.equal(fetchCalls, 0)
+})
+
+test('unreadable state fails closed and is not replaced by a correctly signed feed', async () => {
+  const stateFile = join(dir, 'unreadable-state')
+  await mkdir(stateFile)
+  let fetchCalls = 0
+  const store = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: async (...args) => {
+      fetchCalls += 1
+      return responseFor(signed(feed({ revision: 7 })))(...args)
+    },
+    now: () => NOW,
+  })
+  await assert.rejects(store.refresh(), /unreadable; refusing to replace it/)
+  assert.equal(fetchCalls, 0)
+  const state = await store.current({ version: '0.10.4' })
+  assert.equal(state.status, 'unavailable')
+  assert.match(state.error, /state is unreadable/)
 })
 
 test('rejects feeds signed by an untrusted key and reports a neutral status', async () => {
