@@ -1,10 +1,15 @@
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_MANIFEST_BYTES } from '../lib/artifact.mjs'
-import { GitArtifactPipeline, verifierEnvironment } from '../lib/artifactPipeline.mjs'
+import {
+  GitArtifactPipeline,
+  readVerifiedPayload,
+  verifierEnvironment,
+} from '../lib/artifactPipeline.mjs'
 import { PlaneApiError, Redactor } from 'openflare-runner-core'
 import { testDeploymentId, testJob, testToken } from './helpers.mjs'
 import { writeArtifactFixture } from './artifactFixture.mjs'
@@ -187,6 +192,79 @@ test('validateArtifact executes the trusted verifier with exact argv and a crede
     assert.equal(JSON.stringify(env).includes(testToken), false)
     assert.equal(call?.options.cwd, undefined)
     assert.equal(typeof call?.options.timeoutMs, 'number')
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('validateArtifact rejects a symlinked artifact root before invoking the verifier', async () => {
+  const dirs = await makeDirs()
+  try {
+    // The build container controls the artifact mount: it can replace the
+    // nested artifact directory with a symlink. Even one resolving to a
+    // perfectly valid tree inside the job must not be followed — the
+    // workspace boundary is what keeps trusted reads inside the job.
+    const real = join(dirs.root, 'real-artifact')
+    await mkdir(real)
+    const fixture = await writeArtifactFixture(real)
+    await rm(dirs.artifactDir, { recursive: true, force: true })
+    await symlink(real, dirs.artifactDir)
+    const proc = processRunnerMock(verifySuccess(fixture.summary))
+    const pipeline = new GitArtifactPipeline({
+      planeClient: /** @type {never} */ (planePipelineMock()),
+      runnerId: 'runner-test',
+      ofBinary: '/usr/local/bin/of',
+      processRunner: /** @type {never} */ (proc),
+      hostEnv: {},
+    })
+    await assert.rejects(
+      pipeline.validateArtifact({
+        job: /** @type {never} */ (testJob()),
+        artifactDir: dirs.artifactDir,
+        homeDir: dirs.homeDir,
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_ROOT_INVALID')
+        return true
+      }
+    )
+    // The trusted verifier binary never ran on the attacker-shaped path.
+    assert.equal(proc.calls.length, 0)
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('readVerifiedPayload rejects payloads escaping through symlinked intermediate directories', async () => {
+  const dirs = await makeDirs()
+  try {
+    const payload = Buffer.from('bytes the tenant never built')
+    const outside = join(dirs.root, 'outside')
+    await mkdir(outside)
+    await writeFile(join(outside, 'payload'), payload)
+    // The final component is a regular file, so lstat passes it — but the
+    // intermediate objects/ component is a symlink clean out of the tree.
+    await symlink(outside, join(dirs.artifactDir, 'objects'))
+    const sha256 = createHash('sha256').update(payload).digest('hex')
+    await assert.rejects(
+      readVerifiedPayload(dirs.artifactDir, 'objects/payload', sha256, payload.length, 1024),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_PAYLOAD_INVALID')
+        assert.match(/** @type {Error} */ (error).message, /escapes/)
+        return true
+      }
+    )
+    // A genuine in-tree payload still reads back fine.
+    await mkdir(join(dirs.artifactDir, 'real'))
+    await writeFile(join(dirs.artifactDir, 'real', 'payload'), payload)
+    const read = await readVerifiedPayload(
+      dirs.artifactDir,
+      'real/payload',
+      sha256,
+      payload.length,
+      1024
+    )
+    assert.deepEqual(read, payload)
   } finally {
     await dirs.cleanup()
   }

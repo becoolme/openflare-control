@@ -426,4 +426,55 @@ maybe('traffic analytics e2e', () => {
     )
     expect(dayLeft.rows[0].n).toBe(0)
   })
+  it('drops windows for hostnames the reporting cell does not own', async () => {
+    // A second cell owns its own worker+hostname; a third hostname exists in
+    // no plane_hostnames row at all. All three windows ride in one report.
+    const foreignCell = `cell-foreign-${suffix}`
+    const foreignHost = `foreign-${suffix}.example.com`
+    const unknownHost = `unclaimed-${suffix}.example.com`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [foreignCell])
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, environment_id)
+       values ($1,$2,$3,$4,$5)`,
+      [`${team}:foreign-${suffix}`, team, foreignCell, `foreign-${suffix}`, environment]
+    )
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
+      [`hst_foreign_${suffix}`, foreignHost, `${team}:foreign-${suffix}`, team]
+    )
+    try {
+      const start = minute(-60_000)
+      const res = await ingest([
+        windowSnapshot(start),
+        windowSnapshot(start, { hostname: foreignHost }),
+        windowSnapshot(start, { hostname: unknownHost }),
+      ])
+      expect(res.status).toBe(200)
+      const data = (res.body as { data: { windows: number; windowsDropped: number } }).data
+      expect(data.windows).toBe(1)
+      expect(data.windowsDropped).toBe(2)
+
+      // Only the owned hostname is stored; neither the foreign nor the
+      // unclaimed hostname leaves rows in any traffic table.
+      for (const host of [foreignHost, unknownHost]) {
+        const rows = await pool.query(
+          `select
+             (select count(*) from plane_traffic_minute where hostname=$1) as minute,
+             (select count(*) from plane_traffic_visitor_minute where hostname=$1) as visitor,
+             (select count(*) from plane_traffic_path_minute where hostname=$1) as path`,
+          [host]
+        )
+        expect(rows.rows[0]).toEqual({ minute: '0', visitor: '0', path: '0' })
+      }
+      const own = await pool.query(
+        'select requests from plane_traffic_minute where hostname=$1 and cell_id=$2',
+        [hostname, cell]
+      )
+      expect(own.rows.length).toBeGreaterThan(0)
+    } finally {
+      await pool.query('delete from plane_workers where id=$1', [`${team}:foreign-${suffix}`])
+      await pool.query('delete from plane_cells where cell_id=$1', [foreignCell])
+    }
+  })
 })

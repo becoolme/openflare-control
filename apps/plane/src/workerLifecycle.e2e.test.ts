@@ -218,6 +218,44 @@ maybe('worker lifecycle e2e', () => {
     expect(await desiredWorkerIds()).not.toContain(id)
   })
 
+  it('refuses secret and var mutations on platform-managed and preview workers', async () => {
+    // Regression: the config routes carried no assertNotSystemWorker, so a
+    // workers:write key could overwrite the browser-run runner's token or a
+    // preview worker's seeded secrets outside their owning lifecycle. The
+    // platform provisions these workers internally, so the fixture inserts
+    // the rows directly.
+    const guardTeam = 'g-' + suffix
+    expect((await call('POST', '/api/v1/teams', { teamId: guardTeam, name: 'G' })).status).toBe(201)
+    for (const name of ['sys-browser-run-runner', 'pr-1--edge']) {
+      await pool.query(
+        `insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)
+         on conflict (team_id, cluster_id, name) do nothing`,
+        [`${guardTeam}:${name}`, guardTeam, cell, name]
+      )
+      const path = `${base}/teams/${guardTeam}/workers/${name}`
+      for (const [method, suffixPath, body] of [
+        ['PUT', '/secrets/BROWSER_RUN_TOKEN', { value: 'attacker-controlled-value' }],
+        ['DELETE', '/secrets/BROWSER_RUN_TOKEN', undefined],
+        ['PUT', '/vars/MODE', { value: 'x' }],
+        ['DELETE', '/vars/MODE', undefined],
+      ] as const) {
+        const res = await call(method, path + suffixPath, body)
+        expect(res.status, `${method} ${name}${suffixPath}`).toBe(403)
+      }
+    }
+
+    // Reads stay available (the console renders these workers), and ordinary
+    // worker mutations are unaffected — covered by the environments test.
+    const normal = 'ordinary'
+    expect(
+      (await call('POST', base + '/workers', { teamId: guardTeam, name: normal })).status
+    ).toBe(201)
+    expect(
+      (await call('PUT', `${base}/teams/${guardTeam}/workers/${normal}/vars/MODE`, { value: 'x' }))
+        .status
+    ).toBe(200)
+  })
+
   it('groups independent environments and compares public settings without returning secret values', async () => {
     const projectTeam = 'p-' + suffix
     expect((await call('POST', '/api/v1/teams', { teamId: projectTeam, name: 'Web' })).status).toBe(
@@ -389,6 +427,12 @@ maybe('worker lifecycle e2e', () => {
       const source = `race-${kind}-source-${suffix}`
       const targetId = `${team}:${target}`
       const sourceId = `${team}:${source}`
+      // The source version carries a tail consumer for the tail kind; with
+      // null capabilities failing closed (#911) the cell claims the bit.
+      await pool.query(
+        `update plane_cells set capabilities = coalesce(capabilities,'{}'::jsonb) || '{"tailConsumers":true,"streamingTailConsumers":true}'::jsonb where cell_id=$1`,
+        [cell]
+      )
       for (const name of [target, source]) {
         expect((await call('POST', `${base}/workers`, { teamId: team, name })).status).toBe(201)
       }
@@ -461,4 +505,41 @@ maybe('worker lifecycle e2e', () => {
       }
     }
   )
+  it('refuses to PATCH or DELETE a platform-managed sys- worker', async () => {
+    // sys-* workers are created by platform features (r2 public buckets,
+    // browser runner) through internal writes, never the management API.
+    // Seed one directly the same way and drive the mutation endpoints.
+    const sysName = 'sys-r2-fixture'
+    const sysId = `${team}:${sysName}`
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
+       values ($1,$2,$3,$4,'src/index.ts','2025-01-01')`,
+      [sysId, team, cell, sysName]
+    )
+    try {
+      const target = `${base}/teams/${team}/workers/${sysName}`
+      for (const body of [
+        { status: 'SUSPENDED' },
+        { status: 'DELETED' },
+        { entrypoint: 'src/evil.ts' },
+        { compatibilityDate: '2020-01-01' },
+      ]) {
+        const res = await call('PATCH', target, body)
+        expect(res.status).toBe(403)
+        expect(JSON.stringify(res.body)).toContain('managed by the platform')
+      }
+      expect((await call('DELETE', target)).status).toBe(403)
+      const row = await pool.query(
+        'select status, entrypoint, compatibility_date from plane_workers where id=$1',
+        [sysId]
+      )
+      expect(row.rows[0]).toEqual({
+        status: 'ACTIVE',
+        entrypoint: 'src/index.ts',
+        compatibility_date: '2025-01-01',
+      })
+    } finally {
+      await pool.query('delete from plane_workers where id=$1', [sysId])
+    }
+  })
 })

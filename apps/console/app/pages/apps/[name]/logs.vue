@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Container stdout/stderr: plane_logs rows shipped by the cell for this
  *  container (worker id `ctr:<containerId>`, one boot id per instance), polled. */
+import { paramText } from '~/utils/routeParam'
 import {
   formatLogTime as fmtTs,
   logLevelTone as levelTone,
@@ -13,7 +14,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'apps', to: '/apps' },
     {
-      label: decodeURIComponent(String(r.params.name ?? '')),
+      label: paramText(r.params.name),
       to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'logs' },

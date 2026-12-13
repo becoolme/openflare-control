@@ -1310,6 +1310,10 @@ export function buildComputeDesiredPayload(input: {
           bindings.push({ type: 'json', name, value: checked.encoded })
         }
 
+        // The cap applies to the final wire list: stored bindings plus the
+        // synthesized versionMetadata and json bindings appended above.
+        if (bindings.length > OF_MAX_BINDINGS_PER_WORKER) throw invalid('bindings capacity')
+
         if (worker.hostnames.length > OF_MAX_ROUTES_PER_WORKER) throw invalid('routes capacity')
         // Hostname claims commit only when the whole worker validates —
         // an excluded worker must not keep squatting on its routes.
@@ -1381,13 +1385,19 @@ export function buildComputeDesiredPayload(input: {
         if (queueConsumers.length > OF_MAX_QUEUE_CONSUMERS_PER_WORKER) {
           throw invalid('queueConsumers capacity')
         }
+        // Claims commit only when the whole worker validates (the commit
+        // point with workerIds/candidateIds below): recording them here
+        // would leak the claim when a later validation step throws, and
+        // the catch would exclude this worker while its queue claim keeps
+        // blocking the legitimate consumer.
+        const pendingQueueClaims: string[] = []
         const seenConsumerQueues = new Set<string>()
         for (const c of queueConsumers) {
           if (seenConsumerQueues.has(c.queueId)) throw invalid('queueConsumers.queueId')
           seenConsumerQueues.add(c.queueId)
           const claimKey = `${worker.teamId}:${c.queueId}`
           if (queueConsumerClaims.has(claimKey)) throw invalid('queueConsumers.queueId')
-          queueConsumerClaims.set(claimKey, worker.workerId)
+          pendingQueueClaims.push(claimKey)
         }
 
         // Tail Workers: stored consumer workerIds must all be members of
@@ -1617,6 +1627,8 @@ export function buildComputeDesiredPayload(input: {
           ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
         })
+        for (const claimKey of pendingQueueClaims)
+          queueConsumerClaims.set(claimKey, worker.workerId)
         workerIds.add(worker.workerId)
         candidateIds.add(worker.workerId)
         workerNames.add(worker.name)
@@ -1682,6 +1694,29 @@ export function buildComputeDesiredPayload(input: {
     // here — deploy admission rejects them earlier (assertServiceTarget).
     for (;;) {
       const serving = new Set(workers.map((w) => w.workerId))
+      // (defining worker, workflow name) uniqueness in one linear pass per
+      // fixpoint iteration instead of rescanning every worker's workflows
+      // for every workflow: the defining worker's own declaration wins,
+      // else the lowest workerId — exactly the tie-break the probe below
+      // applies — so each lookup is constant time (#997).
+      const workflowWinners = new Map<string, string>()
+      {
+        const decls = new Map<string, { target: string; low: string; targetWins: boolean }>()
+        for (const o of workers) {
+          for (const ow of o.workflows ?? []) {
+            const target = typeof ow.serviceWorkerId === 'string' ? ow.serviceWorkerId : o.workerId
+            const key = `${target}\0${ow.name}`
+            const cur = decls.get(key)
+            if (cur) {
+              if (o.workerId === target) cur.targetWins = true
+              if (o.workerId < cur.low) cur.low = o.workerId
+            } else {
+              decls.set(key, { target, low: o.workerId, targetWins: o.workerId === target })
+            }
+          }
+        }
+        for (const [key, d] of decls) workflowWinners.set(key, d.targetWins ? d.target : d.low)
+      }
       // Discriminated drop: the exclusion reason must name the real
       // cause (a generic "service binding" reason on a workflow drop
       // misleads diagnostics).
@@ -1736,25 +1771,27 @@ export function buildComputeDesiredPayload(input: {
                   typeof w.serviceWorkerId === 'string' ? w.serviceWorkerId : worker.workerId
                 if (!serving.has(target)) return true
                 // same-tenant uniqueness on (defining worker, workflow name):
-                // keep the decl where workerId == target (the defining
-                // worker's own declaration wins), else the lowest workerId —
-                // deterministic so fixpoint convergence stays bounded.
-                return workers.some(
-                  (o) =>
-                    o !== worker &&
-                    (o.workflows ?? []).some(
-                      (ow) =>
-                        ow.name === w.name &&
-                        (typeof ow.serviceWorkerId === 'string'
-                          ? ow.serviceWorkerId
-                          : o.workerId) === target &&
-                        (o.workerId === target ||
-                          (worker.workerId !== target && o.workerId < worker.workerId))
-                    )
-                )
+                // the precomputed winner — the defining worker's own
+                // declaration, else the lowest workerId — either is this
+                // worker (no collision) or is not (collision). Deterministic,
+                // so fixpoint convergence stays bounded.
+                return workflowWinners.get(`${target}\0${w.name}`) !== worker.workerId
               })
             ? 'workflow defining worker is not serving or (worker, name) collides'
-            : null
+            : // Tail Workers: a consumer that was excluded above or is
+              // dropped in this fixpoint leaves a dangling reference in the
+              // signed payload — the cell validator can fail the whole
+              // snapshot over it. Same poisoned-referrer rule as the
+              // service/DO/workflow siblings; a self-tail is legal and
+              // never poisons (#998).
+              (worker.tailConsumers ?? []).some(
+                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
+                ) ||
+                (worker.streamingTailConsumers ?? []).some(
+                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
+                )
+              ? 'tail consumer target is not serving in this tenant'
+              : null
       const index = workers.findIndex((worker) => bad(worker) !== null)
       if (index !== -1) {
         const dropped = workers.splice(index, 1)[0]!

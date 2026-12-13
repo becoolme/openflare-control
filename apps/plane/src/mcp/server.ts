@@ -568,6 +568,35 @@ async function recordMcpExecuteAudit(
 interface McpExecuteAccess {
   policy: McpAccessPolicy
   refusalAuditBudget: FailureBudget
+  accessRequestBudgets: KeyedFailureBudget
+}
+
+/** Per-principal failure budgets with idle eviction: an access-request flood
+ * must exhaust only the flooding principal's audit budget, never the shared
+ * one — but an unbounded map of budgets would itself be a memory sink, so
+ * entries idle beyond their window are swept once the map outgrows a fixed
+ * bound. */
+class KeyedFailureBudget {
+  private readonly budgets = new Map<string, { budget: FailureBudget; lastSeen: number }>()
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs: number,
+    private readonly label: string
+  ) {}
+  take(key: string, now = Date.now()): boolean {
+    let entry = this.budgets.get(key)
+    if (!entry) {
+      if (this.budgets.size >= 1024) {
+        for (const [k, e] of this.budgets)
+          if (now - e.lastSeen >= this.windowMs * 2) this.budgets.delete(k)
+        if (this.budgets.size >= 1024) return false
+      }
+      entry = { budget: new FailureBudget(this.limit, this.windowMs, this.label), lastSeen: now }
+      this.budgets.set(key, entry)
+    }
+    entry.lastSeen = now
+    return entry.budget.take(now)
+  }
 }
 
 function makeManagementRequester(
@@ -820,7 +849,12 @@ async function callTool(
     const parsed = validateAccessRequestInput(input, catalog)
     const requestId = generatedId(randomUUID())
     const reviewUrl = accessRequestReviewUrl(reviewIssuer, requestId)
-    await recordAccessRequestAudit(deps, token, callerIp, requestId, parsed)
+    // The audit insert is budgeted per principal: the tool never changes a
+    // permission, so once a looping principal exhausts its budget the review
+    // link is still returned — the response contract is unchanged — but no
+    // further rows are written for it, exactly like refused execute calls.
+    if (access.accessRequestBudgets.take(`${token.principalType}:${token.principalId}`))
+      await recordAccessRequestAudit(deps, token, callerIp, requestId, parsed)
     // Deliberately only the request id and the human review link. The tool
     // never changes permissions and never returns a credential.
     return toolResult({ requestId, reviewUrl }, true)
@@ -947,6 +981,11 @@ export function createMcpApp(
       config.refusalAuditBudget ?? 300,
       60_000,
       'mcp.execute refusal'
+    ),
+    accessRequestBudgets: new KeyedFailureBudget(
+      config.accessRequestAuditBudget ?? 60,
+      60_000,
+      'mcp.access_request'
     ),
   }
   const sandboxLimiter = new SandboxConcurrencyLimiter(
