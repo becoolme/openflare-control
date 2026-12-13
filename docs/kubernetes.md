@@ -127,21 +127,28 @@ revision fence.
 
 ## Probe ingress, storage class and test-only manifests (#65)
 
-- **Kubelet probes and NetworkPolicy (M4/L12).** The cell policy must admit
-  kubelet probes to `of-host:9090` and `of-sql:8082`. The base rules use a
-  bare `ports:` entry because probes originate from the node, not a pod
-  label. Whether the CNI enforces NetworkPolicy on host/pod traffic varies
-  (Calico does, several others do not). To scope the rules, patch `from:`
-  with an `ipBlock` for the node/pod CIDR:
+- **Kubelet probes and NetworkPolicy (M4/L12).** Kubelet probes that use
+  `httpGet`/`tcpSocket` originate from the node, not a pod label. The
+  `of-host:9090` health listener keeps a bare `ports:` entry in the base
+  because its node scope depends on the cluster's node addresses; whether
+  the CNI enforces NetworkPolicy on host/pod traffic varies (Calico does,
+  several others do not). `of-sql:8082` does not rely on that: its probes
+  are in-container `exec` checks against `127.0.0.1:8082`
+  (`deploy/k8s/base/of-sql.yaml`), so the shared D1 data port stays
+  of-host-only and an arbitrary pod cannot reach it. If an overlay switches
+  the of-sql probes back to `httpGet`/`tcpSocket`, scope the data port with
+  single-address node ipBlocks — one `/32` or `/128` per node/control-plane
+  address:
 
   ```yaml
   - from:
-      - ipBlock: { cidr: 10.42.0.0/16 } # k3s default pod CIDR
+      - ipBlock: { cidr: 192.0.2.10/32 } # node/control-plane IP; repeat per node
     ports: [{ port: 8082, protocol: TCP }]
   ```
 
-  Keep added blocks inside private ranges; `scripts/of-k8s-check.mjs` renders
-  and validates the policy.
+  Never use the pod CIDR here: tenant workloads live in it.
+  `scripts/of-k8s-check.mjs` renders and validates the policy; a bare or
+  broad `:8082` ingress peer fails the gate.
 
 - **of-host startup observability (M7).** The metrics listener
   (`host-metrics`, :9494) binds _before_ the initial-snapshot wait, so

@@ -228,8 +228,12 @@ spec:
         - { port: 6666, protocol: TCP }
         - { port: 9000, protocol: TCP }
 ---
-# of-sql: D1 data plane. Ingress ONLY from of-host pods; egress:
-# DNS only (it persists to its own PVC — nothing else needed).
+# of-sql: D1 data plane. Ingress ONLY from of-host pods on the data port;
+# vmagent scrapes metrics. Kubelet probes are in-container exec probes
+# against 127.0.0.1:8082 (deploy/k8s/base/of-sql.yaml), so no
+# node-sourced ingress rule is needed and an arbitrary pod can never
+# reach the shared D1 service. Egress: DNS only (it persists to its own
+# PVC — nothing else needed).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -246,11 +250,6 @@ spec:
             matchLabels:
               app.kubernetes.io/name: of-host
       ports:
-        - { port: 8082, protocol: TCP }
-    # health probes from kubelet. M4/L12: bare `ports:` = any source; scope
-    # it with an ipBlock for the node/pod CIDR — see docs/kubernetes.md
-    # "Probe ingress".
-    - ports:
         - { port: 8082, protocol: TCP }
     - from:
         - namespaceSelector:

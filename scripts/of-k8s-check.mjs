@@ -1655,6 +1655,118 @@ export function tenantEgressNetpolFailures(rendered) {
   return out
 }
 
+/// of-sql hosts the shared D1 data plane, so :8082 must stay reachable
+/// only from of-host pods. The former kubelet-probe rule carried no
+/// `from:` and therefore admitted every pod in the cluster (an
+/// arbitrary tenant pod could flood the global concurrency budget and
+/// probe the auth surface). Kubelet probes now run as in-container exec
+/// checks against loopback (deploy/k8s/base/of-sql.yaml); an overlay
+/// that keeps httpGet/tcpSocket probes must instead scope :8082 with
+/// single-address node ipBlocks. Checked on parsed YAML.
+export function ofSqlDataPlaneNetpolFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const nameOf = (d) => d?.spec?.template?.metadata?.labels?.['app.kubernetes.io/name']
+  const selectsOfSql = (np) => {
+    const sel = np?.spec?.podSelector ?? {}
+    const labels = sel.matchLabels ?? {}
+    if (labels['app.kubernetes.io/name'] !== 'of-sql') return false
+    // A matchExpressions selector can narrow the set but never widen it
+    // beyond the name label; keep accepting it.
+    return true
+  }
+  const sqlPolicies = docs.filter((d) => d.kind === 'NetworkPolicy' && selectsOfSql(d))
+  const hasSql = docs.some(
+    (d) => d.kind === 'Deployment' && (d.metadata?.name === 'of-sql' || nameOf(d) === 'of-sql')
+  )
+  if (hasSql && !sqlPolicies.length && docs.some((d) => d.kind === 'NetworkPolicy')) {
+    out.push(
+      'no NetworkPolicy selects of-sql pods — the shared D1 data plane :8082 is unreviewed and an arbitrary pod may reach it'
+    )
+  }
+
+  const ofHostPeer = (peer, np) => {
+    const labels = peer?.podSelector?.matchLabels ?? {}
+    if (labels['app.kubernetes.io/name'] !== 'of-host') return false
+    if (peer?.ipBlock) return false
+    const ns = peer?.namespaceSelector
+    if (ns === undefined) return true // same namespace as the policy
+    const nsLabels = ns?.matchLabels ?? {}
+    return (
+      nsLabels['kubernetes.io/metadata.name'] === (np?.metadata?.namespace ?? 'openflare-system')
+    )
+  }
+  const singleAddressPeer = (peer) => peer?.ipBlock && ipBlockIsSingleAddress(peer.ipBlock)
+
+  let admitsHost = false
+  let admitsNodeProbe = false
+  for (const np of sqlPolicies) {
+    const types = np.spec?.policyTypes ?? ['Ingress', 'Egress']
+    if (!types.includes('Ingress')) continue
+    const tag = `NetworkPolicy ${np.metadata?.name ?? '?'}`
+    for (const r of np.spec?.ingress ?? []) {
+      const specs = r?.ports
+      // An omitted or empty `ports:` matches every port, including the
+      // data plane — never let it bypass the check.
+      const coversData =
+        !Array.isArray(specs) || specs.length === 0 || specs.some((p) => Number(p?.port) === 8082)
+      if (!coversData) continue
+      if (!Array.isArray(r.from) || !r.from.length) {
+        out.push(
+          `${tag} admits :8082 without a \`from:\` — every pod in the cluster can reach the shared D1 data plane; keep :8082 of-host-only or use single-address node ipBlocks`
+        )
+        continue
+      }
+      for (const peer of r.from) {
+        if (ofHostPeer(peer, np)) admitsHost = true
+        else if (singleAddressPeer(peer)) admitsNodeProbe = true
+        else {
+          out.push(
+            `${tag} :8082 ingress peer ${JSON.stringify(peer)} is neither an of-host pod nor a single-address ipBlock — an arbitrary pod could reach the shared D1 data plane`
+          )
+        }
+      }
+    }
+  }
+  if (sqlPolicies.length && !admitsHost) {
+    out.push(
+      'of-sql :8082 has no ingress rule allowing of-host pods — the D1 data plane would be unreachable'
+    )
+  }
+
+  // A kubelet httpGet/tcpSocket probe arrives from the node, so it needs
+  // a single-address node ipBlock on :8082. Only require one when such a
+  // probe actually targets the data port; exec probes need no ingress.
+  const sqlDeployments = docs.filter(
+    (d) => d.kind === 'Deployment' && (d.metadata?.name === 'of-sql' || nameOf(d) === 'of-sql')
+  )
+  for (const dep of sqlDeployments) {
+    for (const c of dep.spec?.template?.spec?.containers ?? []) {
+      const ports = new Map((c.ports ?? []).map((p) => [String(p.name), Number(p.containerPort)]))
+      for (const key of ['startupProbe', 'livenessProbe', 'readinessProbe']) {
+        const probe = c[key]
+        if (!probe) continue
+        const net = probe.httpGet ?? probe.tcpSocket
+        if (!net) continue
+        const target = ports.get(String(net.port)) ?? Number(net.port)
+        if (target !== 8082) continue
+        const where = `Deployment of-sql container ${c.name} ${key}`
+        if (!admitsNodeProbe) {
+          out.push(
+            `${where} uses kubelet network ingress to :8082 but NetworkPolicy of-sql has no single-address node ipBlock — use an in-container exec probe or scope the node IPs`
+          )
+        }
+      }
+    }
+  }
+  return out
+}
+
 /// Posture assertions on the rendered YAML — returns failure strings.
 /// `template` selects the placeholder-carrying template rules (see the
 /// header); the default is the deployable rule set.
@@ -1738,6 +1850,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...vectorizeFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),
+    ...ofSqlDataPlaneNetpolFailures(rendered),
     ...portNameFailures(rendered),
     ...portNameFormatFailures(rendered),
     ...durabilityFailures(rendered, { template })
