@@ -323,6 +323,46 @@ export async function abortMultipartUpload(
   }
 }
 
+/** Independent object measurement for post-completion verification. Uses
+ * the same SigV4 signing as every other request but reads headers, so it
+ * does not go through the text-only send() helper. */
+export async function headObject(
+  dest: S3Destination,
+  key: string
+): Promise<{ contentLength: number; etag: string | null; encrypted: boolean }> {
+  const url = objectUrl(dest, key)
+  const signed = signRequest({
+    method: 'HEAD',
+    url,
+    region: dest.region,
+    accessKey: dest.accessKey,
+    secretKey: dest.secretKey,
+  })
+  let res: Response
+  try {
+    res = await fetch(signed.url, {
+      method: 'HEAD',
+      headers: signed.headers,
+      signal: AbortSignal.timeout(30_000),
+    })
+  } catch (error) {
+    throw new S3RequestError(
+      `S3 HEAD failed: ${error instanceof Error ? error.message : String(error)}`,
+      0
+    )
+  }
+  if (res.status < 200 || res.status >= 300) {
+    throw new S3RequestError(`S3 HeadObject failed: HTTP ${res.status}`, res.status)
+  }
+  const contentLength = Number(res.headers.get('content-length') ?? -1)
+  // SSE-KMS and SSE-C objects carry ETags that are not md5-derived.
+  const sse = res.headers.get('x-amz-server-side-encryption') ?? ''
+  const encrypted =
+    sse.startsWith('aws:kms') ||
+    res.headers.get('x-amz-server-side-encryption-customer-algorithm') !== null
+  return { contentLength, etag: res.headers.get('etag'), encrypted }
+}
+
 export async function deleteObject(dest: S3Destination, key: string): Promise<void> {
   const res = await send(dest, 'DELETE', objectUrl(dest, key))
   if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {

@@ -13,6 +13,15 @@ import {
   scrubCredentialValues,
   uploadToS3,
 } from '../lib/s3.mjs'
+import { createPinnedRequest } from '../lib/pinnedRequest.mjs'
+
+// Local fixtures dial 127.0.0.1, which the production guard refuses by design.
+// These tests inject an explicitly permissive transport policy to exercise the
+// request path itself; the default guard is covered separately below.
+const allowLoopback = createPinnedRequest({
+  isAllowed: () => true,
+  isHostnameBlocked: () => false,
+})
 
 const target = {
   endpoint: 'https://s3.example.com',
@@ -70,7 +79,7 @@ test('a live s3 endpoint that accepts the upload and never responds is timed out
         { ...target, endpoint: `http://127.0.0.1:${server.address().port}` },
         file,
         'artifact.tar.gz',
-        { timeoutMs: 40 }
+        { timeoutMs: 40, requestImpl: allowLoopback }
       ),
       /HTTP request timed out after 40 ms/
     )

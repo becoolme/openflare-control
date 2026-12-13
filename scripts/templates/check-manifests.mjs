@@ -12,11 +12,16 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readBoundedResponseBody, readBoundedResponseJson } from '../lib/http-response.mjs'
 import { loadTemplates } from './lib.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..', '..')
 export const LOCK_PATH = join(REPO_ROOT, 'templates', 'manifest-lock.json')
+
+export const REGISTRY_FETCH_TIMEOUT_MS = 15_000
+export const REGISTRY_TOKEN_MAX_BYTES = 64 * 1024
+export const REGISTRY_MANIFEST_MAX_BYTES = 2 * 1024 * 1024
 
 const MANIFEST_ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
@@ -59,43 +64,124 @@ export function parseImageReference(image) {
   }
 }
 
-async function registryToken(ref, fetchImpl) {
+function validateTimeout(timeoutMs) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)
+    throw new Error('registry fetch timeout must be a positive integer')
+}
+
+async function withRegistryFetchTimeout(timeoutMs, what, operation) {
+  validateTimeout(timeoutMs)
+  const controller = new AbortController()
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(`${what} timed out after ${timeoutMs}ms`)
+      error.code = 'REGISTRY_FETCH_TIMEOUT'
+      reject(error)
+      controller.abort()
+    }, timeoutMs)
+  })
+  const race = (promise) => Promise.race([promise, timeout])
+  try {
+    return await operation(race, controller.signal)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function cancelResponseBody(response, race) {
+  if (!response.body || typeof response.body.cancel !== 'function') return
+  await race(
+    Promise.resolve()
+      .then(() => response.body.cancel())
+      .catch(() => undefined)
+  )
+}
+
+async function registryToken(
+  ref,
+  fetchImpl,
+  { timeoutMs = REGISTRY_FETCH_TIMEOUT_MS, maxBytes = REGISTRY_TOKEN_MAX_BYTES } = {}
+) {
   const host = ref.registry
   const endpoint =
     host === 'registry-1.docker.io'
       ? `https://auth.docker.io/token?service=registry.docker.io&scope=repository:${encodeURIComponent(ref.repository)}:pull`
       : `https://${host}/token?scope=repository:${encodeURIComponent(ref.repository)}:pull`
-  const response = await fetchImpl(endpoint)
-  if (!response.ok) throw new Error(`token request failed: HTTP ${response.status}`)
-  const body = await response.json()
+  const body = await withRegistryFetchTimeout(
+    timeoutMs,
+    'registry token fetch',
+    async (race, signal) => {
+      const response = await race(fetchImpl(endpoint, { signal }))
+      if (!response.ok) {
+        await cancelResponseBody(response, race)
+        throw new Error(`token request failed: HTTP ${response.status}`)
+      }
+      return race(readBoundedResponseJson(response, maxBytes, 'registry token response'))
+    }
+  )
   if (typeof body?.token !== 'string' && typeof body?.access_token !== 'string')
     throw new Error('token response has no token')
   return body.token ?? body.access_token
 }
 
+async function fetchManifest(
+  url,
+  headers,
+  fetchImpl,
+  { timeoutMs = REGISTRY_FETCH_TIMEOUT_MS, maxBytes = REGISTRY_MANIFEST_MAX_BYTES } = {}
+) {
+  return withRegistryFetchTimeout(timeoutMs, 'registry manifest fetch', async (race, signal) => {
+    const response = await race(fetchImpl(url, { method: 'GET', headers, signal }))
+    if (!response.ok) {
+      await cancelResponseBody(response, race)
+      return { response, advertised: null, body: null }
+    }
+    const advertised = response.headers?.get?.('docker-content-digest') ?? null
+    if (advertised) {
+      await cancelResponseBody(response, race)
+      return { response, advertised, body: null }
+    }
+    const body = await race(
+      readBoundedResponseBody(response, maxBytes, 'registry manifest response')
+    )
+    return { response, advertised: null, body }
+  })
+}
+
 /** Resolve one image to its manifest digest. Throws when the image is absent. */
-export async function resolveManifestDigest(image, { fetchImpl = fetch } = {}) {
+export async function resolveManifestDigest(
+  image,
+  {
+    fetchImpl = fetch,
+    timeoutMs = REGISTRY_FETCH_TIMEOUT_MS,
+    maxTokenBytes = REGISTRY_TOKEN_MAX_BYTES,
+    maxManifestBytes = REGISTRY_MANIFEST_MAX_BYTES,
+  } = {}
+) {
   const ref = parseImageReference(image)
   const suffix = ref.digest ? ref.digest : ref.tag
   const url = `https://${ref.registry}/v2/${ref.repository}/manifests/${suffix}`
   const headers = { Accept: MANIFEST_ACCEPT }
-  let response = await fetchImpl(url, { method: 'GET', headers })
-  if (response.status === 401) {
-    const token = await registryToken(ref, fetchImpl)
-    response = await fetchImpl(url, {
-      method: 'GET',
-      headers: { ...headers, Authorization: `Bearer ${token}` },
+  let result = await fetchManifest(url, headers, fetchImpl, {
+    timeoutMs,
+    maxBytes: maxManifestBytes,
+  })
+  if (result.response.status === 401) {
+    const token = await registryToken(ref, fetchImpl, { timeoutMs, maxBytes: maxTokenBytes })
+    result = await fetchManifest(url, { ...headers, Authorization: `Bearer ${token}` }, fetchImpl, {
+      timeoutMs,
+      maxBytes: maxManifestBytes,
     })
   }
+  const { response } = result
   if (!response.ok) {
     const error = new Error(`HTTP ${response.status}`)
     error.status = response.status
     throw error
   }
-  const advertised = response.headers.get('docker-content-digest')
-  if (advertised) return advertised
-  const body = Buffer.from(await response.arrayBuffer())
-  return `sha256:${createHash('sha256').update(body).digest('hex')}`
+  if (result.advertised) return result.advertised
+  return `sha256:${createHash('sha256').update(result.body).digest('hex')}`
 }
 
 export function templateImages(templates) {
@@ -138,11 +224,19 @@ export async function checkManifests({
   lock = loadManifestLock(),
   fetchImpl = fetch,
   concurrency = 4,
+  timeoutMs = REGISTRY_FETCH_TIMEOUT_MS,
+  maxTokenBytes = REGISTRY_TOKEN_MAX_BYTES,
+  maxManifestBytes = REGISTRY_MANIFEST_MAX_BYTES,
 } = {}) {
   const images = templateImages(templates)
   const entries = await mapLimit(images, concurrency, async (image) => {
     try {
-      const digest = await resolveManifestDigest(image, { fetchImpl })
+      const digest = await resolveManifestDigest(image, {
+        fetchImpl,
+        timeoutMs,
+        maxTokenBytes,
+        maxManifestBytes,
+      })
       const expected = lock.images[image]
       return {
         image,

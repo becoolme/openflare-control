@@ -51,6 +51,7 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 - **加密存储**：secretKey 以 AES-256-GCM 加密存库（密钥由 `PLANE_SECRETS_KEY` 经 HKDF 派生，与 worker secrets 同一机制）；admin API 永不回传 secretKey（write-only）；唯一明文读路径是 runner 的 scoped internal 通道——与数据库本身同一信任域
 - **诚实语义**：本地产物决定 job 成败；目的地上传失败在该 job 的 uploads 里标红可见，但不会让一个备份「假装不存在」
 - path-style 寻址的手写 SigV4，AWS/R2/MinIO/Backblaze 兼容
+- **连接时校验**：目的地注册时 plane 只同步检查主机名（回环、链路本地、云元数据字面量直接拒绝，DNS 名不解析）；runner 对每次签名请求（含重试与 multipart 的每个分片）在建立连接时重新解析 DNS，并对实际拨号的地址套用同一私有网络策略——回环、169.254/fe80 链路本地、云元数据地址（包括注册后才改答的 DNS）一律拒绝。RFC 1918 / IPv6 ULA 仍允许，自建 MinIO 不受影响
 
 ## 加密（默认必需，除非显式接受明文）
 
@@ -124,7 +125,7 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 独立容器（standalone containers）的数据卷按卷备份，与系统备份分开管理：console Backups →「Apps」。
 
-**流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 校验 cell 上报的 bytes/sha256 与 complete 记录一致，否则判为失败。
+**流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 强制 complete 与 start 时申报的 bytes/sha256/分片数一致，并在 CompleteMultipartUpload 后独立测量对象（HeadObject 的 ContentLength 与分片复合 ETag 必须等于申报值），不一致的对象会被删除且备份判为失败——cell 自报的任何单一字段都不足以让备份标记为 DONE。
 
 **前提**（缺任一项页面会给出横幅并禁用操作）：
 

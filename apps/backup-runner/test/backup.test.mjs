@@ -36,11 +36,18 @@ import {
   scheduleDue,
 } from '../lib/config.mjs'
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
+import { createPinnedRequest } from '../lib/pinnedRequest.mjs'
 import { createServer } from 'node:http'
 
 const AGE_A = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'
 const AGE_B = 'age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg'
 const SSH_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+// Local servers listen on 127.0.0.1, which the production guard refuses by
+// design. Request-path tests opt into an explicitly permissive policy.
+const loopbackS3Request = createPinnedRequest({
+  isAllowed: () => true,
+  isHostnameBlocked: () => false,
+})
 
 test('backup sources stream into the archive with restore-compatible names', async (t) => {
   const version = execFileSync('tar', ['--version'], { encoding: 'utf8' })
@@ -772,11 +779,19 @@ test('deleteFromS3 signs a DELETE on the upload key and treats 404 as done', asy
     prefix: 'ofb',
   }
   try {
-    assert.deepEqual(await deleteFromS3(target, 'a.tar.gz.age'), { key: 'ofb/a.tar.gz.age' })
+    assert.deepEqual(
+      await deleteFromS3(target, 'a.tar.gz.age', { requestImpl: loopbackS3Request }),
+      { key: 'ofb/a.tar.gz.age' }
+    )
     status = 404
-    await deleteFromS3(target, 'a.tar.gz.age.sha256')
+    await deleteFromS3(target, 'a.tar.gz.age.sha256', {
+      requestImpl: loopbackS3Request,
+    })
     status = 403
-    await assert.rejects(deleteFromS3(target, 'x'), /S3 delete failed: HTTP 403/)
+    await assert.rejects(
+      deleteFromS3(target, 'x', { requestImpl: loopbackS3Request }),
+      /S3 delete failed: HTTP 403/
+    )
     assert.equal(seen[0].method, 'DELETE')
     assert.equal(seen[0].url, '/bk/ofb/a.tar.gz.age')
     assert.match(seen[0].auth, /^AWS4-HMAC-SHA256 Credential=AKID\//)

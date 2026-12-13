@@ -1950,6 +1950,178 @@ export function portNameFailures(rendered) {
   return out
 }
 
+/// Opt-in label the platform (or the operator) sets on CNPG pods that a
+/// Hyperdrive `database` binding is allowed to dial. CNPG propagates it
+/// from `spec.inheritedMetadata.labels`.
+export const HYPERDRIVE_TARGET_LABEL = 'openflare.io/hyperdrive-target'
+/// Dedicated data namespace the shipped policy scopes Hyperdrive CNPG
+/// egress to. Overlays that run CNPG elsewhere patch the peer and this
+/// check accepts any single explicitly named namespace.
+export const HYPERDRIVE_DATA_NAMESPACE = 'of-data'
+
+const isCnpgPodSelector = (selector) =>
+  (selector?.matchExpressions ?? []).some(
+    (e) => e?.key === 'cnpg.io/cluster' && e?.operator === 'Exists'
+  )
+
+/// A CNPG peer accepted as a Hyperdrive target: one explicit namespace,
+/// the opt-in label, and a dedicated 5432-only rule.
+const isCnpgPeer = (peer, ports) =>
+  !peer?.ipBlock &&
+  isCnpgPodSelector(peer?.podSelector) &&
+  peer?.podSelector?.matchLabels?.[HYPERDRIVE_TARGET_LABEL] === 'true' &&
+  typeof peer?.namespaceSelector?.matchLabels?.['kubernetes.io/metadata.name'] === 'string' &&
+  peer.namespaceSelector.matchLabels['kubernetes.io/metadata.name'].length > 0 &&
+  ports.size === 1 &&
+  ports.has(5432)
+
+/// Hyperdrive CNPG egress peers must be narrowed to one explicit data
+/// namespace and to CNPG pods carrying the platform opt-in label. The
+/// original rule used `namespaceSelector: {}`, which let the shared cell
+/// pod dial every tenant's CNPG Postgres in every namespace — a tenant
+/// Hyperdrive binding is not allowed to widen the pod at all.
+export function hyperdriveEgressPeerFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const hostPolicies = docs.filter(
+    (d) =>
+      d.kind === 'NetworkPolicy' &&
+      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
+  )
+  for (const np of hostPolicies) {
+    const tag = `NetworkPolicy ${np.metadata?.name}`
+    for (const r of np.spec?.egress ?? []) {
+      const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+      if (!ports.has(5432) || !Array.isArray(r.to)) continue
+      for (const peer of r.to) {
+        if (peer?.ipBlock || !isCnpgPodSelector(peer?.podSelector)) continue
+        const namespace = peer?.namespaceSelector?.matchLabels?.['kubernetes.io/metadata.name']
+        if (!peer?.namespaceSelector || typeof namespace !== 'string' || !namespace) {
+          out.push(
+            `${tag} CNPG egress peer must select exactly one data namespace (namespaceSelector.matchLabels['kubernetes.io/metadata.name']) — an empty namespaceSelector admits every tenant's Postgres on TCP 5432`
+          )
+        }
+        if (peer?.podSelector?.matchLabels?.[HYPERDRIVE_TARGET_LABEL] !== 'true') {
+          out.push(
+            `${tag} CNPG egress peer must select only pods labelled ${HYPERDRIVE_TARGET_LABEL}="true" (cnpg.io/cluster Exists alone admits every CNPG cluster in the namespace)`
+          )
+        }
+        if (ports.size !== 1) {
+          out.push(
+            `${tag} CNPG egress peer must have its own TCP 5432-only egress rule (ports {${[...ports].join(',')}})`
+          )
+        }
+      }
+    }
+  }
+  return out
+}
+
+/// The optional database-side `of-hyperdrive-ingress` policy the platform
+/// may apply per Hyperdrive binding. The narrowed egress peer above is the
+/// deciding control; when an overlay ships this policy the gate pins its
+/// shape: it may admit the cell's of-host pods (and CNPG's own peers), but
+/// never an empty namespace selector or a bare 5432 port-only rule.
+export function hyperdriveIngressNetpolFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out
+  }
+  const policy = docs.find(
+    (d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'of-hyperdrive-ingress'
+  )
+  if (!policy) return out
+  const tag = 'NetworkPolicy of-hyperdrive-ingress'
+  const spec = policy.spec ?? {}
+  // The database-side policy must live where the egress peer points.
+  const targetNamespaces = new Set()
+  for (const np of docs.filter(
+    (d) =>
+      d.kind === 'NetworkPolicy' &&
+      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
+  )) {
+    for (const r of np.spec?.egress ?? []) {
+      const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+      if (!ports.has(5432)) continue
+      for (const peer of r.to ?? []) {
+        if (!isCnpgPodSelector(peer?.podSelector)) continue
+        const namespace = peer?.namespaceSelector?.matchLabels?.['kubernetes.io/metadata.name']
+        if (typeof namespace === 'string' && namespace) targetNamespaces.add(namespace)
+      }
+    }
+  }
+  if (targetNamespaces.size && !targetNamespaces.has(policy.metadata?.namespace)) {
+    out.push(
+      `${tag} must live in the data namespace the egress peer targets (${[...targetNamespaces].join(', ')}), not '${policy.metadata?.namespace}'`
+    )
+  }
+  if (!(spec.policyTypes ?? []).includes('Ingress')) {
+    out.push(`${tag} must declare policyTypes: [Ingress]`)
+  }
+  if (!isCnpgPodSelector(spec.podSelector)) {
+    out.push(`${tag} podSelector must select CNPG pods (cnpg.io/cluster Exists)`)
+  }
+  if (spec.podSelector?.matchLabels?.[HYPERDRIVE_TARGET_LABEL] !== 'true') {
+    out.push(`${tag} podSelector must require ${HYPERDRIVE_TARGET_LABEL}="true"`)
+  }
+  let admitsHost = false
+  for (const r of spec.ingress ?? []) {
+    const ports = new Set((r.ports ?? []).map((p) => Number(p?.port)))
+    if (!ports.size || !ports.has(5432)) continue
+    if (!Array.isArray(r.from) || !r.from.length) {
+      out.push(`${tag} ingress rule for TCP 5432 must not admit every source (no \`from:\`)`)
+      continue
+    }
+    for (const peer of r.from) {
+      if (peer?.ipBlock) {
+        out.push(`${tag} ingress peer for TCP 5432 must not be an ipBlock`)
+        continue
+      }
+      if (peer?.namespaceSelector) {
+        const namespace = peer.namespaceSelector.matchLabels?.['kubernetes.io/metadata.name']
+        if (typeof namespace !== 'string' || !namespace) {
+          out.push(
+            `${tag} cross-namespace ingress peer for TCP 5432 must name its namespace explicitly (an empty namespaceSelector admits every tenant)`
+          )
+        }
+        if (peer.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host') {
+          if (namespace !== 'openflare-system') {
+            out.push(
+              `${tag} of-host peer must come from namespace openflare-system, not '${namespace}'`
+            )
+          }
+          admitsHost = true
+        }
+        continue
+      }
+      if (!peer?.podSelector) {
+        out.push(
+          `${tag} ingress peer for TCP 5432 must carry a podSelector or an explicit namespaceSelector`
+        )
+        continue
+      }
+      if (peer.podSelector.matchLabels?.['app.kubernetes.io/name'] === 'of-host') {
+        out.push(
+          `${tag} of-host peer must be a namespaceSelector+podSelector pair (openflare-system/of-host)`
+        )
+        admitsHost = true
+      }
+    }
+  }
+  if (!admitsHost) {
+    out.push(`${tag} has no ingress rule admitting openflare-system/of-host pods on TCP 5432`)
+  }
+  return out
+}
+
 /// MIG-10/MIG-14: tenant egress (tenant worker fetch() + raw-TCP
 /// connect() via workerd outbound-network) needs TCP 43+80+443 to
 /// PUBLIC space only — never an unrestricted (no `to:`) egress rule at
@@ -2004,14 +2176,24 @@ export function tenantEgressNetpolFailures(rendered) {
     }
     return out
   }
-  const fixture = JSON.parse(
-    readFileSync(
-      new URL(
-        resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
-        import.meta.url
+  let fixture
+  try {
+    fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
+          import.meta.url
+        )
       )
     )
-  )
+  } catch (error) {
+    // Fail closed: without the mirrored deny ranges there is nothing to
+    // check the public ipBlock excepts against.
+    out.push(
+      `egress deny-range fixture unreadable (${error?.code ?? error}) — set OPENFLARE_DIR to the runtime checkout; the gate must not pass unreviewed`
+    )
+    return out
+  }
   const needV4 = new Set(fixture.ipv4.map((r) => r.cidr))
   // The k8s API server rejects IPv4-mapped ipBlock excepts; that prefix
   // stays worker-side only (a v4-mapped connect() leaves as an IPv4
@@ -2039,27 +2221,14 @@ export function tenantEgressNetpolFailures(rendered) {
       // MIG-15: the tenant pg-wire TCP data plane (internalTcpTargets →
       // provider pgproxy → tenant gateway :5432) must never widen the pod
       // egress surface — TCP 5432 egress may ONLY reach the platform's
-      // postgres-tenant-gateway pods, never another namespace/pod/segment.
+      // postgres-tenant-gateway pods or a scoped Hyperdrive CNPG target,
+      // never another namespace/pod/segment. The CNPG peer shape is
+      // validated in detail by hyperdriveEgressPeerFailures().
       if (ports.has(5432)) {
         const peers = r.to ?? []
         const isGatewayPeer = (p) =>
           p?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'postgres-tenant-gateway'
-        // Hyperdrive `database` bindings: the ONE other admitted peer is a
-        // CNPG pod (cnpg.io/cluster Exists), TCP 5432 only; the database-side
-        // per-binding ingress NetworkPolicy decides real admission.
-        const isCnpgPeer = (p) => {
-          const exprs = p?.podSelector?.matchExpressions
-          return (
-            !p?.ipBlock &&
-            !p?.podSelector?.matchLabels &&
-            Array.isArray(exprs) &&
-            exprs.length === 1 &&
-            exprs[0].key === 'cnpg.io/cluster' &&
-            exprs[0].operator === 'Exists' &&
-            ports.size === 1
-          )
-        }
-        if (!peers.length || peers.some((p) => !isGatewayPeer(p) && !isCnpgPeer(p))) {
+        if (!peers.length || peers.some((p) => !isGatewayPeer(p) && !isCnpgPeer(p, ports))) {
           out.push(
             `${tag} egress rule on TCP 5432 must target only postgres-tenant-gateway pods or CNPG pods (cnpg.io/cluster Exists, 5432 only) — the pg-wire data plane may not reach other in-cluster segments`
           )
@@ -2094,6 +2263,168 @@ export function tenantEgressNetpolFailures(rendered) {
       out.push(
         `of-host pod has no public ipBlock egress rule for TCP ${port} — tenant fetch()/connect() to the internet is denied (MIG-10/MIG-14 regression)`
       )
+    }
+  }
+  return out
+}
+
+/// M4/L12: data-plane probe ingress outside the of-host :9090 rule that
+/// `probeIngressNetpolFailures` owns. Kubelet health probes originate from
+/// the node, so pod/namespace selectors can never match them — a probe rule
+/// either ships bare (any source, the documented template default awaiting
+/// the operator's node CIDR, e.g. of-sql :8082) or carries ipBlock scope. In
+/// a deployable render a bare rule on a probe port (8082/9090) of any
+/// NetworkPolicy is a fail-closed finding: the operator must scope it
+/// consciously instead of applying an any-source rule by accident. of-host
+/// rules that reach :9090 are skipped here so they are reported once, by the
+/// stricter of-host check.
+export function dataPlaneProbeIngressNetpolFailures(rendered, { template = false } = {}) {
+  const out = []
+  if (template) return out // the shipped overlay documents the bare default
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const probePorts = new Set([9090, 8082])
+  // Same coverage notion as probeIngressNetpolFailures (named `health`
+  // port, endPort ranges): those of-host rules are already its findings.
+  const reachesHostProbe = (p) => {
+    if (p?.port === 'health') return true
+    const port = Number(p?.port)
+    if (!Number.isFinite(port)) return false
+    const end = p?.endPort === undefined ? port : Number(p.endPort)
+    return port <= 9090 && 9090 <= end
+  }
+  for (const np of docs.filter((d) => d.kind === 'NetworkPolicy')) {
+    const name = np.metadata?.name
+    const tag = `NetworkPolicy ${name}`
+    for (const r of np.spec?.ingress ?? []) {
+      const rulePorts = Array.isArray(r?.ports) ? r.ports : []
+      if (name === 'of-host' && rulePorts.some(reachesHostProbe)) continue
+      const ports = new Set(rulePorts.map((p) => Number(p?.port)))
+      if (![...ports].some((p) => probePorts.has(p))) continue
+      if (!Array.isArray(r.from) || !r.from.length) {
+        out.push(
+          `${tag} probe ingress rule on ports {${[...ports].join(',')}} has no \`from:\` — kubelet probes arrive from node IPs, so any pod can reach the health port; scope it with an ipBlock for the node/pod CIDR (docs/kubernetes.md "Probe ingress")`
+        )
+      }
+      // A rule whose peers are only pod/namespace selectors is ordinary
+      // pod-to-pod traffic on the same port (of-sql admits of-host on 8082),
+      // not the probe rule, so it is not a finding.
+    }
+  }
+  return out
+}
+
+/// of-sql hosts the shared D1 data plane, so :8082 must stay reachable
+/// only from of-host pods. The former kubelet-probe rule carried no
+/// `from:` and therefore admitted every pod in the cluster (an
+/// arbitrary tenant pod could flood the global concurrency budget and
+/// probe the auth surface). Kubelet probes now run as in-container exec
+/// checks against loopback (deploy/k8s/base/of-sql.yaml); an overlay
+/// that keeps httpGet/tcpSocket probes must instead scope :8082 with
+/// single-address node ipBlocks. Checked on parsed YAML.
+export function ofSqlDataPlaneNetpolFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const nameOf = (d) => d?.spec?.template?.metadata?.labels?.['app.kubernetes.io/name']
+  const selectsOfSql = (np) => {
+    const sel = np?.spec?.podSelector ?? {}
+    const labels = sel.matchLabels ?? {}
+    if (labels['app.kubernetes.io/name'] !== 'of-sql') return false
+    // A matchExpressions selector can narrow the set but never widen it
+    // beyond the name label; keep accepting it.
+    return true
+  }
+  const sqlPolicies = docs.filter((d) => d.kind === 'NetworkPolicy' && selectsOfSql(d))
+  const hasSql = docs.some(
+    (d) => d.kind === 'Deployment' && (d.metadata?.name === 'of-sql' || nameOf(d) === 'of-sql')
+  )
+  if (hasSql && !sqlPolicies.length && docs.some((d) => d.kind === 'NetworkPolicy')) {
+    out.push(
+      'no NetworkPolicy selects of-sql pods — the shared D1 data plane :8082 is unreviewed and an arbitrary pod may reach it'
+    )
+  }
+
+  const ofHostPeer = (peer, np) => {
+    const labels = peer?.podSelector?.matchLabels ?? {}
+    if (labels['app.kubernetes.io/name'] !== 'of-host') return false
+    if (peer?.ipBlock) return false
+    const ns = peer?.namespaceSelector
+    if (ns === undefined) return true // same namespace as the policy
+    const nsLabels = ns?.matchLabels ?? {}
+    return (
+      nsLabels['kubernetes.io/metadata.name'] === (np?.metadata?.namespace ?? 'openflare-system')
+    )
+  }
+  const singleAddressPeer = (peer) => peer?.ipBlock && ipBlockIsSingleAddress(peer.ipBlock)
+
+  let admitsHost = false
+  let admitsNodeProbe = false
+  for (const np of sqlPolicies) {
+    const types = np.spec?.policyTypes ?? ['Ingress', 'Egress']
+    if (!types.includes('Ingress')) continue
+    const tag = `NetworkPolicy ${np.metadata?.name ?? '?'}`
+    for (const r of np.spec?.ingress ?? []) {
+      const specs = r?.ports
+      // An omitted or empty `ports:` matches every port, including the
+      // data plane — never let it bypass the check.
+      const coversData =
+        !Array.isArray(specs) || specs.length === 0 || specs.some((p) => Number(p?.port) === 8082)
+      if (!coversData) continue
+      if (!Array.isArray(r.from) || !r.from.length) {
+        out.push(
+          `${tag} admits :8082 without a \`from:\` — every pod in the cluster can reach the shared D1 data plane; keep :8082 of-host-only or use single-address node ipBlocks`
+        )
+        continue
+      }
+      for (const peer of r.from) {
+        if (ofHostPeer(peer, np)) admitsHost = true
+        else if (singleAddressPeer(peer)) admitsNodeProbe = true
+        else {
+          out.push(
+            `${tag} :8082 ingress peer ${JSON.stringify(peer)} is neither an of-host pod nor a single-address ipBlock — an arbitrary pod could reach the shared D1 data plane`
+          )
+        }
+      }
+    }
+  }
+  if (sqlPolicies.length && !admitsHost) {
+    out.push(
+      'of-sql :8082 has no ingress rule allowing of-host pods — the D1 data plane would be unreachable'
+    )
+  }
+
+  // A kubelet httpGet/tcpSocket probe arrives from the node, so it needs
+  // a single-address node ipBlock on :8082. Only require one when such a
+  // probe actually targets the data port; exec probes need no ingress.
+  const sqlDeployments = docs.filter(
+    (d) => d.kind === 'Deployment' && (d.metadata?.name === 'of-sql' || nameOf(d) === 'of-sql')
+  )
+  for (const dep of sqlDeployments) {
+    for (const c of dep.spec?.template?.spec?.containers ?? []) {
+      const ports = new Map((c.ports ?? []).map((p) => [String(p.name), Number(p.containerPort)]))
+      for (const key of ['startupProbe', 'livenessProbe', 'readinessProbe']) {
+        const probe = c[key]
+        if (!probe) continue
+        const net = probe.httpGet ?? probe.tcpSocket
+        if (!net) continue
+        const target = ports.get(String(net.port)) ?? Number(net.port)
+        if (target !== 8082) continue
+        const where = `Deployment of-sql container ${c.name} ${key}`
+        if (!admitsNodeProbe) {
+          out.push(
+            `${where} uses kubelet network ingress to :8082 but NetworkPolicy of-sql has no single-address node ipBlock — use an in-container exec probe or scope the node IPs`
+          )
+        }
+      }
     }
   }
   return out
@@ -2313,6 +2644,10 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...tenantIngressNetpolFailures(rendered),
     ...probeIngressNetpolFailures(rendered, { template }),
     ...tenantEgressNetpolFailures(rendered),
+    ...dataPlaneProbeIngressNetpolFailures(rendered, { template }),
+    ...ofSqlDataPlaneNetpolFailures(rendered),
+    ...hyperdriveEgressPeerFailures(rendered),
+    ...hyperdriveIngressNetpolFailures(rendered),
     ...tenantEgressClusterCidrFailures(rendered, { template }),
     ...networkPolicyAttachmentFailures(rendered),
     ...portNameFailures(rendered),

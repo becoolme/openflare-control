@@ -27,7 +27,9 @@ Kvrocks/S3 asymmetry between provider and cell-controller, a half-wired
 cache purge or upper-tier pair, a half-wired or mis-mounted Vectorize store
 (provider `[vectorize]` vs cell-controller `[storage_purge.vectorize]`),
 trusted ingress CIDRs that are not exact single-address NetworkPolicy
-`ipBlock` peers, or a `of-sql` persistence backend without its egress rule.
+`ipBlock` peers, a `of-sql` persistence backend without its egress rule, or a
+Hyperdrive CNPG egress peer that is not scoped to one data namespace with the
+target label.
 
 The optional shared cache upper tier is the same switch as in the Docker
 form: uncomment `[cacheUpper]` in the host config and set
@@ -106,6 +108,72 @@ for what to assert.
   the render gate refuses the overlay.
 - Kvrocks/S3 live in `of-data` and monitoring in `of-monitoring` by
   default; patch the dedicated `of-host-data-egress` policy if yours differ.
+- Hyperdrive `database` bindings may target a standalone CNPG cluster. The base
+  admits only CNPG pods in the dedicated `of-data` namespace that carry the
+  opt-in label `openflare.io/hyperdrive-target: "true"` (propagate it from the
+  Cluster CR's `spec.inheritedMetadata.labels`), TCP 5432 only. A CNPG cluster
+  in any other namespace, or in `of-data` without that label, is unreachable
+  from the cell pod, so a tenant cannot point a Hyperdrive origin at another
+  tenant's Postgres. `of-k8s-check` rejects an empty `namespaceSelector`, a
+  missing target label, extra ports on that peer, and an `of-hyperdrive-ingress`
+  policy (when rendered) that exposes 5432 to an unnamed namespace or omits the
+  cell's `of-host` pods.
+- The plane and the provider refuse single-label, `.svc`, `.cluster.local` and
+  private Hyperdrive origins by default. An in-cluster CNPG target therefore
+  also needs `OF_ALLOW_PRIVATE_PG_ORIGIN=1` on the plane and `of-provider`, and
+  the label above. Overlays that run the data namespace under another name
+  patch the CNPG peer in `networkpolicy.yaml`.
+- Optional database-side admission: an `of-hyperdrive-ingress` NetworkPolicy in
+  the data namespace narrows ingress on the opted-in CNPG pods. It is additive
+  and only constrains anything in a default-deny namespace, so keep CNPG's own
+  peers (replication inside the namespace, the operator namespace, and kubelet
+  probe traffic on the instance-manager port) or the cluster will be cut off:
+
+  ```yaml
+  apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: of-hyperdrive-ingress
+    namespace: of-data
+  spec:
+    podSelector:
+      matchLabels:
+        openflare.io/hyperdrive-target: 'true'
+      matchExpressions:
+        - { key: cnpg.io/cluster, operator: Exists }
+    policyTypes: ['Ingress']
+    ingress:
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: openflare-system
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: of-host
+        ports:
+          - { port: 5432, protocol: TCP }
+      - from:
+          - podSelector:
+              matchExpressions:
+                - { key: cnpg.io/cluster, operator: Exists }
+        ports:
+          - { port: 5432, protocol: TCP }
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: cnpg-system
+        ports:
+          - { port: 8000, protocol: TCP }
+          - { port: 5432, protocol: TCP }
+      - ports:
+          - { port: 8000, protocol: TCP }
+  ```
+
+  The bare `:8000` rule admits kubelet probes (which arrive from the node, not a
+  pod); scope it with an `ipBlock` for the node CIDR where your CNI supports it.
+  The same-namespace CNPG peer admits replication to every CNPG pod in the data
+  namespace; narrow it to `cnpg.io/cluster: <name>` when the namespace holds
+  clusters that must not reach each other.
 
 ### Tenant egress and cluster addresses
 
@@ -203,8 +271,24 @@ revision fence.
     does, several others do not), so this rule is the portable floor, not a
     guarantee: the health listener itself stays unauthenticated.
 
-  - `of-sql:8082` still has the unscoped form in the base policy; it is
-    tracked separately in #979.
+  - `of-sql:8082` does not need a node-sourced rule at all: its probes are
+    in-container `exec` checks (`/bin/sh` + `grep` for the `:8082` LISTEN
+    socket in `/proc/net/tcp`, the same check as the compose healthcheck;
+    `deploy/k8s/base/of-sql.yaml`), so the shared D1 data port stays
+    of-host-only and an arbitrary pod cannot reach it. If an overlay switches
+    the of-sql probes back to `httpGet`/`tcpSocket`, scope the data port with
+    single-address node ipBlocks — one `/32` or `/128` per node/control-plane
+    address:
+
+    ```yaml
+    - from:
+        - ipBlock: { cidr: 192.0.2.10/32 } # node/control-plane IP; repeat per node
+      ports: [{ port: 8082, protocol: TCP }]
+    ```
+
+    Never use the pod CIDR here: tenant workloads live in it.
+    `scripts/of-k8s-check.mjs` renders and validates the policy; a bare or
+    broad `:8082` ingress peer fails the gate.
 
 - **of-host startup observability (M7).** The metrics listener
   (`host-metrics`, :9494) binds _before_ the initial-snapshot wait, so
