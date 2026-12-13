@@ -82,4 +82,8 @@ export OF_SIGNING_PUBLIC_KEY='${PUBKEY}'
 # Then run the node installer with the plane's INTERNAL API URL as the
 # nodes reach it (https via OPENFLARE_API_HOST, or a private-network URL):
 #   ./scripts/install-node.sh --plane-url https://api.example.com
+# The tenant ingress publishes only on the node's interface facing the
+# management node: pass --bind <that-interface-ip> (the host part of the
+# endpoint(s) registered above) or let the installer detect it from the
+# route to --trusted-cidr. There is no wildcard-bind default.
 OUT

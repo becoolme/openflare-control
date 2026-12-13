@@ -6,7 +6,8 @@
 // back.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
@@ -83,6 +84,142 @@ test('OPENFLARE_NODE_ROOT and the ingress bind/port persist into .env for operat
   assert.match(script, /persist_env OF_PORT "\$OF_PORT"/)
   const compose = readFileSync(join(root, 'deploy/docker/node/docker-compose.yml'), 'utf8')
   assert.match(compose, /\$\{OPENFLARE_NODE_ROOT:-\/var\/lib\/openflare-node\}/)
+})
+
+// Regression coverage for the remote-node wildcard-ingress finding: the
+// installer used to default OF_BIND to 0.0.0.0, publishing plaintext
+// tenant ingress on every interface and bypassing the Traefik edge. The
+// bind gate runs before root/docker preflight, the plane probe, and any
+// filesystem write, so these runs refuse (or pass the gate and die at a
+// later, unrelated check against the unreachable dummy plane) without
+// touching the host — no deployed endpoint, no root, no containers.
+const installerEnv = {
+  ...process.env,
+  OF_CELL_ID: 'cell-bind-test',
+  OF_CELL_TOKEN: 'a'.repeat(64),
+  OF_SIGNING_KEY_ID: 'bind-test-key',
+  OF_SIGNING_PUBLIC_KEY: 'bind-test-public-key',
+}
+const BASE_ARGS = ['--plane-url', 'https://127.0.0.1:9', '--trusted-cidr', '203.0.113.10/32']
+const runInstaller = (args) =>
+  spawnSync('bash', [join(root, 'scripts/install-node.sh'), ...args], {
+    encoding: 'utf8',
+    timeout: 20000,
+    env: installerEnv,
+  })
+
+test('no wildcard ingress bind by default in the installer or the node compose', () => {
+  const compose = readFileSync(join(root, 'deploy/docker/node/docker-compose.yml'), 'utf8')
+  assert.doesNotMatch(script, /OF_BIND='0\.0\.0\.0'/, 'installer default must not be the wildcard')
+  assert.doesNotMatch(compose, /OF_BIND:-0\.0\.0\.0/, 'compose fallback must not be the wildcard')
+  assert.match(
+    compose,
+    /\$\{OF_BIND:\?set OF_BIND/,
+    'compose must require OF_BIND (render fails closed) instead of falling back'
+  )
+  assert.match(script, /--allow-wildcard-bind\) ALLOW_WILDCARD_BIND=1/)
+  assert.match(script, /refusing wildcard ingress bind/)
+  assert.ok(
+    script.includes('${TRUSTED_CIDR%%/*}'),
+    'detection must key off the route to the trusted CIDR (the interface facing the management node)'
+  )
+  assert.match(script, /route get/)
+})
+
+test('a wildcard --bind is refused before preflight, probe, or any host change', () => {
+  for (const bind of ['0.0.0.0', '::', '[::]']) {
+    const r = runInstaller([...BASE_ARGS, '--bind', bind])
+    assert.equal(r.status, 1, `--bind ${bind}: ${r.stderr}`)
+    assert.match(
+      r.stderr,
+      /refusing wildcard ingress bind/,
+      `--bind ${bind} must hit the bind gate`
+    )
+    assert.match(r.stderr, /--allow-wildcard-bind/, 'refusal must name the explicit opt-in')
+    assert.doesNotMatch(
+      r.stderr,
+      /must run as root|probing/,
+      'gate must run before preflight/probe'
+    )
+  }
+})
+
+test('a malformed --bind (CIDR, port, or unbracketed IPv6) is refused at the bind gate', () => {
+  for (const bind of ['192.0.2.10/32', '192.0.2.10:8080', '2001:db8::1']) {
+    const r = runInstaller([...BASE_ARGS, '--bind', bind])
+    assert.equal(r.status, 1, `--bind ${bind}: ${r.stderr}`)
+    assert.match(r.stderr, /invalid bind address/, `--bind ${bind}`)
+    assert.doesNotMatch(
+      r.stderr,
+      /must run as root|probing/,
+      'gate must run before preflight/probe'
+    )
+  }
+})
+
+test('a specific --bind, or a wildcard with the explicit opt-in, passes the bind gate', () => {
+  for (const args of [
+    ['--bind', '192.0.2.10'],
+    ['--bind', '[2001:db8::1]'],
+    ['--bind', '0.0.0.0', '--allow-wildcard-bind'],
+  ]) {
+    const r = runInstaller([...BASE_ARGS, ...args])
+    // The dummy plane is unreachable, so the run still dies — but at a
+    // later check (root/docker/node/probe), never at the bind gate.
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`)
+    assert.doesNotMatch(
+      r.stderr,
+      /refusing wildcard ingress bind|--bind is required|invalid bind address/
+    )
+  }
+})
+
+test('omitting --bind detects a specific interface or refuses — it never defaults to wildcard', () => {
+  const configRoot = mkdtempSync(join(tmpdir(), 'openflare-node-bind-test-'))
+  let r
+  try {
+    r = runInstaller([...BASE_ARGS, '--config-root', configRoot])
+  } finally {
+    rmSync(configRoot, { recursive: true, force: true })
+  }
+  assert.equal(r.status, 1, r.stderr)
+  assert.doesNotMatch(
+    r.stderr,
+    /refusing wildcard|publishes on 0\.0\.0\.0|publishes on \[::\]/,
+    'the no-bind path must never resolve to a wildcard bind'
+  )
+  assert.ok(
+    /--bind is required: could not detect|tenant ingress publishes on|must run as root|docker|node >= 20|plane/.test(
+      r.stderr
+    ),
+    `expected detection-refusal or a later gate, got: ${r.stderr}`
+  )
+})
+
+test('a persisted OF_BIND in .env is gated too: legacy wildcard refuses, specific bind needs no detection', () => {
+  const configRoot = mkdtempSync(join(tmpdir(), 'openflare-node-persisted-bind-'))
+  try {
+    // A node installed before this fix carries OF_BIND=0.0.0.0 in .env.
+    // Re-running with a safe --bind must not wave it through: the
+    // persisted value wins (write-once contract) and hits the same gate.
+    writeFileSync(join(configRoot, '.env'), 'OF_BIND=0.0.0.0\n')
+    const legacy = runInstaller([...BASE_ARGS, '--config-root', configRoot, '--bind', '192.0.2.10'])
+    assert.equal(legacy.status, 1, legacy.stderr)
+    assert.match(legacy.stderr, /refusing wildcard ingress bind/)
+    assert.doesNotMatch(legacy.stderr, /must run as root|probing/)
+
+    // A persisted specific bind is honored as-is, with no detection
+    // needed (this host may have no `ip` tool to detect with).
+    writeFileSync(join(configRoot, '.env'), 'OF_BIND=192.0.2.10\n')
+    const persisted = runInstaller([...BASE_ARGS, '--config-root', configRoot])
+    assert.equal(persisted.status, 1, persisted.stderr)
+    assert.doesNotMatch(
+      persisted.stderr,
+      /refusing wildcard|--bind is required: could not detect|invalid bind address/
+    )
+  } finally {
+    rmSync(configRoot, { recursive: true, force: true })
+  }
 })
 
 test('enroll-node.sh warns that re-running rotates the cell credential', () => {
