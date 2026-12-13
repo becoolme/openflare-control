@@ -131,15 +131,19 @@ test('the shipped placeholder fails a deployable render and passes template mode
   assert.deepEqual(tenantEgressClusterCidrFailures(rendered, { template: true }), [])
 })
 
-test('malformed entries are rejected instead of silently skipped', () => {
-  const failures = tenantEgressClusterCidrFailures(
-    render(hostPolicy({ annotation: 'node-one,10.42.0.0/16', v4Except: ['10.0.0.0/8'] }))
-  )
-  assert.ok(
-    failures.some((f) => /entry 'node-one' is not an IP\/CIDR/.test(f)),
-    `expected an invalid-entry finding, got: ${JSON.stringify(failures)}`
-  )
-})
+test(
+  'malformed entries are rejected instead of silently skipped',
+  { skip: !hasOpenflare && 'OPENFLARE_DIR unset' },
+  () => {
+    const failures = tenantEgressClusterCidrFailures(
+      render(hostPolicy({ annotation: 'node-one,10.42.0.0/16', v4Except: ['10.0.0.0/8'] }))
+    )
+    assert.ok(
+      failures.some((f) => /entry 'node-one' is not an IP\/CIDR/.test(f)),
+      `expected an invalid-entry finding, got: ${JSON.stringify(failures)}`
+    )
+  }
+)
 
 test('conflicting annotations across of-host policies are rejected', () => {
   const second = `apiVersion: networking.k8s.io/v1
@@ -163,15 +167,21 @@ spec:
   )
 })
 
-test('an entry covered by a deny range reports the missing range when except drops it', () => {
-  const failures = tenantEgressClusterCidrFailures(
-    render(hostPolicy({ annotation: '10.42.0.0/16', v4Except: [] }))
-  )
-  assert.ok(
-    failures.some((f) => /inside the 10\.0\.0\.0\/8 deny range but that range is missing/.test(f)),
-    `expected a missing-deny-range finding, got: ${JSON.stringify(failures)}`
-  )
-})
+test(
+  'an entry covered by a deny range reports the missing range when except drops it',
+  { skip: !hasOpenflare && 'OPENFLARE_DIR unset' },
+  () => {
+    const failures = tenantEgressClusterCidrFailures(
+      render(hostPolicy({ annotation: '10.42.0.0/16', v4Except: [] }))
+    )
+    assert.ok(
+      failures.some((f) =>
+        /inside the 10\.0\.0\.0\/8 deny range but that range is missing/.test(f)
+      ),
+      `expected a missing-deny-range finding, got: ${JSON.stringify(failures)}`
+    )
+  }
+)
 
 test('the base policy keeps the required patch point', () => {
   const text = readFileSync('deploy/k8s/base/networkpolicy.yaml', 'utf8')
