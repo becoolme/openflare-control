@@ -26,7 +26,8 @@ images, an ingress other than `:8080`, a missing egress allowlist, a
 Kvrocks/S3 asymmetry between provider and cell-controller, a half-wired
 cache purge or upper-tier pair, a half-wired or mis-mounted Vectorize store
 (provider `[vectorize]` vs cell-controller `[storage_purge.vectorize]`),
-or a `of-sql` persistence backend without its egress rule.
+trusted ingress CIDRs that are not exact single-address NetworkPolicy
+`ipBlock` peers, or a `of-sql` persistence backend without its egress rule.
 
 The optional shared cache upper tier is the same switch as in the Docker
 form: uncomment `[cacheUpper]` in the host config and set
@@ -90,9 +91,13 @@ for what to assert.
 ## Networking
 
 - Default-deny in the namespace; the tenant ingress rule admits only the front
-  proxy (Traefik by default). Retarget it in an overlay when using another
-  ingress controller, and keep `[ingress]` trusted CIDRs in sync with the
-  policy — the policy is authoritative.
+  proxy (Traefik by default). The shipped websecure-only configuration fixes
+  the forwarded scheme to https and keeps client-IP trust off, so no dynamic
+  pod CIDR is trusted for proxy headers. If an overlay enables
+  `trusted-proxy-header` or client-IP trust, use stable single addresses
+  (hostNetwork node/gateway addresses) and mirror them exactly as `/32` or
+  `/128` `ipBlock` peers in the policy; `of-k8s-check` enforces that reverse
+  containment.
 - Tenant egress is public-internet only (43/80/443) with every private,
   link-local, CGNAT and metadata range excluded; the same deny table exists in
   the runtime as a second layer.

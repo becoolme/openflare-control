@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parse } from 'smol-toml'
+import { parseAllDocuments } from 'yaml'
 
 const script = new URL('../of-k8s-check.mjs', import.meta.url).pathname
 const overlay = 'deploy/k8s/overlays/example'
@@ -155,4 +156,32 @@ test('shipped configs carry signing-key placeholders, not the withdrawn example 
       assert.equal(k.publicKey, 'REPLACE_ME_PUBLIC_KEY', `${file}: publicKey placeholder`)
     }
   }
+})
+
+// Issue #889: trusting X-Forwarded-Proto from the whole pod CIDR let any
+// pod that reached :8080 choose the tenant-visible scheme. The shipped
+// websecure-only ingress fixes the scheme instead; trusted-proxy-header
+// is reserved for overlays with exactly mirrored single-address ipBlocks.
+test('shipped cells fix the forwarded scheme instead of trusting the pod CIDR', () => {
+  for (const file of hostConfigs) {
+    const cfg = parse(readFileSync(file, 'utf8'))
+    assert.equal(cfg.ingress?.forwardedProto, 'fixed-https', `${file}: ingress.forwardedProto`)
+    assert.equal(
+      cfg.ingress?.forwardedProtoTrusted,
+      undefined,
+      `${file}: ingress.forwardedProtoTrusted must not trust dynamic pod ranges`
+    )
+  }
+})
+test('the shipped tenant ingress stays websecure-only for fixed-https', () => {
+  const docs = parseAllDocuments(readFileSync('deploy/k8s/base/ingress.yaml', 'utf8')).map((d) =>
+    d.toJS()
+  )
+  const ingress = docs.find((d) => d?.kind === 'Ingress' && d.metadata?.name === 'of-workers')
+  assert.ok(ingress, 'of-workers Ingress')
+  assert.equal(ingress.spec?.ingressClassName, 'traefik')
+  assert.equal(
+    ingress.metadata?.annotations?.['traefik.ingress.kubernetes.io/router.entrypoints'],
+    'websecure'
+  )
 })
