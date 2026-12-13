@@ -120,6 +120,20 @@ test('enabled Containers fails closed on bad input', () => {
       { ...enabledEnv, OF_CONTAINER_INTERCEPTOR_IMAGE: 'cloudflare/proxy-everything:latest' },
       /digest-pinned/,
     ],
+    [
+      {
+        ...enabledEnv,
+        OF_CONTAINER_INTERCEPTOR_IMAGE: `x$(id>/tmp/pwn)@sha256:${'a'.repeat(64)}`,
+      },
+      /digest-pinned/,
+    ],
+    [
+      {
+        ...enabledEnv,
+        OF_CONTAINER_INTERCEPTOR_IMAGE: `x;id>/tmp/pwn;@sha256:${'a'.repeat(64)}`,
+      },
+      /digest-pinned/,
+    ],
     [{ ...enabledEnv, OF_CONTAINERS_HOST_ADDR: '127.0.0.1' }, /bridge gateway/],
     [{ ...enabledEnv, OF_CONTAINERS_HOST_ADDR: '0.0.0.0' }, /bridge gateway/],
     [{ ...enabledEnv, OF_CONTAINERS_HOST_ADDR: 'of-host' }, /IPv4/],
@@ -137,6 +151,10 @@ test('digest validation mirrors the runtime contract', () => {
     `repo@sha256:${hex}`,
     `ghcr.io/org/img@sha256:${hex}`,
     `r.example:5000/img@sha256:${hex}`,
+    `localhost:5000/img@sha256:${hex}`,
+    `docker.io/library/nginx@sha256:${hex}`,
+    `my_repo/img-1.2@sha256:${hex}`,
+    `a/b_c-d.e@sha256:${hex}`,
   ]) {
     assert.equal(validDigestImageReference(ok), true, ok)
   }
@@ -153,6 +171,32 @@ test('digest validation mirrors the runtime contract', () => {
     `re"po@sha256:${hex}`,
     `${'r'.repeat(512)}@sha256:${hex}`,
     undefined,
+    // Env-file shell metacharacters must never reach a sourced .env file.
+    `x$(id>/tmp/pwn)@sha256:${hex}`,
+    `x;id>/tmp/pwn;@sha256:${hex}`,
+    'x`id`@sha256:' + hex,
+    `x|id@sha256:${hex}`,
+    `x&id@sha256:${hex}`,
+    `x>id@sha256:${hex}`,
+    `x<id@sha256:${hex}`,
+    `x'id@sha256:${hex}`,
+    `x\\id@sha256:${hex}`,
+    'x${id}@sha256:' + hex,
+    // Docker reference grammar: lowercase components, no empty segments,
+    // no leading/trailing separators, numeric in-range registry port only.
+    `Repo@sha256:${hex}`,
+    `GHCR.IO/org/img@sha256:${hex}`,
+    `ghcr.io//org/img@sha256:${hex}`,
+    `/ghcr.io/org/img@sha256:${hex}`,
+    `ghcr.io/org/img/@sha256:${hex}`,
+    `-repo/img@sha256:${hex}`,
+    `repo-/img@sha256:${hex}`,
+    `r.example:0/img@sha256:${hex}`,
+    `r.example:99999/img@sha256:${hex}`,
+    `r.example:abc/img@sha256:${hex}`,
+    `r.example:/img@sha256:${hex}`,
+    `repo@sha256:${hex}\n`,
+    `repo@sha256:${hex}\nINJECTED=1`,
   ]) {
     assert.equal(validDigestImageReference(no), false, String(no))
   }

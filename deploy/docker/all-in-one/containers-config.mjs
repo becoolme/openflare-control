@@ -36,14 +36,26 @@ function fail(message) {
 
 // Mirrors of_config::valid_digest_image_reference — the supervisor's
 // platform allowlist and of-host's render both derive from this one value.
+// Restricted to env-file-safe Docker reference grammar (mirroring the
+// installer's validate_digest_image_reference): lowercase
+// registry/repository components separated by '.', '_', '-' or '/', an
+// optional ':port' on the first component, and one
+// '@sha256:<64 lowercase hex>' suffix. Shell metacharacters ('$', ';',
+// '>', '`', '|', quotes, backslash, whitespace, control) can never match,
+// so a value loaded from a persisted env file cannot smuggle command
+// substitution into a shell that later sources that file.
 export function validDigestImageReference(value) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512) return false
-  // Control characters are exactly what this guard rejects.
-  // eslint-disable-next-line no-control-regex
-  if (value.includes('://') || /[\x00-\x20\x7f"\\]/.test(value)) return false
-  const parts = value.split('@')
-  if (parts.length !== 2 || parts[0] === '') return false
-  return /^sha256:[0-9a-f]{64}$/.test(parts[1])
+  const match =
+    /^([a-z0-9]+(?:[._-]*[a-z0-9]+)*)(?::([0-9]{1,5}))?(?:\/[a-z0-9]+(?:[._-]*[a-z0-9]+)*)*@sha256:[0-9a-f]{64}$/.exec(
+      value
+    )
+  if (!match) return false
+  if (match[2] !== undefined) {
+    const port = Number(match[2])
+    if (port < 1 || port > 65535) return false
+  }
+  return true
 }
 
 function parseEnabled(value) {
