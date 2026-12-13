@@ -27,13 +27,22 @@ restore_archive_validate_members() {
     restore_archive_error 'python3 is required to validate a system backup archive before extraction'
     return 69
   fi
+  OPENFLARE_RESTORE_MAX_MEMBERS=${OPENFLARE_RESTORE_MAX_MEMBERS:-100000} \
+  OPENFLARE_RESTORE_MAX_BYTES=${OPENFLARE_RESTORE_MAX_BYTES:-68719476736} \
   python3 - "$archive" <<'PY'
+import os
 import sys
 import tarfile
 
 archive = sys.argv[1]
 allowed_exact = {"manifest.json", "plane.pgdump"}
 allowed_roots = {"bundles", "assets", "state"}
+# Decompression bombs are the remaining archive-shape abuse once member types
+# are validated: the gzip layer multiplies attacker input at extraction time.
+# The ceilings are generous for honest backups (a hundred thousand members,
+# 64 GiB uncompressed) and unreachable for bomb ratios.
+max_members = int(os.environ.get("OPENFLARE_RESTORE_MAX_MEMBERS", "100000"))
+max_bytes = int(os.environ.get("OPENFLARE_RESTORE_MAX_BYTES", str(64 * 1024**3)))
 
 
 def reject(message):
@@ -62,9 +71,20 @@ except (OSError, EOFError, tarfile.TarError) as error:
     reject(f"not a readable gzipped tar ({error})")
 
 entries = []
+member_count = 0
+total_bytes = 0
 try:
     with tar:
         for member in tar:
+            member_count += 1
+            if member_count > max_members:
+                reject(f"archive has more than {max_members} members")
+            if member.isreg():
+                total_bytes += member.size
+                if total_bytes > max_bytes:
+                    reject(
+                        f"archive members decompress beyond the {max_bytes}-byte ceiling"
+                    )
             if member.isreg():
                 kind = "file"
             elif member.isdir():

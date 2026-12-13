@@ -251,6 +251,41 @@ for (const [label, entry, pattern] of [
   })
 }
 
+test('archive beyond the member-count ceiling is rejected before extraction (#1004)', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive(backupBytes())
+    const result = f.run([f.archive, '--sha256', sha], { OPENFLARE_RESTORE_MAX_MEMBERS: '3' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /more than 3 members/)
+    assert.match(result.stderr, /not a valid or safe backup archive/)
+    assert.equal(existsSync(f.configRoot), false)
+    const calls = existsSync(f.dockerLog) ? readFileSync(f.dockerLog, 'utf8') : ''
+    assert.doesNotMatch(calls, /docker compose/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('archive beyond the decompressed-size ceiling is rejected before extraction (#1004)', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive(backupBytes())
+    // The honest fixture decompresses to more than 64 bytes of payload, so a
+    // tiny ceiling must reject it; the generous default accepts it, which the
+    // happy-path restore tests already prove.
+    const result = f.run([f.archive, '--sha256', sha], { OPENFLARE_RESTORE_MAX_BYTES: '64' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /decompress beyond the 64-byte ceiling/)
+    assert.match(result.stderr, /not a valid or safe backup archive/)
+    assert.equal(existsSync(f.configRoot), false)
+    const calls = existsSync(f.dockerLog) ? readFileSync(f.dockerLog, 'utf8') : ''
+    assert.doesNotMatch(calls, /docker compose/)
+  } finally {
+    f.cleanup()
+  }
+})
+
 function checksumPairFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-restore-checksum-'))
   const archive = join(dir, 'backup.tar.gz')
