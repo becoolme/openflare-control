@@ -894,6 +894,7 @@ export const ContainerPublicPort = named(
       .nullable()
       .describe('Public address of the cell; null when the cell has no public TCP pool.'),
     allowCidrs: z.array(z.string()),
+    showUnverifiedConnection: z.boolean().optional(),
     openToInternet: z.boolean(),
     status: z.enum(['ACTIVE', 'SUSPENDED']),
     listener: z.looseObject({ state: z.string(), error: z.string().nullable() }).nullable(),
@@ -943,6 +944,7 @@ export const Container = named(
       .looseObject({
         id: z.string(),
         major: z.string(),
+        unverifiedConnectionPort: z.string().nullable().optional(),
         passwordEnv: z
           .string()
           .nullable()

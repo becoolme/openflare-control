@@ -64,6 +64,7 @@ const DRIVER_ACTOR = 'system:container-migration-driver'
 export interface MigrationPublicPortRequest {
   portName: string
   sourceHostPort: number
+  showUnverifiedConnection?: boolean
   allowCidrs: string[]
 }
 
@@ -384,13 +385,14 @@ async function movePlacementInTransaction(
     )
 
   const { rows: sourcePortRows } = await client.query(
-    `select id, port_name, host_port, allow_cidrs from plane_container_public_ports
+    `select id, port_name, host_port, allow_cidrs, show_unverified_connection from plane_container_public_ports
       where container_id=$1 and cluster_id=$2 and released_at is null order by port_name`,
     [migration.containerId, migration.sourceCellId]
   )
   const requests: MigrationPublicPortRequest[] = (sourcePortRows as Row[]).map((row) => ({
     portName: String(row.port_name),
     sourceHostPort: Number(row.host_port),
+    showUnverifiedConnection: row.show_unverified_connection === true,
     allowCidrs: stringArray(row.allow_cidrs),
   }))
   const targetPool = publicTcpCapabilityOf(targetCapabilities)
@@ -425,8 +427,8 @@ async function movePlacementInTransaction(
     for (const allocation of allocations) {
       await client.query(
         `insert into plane_container_public_ports
-           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by)
-         values ($1,$2,$3,$4,$5,$6,$7)`,
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by, show_unverified_connection)
+         values ($1,$2,$3,$4,$5,$6,$7,$8)`,
         [
           migration.targetCellId,
           migration.teamId,
@@ -435,6 +437,7 @@ async function movePlacementInTransaction(
           allocation.hostPort,
           JSON.stringify(allocation.allowCidrs),
           DRIVER_ACTOR,
+          allocation.showUnverifiedConnection ?? false,
         ]
       )
     }

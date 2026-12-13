@@ -502,6 +502,18 @@ const requiredTokens = [
     tokens: ['readBoundedResponseJson'],
   },
   {
+    file: 'scripts/release/lib/installer-release.mjs',
+    why: 'release verification downloads are time-bounded and byte-capped while streaming',
+    tokens: [
+      'RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS',
+      'RELEASE_ASSET_MAX_BYTES',
+      'signal: AbortSignal.timeout(timeoutMs)',
+      'readBoundedAssetText',
+      'total > maxBytes',
+      'reader.cancel',
+    ],
+  },
+  {
     file: 'apps/updater/lib/cloudflareDns.mjs',
     why: 'Cloudflare API responses are byte-capped before JSON parsing',
     tokens: ['readBoundedResponseJson'],
@@ -510,6 +522,16 @@ const requiredTokens = [
     file: 'apps/updater/lib/registry.mjs',
     why: 'registry metadata responses are byte-capped before JSON parsing',
     tokens: ['readBoundedResponseJson'],
+  },
+  {
+    file: 'packages/advisory-feed/index.mjs',
+    why: 'advisory feed redirects are validated as credential-free HTTPS before another request is issued',
+    tokens: [
+      "redirect: 'manual'",
+      'advisory feed redirected to a non-https URL',
+      'advisory feed redirect target must not embed credentials',
+      'maxRedirects',
+    ],
   },
   {
     file: 'apps/updater/server.mjs',

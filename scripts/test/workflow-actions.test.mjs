@@ -27,10 +27,15 @@ const minimumMajors = new Map([
 // next to the minimum list so a pinned action is still checked against the
 // Node24 floor instead of being skipped.
 const pinnedShaMajors = new Map([
-  ['3d3c42e5aac5ba805825da76410c181273ba90b1', 6], // actions/checkout v7
+  ['3d3c42e5aac5ba805825da76410c181273ba90b1', 7], // actions/checkout v7.0.1
+  ['d23441a48e516b6c34aea4fa41551a30e30af803', 6], // actions/checkout v6.1.0
+  ['8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', 7], // actions/setup-node v7.2.0
   ['cf430e030ddbb5b0abf93d22962f4752f3646cd9', 7], // actions/upload-artifact v7.0.2
-  ['73e46992e05b19abd31f2f3c20e0e7370d762115', 6], // pnpm/action-setup v6
-  ['8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', 7], // actions/setup-node v7
+  ['9000827ccba6bdab643e8b6fd33ac0654aef8333', 8], // actions/download-artifact v8.0.2
+  ['73e46992e05b19abd31f2f3c20e0e7370d762115', 6], // pnpm/action-setup v6.1.1
+  ['f87e5991a6d7451dcb8d9637bfbc97413f497069', 4], // docker/setup-buildx-action v4.4.1
+  ['8aa5831fb8d48d8f76594c7ddde61ae58019f550', 4], // docker/login-action v4.8.0
+  ['878d8b7a6623bf7103d29f99dc61bf060c1253a5', 4], // crazy-max/ghaction-github-runtime v4.1.0
 ])
 
 test('workflow actions stay on Node24-compatible major versions', () => {

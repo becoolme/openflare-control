@@ -446,7 +446,7 @@ window (set these in the plane's Deployment/env):
 | `PLANE_ASSET_RETENTION_DAYS`               | `7`            | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                                                                                                                                                   |
 | `PLANE_PUBLICATION_KEEP`                   | `20`           | resolved publications (every status except `PENDING`) per cell; a cell's latest publication and its latest `APPLIED` one are always kept                                                                                                                                                          |
 | `PLANE_VERSION_KEEP`                       | `20`           | newest non-active version rows per worker; the active version and versions targeted by a non-terminal publication are always kept                                                                                                                                                                 |
-| `PLANE_BUNDLE_RETENTION_DAYS`              | `7`            | grace window for bundle registry rows and bytes no surviving version or retained publication references; `0` disables bundle GC                                                                                                                                                                   |
+| `PLANE_BUNDLE_RETENTION_DAYS`              | `7`            | grace window for bundle registry rows and bytes no surviving version or retained publication references; `0` disables bundle GC. Bytes written by a deploy that fails are reclaimed immediately when nothing references them — the sweep is only the backstop for interrupted cleanups            |
 | `PLANE_GIT_DEPLOYMENT_KEEP`                | `50`           | newest terminal Git deployment jobs per worker (events and stage logs cascade with the row)                                                                                                                                                                                                       |
 | `PLANE_GIT_DEPLOYMENT_RETENTION_DAYS`      | `30`           | age bound for terminal Git deployment jobs beyond the keep count; in-flight jobs are never deleted; `0` disables the age bound                                                                                                                                                                    |
 | `PLANE_GIT_WEBHOOK_RETENTION_DAYS`         | `30`           | Git webhook delivery receipts (the redelivery idempotency key)                                                                                                                                                                                                                                    |
@@ -713,7 +713,9 @@ plus the lease-release request completes before SIGKILL.
 - `BUILD_CACHE_TTL_HOURS` (default `168`) and `BUILD_CACHE_TARGET_PERCENT`
   (default `90`): expire idle state after this age and evict down to this share
   of the cap. `BUILD_CACHE_PER_OWNER_MAX_BYTES` (default `0`) adds an optional
-  per-owner ceiling.
+  per-owner byte ceiling. `BUILD_CACHE_PER_OWNER_MAX_ENTRIES` (default `64`)
+  bounds how many cache identities one owner may retain; `0` disables the
+  count ceiling. Both ceilings evict least-recently-used state first.
 - `BUILD_CACHE_EVICTION_INTERVAL_MS` (default `900000`): single-flight periodic
   eviction interval. A pass also runs after every build. Eviction deletes only
   whole owner state directories, never host images, volumes, networks or
@@ -1077,19 +1079,17 @@ whether from several plane replicas or a sweep racing a claim, are harmless.
 The sweeper logs a line only when it changes a row, and it logs failures and
 retries them on the next tick.
 
-Container cross-cell migration deployment, verification, cutover and
-rollback have a separate idempotent reconciler because their evidence
-arrives through target-cell publications, runtime status pushes, and
-mediated exec acknowledgements. The plane scans active migrations in
-`deploying`, `verifying`, `cutover` or `rolling-back` every
+Container cross-cell migration quiesce, data move, deployment,
+verification, cutover and rollback have a separate idempotent reconciler
+because their evidence arrives through target-cell publications, runtime
+status pushes, cell-operation acknowledgements and mediated exec
+acknowledgements. The plane scans active migrations in `quiescing`,
+`moving-data`, `deploying`, `verifying`, `cutover` or `rolling-back` every
 `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default `5000`, bounded to one
-minute; `0` disables the periodic scan). Earlier saga states are not
-advanced by this reconciler: `planned`, `quiescing` and `moving-data`
-wait for their executor slices (the migration quiesce step and
-cell-executed staged restore; the runtime stopped desired state those
-steps need is implemented), and `awaiting-cutover` advances only
-through the operator confirm-cutover API call. See the migration runbook
-below.
+minute; `0` disables the periodic scan). `planned` still waits for target
+preparation, which is not implemented, and `awaiting-cutover` advances
+only through the operator confirm-cutover API call. See the migration
+runbook below.
 
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1145,16 +1145,31 @@ re-driving after a plane crash resumes instead of duplicating work.
 - **Verification failures** on the target roll the migration back
   automatically (the `verifying` step records the failure and moves to
   `rolling-back` in the same transaction).
-- **Not yet installed:** the quiesce and data-move executors. The stopped
-  desired state (`stopped: true`, capability `containerStoppedState`)
-  and the standalone-container stop/start API are implemented; the
-  data-move step still needs cell-executed staged restore.
-  Until they land, a migration cannot pass `moving-data`; roll it back
-  from `planned`, `quiescing` or `moving-data` (the source is simply
-  republished and confirmed serving) instead of moving data by hand. The
-  target-volume rule for the future data-move step is absolute: unknown
-  emptiness is treated as non-empty and stops with a conflict, never an
-  overwrite.
+- **Data move.** `moving-data` first probes every frozen volume and stages
+  its final backup through the target cell's non-destructive restore
+  prepare operation (`applyMode: require-empty`). A prepare that reports a
+  target-volume conflict stops the migration with
+  `MIGRATION_TARGET_VOLUME_CONFLICT` before any apply operation exists.
+  Only after every volume is staged and validated does the step mint the
+  exact-stage apply operations, and each apply depends on the target cell
+  re-checking that the volume is absent or provably empty. A terminal apply
+  failure is `MIGRATION_RESTORE_APPLY_INCONCLUSIVE`, never a retry: the
+  target may be partially written, so an operator must inspect and clean it
+  before rolling back or retrying. Restore and op identities are
+  deterministic per step attempt, so a plane crash resumes by observing the
+  existing prepare/apply instead of writing the target twice. The target
+  cell must be able to decrypt the final backup with an age identity for
+  the configured backup recipient; provisioning that identity is an
+  operational prerequisite of the target cell.
+- **Not yet installed:** `planned` target preparation (ephemeral
+  migration key material and image pre-pull) and the runtime-side restore
+  executor. The control plane mints and tracks the restore operations; a
+  cell that does not execute `CONTAINER_VOLUME_RESTORE` keeps the step
+  pending until its operation expires. Roll back from `planned`,
+  `quiescing` or `moving-data` (the source is simply republished and
+  confirmed serving) instead of moving data by hand. The target-volume rule
+  is absolute: unknown emptiness is treated as non-empty and stops with a
+  conflict, never an overwrite.
 
 ## Failure modes
 

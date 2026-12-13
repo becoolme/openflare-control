@@ -1038,7 +1038,20 @@ edge_https_request() {
   EDGE_HTTPS_STATUS=${status:-000}
   EDGE_HTTPS_RC=$rc
   EDGE_HTTPS_ERROR=$(cat "$err_file" 2>/dev/null || true)
-  return "$rc"
+  # curl's --max-filesize is not enforced for chunked responses, so the
+  # downloaded file is the authoritative bound before it is grepped or
+  # read further — same contract as the plane probe path below.
+  if [[ $EDGE_HTTPS_RC == 0 && -f $body_file ]]; then
+    local body_size
+    body_size=$(stat -c %s "$body_file" 2>/dev/null || stat -f %z "$body_file" 2>/dev/null || echo 0)
+    if (( body_size > 1048576 )); then
+      : >"$body_file"
+      EDGE_HTTPS_STATUS=000
+      EDGE_HTTPS_RC=63
+      EDGE_HTTPS_ERROR='edge probe response body exceeded the 1 MiB installer bound'
+    fi
+  fi
+  return "$EDGE_HTTPS_RC"
 }
 
 edge_https_error_summary() {

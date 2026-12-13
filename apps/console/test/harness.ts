@@ -109,6 +109,8 @@ export async function bootHarness(
     consolePublicOrigin?: boolean
     imageBuilds?: boolean
     resolveImageDigest?: (image: string) => Promise<string>
+    /** In-process TXT lookup for custom hostname verification (no real DNS). */
+    resolveHostnameTxt?: (name: string) => Promise<string[][]>
   } = {}
 ): Promise<Harness> {
   // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be
@@ -146,6 +148,7 @@ export async function bootHarness(
     // Bind-time repository checks hit GitHub; answer them in-process.
     gitBinding: createGitHubBindingTestDeps().deps,
     ...(options.resolveImageDigest ? { resolveImageDigest: options.resolveImageDigest } : {}),
+    ...(options.resolveHostnameTxt ? { resolveHostnameTxt: options.resolveHostnameTxt } : {}),
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',

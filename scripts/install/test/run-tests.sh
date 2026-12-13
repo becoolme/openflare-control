@@ -243,6 +243,71 @@ test_cli_precedence() {
   unset OPENFLARE_BASE_DOMAIN OPENFLARE_API_HOST
 }
 
+test_edge_https_probe_enforces_body_size_bound() {
+  test_begin 'edge https probe refuses oversized bodies even when curl accepts them'
+  # curl's --max-filesize is not enforced for chunked responses: the mock
+  # writes past the 1 MiB bound while reporting success, and the probe must
+  # reject the transfer instead of letting the body reach the grep/readers.
+  installer_init_defaults
+  INSTALLER_TMPDIR="$TEST_TMP/edge-size"
+  mkdir -p "$INSTALLER_TMPDIR"
+  # The mocks and the probe output variables are scoped to a subshell: the
+  # harness shares one shell across every test, and leaking a redefined
+  # installer_prepare_tls_ca_bundle_or_die would silently disable the real
+  # bundle builder for every later test. Assertion state is reported through
+  # the subshell exit code.
+  (
+    installer_prepare_tls_ca_bundle_or_die() { :; }
+    edge_curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2; shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      # one byte past the bound, delivered as a perfectly successful transfer
+      head -c 1048577 /dev/zero | tr '\0' 'x' >"$out"
+      printf '200'
+      return 0
+    }
+    edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
+    assert_eq 63 "$EDGE_HTTPS_RC" 'oversized chunked body must be refused with rc 63' || exit 1
+    assert_eq 000 "$EDGE_HTTPS_STATUS" 'oversized body must not keep its http status' || exit 1
+    case $EDGE_HTTPS_ERROR in
+      *'exceeded the 1 MiB installer bound'*) ;;
+      *)
+        test_fail "expected the size-bound error, got: $EDGE_HTTPS_ERROR"
+        exit 1
+        ;;
+    esac
+    # at the bound exactly the transfer stands
+    edge_curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2; shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      head -c 1048576 /dev/zero | tr '\0' 'x' >"$out"
+      printf '200'
+      return 0
+    }
+    edge_https_request console.example.com /probe '' "$TEST_TMP/edge-size/body" "$TEST_TMP/edge-size/err" || true
+    assert_eq 0 "$EDGE_HTTPS_RC" 'a body exactly at the bound must pass' || exit 1
+    assert_eq 200 "$EDGE_HTTPS_STATUS" 'in-bound body keeps its status' || exit 1
+  ) || return 1
+}
+
 test_cli_token_refusal_never_echoes_value() {
   test_begin 'cloudflare token refusals never echo the supplied token value'
   installer_init_defaults
@@ -594,10 +659,22 @@ test_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_CONTAINERS=1' || return 1
-  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
+  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE='$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE'" || return 1
   assert_content_line "$content" 'OF_CONTAINER_RUNTIME=runsc' || return 1
   assert_content_line "$content" 'OF_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
   assert_content_line "$content" 'OF_DOCKER_SOCKET_GID=998' || return 1
+  # Sourcing the rendered line (what bash-sourcing consumers do) yields the
+  # clean reference without the quotes — the same value compose interpolates.
+  local line
+  line=$(printf '%s\n' "$content" | grep -F 'OF_CONTAINER_INTERCEPTOR_IMAGE=')
+  (
+    # shellcheck disable=SC1090
+    source /dev/stdin <<<"$line"
+    [[ $OF_CONTAINER_INTERCEPTOR_IMAGE == "$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" ]]
+  ) || {
+    test_fail 'sourcing the rendered interceptor line must yield the clean reference'
+    return 1
+  }
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
 
   # compose_command layers the overlay + profile only when enabled, and
@@ -2255,6 +2332,26 @@ test_release_generated_secrets_fail_closed() {
   chmod 600 "$OPENFLARE_ENV_FILE"
   expect_failure_with 'OF_FEATURE_TOKEN is empty' collect_or_generate_secrets || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OF_FEATURE_TOKEN=' || return 1
+
+  # A manifest may declare a built-in key, but the declaration must not
+  # downgrade the built-in minimum to non-emptiness: a short pre-existing
+  # PLANE_ADMIN_TOKEN is rejected, never silently preserved — while a
+  # compliant value passes, and the add-only downgrade still applies to
+  # non-built-in keys exactly as before.
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"PLANE_ADMIN_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'PLANE_ADMIN_TOKEN=short\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  expect_failure_with 'PLANE_ADMIN_TOKEN must be at least 32 characters' collect_or_generate_secrets || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_ADMIN_TOKEN=short' || return 1
+
+  printf 'PLANE_ADMIN_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_CUSTOM_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'OF_CUSTOM_TOKEN=x\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets || return 1
 }
 
 test_reconfigure_fallback_and_precedence() {
@@ -3980,6 +4077,166 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     test_fail "explicit SSL-check skip did not emit a durable warning: $(cat "$err")"
     return 1
   }
+}
+
+test_cloudflare_name_server_validation_fails_closed() {
+  test_begin 'Cloudflare zone name_servers are validated before any dig probe uses them'
+  local invalid_name_server valid_name_server rc out err long_label
+  local -a invalid_name_servers=(
+    ''
+    'ada.ns.cloudflare.com#5353'
+    'ada.ns.cloudflare.com:5353'
+    '8.8.8.8#53'
+    '8.8.8.8:53'
+    '[2001:db8::53]'
+    '2001:db8::53'
+    '-ada.ns.cloudflare.com'
+    '--help'
+    'ada ns.cloudflare.com'
+    $'ada\tns.cloudflare.com'
+    $'ada.ns.cloudflare.com\ninjected.example.com'
+    'ada..ns.cloudflare.com'
+    '.ada.ns.cloudflare.com'
+    'ada.ns.cloudflare.com..'
+    'ada_ns.cloudflare.com'
+    '*.ns.cloudflare.com'
+    'ada@ns.cloudflare.com'
+    'ada/ns.cloudflare.com'
+    'localhost'
+    '999.1.1.1'
+    '2130706433'
+    '01.2.3.4'
+    'ada-.ns.cloudflare.com'
+    'ada.-ns.cloudflare.com'
+  )
+  long_label=$(printf 'a%.0s' {1..64})
+  invalid_name_servers+=("${long_label}.example.com")
+
+  for invalid_name_server in "${invalid_name_servers[@]}"; do
+    if cloudflare_name_server_syntax_valid "$invalid_name_server"; then
+      test_fail "accepted invalid name server: [$invalid_name_server]"
+      return 1
+    fi
+  done
+  for valid_name_server in \
+    'ada.ns.cloudflare.com' \
+    'ADA.NS.CLOUDFLARE.COM' \
+    'ada.ns.cloudflare.com.' \
+    'ada-bob.ns.cloudflare.com' \
+    'ns1.example.com' \
+    '1ns.example.com' \
+    '8.8.8.8'; do
+    if ! cloudflare_name_server_syntax_valid "$valid_name_server"; then
+      test_fail "rejected valid name server: [$valid_name_server]"
+      return 1
+    fi
+  done
+
+  # Zone-lookup path: a 'host#port' name server (the dig server form) must be
+  # refused while the zone response is collected, before any later
+  # DNS-record lookup happens and before dig is ever called.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-bad-name-server"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-bad-name-server.out"
+  err="$TEST_TMP/cf-bad-name-server.err"
+  rc=0
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/zones?name=example.com')
+          cf_mock_write_json '{"success":true,"errors":[],"result":[{"id":"11111111111111111111111111111111","name":"example.com","status":"active","type":"full","paused":false,"name_servers":["ada.ns.cloudflare.com#5353","bob.ns.cloudflare.com"]}]}' ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    dig() { printf '%s\n' "$1" >>"$INSTALLER_TMPDIR/dig-calls.log"; printf 'x. 300 IN A 8.8.8.8\n'; }
+    cloudflare_lookup_zone_or_die example.com
+  ) >"$out" 2>"$err"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if ((rc == 0)); then
+    test_fail 'zone with a host#port name server unexpectedly passed lookup'
+    return 1
+  fi
+  grep -Fq 'invalid name server' "$err" || {
+    test_fail "host#port name server was not refused as invalid: $(cat "$err")"
+    return 1
+  }
+  if [[ -e "$INSTALLER_TMPDIR/dig-calls.log" ]]; then
+    test_fail 'dig was called before name server validation refused the zone response'
+    return 1
+  fi
+  if grep -Fq 'dns_records' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
+    test_fail 'zone lookup continued to DNS-record queries after refusing a bad name server'
+    return 1
+  fi
+
+  # A zone response with no name servers at all is likewise refused at
+  # collection time instead of reaching the authoritative dig probe empty.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-empty-name-servers"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-empty-name-servers.out"
+  err="$TEST_TMP/cf-empty-name-servers.err"
+  rc=0
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/zones?name=example.com')
+          cf_mock_write_json '{"success":true,"errors":[],"result":[{"id":"11111111111111111111111111111111","name":"example.com","status":"active","type":"full","paused":false,"name_servers":[]}]}' ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_lookup_zone_or_die example.com
+  ) >"$out" 2>"$err"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if ((rc == 0)); then
+    test_fail 'zone with no name servers unexpectedly passed lookup'
+    return 1
+  fi
+  grep -Fq 'no name servers' "$err" || {
+    test_fail "empty name server list was not refused at collection: $(cat "$err")"
+    return 1
+  }
+
+  # Dig sink: even if a bad value reaches the probe list directly, dig must
+  # never be invoked with it; a valid sibling entry is still used.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-dig-name-server"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-dig-name-server.out"
+  err="$TEST_TMP/cf-dig-name-server.err"
+  if ! (
+    cf_mock_prepare_common_inputs
+    dig() {
+      printf '%s\n' "$1" >>"$INSTALLER_TMPDIR/dig-calls.log"
+      printf 'probe.example.com. 300 IN A 8.8.8.8\n'
+    }
+    rc=0
+    cloudflare_dig_authoritative_probe probe.example.com false \
+      $'ada.ns.cloudflare.com#5353\n-ada.ns.cloudflare.com' || rc=$?
+    printf 'bad-only-rc=%s\n' "$rc"
+    cloudflare_dig_authoritative_probe probe.example.com false \
+      $'ada.ns.cloudflare.com#5353\nada.ns.cloudflare.com'
+    printf 'mixed-ok\n'
+  ) >"$out" 2>"$err"; then
+    test_fail "dig sink name server guard failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'bad-only-rc=1' || return 1
+  assert_content_line "$(cat "$out")" 'mixed-ok' || return 1
+  assert_eq 1 "$(grep -c . "$INSTALLER_TMPDIR/dig-calls.log")" 'dig call count with mixed name servers' || return 1
+  assert_file_line "$INSTALLER_TMPDIR/dig-calls.log" '@ada.ns.cloudflare.com' || return 1
+  if grep -Fq '#5353' "$INSTALLER_TMPDIR/dig-calls.log"; then
+    test_fail 'dig was invoked with a host#port name server'
+    return 1
+  fi
 }
 
 test_cloudflare_caa_fail_closed() {
@@ -9230,6 +9487,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 
 main() {
   test_cli_precedence
+  test_edge_https_probe_enforces_body_size_bound
   test_cli_token_refusal_never_echoes_value
   test_validation_and_normalization
   test_gitdeploy_input_validation
@@ -9285,6 +9543,7 @@ main() {
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight
+  test_cloudflare_name_server_validation_fails_closed
   test_cloudflare_caa_fail_closed
   test_cloudflare_response_and_dns_answer_negative_paths
   test_cloudflare_ipv6_unsupported_fail_closed
