@@ -9,7 +9,219 @@
 export const BROWSER_RUN_RUNNER_NAME = 'sys-browser-run-runner'
 export const BROWSER_RUN_TOKEN_VAR = 'BROWSER_RUN_TOKEN'
 
-export const browserRunRunnerSource = `const ACTIONS = new Set(["content", "screenshot", "pdf"])
+/**
+ * Self-contained public-egress classifier embedded in the runner bundle. This
+ * intentionally mirrors apps/plane/src/outboundUrl.ts plus Browser Run's
+ * unqualified/cluster-name denial; workerd cannot import the plane module, so
+ * browserRunner.test.ts pins the behavioral parity instead.
+ */
+export const browserRunRunnerEgressSource = `function unbracketIpLiteral(hostname) {
+  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname
+}
+
+function ipv4Hextets(address) {
+  const parts = address.split(".").map((part) => Number(part))
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null
+  const a = parts[0], b = parts[1], c = parts[2], d = parts[3]
+  return [(a << 8) | b, (c << 8) | d]
+}
+
+function ipv6Hextets(input) {
+  if (input.includes("%")) return null
+  let address = input.toLowerCase()
+  const lastColon = address.lastIndexOf(":")
+  const lastPart = address.slice(lastColon + 1)
+  if (lastPart.includes(".")) {
+    const ipv4 = ipv4Hextets(lastPart)
+    if (!ipv4) return null
+    address = address.slice(0, lastColon + 1) + ipv4[0].toString(16) + ":" + ipv4[1].toString(16)
+  }
+  const sides = address.split("::")
+  if (sides.length > 2) return null
+  const parseSide = (side) =>
+    side.length === 0
+      ? []
+      : side.split(":").map((part) => {
+          if (!/^[0-9a-f]{1,4}$/.test(part)) return -1
+          return Number.parseInt(part, 16)
+        })
+  const left = parseSide(sides[0] || "")
+  const right = parseSide(sides[1] || "")
+  if (left.includes(-1) || right.includes(-1)) return null
+  if (sides.length === 1) return left.length === 8 ? left : null
+  const missing = 8 - left.length - right.length
+  if (missing < 1) return null
+  return left.concat(Array.from({ length: missing }, () => 0), right)
+}
+
+function globallyRoutableIp(address) {
+  const normalizedAddress = unbracketIpLiteral(address)
+  const parts = normalizedAddress.split(".").map((part) => Number(part))
+  if (ipv4Hextets(normalizedAddress)) {
+    const a = parts[0] || 0, b = parts[1] || 0
+    return !(
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0 && [0, 2].includes(parts[2])) ||
+      (a === 192 && b === 31 && parts[2] === 196) ||
+      (a === 192 && b === 52 && parts[2] === 193) ||
+      (a === 192 && b === 88 && parts[2] === 99) ||
+      (a === 192 && b === 175 && parts[2] === 48) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && parts[2] === 100) ||
+      (a === 203 && b === 0 && parts[2] === 113)
+    )
+  }
+  const hextets = ipv6Hextets(normalizedAddress)
+  if (!hextets) return false
+  const a = hextets[0] || 0, b = hextets[1] || 0, c = hextets[2] || 0, d = hextets[3] || 0
+  const e = hextets[4] || 0, f = hextets[5] || 0, g = hextets[6] || 0, h = hextets[7] || 0
+  const ipv4Mapped = a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0xffff
+  if ((a & 0xe000) !== 0x2000) return false
+  return !(
+    hextets.every((part) => part === 0) ||
+    (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0 && g === 0 && h === 1) ||
+    ipv4Mapped ||
+    (a & 0xfe00) === 0xfc00 ||
+    (a & 0xffc0) === 0xfe80 ||
+    (a & 0xff00) === 0xff00 ||
+    (a === 0x0064 && b === 0xff9b) ||
+    a === 0x2002 ||
+    (a === 0x2001 && b === 0) ||
+    (a === 0x2001 && b === 0x0002) ||
+    (a === 0x2001 && (b & 0xfff0) === 0x0020) ||
+    (a === 0x2001 && b === 0x0db8)
+  )
+}
+
+const cloudMetadataHostnames = new Set([
+  "metadata",
+  "metadata.google.internal",
+  "metadata.goog",
+  "instance-data",
+  "instance-data.ec2.internal",
+])
+
+function normalizeHostname(hostname) {
+  return unbracketIpLiteral(String(hostname).toLowerCase().replace(/\\.$/, ""))
+}
+
+function loopbackOrMetadataHostname(hostname) {
+  const lower = normalizeHostname(hostname)
+  return lower === "localhost" || lower.endsWith(".localhost") || cloudMetadataHostnames.has(lower)
+}
+
+function internalHostname(hostname) {
+  const lower = normalizeHostname(hostname)
+  return (
+    loopbackOrMetadataHostname(lower) ||
+    lower.endsWith(".internal") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".lan") ||
+    lower.endsWith(".home.arpa")
+  )
+}
+
+function isIpLiteral(hostname) {
+  return ipv4Hextets(hostname) !== null || ipv6Hextets(hostname) !== null
+}
+
+function publicEgressBlockedHost(hostname) {
+  const host = normalizeHostname(hostname)
+  if (!host) return true
+  if (internalHostname(host)) return true
+  if (isIpLiteral(host)) return !globallyRoutableIp(host)
+  return host.includes(":") || host.includes("%")
+}
+
+function browserRunBlockedEgressHost(hostname) {
+  if (publicEgressBlockedHost(hostname)) return true
+  const host = normalizeHostname(hostname)
+  if (!host || isIpLiteral(host)) return false
+  return (
+    !host.includes(".") ||
+    host.endsWith(".svc") ||
+    host.endsWith(".svc.cluster.local") ||
+    host.endsWith(".cluster.local")
+  )
+}
+
+function assertPublicEgressUrl(raw, label, allowWebSocket) {
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(label + " URL is invalid")
+  }
+  const webSocketScheme = url.protocol === "ws:" || url.protocol === "wss:"
+  if (url.protocol !== "http:" && url.protocol !== "https:" && !(allowWebSocket && webSocketScheme)) {
+    throw new Error(label + " URL scheme is not allowed")
+  }
+  if (browserRunBlockedEgressHost(url.hostname)) {
+    throw new Error(label + " host is blocked by the Browser Run egress policy")
+  }
+  return url
+}
+
+function interceptionBlockReason(params, networkDisabled) {
+  const request = params && params.request
+  const raw = request && request.url
+  if (typeof raw !== "string" || raw.length === 0) return "intercepted request is missing its URL"
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    return "intercepted request URL is invalid"
+  }
+  // data: and blob: never leave the browser. Every other scheme is network-
+  // capable in this engine surface, so inline HTML may use neither it nor a
+  // public WebSocket/HTTP endpoint.
+  if (url.protocol === "data:" || url.protocol === "blob:") return null
+  if (networkDisabled) return "inline HTML network access is disabled by the Browser Run egress policy"
+  try {
+    assertPublicEgressUrl(raw, "intercepted request", true)
+    return null
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+function settleInterceptedRequest(cdp, sessionId, params, networkDisabled) {
+  const requestId = params && params.requestId
+  if (typeof requestId !== "string" || requestId.length === 0) return
+  const reason = interceptionBlockReason(params, networkDisabled)
+  if (reason) {
+    void cdp.sendNow("Fetch.failRequest", { requestId, errorReason: "AccessDenied" }, sessionId).catch(() => {})
+  } else {
+    void cdp.sendNow("Fetch.continueRequest", { requestId }, sessionId).catch(() => {})
+  }
+}
+
+async function installEgressGuard(cdp, sessionId, input) {
+  const networkDisabled = typeof input.html === "string" && input.html.length > 0
+  cdp.onEvent("Fetch.requestPaused", sessionId, (params) => {
+    settleInterceptedRequest(cdp, sessionId, params, networkDisabled)
+  })
+  // Request-stage interception covers the first navigation, every redirect
+  // hop (the browser issues each redirected request through the same network
+  // path), and parser/script-initiated subrequests before they reach egress.
+  await cdp.send(
+    "Fetch.enable",
+    { patterns: [{ urlPattern: "*", requestStage: "Request" }] },
+    sessionId
+  )
+}
+`
+
+export const browserRunRunnerSource = `${browserRunRunnerEgressSource}
+
+const ACTIONS = new Set(["content", "screenshot", "pdf"])
 
 const textEncoder = new TextEncoder()
 
@@ -42,6 +254,7 @@ class CdpClient {
     this.nextId = 1
     this.pending = new Map()
     this.eventListeners = new Map()
+    this.eventHandlers = new Map()
     this.chain = Promise.resolve()
     socket.addEventListener("message", (event) => {
       let message
@@ -58,6 +271,16 @@ class CdpClient {
         if (message.error) pending.reject(new Error(message.error.message || "CDP error"))
         else pending.resolve(message.result || {})
         return
+      }
+      const handlers = this.eventHandlers.get(message.method)
+      if (handlers) {
+        for (const handler of [...handlers]) {
+          if (!handler.sessionId || handler.sessionId === message.sessionId) {
+            try {
+              handler.handler(message.params || {})
+            } catch {}
+          }
+        }
       }
       const listeners = this.eventListeners.get(message.method)
       if (!listeners) return
@@ -94,6 +317,15 @@ class CdpClient {
       }
       listeners.add(listener)
     })
+  }
+
+  onEvent(method, sessionId, handler) {
+    let handlers = this.eventHandlers.get(method)
+    if (!handlers) {
+      handlers = new Set()
+      this.eventHandlers.set(method, handlers)
+    }
+    handlers.add({ sessionId, handler })
   }
 
   send(method, params = {}, sessionId) {
@@ -147,8 +379,7 @@ function assertInput(input) {
   if (hasUrl === hasHtml) throw new Error("exactly one of url or html is required")
   if (hasUrl) {
     if (input.url.length > 2048) throw new Error("url is too long")
-    const url = new URL(input.url)
-    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("url must be http or https")
+    assertPublicEgressUrl(input.url, "url", false)
   }
   if (hasHtml && input.html.length > 128 * 1024) throw new Error("html exceeds 128 KiB")
 }
@@ -199,6 +430,7 @@ async function preparePage(cdp, sessionId, input) {
     { width, height, deviceScaleFactor: 1, mobile: false },
     sessionId
   )
+  await installEgressGuard(cdp, sessionId, input)
   if (input.url) {
     const navigation = await cdp.send("Page.navigate", { url: input.url }, sessionId)
     if (navigation.errorText) throw new Error("navigation failed: " + navigation.errorText)

@@ -15,6 +15,7 @@ import {
   DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES,
 } from '../browserRunArtifacts.js'
 import { MAX_BROWSER_RUN_EXPIRY_SECONDS, sealBrowserRunToken } from '../browserRunPayload.js'
+import { assertBrowserRunQuickActionUrl } from '../browserRunEgress.js'
 import {
   type AdminDeps,
   claimHostname,
@@ -39,6 +40,12 @@ import {
 
 const RUNNER_COMPATIBILITY_DATE = '2025-01-01'
 const QUICK_ACTIONS = ['content', 'screenshot', 'pdf'] as const
+const RUNNER_BUNDLE = buildRuntimeBundle({
+  mainModule: 'main.js',
+  modules: [{ name: 'main.js', type: 'esModule', text: browserRunRunnerSource }],
+  compatibilityDate: RUNNER_COMPATIBILITY_DATE,
+  compatibilityFlags: [],
+})
 
 type BrowserBindingRow = {
   name?: unknown
@@ -321,12 +328,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
 
     const id = workerId(team, BROWSER_RUN_RUNNER_NAME)
     const host = runnerHost(id)
-    const bundle = buildRuntimeBundle({
-      mainModule: 'main.js',
-      modules: [{ name: 'main.js', type: 'esModule', text: browserRunRunnerSource }],
-      compatibilityDate: RUNNER_COMPATIBILITY_DATE,
-      compatibilityFlags: [],
-    })
+    const bundle = RUNNER_BUNDLE
     const bytes = new Uint8Array(bundle.bytes)
     await deps.store.registerBundleObject({
       digest: bundle.digest,
@@ -640,6 +642,9 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       await readJson(c, 256 * 1024)
     )
     requireApiKeyOp(c, { channel: 'cell', kind: 'BROWSER_RUN' })
+    if (body.input.url) {
+      await assertBrowserRunQuickActionUrl(body.input.url, deps.browserRunDnsLookup)
+    }
     const capabilities = await deps.store.cellCapabilities(cell)
     const missing = [
       capabilities?.browser === true ? null : 'browser',
@@ -655,7 +660,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     const id = workerId(team, BROWSER_RUN_RUNNER_NAME)
     const [runner] = await rows(
       deps,
-      `select w.id, w.active_version_id, v.row as version_row
+      `select w.id, w.active_version_id, v.bundle_sha256, v.row as version_row
          from plane_workers w
          left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
         where w.id=$1 and w.cluster_id=$2 and w.status='ACTIVE'`,
@@ -663,6 +668,9 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     )
     if (!runner?.active_version_id) {
       throw new OfControlError(409, 'Browser Run runner is not provisioned for this team')
+    }
+    if (runner.bundle_sha256 !== RUNNER_BUNDLE.digest) {
+      throw new OfControlError(409, 'Browser Run runner is outdated; reprovision it')
     }
     if (!browserBindings(runner.version_row).length) {
       throw new OfControlError(409, 'Browser Run runner lost its BROWSER binding; reprovision it')
