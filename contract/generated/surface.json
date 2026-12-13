@@ -1508,6 +1508,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/system/update/start"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/teams"
     },
     {
