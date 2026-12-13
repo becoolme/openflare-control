@@ -6,7 +6,7 @@ import { OfControlError } from 'openflare-control'
 import type { Pool } from 'pg'
 import { registerGitDetectionPreview } from './admin/gitDetectionPreview.js'
 import type { AdminDeps } from './admin/context.js'
-import { GIT_ROOT_DIRECTORY_MAX_DEPTH } from './gitDeploymentModel.js'
+import { GIT_PREVIEW_ROOT_MAX_DEPTH } from './gitProviders/githubContents.js'
 import {
   previewGitAppBuild,
   type GitDetectionPreviewDeps,
@@ -129,7 +129,7 @@ const input: GitDetectionPreviewInput = {
 
 /** A root directory one segment deeper than the accepted bound. */
 const overDeepRoot = Array.from(
-  { length: GIT_ROOT_DIRECTORY_MAX_DEPTH + 1 },
+  { length: GIT_PREVIEW_ROOT_MAX_DEPTH + 1 },
   (_, index) => `d${index}`
 ).join('/')
 

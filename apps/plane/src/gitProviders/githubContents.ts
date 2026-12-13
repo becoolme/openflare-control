@@ -10,7 +10,6 @@
  */
 import { OfControlError } from 'openflare-control'
 import { normalizeAppFiles } from 'openflare-app-build'
-import { GIT_ROOT_DIRECTORY_MAX_DEPTH } from '../gitDeploymentModel.js'
 import {
   fetchGitHubInstallationToken,
   requestJsonWithStatus,
@@ -160,6 +159,18 @@ async function tree(
 }
 
 /**
+ * Deepest root directory a detection preview will walk.
+ *
+ * Resolving the root spends one Git Trees API call per segment against the
+ * App installation's shared rate limit, so the walk needs its own bound. It is
+ * deliberately not tied to the app-build file depth: detected file paths are
+ * relative to the resolved root, so a deep root still yields files. It is also
+ * kept out of the shared `isValidRootDirectory` validator so stored bindings
+ * and Worker git roots are not narrowed by a preview-only cost limit.
+ */
+export const GIT_PREVIEW_ROOT_MAX_DEPTH = 32
+
+/**
  * Open a bounded view of one repository root. The installation token stays in
  * this closure; callers only receive normalized paths and a read callback.
  */
@@ -169,12 +180,11 @@ export async function openGitHubSource(
 ): Promise<GitHubSource> {
   const rootSegments = input.rootDirectory === '.' ? [] : input.rootDirectory.split('/')
   // Reject an over-deep root before minting a token or reading a tree: the walk
-  // spends one Git Trees API call per segment, and a root deeper than the
-  // detector's file bound can never produce a detection result.
-  if (rootSegments.length > GIT_ROOT_DIRECTORY_MAX_DEPTH) {
+  // spends one Git Trees API call per segment.
+  if (rootSegments.length > GIT_PREVIEW_ROOT_MAX_DEPTH) {
     throw new OfControlError(
       400,
-      `rootDirectory must be at most ${GIT_ROOT_DIRECTORY_MAX_DEPTH} directories deep`,
+      `rootDirectory must be at most ${GIT_PREVIEW_ROOT_MAX_DEPTH} directories deep`,
       'OF_GIT_ROOT_DIRECTORY_TOO_DEEP'
     )
   }

@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto'
-import { APP_BUILD_MAX_DEPTH } from 'openflare-app-build'
 import { OfControlError } from 'openflare-control'
 import type { GitProviderId } from './gitProviders/types.js'
 
@@ -443,16 +442,6 @@ export function isValidGitBranch(branch: string): boolean {
     .every((part) => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'))
 }
 
-/**
- * Deepest accepted app root inside a repository.
- *
- * App-build detection only sees files at most {@link APP_BUILD_MAX_DEPTH}
- * segments below the repository root, so a deeper app root can never yield a
- * usable detection result. The same bound also caps the number of Git Trees
- * API reads a preview walks: one call per root segment.
- */
-export const GIT_ROOT_DIRECTORY_MAX_DEPTH = APP_BUILD_MAX_DEPTH
-
 export function isValidRootDirectory(value: string): boolean {
   if (value === '.') return true
   if (
@@ -465,11 +454,7 @@ export function isValidRootDirectory(value: string): boolean {
   ) {
     return false
   }
-  const segments = value.split('/')
-  return (
-    segments.length <= GIT_ROOT_DIRECTORY_MAX_DEPTH &&
-    segments.every((part) => part.length > 0 && part !== '.' && part !== '..')
-  )
+  return value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
 }
 
 export function normalizeRootDirectory(value: string): string {
