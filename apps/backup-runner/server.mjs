@@ -32,17 +32,20 @@ await mkdir(config.backupDir, { recursive: true })
 // dir behind; drop it before anything else.
 await sweepStale({ backupDir: config.backupDir })
 
-// Encryption is all-or-nothing per configuration. A missing recipient is a
-// startup failure unless the operator explicitly accepts plaintext: the first
-// backup would otherwise carry PLANE_SECRETS_KEY beside the ciphertexts it
-// opens. With recipients set, one age cannot use is also a startup failure
-// (crash loop, visible), never a silent fallback to plaintext artifacts.
+// Encryption is all-or-nothing per configuration. Without a recipient and
+// without the explicit plaintext opt-in, every job fails before it stages or
+// writes anything (executeBackup enforces the same policy), because the
+// artifact would carry PLANE_SECRETS_KEY beside the ciphertexts it opens.
+// The process itself stays up: the installer and the updater both wait for
+// this service to be healthy, so a crash loop here would fail fresh installs
+// and roll back every upgrade of an install that has not configured a key
+// yet. Failed jobs are visible in the console and in `ofctl doctor` instead.
+// With recipients set, one age cannot use is still a startup failure (crash
+// loop, visible), never a silent fallback to plaintext artifacts.
 const encryptionRefusal = backupEncryptionRefusal(config)
 if (encryptionRefusal) {
-  console.error(`[backup-runner] refusing to start: ${encryptionRefusal}`)
-  process.exit(1)
-}
-if (config.ageRecipients.length > 0) {
+  console.error(`[backup-runner] backups are DISABLED, every job will fail: ${encryptionRefusal}`)
+} else if (config.ageRecipients.length > 0) {
   try {
     await checkAgeRecipients({ recipients: config.ageRecipients, ageBin: config.ageBin })
   } catch (error) {

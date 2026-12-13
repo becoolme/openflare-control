@@ -813,7 +813,7 @@ doctor_check_backup_destinations() {
       doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: backups are written unencrypted because OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1, and container volume backups are disabled' \
         'set an age public key (age1...) in the env file and remove the plaintext override; see docs/backup.zh-CN.md'
     else
-      doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: backup-runner refuses to start, so system backups are disabled and container volume backups are blocked' \
+      doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: backup-runner fails every backup job without writing an artifact, so system backups are disabled and container volume backups are blocked' \
         'set an age public key (age1...) in the env file, or explicitly set OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1 for an unencrypted install; see docs/backup.zh-CN.md'
     fi
   elif [[ ! $DOCTOR_AGE_RECIPIENTS =~ (^|,)age1[02-9ac-hj-np-z]{58}(,|$) ]]; then
