@@ -136,7 +136,10 @@ test('a chunked checksum asset streaming past its byte bound is refused before v
     try {
       const r = await run(env)
       assert.notEqual(r.status, 0, 'oversized checksum asset must fail the bootstrap')
-      assert.match(r.stderr, /exceeded the 65536-byte asset bound|Exceeded the maximum allowed file size/)
+      assert.match(
+        r.stderr,
+        /exceeded the 65536-byte asset bound|Exceeded the maximum allowed file size/
+      )
       assert.doesNotMatch(r.stdout + r.stderr, /sha256 verification failed/)
     } finally {
       evil.close()
