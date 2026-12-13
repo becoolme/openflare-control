@@ -203,7 +203,7 @@ async function send(
   method: string,
   url: string,
   body?: string
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; contentLength: string | null }> {
   const signed = signRequest({
     method,
     url,
@@ -232,7 +232,7 @@ async function send(
     )
   }
   const text = await res.text().catch(() => '')
-  return { status: res.status, text }
+  return { status: res.status, text, contentLength: res.headers.get('content-length') }
 }
 
 function s3Error(op: string, status: number, text: string): S3RequestError {
@@ -328,4 +328,19 @@ export async function deleteObject(dest: S3Destination, key: string): Promise<vo
   if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
     throw s3Error('DeleteObject', res.status, res.text)
   }
+}
+
+/** The object's server-measured length, or null when it does not exist.
+ * This is the only independent evidence the plane has that an uploaded
+ * object matches what the cell declared — everything else in the upload
+ * channel is the cell's own say-so. */
+export async function headObject(dest: S3Destination, key: string): Promise<number | null> {
+  const res = await send(dest, 'HEAD', objectUrl(dest, key))
+  if (res.status === 404) return null
+  if (res.status < 200 || res.status >= 300) throw s3Error('HeadObject', res.status, res.text)
+  const length = res.contentLength === null ? NaN : Number(res.contentLength)
+  if (!Number.isSafeInteger(length) || length < 0) {
+    throw new S3RequestError('S3 HeadObject returned no usable content-length', res.status)
+  }
+  return length
 }

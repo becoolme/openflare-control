@@ -4066,6 +4066,13 @@ alter table plane_volume_backups
   add column if not exists protected boolean not null default false;
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
 alter table plane_volume_backups add column if not exists protected_by text;
+-- What the cell declared at upload start (#888): completion must repeat
+-- these exact values, and the completed object's measured length is checked
+-- against them — before that, a cell could declare one size at start and
+-- complete with another, and nobody ever read the object back.
+alter table plane_volume_backups add column if not exists declared_bytes bigint;
+alter table plane_volume_backups add column if not exists declared_sha256 text;
+alter table plane_volume_backups add column if not exists declared_parts integer;
 -- The original table shipped with manual/scheduled only; widen the check
 -- in place so existing installs accept pre-deploy and host-change backups on
 -- next boot. Skip the drop/rebuild when the current definition already

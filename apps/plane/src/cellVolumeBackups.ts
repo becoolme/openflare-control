@@ -8,6 +8,7 @@ import {
   S3RequestError,
   completeMultipartUpload,
   createMultipartUpload,
+  headObject,
   presignUploadPart,
 } from './s3Client.js'
 import {
@@ -176,11 +177,12 @@ export function registerCellVolumeBackupRoutes(
       const res = await deps.pool.query(
         `update plane_volume_backups
             set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
-                upload_completed_at=null, started_at=coalesce(started_at, now())
+                upload_completed_at=null, started_at=coalesce(started_at, now()),
+                declared_bytes=$5, declared_sha256=$6, declared_parts=$7
           where id=$1 and upload_id is not distinct from $4
             and status in ('PENDING','RUNNING','UPLOADING')
           returning id`,
-        [row.id, key, uploadId, row.upload_id ?? null]
+        [row.id, key, uploadId, row.upload_id ?? null, body.bytes, body.sha256, body.parts]
       )
       if (!res.rowCount) {
         // A concurrent start (or the op ending) won: give our upload back.
@@ -297,6 +299,24 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NO_DESTINATION'
         )
       }
+      // The completion must repeat what the cell declared at start — the
+      // declared values are the plane's only pinned record of what the cell
+      // set out to upload, and a cell that changes its story mid-upload is
+      // not uploading what anyone agreed to. Rows started before this
+      // discipline (null declared values) skip the comparison.
+      if (row.declared_sha256 != null) {
+        const consistent =
+          Number(row.declared_bytes) === body.bytes &&
+          String(row.declared_sha256) === body.sha256 &&
+          Number(row.declared_parts) === body.parts.length
+        if (!consistent) {
+          throw new OfControlError(
+            409,
+            'Completion does not match the start-time declaration',
+            'OF_VOLUME_BACKUP_DECLARATION_MISMATCH'
+          )
+        }
+      }
       try {
         await completeMultipartUpload(
           target.dest,
@@ -306,6 +326,22 @@ export function registerCellVolumeBackupRoutes(
         )
       } catch (error) {
         throw s3Failure(error)
+      }
+      // Independent evidence: the server-measured object length must be the
+      // declared byte count. Everything else in this channel is the cell's
+      // own say-so.
+      let measured: number | null
+      try {
+        measured = await headObject(target.dest, String(row.object_key))
+      } catch (error) {
+        throw s3Failure(error)
+      }
+      if (measured === null || measured !== body.bytes) {
+        throw new OfControlError(
+          409,
+          `Completed object length ${measured ?? 'missing'} does not match the declared ${body.bytes} bytes`,
+          'OF_VOLUME_BACKUP_OBJECT_MISMATCH'
+        )
       }
       await deps.pool.query(
         `update plane_volume_backups set bytes=$2, sha256=$3, upload_completed_at=now()

@@ -185,7 +185,9 @@ maybe('container volume backups e2e', () => {
 
   const containerPath = (name = 'ctr-pg') => `/api/v1/cells/${CELL}/teams/vbteam/containers/${name}`
 
-  /** The cell side of a volume backup: start, complete one part, ack DONE. */
+  /** The cell side of a volume backup: start, upload the declared bytes
+   * through the presigned channel (the completion verification reads the
+   * object back, #888), complete one part, ack DONE. */
   async function finishBackup(
     op: { id: string; seq: string },
     bytes = 10,
@@ -196,12 +198,17 @@ maybe('container volume backups e2e', () => {
       (await call('POST', cellPath(op.id, 'start'), { bytes, sha256: sha, parts: 1 }, cellHeaders))
         .status
     ).toBe(200)
+    const part = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(part.status).toBe(200)
+    const put = await fetch(part.body.data.url, { method: 'PUT', body: 'x'.repeat(bytes) })
+    expect(put.status).toBe(200)
+    const etag = put.headers.get('etag') ?? '"a"'
     expect(
       (
         await call(
           'POST',
           cellPath(op.id, 'complete'),
-          { parts: [{ n: 1, etag: '"a"' }], bytes, sha256: sha },
+          { parts: [{ n: 1, etag }], bytes, sha256: sha },
           cellHeaders
         )
       ).status
@@ -216,26 +223,81 @@ maybe('container volume backups e2e', () => {
   }
 
   beforeAll(async () => {
+    // Multipart state model: uploads collect part byte-lengths, completion
+    // materializes the object with their sum, HEAD reports it. The plane's
+    // completion verification (#888) reads that length back, so the mock has
+    // to mean it.
+    const uploads = new Map<string, { key: string; parts: Map<number, number> }>()
+    const objects = new Map<string, number>()
     s3 = createServer((req, res) => {
       const u = new URL(req.url ?? '/', 'http://x')
       const call: S3Call = { method: req.method ?? '', path: u.pathname, query: u.search, body: '' }
       s3Calls.push(call)
-      req.setEncoding('utf8')
-      req.on('data', (chunk: string) => (call.body += chunk))
+      let bodyBytes = 0
+      req.on('data', (chunk: string | Buffer) => {
+        bodyBytes += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length
+        call.body += chunk.toString()
+      })
       req.on('end', () => {
         if (s3Fail) {
           res.writeHead(500)
           res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
           return
         }
+        const key = decodeURIComponent(u.pathname.replace(/^\/[^/]+/, ''))
         if (req.method === 'POST' && u.searchParams.has('uploads')) {
+          const uploadId = `up-${randomBytes(4).toString('hex')}`
+          uploads.set(uploadId, { key, parts: new Map() })
           res.writeHead(200, { 'content-type': 'application/xml' })
           res.end(
-            `<InitiateMultipartUploadResult><UploadId>up-${randomBytes(4).toString('hex')}</UploadId></InitiateMultipartUploadResult>`
+            `<InitiateMultipartUploadResult><UploadId>${uploadId}</UploadId></InitiateMultipartUploadResult>`
           )
           return
         }
-        res.writeHead(req.method === 'DELETE' ? 204 : 200)
+        const uploadId = u.searchParams.get('uploadId')
+        if (req.method === 'PUT' && uploadId && u.searchParams.has('partNumber')) {
+          const upload = uploads.get(uploadId)
+          if (upload) upload.parts.set(Number(u.searchParams.get('partNumber')), bodyBytes)
+          res.writeHead(200, { etag: `"e${randomBytes(3).toString('hex')}"` })
+          res.end()
+          return
+        }
+        if (req.method === 'POST' && uploadId) {
+          const upload = uploads.get(uploadId)
+          if (upload) {
+            let total = 0
+            for (const size of upload.parts.values()) total += size
+            objects.set(upload.key, total)
+            uploads.delete(uploadId)
+          }
+          res.writeHead(200)
+          res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
+          return
+        }
+        if (req.method === 'HEAD') {
+          const size = objects.get(key)
+          if (size === undefined) {
+            res.writeHead(404)
+            res.end()
+            return
+          }
+          res.writeHead(200, { 'content-length': String(size) })
+          res.end()
+          return
+        }
+        if (req.method === 'DELETE' && uploadId) {
+          uploads.delete(uploadId)
+          res.writeHead(204)
+          res.end()
+          return
+        }
+        if (req.method === 'DELETE') {
+          objects.delete(key)
+          res.writeHead(204)
+          res.end()
+          return
+        }
+        res.writeHead(200)
         res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
       })
     })
@@ -624,10 +686,16 @@ maybe('container volume backups e2e', () => {
       cellHeaders
     )
     expect(unordered.status).toBe(400)
+    // The completion verification reads the object back (#888): upload the
+    // declared 10 bytes through the presigned channel first.
+    const realPart = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(realPart.status).toBe(200)
+    const realPut = await fetch(realPart.body.data.url, { method: 'PUT', body: 'x'.repeat(10) })
+    expect(realPut.status).toBe(200)
     const complete = await call(
       'POST',
       cellPath(op.id, 'complete'),
-      { parts: [{ n: 1, etag: '"a"' }], bytes: 10, sha256: SHA },
+      { parts: [{ n: 1, etag: realPut.headers.get('etag') ?? '"a"' }], bytes: 10, sha256: SHA },
       cellHeaders
     )
     expect(complete.status).toBe(200)
@@ -696,6 +764,63 @@ maybe('container volume backups e2e', () => {
     expect(reads.length).toBeGreaterThan(0)
   })
 
+  it('verifies completions against the start-time declaration and the object itself (#888)', async () => {
+    const run = await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    expect(run.status).toBe(202)
+    const op = await pendingOp('vol_pg')
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+
+    // A completion that changes the start-time story is refused before any
+    // bytes move: bytes, sha256 and part count are all pinned at start.
+    const lie = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: [{ n: 1, etag: '"a"' }], bytes: 11, sha256: SHA },
+      cellHeaders
+    )
+    expect(lie.status).toBe(409)
+    expect(lie.body.error.code).toBe('OF_VOLUME_BACKUP_DECLARATION_MISMATCH')
+
+    // Even a consistent completion is refused when the object itself does
+    // not measure up — nothing was uploaded yet, so the completed object is
+    // empty. CompleteMultipartUpload consumes the upload either way (real
+    // S3 semantics), so the cell's recovery is a fresh start.
+    const missing = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: [{ n: 1, etag: '"a"' }], bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(missing.status).toBe(409)
+    expect(missing.body.error.code).toBe('OF_VOLUME_BACKUP_OBJECT_MISMATCH')
+
+    const restart = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(restart.status).toBe(200)
+
+    // Upload the declared bytes through the presigned channel, then the same
+    // completion passes: the server-measured object matches the declaration.
+    const part = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(part.status).toBe(200)
+    const put = await fetch(part.body.data.url, { method: 'PUT', body: 'x'.repeat(10) })
+    expect(put.status).toBe(200)
+    const etag = put.headers.get('etag') ?? '"a"'
+    const complete = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: [{ n: 1, etag }], bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(complete.status).toBe(200)
+
+    // And the row is closed exactly once with the verified values.
+    const { rows } = await pool.query(
+      `select bytes, sha256, upload_completed_at from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(Number(rows[0].bytes)).toBe(10)
+    expect(rows[0].upload_completed_at).toBeTruthy()
+  })
+
   it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {
     const startBody = await wireFixture('volume-backup-start-body.json')
     const completeBody = await wireFixture('volume-backup-complete-body.json')
@@ -713,8 +838,15 @@ maybe('container volume backups e2e', () => {
     const start = await call('POST', cellPath(op.id, 'start'), startBody, cellHeaders)
     expect(start.status).toBe(200)
     expect(start.body.data.partSizeBytes).toBe(WIRE_PART_BYTES)
+    // The completion verification reads the object back (#888): push the
+    // fixture's 3×5 MiB through the presigned channel so the object measures
+    // exactly what the completion declares.
+    const wirePart = Buffer.alloc(WIRE_PART_BYTES, 'x')
     for (let n = 1; n <= startBody.parts; n++) {
-      expect((await call('POST', cellPath(op.id, `parts/${n}`), {}, cellHeaders)).status).toBe(200)
+      const presigned = await call('POST', cellPath(op.id, `parts/${n}`), {}, cellHeaders)
+      expect(presigned.status).toBe(200)
+      const put = await fetch(presigned.body.data.url, { method: 'PUT', body: wirePart })
+      expect(put.status).toBe(200)
     }
 
     s3Calls.length = 0
