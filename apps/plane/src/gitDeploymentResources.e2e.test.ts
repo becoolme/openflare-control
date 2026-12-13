@@ -166,7 +166,26 @@ maybe('trusted-runner resource resolution API', () => {
     const installationId = String(installationCounter++)
     const bindingId = id26()
     const jobId = id26()
-    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    // The fixture cell has acked with its inventory: null capabilities fail
+    // closed (#911), so resolved resource bindings need reported bits.
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)',
+      [
+        cell,
+        {
+          cron: true,
+          assets: true,
+          kv: true,
+          r2: true,
+          d1: true,
+          queue: true,
+          queueDeliveryDelay: true,
+          serviceProps: true,
+          analyticsEngine: true,
+          tailConsumers: true,
+        },
+      ]
+    )
     await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
       team,
       'Resource Resolve',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import { workerPath } from "~/utils/workerPath"
 /** Real workflow detail: instances are created/inspected/driven through
  *  workflow ops (WF_CREATE/WF_GET/WF_ACTION/WF_DELETE). The engine runs
@@ -7,7 +8,7 @@ import { workerPath } from "~/utils/workerPath"
 definePageMeta({
   key: (route) => route.fullPath,
   nav: 'Workflows',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: paramText(r.params.name) }],
 })
 const route = useRoute()
 const wfName = computed(() => String((route.params as { name?: string }).name))

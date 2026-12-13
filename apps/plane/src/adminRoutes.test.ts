@@ -737,10 +737,19 @@ maybe('management API edges', () => {
     const bounded = (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}`)).body
       .data.invocations as { invocationId: string }[]
     expect(bounded.map((row) => row.invocationId)).not.toContain('inv-old')
-    const unbounded = (
-      await call(app, 'GET', `/api/v1/observability/invocations?team=${team}&since=0`)
+    // Aggregation windows older than the fixed maximum are refused; widen
+    // the window to three days instead to reach the two-day-old record.
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}&since=0`)).status
+    ).toBe(400)
+    const widened = (
+      await call(
+        app,
+        'GET',
+        `/api/v1/observability/invocations?team=${team}&since=${Date.now() - 72 * 3_600_000}`
+      )
     ).body.data.invocations as { invocationId: string }[]
-    expect(unbounded.map((row) => row.invocationId)).toContain('inv-old')
+    expect(widened.map((row) => row.invocationId)).toContain('inv-old')
     expect(
       (
         await call(
@@ -1319,6 +1328,15 @@ maybe('management API edges', () => {
          ($4, 'container:c2:i2', $2, 'firing', now())`,
       [orphanTeam, controlTeam, `user:ar_doomed_${suffix}`, `user:ar_control_${suffix}`]
     )
+    // An R2 mount row carries the encrypted remote credentials and the
+    // namespace reservation; it outlives its bucket by design, so it must
+    // still die with the team or the orphaned reservation reattaches to a
+    // recreated same-id team.
+    await pool.query(
+      `insert into plane_r2_mounts (bucket_id, cell_id, team_id, namespace, target, credentials, version, state)
+       values ($1,$2,$3,$4,'{}'::jsonb,'enc-cred',$5,'ready')`,
+      [randomUUID(), cell, orphanTeam, `ns-${orphanTeam}`.slice(0, 60), randomUUID()]
+    )
 
     expect((await call(assetsApp, 'DELETE', `/api/v1/teams/${orphanTeam}`)).status).toBe(200)
     expect(assets.manifests.size).toBe(0)
@@ -1330,6 +1348,7 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_queues where team_id=$1) +
          (select count(*)::int from plane_k2_streams where team_id=$1) +
          (select count(*)::int from plane_r2_buckets where team_id=$1) +
+         (select count(*)::int from plane_r2_mounts where team_id=$1) +
          (select count(*)::int from plane_hyperdrives where team_id=$1) +
          (select count(*)::int from plane_asset_manifests where team_id=$1) +
          (select count(*)::int from plane_asset_objects where team_id=$1) +

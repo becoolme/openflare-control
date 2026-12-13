@@ -209,10 +209,197 @@ function ingressTlsFailures(rendered) {
   return failures
 }
 
+/// NetworkPolicy attachment: a policy only protects the of-host pod
+/// when it lives in the pod's namespace, its spec.podSelector matches
+/// the pod template labels, and its policyTypes cover the checked
+/// direction. Finding a policy by metadata.name (or by one optional
+/// matchLabel) proves none of that: an overlay can retarget the
+/// podSelector to a label no pod carries, drop Ingress/Egress from
+/// policyTypes, or move the policy to another namespace, and the
+/// named policy then attaches to nothing while its rules still look
+/// valid on paper. Every check below that relies on a named policy
+/// therefore verifies attachment first, fail closed. When no of-host
+/// Deployment renders (a policy-only fragment), attachment is judged
+/// against the shipped pod template's defining label.
+const HOST_POD_LABELS = { 'app.kubernetes.io/name': 'of-host' }
+
+function hostPodContext(docs) {
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
+  const labels = dep?.spec?.template?.metadata?.labels
+  return {
+    dep,
+    labels:
+      labels && typeof labels === 'object' && Object.keys(labels).length > 0
+        ? labels
+        : HOST_POD_LABELS,
+    namespace: dep?.metadata?.namespace ?? 'openflare-system',
+    // A rendered Deployment in a namespace makes the policy namespace
+    // explicit: a NetworkPolicy with no (or a different) namespace is
+    // applied elsewhere and selects nothing in the pod's namespace.
+    requireNamespace: dep?.metadata?.namespace !== undefined,
+  }
+}
+
+/// LabelSelector semantics against a label set: every matchLabel must
+/// be present with that value, and every matchExpression must hold.
+/// An empty selector ({}/no fields) matches everything; a missing or
+/// malformed selector matches nothing (fail closed).
+function labelSelectorMatches(selector, labels) {
+  if (!selector || typeof selector !== 'object' || Array.isArray(selector)) return false
+  const matchLabels = selector.matchLabels ?? {}
+  if (!matchLabels || typeof matchLabels !== 'object' || Array.isArray(matchLabels)) return false
+  for (const [k, v] of Object.entries(matchLabels)) {
+    if (labels[k] === undefined || String(labels[k]) !== String(v)) return false
+  }
+  const exprs = selector.matchExpressions ?? []
+  if (!Array.isArray(exprs)) return false
+  for (const e of exprs) {
+    if (!e || typeof e.key !== 'string') return false
+    const present = Object.hasOwn(labels, e.key)
+    const values = (Array.isArray(e.values) ? e.values : []).map(String)
+    if (e.operator === 'In') {
+      if (!present || !values.includes(String(labels[e.key]))) return false
+    } else if (e.operator === 'NotIn') {
+      if (present && values.includes(String(labels[e.key]))) return false
+    } else if (e.operator === 'Exists') {
+      if (!present) return false
+    } else if (e.operator === 'DoesNotExist') {
+      if (present) return false
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+/// True only for a structurally empty podSelector — the one form that
+/// selects every pod in the namespace.
+function selectorSelectsAllPods(selector) {
+  if (!selector || typeof selector !== 'object' || Array.isArray(selector)) return false
+  const matchLabels = selector.matchLabels ?? {}
+  const exprs = selector.matchExpressions ?? []
+  return (
+    matchLabels !== null &&
+    typeof matchLabels === 'object' &&
+    !Array.isArray(matchLabels) &&
+    Object.keys(matchLabels).length === 0 &&
+    Array.isArray(exprs) &&
+    exprs.length === 0
+  )
+}
+
+/// policyTypes with apiserver defaulting applied: when the field is
+/// absent the API server sets Ingress always, plus Egress when the
+/// policy carries egress rules. An explicit list is taken as-is, so
+/// `policyTypes: ['Ingress']` on a policy with egress rules means
+/// those rules attach to nothing.
+function effectivePolicyTypes(np) {
+  const types = np.spec?.policyTypes
+  if (Array.isArray(types)) return types.map(String)
+  if (types !== undefined) return []
+  return Array.isArray(np.spec?.egress) && np.spec.egress.length > 0
+    ? ['Ingress', 'Egress']
+    : ['Ingress']
+}
+
+function namespaceAttachFailure(np, ctx) {
+  const name = np.metadata?.name ?? '?'
+  const ns = np.metadata?.namespace
+  if (ns === undefined) {
+    return ctx.requireNamespace
+      ? `NetworkPolicy ${name} has no namespace (expected ${ctx.namespace}) — it cannot select of-host pods in ${ctx.namespace} (policy is not attached to the of-host pod)`
+      : null
+  }
+  if (String(ns) !== String(ctx.namespace)) {
+    return `NetworkPolicy ${name} is in namespace ${ns}, not ${ctx.namespace} — it cannot select of-host pods in ${ctx.namespace} (policy is not attached to the of-host pod)`
+  }
+  return null
+}
+
+/// Attachment failures for one policy against the of-host pod:
+/// namespace, podSelector, and (when `direction` is given) coverage
+/// of that direction in the effective policyTypes.
+function attachmentFailuresFor(np, ctx, direction) {
+  const out = []
+  const name = np.metadata?.name ?? '?'
+  const nsFailure = namespaceAttachFailure(np, ctx)
+  if (nsFailure) out.push(nsFailure)
+  if (!labelSelectorMatches(np.spec?.podSelector, ctx.labels)) {
+    out.push(
+      `NetworkPolicy ${name} podSelector ${JSON.stringify(np.spec?.podSelector ?? null)} does not select the of-host pod (pod template labels ${JSON.stringify(ctx.labels)}) — the policy is not attached to the of-host pod`
+    )
+  }
+  if (direction && !effectivePolicyTypes(np).includes(direction)) {
+    out.push(
+      `NetworkPolicy ${name} policyTypes [${effectivePolicyTypes(np).join(', ')}] does not cover ${direction} — its ${direction} rules are not attached to the of-host pod`
+    )
+  }
+  return out
+}
+
+/// A default-deny policy by EFFECT, not by name: selects all pods in
+/// the namespace (structurally empty podSelector), covers both
+/// directions, and carries no allow rules. Anything less leaves the
+/// rest of the namespace open to whichever pods no allow policy
+/// selects.
+function isDefaultDenyPolicy(np, ctx) {
+  if (namespaceAttachFailure(np, ctx)) return false
+  if (!selectorSelectsAllPods(np.spec?.podSelector)) return false
+  const types = effectivePolicyTypes(np)
+  if (!types.includes('Ingress') || !types.includes('Egress')) return false
+  if (Array.isArray(np.spec?.ingress) && np.spec.ingress.length > 0) return false
+  if (Array.isArray(np.spec?.egress) && np.spec.egress.length > 0) return false
+  return true
+}
+
+/// Full-stack attachment posture (the gate in validateRendered): with
+/// an of-host Deployment rendered, a default-deny-all policy must
+/// exist in its namespace and at least one Ingress-covering and one
+/// Egress-covering NetworkPolicy must actually select the of-host
+/// pod. Policy-only fragments return nothing here — the named-policy
+/// checks (tenantIngress/tenantEgress/dataEgress) verify those
+/// policies against the canonical of-host labels directly.
+export function networkPolicyAttachmentFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const ctx = hostPodContext(docs)
+  if (!ctx.dep) return out
+  const policies = docs.filter((d) => d.kind === 'NetworkPolicy')
+  if (!policies.some((np) => isDefaultDenyPolicy(np, ctx))) {
+    out.push(
+      `NetworkPolicy default-deny-all is missing or ineffective — require a policy in namespace ${ctx.namespace} with podSelector {} selecting all pods, policyTypes [Ingress, Egress], and no ingress/egress allow rules (default-deny)`
+    )
+  }
+  for (const direction of ['Ingress', 'Egress']) {
+    // Coverage means an ALLOW policy for that direction attaches:
+    // the default-deny-all policy (empty selector, no rules) selects
+    // the pod too, but it intentionally allows nothing.
+    const covered = policies.some(
+      (np) =>
+        Array.isArray(np.spec?.[direction.toLowerCase()]) &&
+        np.spec[direction.toLowerCase()].length > 0 &&
+        attachmentFailuresFor(np, ctx, direction).length === 0
+    )
+    if (!covered) {
+      out.push(
+        direction === 'Ingress'
+          ? `no Ingress NetworkPolicy selects the of-host pod in namespace ${ctx.namespace} — the tenant ingress port 8080 is not policy-protected (policy is not attached to the of-host pod)`
+          : `no Egress NetworkPolicy selects the of-host pod in namespace ${ctx.namespace} — tenant egress to private/cluster space is not policy-bounded (policy is not attached to the of-host pod)`
+      )
+    }
+  }
+  return out
+}
+
 /// Kvrocks 6666 / S3 9000 egress must exist (documented defaults). The
 /// checker cannot read kvrocks-url (a Secret) or compare it with the
 /// [s3] endpoint — it only guards that the policy still carries ports.
-function dataEgressFailures(rendered) {
+export function dataEgressFailures(rendered) {
   const docs = docsOf(rendered)
   // Fail closed (RV-R199 review): a real stack (Deployment/Ingress) with
   // NO NetworkPolicy means an overlay deleted the egress policy.
@@ -223,6 +410,25 @@ function dataEgressFailures(rendered) {
   }
   const d = docs.find((x) => docKind(x) === 'NetworkPolicy' && docName(x) === 'of-host-data-egress')
   if (!d) return ['NetworkPolicy of-host-data-egress (Kvrocks/S3 egress) is missing']
+  // Attachment: finding the policy by name proves nothing about
+  // whether it selects the of-host pod — a retargeted podSelector,
+  // wrong namespace, or policyTypes without Egress leaves the data
+  // ports unadmitted in practice. Fail before the port checks.
+  let parsedDocs
+  try {
+    parsedDocs = parseDocs(rendered)
+  } catch {
+    parsedDocs = null
+  }
+  if (parsedDocs) {
+    const np = parsedDocs.find(
+      (x) => x.kind === 'NetworkPolicy' && x.metadata?.name === 'of-host-data-egress'
+    )
+    if (np) {
+      const attach = attachmentFailuresFor(np, hostPodContext(parsedDocs), 'Egress')
+      if (attach.length) return attach
+    }
+  }
   const out = []
   // Overlays may patch the Kvrocks/S3 ports, so the defaults (6666/9000)
   // are NOT hard-coded here: require at least two distinct, valid
@@ -450,14 +656,28 @@ export function durabilityFailures(rendered, { template = false } = {}) {
   return out
 }
 
-/// Pod Security posture. Base is pure `restricted`. The ONLY sanctioned
-/// root workload is the first init `of-data-perms` from the opt-in
-/// components/local-path-perms (fsGroup-less PVs such as k3s local-path):
-/// exact name + command shape + CHOWN/FOWNER caps + PVC-only mounts, and
-/// only with the namespace at enforce=baseline / audit,warn=restricted.
-/// Any other root / added-cap / privileged container fails; a local-path
-/// PVC without the component fails (explicit storageClassName only — an
-/// unset class cannot be resolved offline).
+/// Pod Security posture. Base is pure `restricted`. Every container and
+/// initContainer must spell the restricted securityContext out
+/// EXPLICITLY — runAsNonRoot=true, a non-zero runAsUser,
+/// allowPrivilegeEscalation=false, readOnlyRootFilesystem=true and
+/// capabilities.drop=[ALL] with no added capabilities. An absent field
+/// inherits the container runtime/image default (root, default
+/// capability set, escalation allowed), so "not explicitly bad" is not
+/// safe.
+///
+/// The ONLY sanctioned root workload is the first init `of-data-perms`
+/// from the opt-in components/local-path-perms (fsGroup-less PVs such as
+/// k3s local-path): exact name + command shape + CHOWN/FOWNER caps +
+/// PVC-only mounts, and only with the namespace at
+/// enforce=baseline / audit,warn=restricted.
+///
+/// The openflare-system Namespace must be present on every render with
+/// audit=warn=restricted, and enforce=restricted unless of-data-perms is
+/// rendered (then baseline). The PSS labels are the backstop when a
+/// container ever loses its explicit fields; gating them on permsSeen
+/// meant stripping a securityContext and the labels passed unnoticed.
+/// A local-path PVC without the component fails (explicit
+/// storageClassName only — an unset class cannot be resolved offline).
 export const DATA_PERMS_NAME = 'of-data-perms'
 
 function parseDocs(rendered) {
@@ -469,15 +689,26 @@ function parseDocs(rendered) {
   return out
 }
 
-function isRootish(c) {
+/// Violations of the explicitly declared `restricted` container
+/// securityContext (empty = every field present). Absent fields are
+/// violations, not passes: the kubelet/container runtime then applies
+/// its own defaults, and the namespace enforce label is only a backstop
+/// (it can be patched away in the same overlay).
+export function restrictedShapeViolations(c) {
+  const out = []
   const sc = c.securityContext ?? {}
-  return (
-    sc.runAsUser === 0 ||
-    sc.runAsNonRoot === false ||
-    sc.privileged === true ||
-    (sc.capabilities?.add ?? []).length > 0 ||
-    sc.allowPrivilegeEscalation === true
-  )
+  if (sc.runAsNonRoot !== true) out.push('runAsNonRoot must be true')
+  if (!Number.isInteger(sc.runAsUser) || sc.runAsUser <= 0) {
+    out.push('runAsUser must be a non-zero integer uid')
+  }
+  if (sc.allowPrivilegeEscalation !== false) out.push('allowPrivilegeEscalation must be false')
+  if (sc.readOnlyRootFilesystem !== true) out.push('readOnlyRootFilesystem must be true')
+  if (sc.privileged === true) out.push('privileged is forbidden')
+  if (JSON.stringify(sc.capabilities?.drop) !== JSON.stringify(['ALL'])) {
+    out.push('capabilities.drop must be [ALL]')
+  }
+  if ((sc.capabilities?.add ?? []).length > 0) out.push('capabilities.add must be empty')
+  return out
 }
 
 /// Violations of the sanctioned of-data-perms shape (empty = exact match).
@@ -547,7 +778,6 @@ export function podSecurityFailures(rendered) {
     ]) {
       list.forEach((c, i) => {
         const tag = `${w.metadata?.name}/${c.name}`
-        if (!isRootish(c)) return
         if (kind === 'initContainer' && c.name === DATA_PERMS_NAME) {
           permsSeen = true
           for (const v of dataPermsShapeViolations(c, spec, i === 0))
@@ -558,23 +788,30 @@ export function podSecurityFailures(rendered) {
           }
           return
         }
-        out.push(
-          `pod-security: ${tag}: root/privileged/added-capability ${kind} is forbidden (only ${DATA_PERMS_NAME} is sanctioned)`
-        )
+        const violations = restrictedShapeViolations(c)
+        if (violations.length) {
+          out.push(
+            `pod-security: ${tag}: ${kind} must declare the restricted securityContext explicitly (${violations.join('; ')}; only the ${DATA_PERMS_NAME} init is sanctioned)`
+          )
+        }
       })
     }
   }
-  if (permsSeen) {
-    if (!ns)
-      out.push(`pod-security: ${DATA_PERMS_NAME} rendered without the openflare-system Namespace`)
-    else if (enforce !== 'baseline') {
+  if (!ns) {
+    out.push(
+      'pod-security: openflare-system Namespace is missing — the PSS enforce/audit/warn labels cannot be verified'
+    )
+  } else {
+    if (permsSeen && enforce !== 'baseline') {
       out.push(
         `pod-security: ${DATA_PERMS_NAME} needs namespace enforce=baseline (got ${enforce ?? 'unset'})`
       )
+    } else if (!permsSeen && enforce !== 'restricted') {
+      out.push(`pod-security: namespace enforce must be restricted (got ${enforce ?? 'unset'})`)
     }
-    if (ns && audit !== 'restricted')
+    if (audit !== 'restricted')
       out.push(`pod-security: namespace audit must stay restricted (got ${audit ?? 'unset'})`)
-    if (ns && warn !== 'restricted')
+    if (warn !== 'restricted')
       out.push(`pod-security: namespace warn must stay restricted (got ${warn ?? 'unset'})`)
   }
   for (const claim of localPathClaims) {
@@ -1354,7 +1591,11 @@ function trustedIngressCidrs(docs) {
 /// YAML only when the of-host policy renders — policy-only fixtures
 /// and renders without the policy are other checks' business. A
 /// Deployment of-host rendered with NetworkPolicies but NOT the
-/// of-host one means an overlay deleted it — fail closed.
+/// of-host one means an overlay deleted it — fail closed. The named
+/// policy must also ATTACH to the of-host pod (namespace + podSelector
+/// matching the pod template labels + policyTypes covering Ingress):
+/// a retargeted selector attaches to no pod and its rules protect
+/// nothing, however valid they look.
 /// MIG-9: ipBlock peers are allowed for hostNetwork proxies (pod
 /// selectors never match host-network traffic) — each must be a single
 /// /32 or /128 address inside the toml's trusted CIDR set.
@@ -1374,6 +1615,8 @@ export function tenantIngressNetpolFailures(rendered) {
     }
     return out
   }
+  const attach = attachmentFailuresFor(np, hostPodContext(docs), 'Ingress')
+  if (attach.length) return attach
   const covering = (np.spec?.ingress ?? []).filter((r) =>
     (r?.ports ?? []).some((p) => Number(p?.port) === 8080)
   )
@@ -1546,7 +1789,13 @@ export function portNameFailures(rendered) {
 /// ipBlock's `except` list must cover every deny-range CIDR of
 /// egress.rs (mirrored in contract/egress-deny-ranges.json: v4 +
 /// v6 + embedded-IPv4 prefixes). Applies to every NetworkPolicy whose
-/// podSelector selects of-host pods.
+/// podSelector selects of-host pods (namespace + full LabelSelector
+/// semantics against the pod template labels, policyTypes covering
+/// Egress). Fail closed: a named of-host/of-host-data-egress policy
+/// that no longer selects the pod (or whose egress rules lost Egress
+/// coverage in policyTypes) is a failure, not an empty pass, and a
+/// rendered of-host Deployment with no selecting Egress policy at
+/// all is a failure too.
 export function tenantEgressNetpolFailures(rendered) {
   const out = []
   let docs
@@ -1555,12 +1804,38 @@ export function tenantEgressNetpolFailures(rendered) {
   } catch {
     return out // unparsable text is reported by the other checks
   }
+  const ctx = hostPodContext(docs)
+  for (const name of ['of-host', 'of-host-data-egress']) {
+    const p = docs.find((d) => d.kind === 'NetworkPolicy' && d.metadata?.name === name)
+    if (!p) continue
+    out.push(...attachmentFailuresFor(p, ctx, null))
+    if (
+      Array.isArray(p.spec?.egress) &&
+      p.spec.egress.length > 0 &&
+      !effectivePolicyTypes(p).includes('Egress')
+    ) {
+      out.push(
+        `NetworkPolicy ${name} policyTypes [${effectivePolicyTypes(p).join(', ')}] does not cover Egress — its Egress rules are not attached to the of-host pod`
+      )
+    }
+  }
+  if (out.length) return out
   const hostPolicies = docs.filter(
     (d) =>
       d.kind === 'NetworkPolicy' &&
-      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
+      Array.isArray(d.spec?.egress) &&
+      d.spec.egress.length > 0 &&
+      effectivePolicyTypes(d).includes('Egress') &&
+      attachmentFailuresFor(d, ctx, null).length === 0
   )
-  if (!hostPolicies.length) return out
+  if (!hostPolicies.length) {
+    if (ctx.dep) {
+      out.push(
+        `no Egress NetworkPolicy selects the of-host pod in namespace ${ctx.namespace} — tenant egress to private/cluster space is not policy-bounded (policy is not attached to the of-host pod)`
+      )
+    }
+    return out
+  }
   const fixture = JSON.parse(
     readFileSync(
       new URL(
@@ -1739,6 +2014,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...vectorizeFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),
+    ...networkPolicyAttachmentFailures(rendered),
     ...portNameFailures(rendered),
     ...portNameFormatFailures(rendered),
     ...durabilityFailures(rendered, { template })

@@ -139,6 +139,22 @@ maybe('TOTP second factor e2e', () => {
     return res.body.data as { token: string; secondFactorRequired: boolean }
   }
 
+  /** Holds the principal's second-factor advisory lock in a transaction on
+   * a dedicated connection — the same lock every factor mutation takes — so
+   * a racing mutation can be observed while it is pinned. `release` ends
+   * the transaction and lets the waiters run. */
+  async function holdFactorLock(login: string) {
+    const client = await pool.connect()
+    await client.query('begin')
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane_mfa:member:${login}`])
+    return async () => {
+      await client.query('rollback').catch(() => {})
+      client.release()
+    }
+  }
+
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
   async function audit(action: string, since: Date, outcome = 'success'): Promise<any[]> {
     const { rows } = await pool.query(
       `select action, outcome, actor_kind, actor_id, resource_kind, resource_id, details
@@ -899,6 +915,103 @@ maybe('TOTP second factor e2e', () => {
     const sent = (await deliveries('auth.mfa.removed', since)).filter((p) => p.data.login === login)
     expect(sent).toHaveLength(1)
     expect(sent[0].data.reason).toBe('removed_by_owner')
+  })
+
+  it('regenerating recovery codes cannot resurrect them across factor removal', async () => {
+    const { login, credential } = await newMember('regen-removal-race')
+    const { secret, token: attacker } = await enroll(
+      (await signIn(login, credential)).token,
+      credential
+    )
+    // The owner's own fully verified session, used for the remediation.
+    const owner0 = await signIn(login, credential)
+    const owner = (
+      await call('POST', '/api/v1/auth/verify', session(owner0.token, true), {
+        method: 'totp',
+        code: await freshCode('member', login, secret),
+      })
+    ).body.data.token as string
+
+    // Pin the mutation-ordering lock: the regeneration passes its
+    // pre-transaction checks while the factor still exists and must then
+    // wait inside its transaction, because removal takes the same lock.
+    const release = await holdFactorLock(login)
+    let regenSettled = false
+    const regen = call('POST', '/api/v1/auth/mfa/recovery-codes', session(attacker, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    }).finally(() => {
+      regenSettled = true
+    })
+    await sleep(300)
+    expect(regenSettled).toBe(false)
+    const removal = call('DELETE', '/api/v1/auth/mfa/totp', session(owner, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    await sleep(300)
+    await release()
+    const [regenRes, removalRes] = await Promise.all([regen, removal])
+    expect(removalRes.status, removalRes.text).toBe(200)
+    // Whichever transaction the lock admits first, the outcome is safe:
+    // either removal ran first and the regeneration is refused, or the
+    // regeneration slipped in and removal deletes its codes along with the
+    // factor. Never may codes survive the removal.
+    expect([200, 404]).toContain(regenRes.status)
+    const { rows: factors } = await pool.query(
+      `select 1 from plane_mfa_totp where principal_kind='member' and login=$1
+        and confirmed_at is not null`,
+      [login]
+    )
+    expect(factors).toHaveLength(0)
+    const { rows: codes } = await pool.query(
+      `select 1 from plane_mfa_recovery_codes where principal_kind='member' and login=$1`,
+      [login]
+    )
+    expect(codes).toHaveLength(0)
+    // The revocation side of the remediation landed as well.
+    expect((await call('GET', '/api/v1/auth/session', session(attacker))).status).toBe(401)
+  })
+
+  it('regenerating recovery codes re-checks the session inside the transaction', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('regen-session-race')
+    const { secret, token: attacker } = await enroll(
+      (await signIn(login, credential)).token,
+      credential
+    )
+
+    const release = await holdFactorLock(login)
+    let regenSettled = false
+    const regen = call('POST', '/api/v1/auth/mfa/recovery-codes', session(attacker, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    }).finally(() => {
+      regenSettled = true
+    })
+    await sleep(300)
+    expect(regenSettled).toBe(false)
+    // The revocation lands while the regeneration is pinned; a session that
+    // died mid-flight must not still mint recovery codes when it unblocks.
+    await pool.query('update plane_console_sessions set revoked_at=now() where id_hash=$1', [
+      sha256(attacker),
+    ])
+    await release()
+    const res = await regen
+    expect(res.status, res.text).toBe(401)
+    expect(res.body.error.code).toBe('OF_SESSION_INVALID')
+    // Nothing was reissued: no audit row, and the enrollment set is
+    // untouched (still ten unused codes — a regeneration replaces them).
+    const regenRows = (await audit('auth.recovery_codes.regenerated', since)).filter(
+      (e) => e.actor_id === login
+    )
+    expect(regenRows).toHaveLength(0)
+    const { rows: codes } = await pool.query(
+      `select 1 from plane_mfa_recovery_codes where principal_kind='member' and login=$1
+        and used_at is null`,
+      [login]
+    )
+    expect(codes).toHaveLength(10)
   })
 
   it('managing factors needs a console session; API keys cannot', async () => {

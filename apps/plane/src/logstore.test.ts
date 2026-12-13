@@ -6,8 +6,11 @@ import { applyClientIpMode } from './logstore/clientIp.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
 import {
   LogStore,
+  LogWhereError,
+  MAX_AGGREGATION_WINDOW_MS,
   MAX_LOG_DAYS_PER_BATCH,
   MAX_OPEN_LOG_DB_HANDLES,
+  MAX_STATS_GROUPS,
   dayForTs,
 } from './logstore/store.js'
 import { parsePushRecords } from './logstore/push.js'
@@ -170,6 +173,138 @@ describe('LogStore', () => {
     }
   })
 
+  it('pages invocations newest-first with bounded per-day selection', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch(
+        'cell-a',
+        'boot-1',
+        Array.from({ length: 25 }, (_, i) =>
+          record({
+            seq: i + 1,
+            tsMs: now - i * 1000,
+            invocationId: `inv-${String(i).padStart(2, '0')}`,
+          })
+        )
+      )
+      const window = { teamIds: ['team-a'], since: now - DAY, until: now + DAY }
+      const first = f.store.invocationPage({ ...window, limit: 10 })
+      expect(first.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `inv-${String(i).padStart(2, '0')}`)
+      )
+      expect(first.hasMore).toBe(true)
+      expect(first.nextCursor).toBe(`${now - 9000}:inv-09`)
+      const second = f.store.invocationPage({ ...window, limit: 10, cursor: first.nextCursor! })
+      expect(second.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `inv-${String(i + 10).padStart(2, '0')}`)
+      )
+      expect(second.hasMore).toBe(true)
+      const third = f.store.invocationPage({ ...window, limit: 10, cursor: second.nextCursor! })
+      expect(third.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 5 }, (_, i) => `inv-${String(i + 20).padStart(2, '0')}`)
+      )
+      expect(third.hasMore).toBe(false)
+      expect(third.nextCursor).toBeNull()
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('re-aggregates cross-day invocations exactly after candidate selection', () => {
+    const f = fixture()
+    try {
+      const day1 = Date.parse('2026-01-09T23:00:00Z')
+      const day2 = Date.parse('2026-01-10T00:01:00Z')
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: day1, invocationId: 'inv-span', message: 'start' }),
+        record({
+          seq: 2,
+          tsMs: day2,
+          invocationId: 'inv-span',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url: 'https://x/',
+            status: 200,
+            cpuMs: 2,
+            wallMs: 20,
+          },
+        }),
+        // Newer on day 1 than the spanning invocation's day-1 row, so with
+        // limit 2 the day-1 phase-1 selection (limit + 1 = 3) holds only
+        // these fillers; the merged summary must still count day 1.
+        record({
+          seq: 3,
+          tsMs: Date.parse('2026-01-09T23:59:30Z'),
+          invocationId: 'inv-filler-0',
+        }),
+        record({
+          seq: 4,
+          tsMs: Date.parse('2026-01-09T23:59:29Z'),
+          invocationId: 'inv-filler-1',
+        }),
+        record({
+          seq: 5,
+          tsMs: Date.parse('2026-01-09T23:59:28Z'),
+          invocationId: 'inv-filler-2',
+        }),
+      ])
+      const page = f.store.invocationPage({
+        teamIds: ['team-a'],
+        since: day1 - 1000,
+        until: day2 + 1000,
+        limit: 2,
+      })
+      expect(page.invocations.map((row) => row.invocationId)).toEqual(['inv-span', 'inv-filler-0'])
+      expect(page.invocations[0]).toMatchObject({
+        invocationId: 'inv-span',
+        startedAtMs: day1,
+        finishedAtMs: day2,
+        logCount: 2,
+        outcome: 'ok',
+        status: 200,
+      })
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('rejects invocation and stats windows older than the maximum aggregation window', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch('cell-a', 'boot-1', [record({ invocationId: 'inv-1' })])
+      const ancient = now - MAX_AGGREGATION_WINDOW_MS - 1
+      expect(() =>
+        f.store.invocationPage({ teamIds: ['team-a'], limit: 10, since: ancient })
+      ).toThrow(LogWhereError)
+      expect(() =>
+        f.store.invocationPage({ teamIds: ['team-a'], limit: 10, since: ancient })
+      ).toThrow(/maximum/)
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: ancient, until: now, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'level' }
+        )
+      ).toThrow(/maximum/)
+      expect(() =>
+        f.store.stats(
+          {
+            teamIds: ['team-a'],
+            since: now - 1000,
+            until: now + MAX_AGGREGATION_WINDOW_MS,
+            limit: 10,
+          },
+          { intervalMs: 60_000, groupBy: 'level' }
+        )
+      ).toThrow(/maximum/)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('does not leak another team\u2019s outcome into an invocation summary', () => {
     const f = fixture()
     try {
@@ -264,6 +399,39 @@ describe('LogStore', () => {
       expect(all.find((row) => row.teamId === 'team-b')?.url).toBe(
         'https://team-b.example/request-b'
       )
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('rejects stats aggregation with too many distinct groups', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch(
+        'cell-a',
+        'boot-1',
+        Array.from({ length: MAX_STATS_GROUPS + 5 }, (_, i) =>
+          record({ seq: i + 1, message: `distinct-${i}` })
+        )
+      )
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'message' }
+        )
+      ).toThrow(LogWhereError)
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'message' }
+        )
+      ).toThrow(/groups/)
+      // A low-cardinality grouping over the same rows still aggregates.
+      const buckets = f.store.stats(
+        { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+        { intervalMs: 60_000, groupBy: 'level' }
+      )
+      expect(buckets[0]!.total).toBe(MAX_STATS_GROUPS + 5)
     } finally {
       f.cleanup()
     }
@@ -389,6 +557,69 @@ describe('LogStore', () => {
     try {
       f.store.writeBatch('cell-a', 'boot-1', [record({ meta: { clientIp: '203.0.113.99' } })])
       expect(f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!.clientIp).toBe('203.0.113.0')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('scrubs the client IP copies in meta and forwarding headers', () => {
+    const meta = {
+      clientIp: '203.0.113.99',
+      headers: {
+        'cf-connecting-ip': '203.0.113.99',
+        'x-real-ip': '2001:db8:abcd:1234::1',
+        'x-forwarded-for': '203.0.113.99, 198.51.100.7',
+        'user-agent': 'vitest',
+      },
+    }
+    const cases = [
+      {
+        mode: 'truncate' as const,
+        clientIp: '203.0.113.0',
+        headers: {
+          'cf-connecting-ip': '203.0.113.0',
+          'x-real-ip': '2001:db8:abcd::',
+          'x-forwarded-for': '203.0.113.0, 198.51.100.0',
+          'user-agent': 'vitest',
+        },
+      },
+      {
+        mode: 'off' as const,
+        clientIp: null,
+        headers: { 'user-agent': 'vitest' },
+      },
+    ]
+    for (const expected of cases) {
+      const f = fixture({ clientIpMode: expected.mode })
+      try {
+        const written = f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+        const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
+        expect(row.clientIp).toBe(expected.clientIp)
+        expect(row.meta?.clientIp).toBe(expected.clientIp)
+        expect(row.meta?.headers).toEqual(expected.headers)
+        // The tail publishes the writeBatch result, so it must be scrubbed too.
+        expect(written[0]!.meta).toEqual(row.meta)
+        expect(JSON.stringify(row.meta)).not.toContain('203.0.113.99')
+        expect(JSON.stringify(row.meta)).not.toContain('198.51.100.7')
+        // The inbound record is not mutated.
+        expect(meta.clientIp).toBe('203.0.113.99')
+      } finally {
+        f.cleanup()
+      }
+    }
+  })
+
+  it('keeps the raw meta client IP when the mode is full', () => {
+    const f = fixture({ clientIpMode: 'full' })
+    try {
+      const meta = {
+        clientIp: '203.0.113.99',
+        headers: { 'cf-connecting-ip': '203.0.113.99' },
+      }
+      f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+      const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
+      expect(row.meta?.clientIp).toBe('203.0.113.99')
+      expect(row.meta?.headers).toEqual({ 'cf-connecting-ip': '203.0.113.99' })
     } finally {
       f.cleanup()
     }
