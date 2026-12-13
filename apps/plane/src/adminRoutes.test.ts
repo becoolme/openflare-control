@@ -21,6 +21,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'admin-edge-token'
 const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+const hyperdriveDnsLookup = async () => [{ address: '93.184.215.14', family: 4 }]
 const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex')
 
 class MemoryBundles implements BundleStore {
@@ -83,6 +84,7 @@ maybe('management API edges', () => {
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      hyperdriveDnsLookup,
     }
     app = createApp({
       ...deps,

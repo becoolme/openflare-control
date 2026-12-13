@@ -37,6 +37,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'console-e2e-admin-token'
 const PASSWORD = 'console-e2e-password'
+const hyperdriveDnsLookup = async () => [{ address: '93.184.215.14', family: 4 }]
 const BASIC = 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64')
 
 class MemoryBundles {
@@ -92,6 +93,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       adminToken: TOKEN,
       consolePassword: PASSWORD,
       secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
+      hyperdriveDnsLookup,
       signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
       metrics: testMetricsStore(),
       // Bind-time repository checks hit GitHub; answer them in-process.

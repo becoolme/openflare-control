@@ -16,7 +16,11 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { isDeepStrictEqual } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { readRuntimeCapabilities, readRuntimeLimits } from './lib/openflare-runtime-contract.mjs'
+import {
+  readHyperdrivePinnedTcpEgress,
+  readRuntimeCapabilities,
+  readRuntimeLimits,
+} from './lib/openflare-runtime-contract.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const upstream = process.env.OPENFLARE_DIR
@@ -135,6 +139,12 @@ function generatedDiff(name, actual, expected) {
       .filter((capability) => !expectedSet.has(capability))
       .map((capability) => `capabilities.json: ${capability} is not a runtime capability`),
   ]
+}
+
+try {
+  readHyperdrivePinnedTcpEgress(upstream)
+} catch (error) {
+  problems.push(`runtime Hyperdrive pinned TCP egress contract: ${error.message}`)
 }
 
 for (const file of generated) {
