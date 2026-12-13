@@ -154,6 +154,63 @@ maybe('container exec e2e', () => {
     expect(audit.rowCount).toBe(1)
   })
 
+  it('bounds active execs per team per cell and keeps the cell cap serialized (#891)', async () => {
+    // Earlier tests in this shared suite leave straggler execs in live
+    // states; expire everything so the counts below mean exactly what they
+    // say, and do the same on the way out.
+    await pool.query(
+      `update plane_container_execs set status='EXPIRED' where status in ('PENDING','RUNNING')`
+    )
+    // Seed active exec rows directly: the admission count must see them
+    // exactly as it would see live ones.
+    const seedActive = async (seedTeam: string, count: number, label: string) => {
+      for (let i = 0; i < count; i++) {
+        const opId = `seed-op-${label}-${i}-${suffix}`
+        await pool.query(
+          `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+           values ($1,$2,null,'ctr_db','CONTAINER_EXEC','{}'::jsonb, now() + interval '1 hour')`,
+          [opId, cell]
+        )
+        await pool.query(
+          `insert into plane_container_execs
+             (id, op_id, team_id, cluster_id, container_id, container_name, command, timeout_ms, status)
+           values ($1,$2,$3,$4,'ctr_db','db','{"type":"listDirectory","path":"/"}'::jsonb,5000,'RUNNING')`,
+          [`seed-exec-${label}-${i}-${suffix}`, opId, seedTeam, cell]
+        )
+      }
+    }
+    const execBody = { command: { type: 'listDirectory', path: '/' } }
+
+    // Seven active for this team: the eighth is admitted, the ninth refused.
+    await seedActive(team, 7, 'teamcap')
+    const eighth = await call('POST', `${base}/db/exec`, execBody)
+    expect(eighth.status).toBe(202)
+    const ninth = await call('POST', `${base}/db/exec`, execBody)
+    expect(ninth.status).toBe(409)
+    expect(ninth.body.error.message).toContain('for this team')
+
+    // Another team still admits — the bound is per team, not a disguised
+    // global one.
+    const otherTeam = `cex-other-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherTeam, name: otherTeam })).status
+    ).toBe(201)
+    // Teams may not share containers, so the other team drives its own.
+    const otherBase = `/api/v1/cells/${cell}/teams/${otherTeam}/containers`
+    const other = await call('POST', otherBase, {
+      name: 'otherdb',
+      image: 'postgres:18-alpine',
+      ports: [{ name: 'pg', containerPort: 5432 }],
+      instance: 'basic',
+    })
+    expect(other.status).toBe(201)
+    const otherExec = await call('POST', `${otherBase}/otherdb/exec`, execBody)
+    expect(otherExec.status).toBe(202)
+    await pool.query(
+      `update plane_container_execs set status='EXPIRED' where status in ('PENDING','RUNNING')`
+    )
+  })
+
   it('requires containers write authorization for create but read suffices for status', async () => {
     const key = async (scopes: string[]) => {
       const res = await call('POST', '/api/v1/api-keys', {

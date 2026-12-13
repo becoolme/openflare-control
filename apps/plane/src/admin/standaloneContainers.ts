@@ -144,6 +144,7 @@ import {
   CONTAINER_EXEC_DEFAULT_TIMEOUT_MS,
   CONTAINER_EXEC_MAX_ACTIVE_PER_CELL,
   CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER,
+  CONTAINER_EXEC_MAX_ACTIVE_PER_TEAM_PER_CELL,
   CONTAINER_EXEC_OP_KIND,
   CONTAINER_EXEC_OP_SLACK_MS,
   containerExecInput,
@@ -3406,14 +3407,21 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     try {
       await client.query('begin')
       await containerLock(team, cell, name)(client)
+      // The cell-wide count is only meaningful serialized against every
+      // other admission on the cell: without this lock two concurrent execs
+      // on different containers both count 31/32 and both admit (#891).
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-container-execs:${cell}`,
+      ])
       await expireContainerExecs(client)
       const [active] = await rows(
         client,
         `select count(*) filter (where container_id=$1)::int as per_container,
-                count(*)::int as per_cell
+                count(*)::int as per_cell,
+                count(*) filter (where team_id=$3)::int as per_team
            from plane_container_execs
           where cluster_id=$2 and status in ('PENDING','RUNNING')`,
-        [containerId, cell]
+        [containerId, cell, team]
       )
       if (Number(active?.per_container ?? 0) >= CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER)
         throw new OfControlError(
@@ -3425,6 +3433,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(
           409,
           'Too many exec operations are already active on this cell',
+          'OF_CONTAINER_EXEC_BUSY'
+        )
+      if (Number(active?.per_team ?? 0) >= CONTAINER_EXEC_MAX_ACTIVE_PER_TEAM_PER_CELL)
+        throw new OfControlError(
+          409,
+          'Too many exec operations are already active for this team on this cell',
           'OF_CONTAINER_EXEC_BUSY'
         )
       await client.query(
