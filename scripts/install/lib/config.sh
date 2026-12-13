@@ -1217,7 +1217,11 @@ render_env_content() {
   # layer docker-compose.all-in-one.containers.yml on every compose call.
   if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
     content+='OPENFLARE_ENABLE_CONTAINERS=1'$'\n'
-    content+="OF_CONTAINER_INTERCEPTOR_IMAGE=$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE"$'\n'
+    # Single-quoted like the age recipients: bash-sourcing consumers must
+    # never evaluate the text as shell, and compose/dotenv_get strip the
+    # quotes. The digest validator already forbids every character that
+    # could matter — this is the render-side half of the contract.
+    content+="OF_CONTAINER_INTERCEPTOR_IMAGE='$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE'"$'\n'
     content+="OF_CONTAINER_RUNTIME=$OPENFLARE_CONTAINER_RUNTIME"$'\n'
     content+="OF_CONTAINER_ALLOW_RUNC_DEV=$OPENFLARE_CONTAINER_ALLOW_RUNC_DEV"$'\n'
     content+="OF_DOCKER_SOCKET_GID=${INSTALLER_DOCKER_SOCKET_GID:-}"$'\n'
