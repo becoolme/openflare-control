@@ -510,11 +510,18 @@ export class LogStore {
             : ((db
                 .prepare(
                   `select outcome,status,"trigger",method,url,cpu_ms,wall_ms,script_version,client_ip,country,asn
-                     from logs where invocation_id=? and ts_ms=? and outcome is not null
+                     from logs where invocation_id=? and ts_ms=? and team_id=? and worker_id=? and cell_id=?
+                       and outcome is not null and ${filter.sql}
                      order by id desc limit 1`
                 )
-                .get(invocationId, Number(row.outcome_ts)) as
-                Record<string, unknown> | undefined) ?? null)
+                .get(
+                  invocationId,
+                  Number(row.outcome_ts),
+                  String(row.team_id),
+                  String(row.worker_id),
+                  String(row.cell_id),
+                  ...filter.params
+                ) as Record<string, unknown> | undefined) ?? null)
         const current: InvocationSummary = {
           invocationId,
           teamId: String(row.team_id),
