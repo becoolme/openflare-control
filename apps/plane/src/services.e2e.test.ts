@@ -742,6 +742,40 @@ maybe('service resource API e2e', () => {
         })
       ).status
     ).toBe(400)
+    // Inherited Object.prototype names are not variants: a config naming
+    // `toString` as defaultVariant (or `__proto__` via serve_variation)
+    // names no own variant and must be refused before it is stored.
+    for (const config of [
+      {
+        flags: {
+          bad: {
+            type: 'boolean',
+            enabled: true,
+            variants: { on: true },
+            defaultVariant: 'toString',
+          },
+        },
+      },
+      {
+        flags: {
+          bad: {
+            type: 'boolean',
+            enabled: true,
+            variants: { on: true },
+            defaultVariant: 'on',
+            rules: [{ serve_variation: '__proto__' }],
+          },
+        },
+      },
+    ]) {
+      expect(
+        (
+          await call('PUT', `/api/v1/cells/${cell}/teams/${team}/flagship/apps/bad-inherited`, {
+            config,
+          })
+        ).status
+      ).toBe(400)
+    }
     expect(
       (
         await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {

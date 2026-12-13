@@ -135,6 +135,104 @@ describe('flagship model', () => {
     ).toThrow(/defaultVariant/)
   })
 
+  it('rejects inherited variant names that are not own variants', () => {
+    const inherited = ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf']
+    for (const name of inherited) {
+      // defaultVariant naming no own variant.
+      expect(() =>
+        validateFlagshipConfig('app-1', {
+          flags: {
+            x: { enabled: true, type: 'boolean', variants: { on: true }, defaultVariant: name },
+          },
+        })
+      ).toThrow(/defaultVariant/)
+      // serve_variation naming no own variant.
+      expect(() =>
+        validateFlagshipConfig('app-1', {
+          flags: {
+            x: {
+              enabled: true,
+              type: 'boolean',
+              variants: { on: true },
+              defaultVariant: 'on',
+              rules: [{ serve_variation: name }],
+            },
+          },
+        })
+      ).toThrow(/serveVariation/)
+      // Same proof at the compute.desired trust boundary, via a stored
+      // (JSON-parsed) config for a dummy tenant app.
+      const storedDefault = JSON.stringify({
+        appId: 'app-1',
+        flags: {
+          x: { enabled: true, type: 'boolean', variants: { on: true }, defaultVariant: name },
+        },
+      })
+      expect(flagshipConfigIsValid(storedDefault)).toBe(false)
+      const storedServe = JSON.stringify({
+        appId: 'app-1',
+        flags: {
+          x: {
+            enabled: true,
+            type: 'boolean',
+            variants: { on: true },
+            defaultVariant: 'on',
+            rules: [{ serve_variation: name }],
+          },
+        },
+      })
+      expect(flagshipConfigIsValid(storedServe)).toBe(false)
+    }
+    // Publication is refused for a stored config whose defaultVariant
+    // names no own variant, rather than signing it for the cell.
+    const inheritedDefault = JSON.stringify({
+      appId: 'app-1',
+      flags: {
+        x: {
+          enabled: true,
+          type: 'boolean',
+          variants: { on: true },
+          defaultVariant: 'toString',
+        },
+      },
+    })
+    expect(() =>
+      build(worker(), {
+        flagshipApps: [{ tenantId: 'team-1', appId: 'app-1', config: inheritedDefault }],
+      })
+    ).toThrow(/flagshipApps/)
+  })
+
+  it('still accepts a variant that is explicitly defined under an inherited name', () => {
+    // An own variant called `toString` is a real variant: the own-property
+    // check must not blanket-reject names that shadow Object.prototype.
+    expect(
+      validateFlagshipConfig('app-1', {
+        flags: {
+          x: {
+            enabled: true,
+            type: 'boolean',
+            variants: { on: true, toString: false },
+            defaultVariant: 'toString',
+            rules: [{ serve_variation: 'toString' }],
+          },
+        },
+      })
+    ).toContain('"toString":false')
+    const stored = JSON.stringify({
+      appId: 'app-1',
+      flags: {
+        x: {
+          enabled: true,
+          type: 'boolean',
+          variants: { on: true, constructor: false },
+          defaultVariant: 'constructor',
+        },
+      },
+    })
+    expect(flagshipConfigIsValid(stored)).toBe(true)
+  })
+
   it('a FLAGSHIP binding must name one of the tenant apps; apps ride the tenant', () => {
     const withBinding = (appId: string) =>
       worker({
