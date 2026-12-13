@@ -24,6 +24,7 @@ import {
 } from '../appBuildSchemas.js'
 export { containerBuildArgs, containerDockerfilePath }
 import { recordAudit, type AuditActor } from '../audit.js'
+import { assertReleaseCooldownClear } from '../hostnames.js'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
@@ -3579,7 +3580,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const row = await loadContainer(deps, team, cell, name)
     const [challenge] = await rows(
       deps,
-      `select id, verification_token from plane_hostnames
+      `select id, verification_token, team_id from plane_hostnames
         where container_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
       [row.container_id, host]
     )
@@ -3597,6 +3598,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     if (!records.some((r) => r.join('') === challenge.verification_token))
       throw new OfControlError(409, 'TXT record does not match')
     const mutation = await mutateContainer(c, 'CONFIG', async (client, locked) => {
+      // The claim was PENDING at insert, so it never faced the release
+      // cooldown: becoming routable is the moment the window must bite.
+      await assertReleaseCooldownClear(client, host, (challenge.team_id as string | null) ?? null)
       const updated = await client.query(
         `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
                 verification_error=null, verification_token=null, verification_expires_at=null,
