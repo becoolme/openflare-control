@@ -107,8 +107,12 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/workerLifecycleRoutes.ts',
-    why: 'Worker create, edit and delete refuse preview Workers and reserve their name prefix',
-    tokens: ['assertNotPreviewWorker(name)', 'assertNotSystemWorker(', 'reserved for previews'],
+    why: 'Worker create reserves the preview name prefix; edit and delete refuse platform-managed and preview Workers',
+    tokens: [
+      { token: 'assertNotSystemWorker(', min: 2 },
+      'assertNotSystemWorker(name)',
+      'reserved for previews',
+    ],
   },
   {
     file: 'apps/git-runner/lib/gitClone.mjs',
