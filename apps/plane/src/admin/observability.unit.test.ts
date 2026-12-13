@@ -11,7 +11,13 @@ import { OfControlError } from 'openflare-control'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { registerObservability } from './observability.js'
 import type { AdminDeps } from './context.js'
-import { TailHub, testLogStore, type LogStore, type LogWriteRecord } from '../logstore/index.js'
+import {
+  MAX_STATS_GROUPS,
+  TailHub,
+  testLogStore,
+  type LogStore,
+  type LogWriteRecord,
+} from '../logstore/index.js'
 
 const TEAM_A = 'team-a'
 const TEAM_B = 'team-b'
@@ -166,6 +172,39 @@ describe('observability member API key team scope', () => {
     expect(logs.body.data.logs.map((row: any) => row.teamId).sort()).toEqual([TEAM_A, TEAM_B])
     const teamB = await call(`/api/v1/observability/logs?team=${TEAM_B}`, 'null')
     expect(teamB.status).toBe(200)
+  })
+
+  it('rejects aggregation windows older than the maximum', async () => {
+    for (const path of [
+      `/api/v1/observability/invocations?team=${TEAM_A}&since=0`,
+      `/api/v1/observability/logs/stats?team=${TEAM_A}&since=0&until=${Date.now()}&groupBy=level`,
+      `/api/v1/observability/logs/stats?team=${TEAM_A}&since=${Date.now() - 1000}&until=${Date.now() + 8 * 24 * 60 * 60 * 1000}&groupBy=level&interval=86400000`,
+    ]) {
+      const res = await call(path)
+      expect(res.status, path).toBe(400)
+      expect(res.body.error.message, path).toMatch(/maximum of 7 days/)
+    }
+  })
+
+  it('rejects stats aggregation with too many distinct groups', async () => {
+    logstore.writeBatch(
+      'cell-1',
+      'boot-1',
+      Array.from({ length: MAX_STATS_GROUPS + 5 }, (_, i) => ({
+        ...record(TEAM_A, 'a'),
+        workerId: `${TEAM_A}:flood`,
+        seq: 10_000 + i,
+        message: `flood-${i}`,
+        invocationId: `inv-flood-${i}`,
+      }))
+    )
+    const res = await call(`/api/v1/observability/logs/stats?team=${TEAM_A}&groupBy=message`)
+    expect(res.status).toBe(400)
+    expect(res.body.error.message).toMatch(/groups/)
+    // The bounded invocation listing still serves a page afterwards.
+    const invocations = await call(`/api/v1/observability/invocations?team=${TEAM_A}&limit=5`)
+    expect(invocations.status).toBe(200)
+    expect(invocations.body.data.invocations).toHaveLength(5)
   })
 
   it('denies when the key subset grants no member team', async () => {

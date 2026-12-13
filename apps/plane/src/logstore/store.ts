@@ -59,6 +59,21 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 export const LOG_CURSOR_PATTERN = /^\d{4}-\d{2}-\d{2}:\d+$/
 
+/**
+ * Hard bounds for the aggregating reads (`invocationPage`, `stats`). Both
+ * used to materialize one entry per distinct invocation or group value in
+ * the window, so a high-cardinality tenant could exhaust the plane heap
+ * with a single request. Aggregation is now limited to a fixed window,
+ * invocations are selected with a per-day SQL `LIMIT` (see
+ * `invocationPage`), and stats rejects requests whose grouped rows or
+ * distinct group values exceed the caps below.
+ */
+export const MAX_AGGREGATION_WINDOW_MS = 7 * DAY_MS
+export const MAX_STATS_BUCKETS = 10_000
+export const MAX_STATS_GROUPS = 1_000
+export const MAX_STATS_ROWS = 100_000
+export const MAX_INVOCATION_PAGE_LIMIT = 1_000
+
 export function dayForTs(tsMs: number): string {
   return new Date(tsMs).toISOString().slice(0, 10)
 }
@@ -307,6 +322,24 @@ export class LogStore {
     mkdirSync(dir, { recursive: true })
   }
 
+  /**
+   * Reject aggregation windows that are too old or too wide before any
+   * rows are scanned. A missing `since` keeps the historical store-level
+   * meaning (all retained days); the HTTP handlers always set one.
+   */
+  private assertAggregationWindow(q: LogQueryInput): void {
+    if (q.since === undefined) return
+    const now = this.opts.now?.() ?? Date.now()
+    if (
+      q.since < now - MAX_AGGREGATION_WINDOW_MS ||
+      (q.until !== undefined && q.until - q.since > MAX_AGGREGATION_WINDOW_MS)
+    ) {
+      throw new LogWhereError(
+        `aggregation window exceeds the maximum of ${MAX_AGGREGATION_WINDOW_MS / DAY_MS} days`
+      )
+    }
+  }
+
   /** Read-only instance observability settings surfaced to the console. */
   observabilitySettings(): { requestBody: RequestBodyMode; logRetentionDays: number } {
     return {
@@ -485,66 +518,120 @@ export class LogStore {
   }
 
   invocationPage(q: LogQueryInput & { cursor?: string }): InvocationPage {
+    this.assertAggregationWindow(q)
+    if (!Number.isSafeInteger(q.limit) || q.limit < 1 || q.limit > MAX_INVOCATION_PAGE_LIMIT) {
+      throw new LogWhereError(`limit must be an integer between 1 and ${MAX_INVOCATION_PAGE_LIMIT}`)
+    }
+    let cursor: { ts: number; invocationId: string } | null = null
+    if (q.cursor) {
+      const sep = q.cursor.indexOf(':')
+      const ts = sep > 0 ? Number(q.cursor.slice(0, sep)) : Number.NaN
+      const invocationId = sep > 0 ? q.cursor.slice(sep + 1) : ''
+      if (!Number.isSafeInteger(ts) || !invocationId)
+        throw new LogWhereError('Invalid invocation cursor')
+      cursor = { ts, invocationId }
+    }
     const filter = compileFilters({ ...q, invocationId: undefined })
-    const groups = new Map<string, InvocationSummary>()
     const direction: 'asc' | 'desc' = 'desc'
-    for (const day of this.relevantDays({ ...q, before: undefined, after: undefined }, direction)) {
+    const days = this.relevantDays({ ...q, before: undefined, after: undefined }, direction)
+
+    // Phase 1: candidate selection in SQL. Per day, keep only the newest
+    // `limit + 1` invocation groups (strictly after the cursor, when one is
+    // given). A group in the global top `limit + 1` attains its finished
+    // time in some day file, where its rank cannot exceed its global rank,
+    // so the per-day limit never drops a page member. This replaces the
+    // previous scan that built one Map entry per invocation in the window.
+    const candidateIds = new Set<string>()
+    for (const day of days) {
       const db = this.existing(day)
       if (!db) continue
+      const having = cursor ? 'having max(ts_ms) < ? or (max(ts_ms) = ? and invocation_id < ?)' : ''
+      const params: SqlValue[] = cursor
+        ? [...filter.params, cursor.ts, cursor.ts, cursor.invocationId, q.limit + 1]
+        : [...filter.params, q.limit + 1]
       const rows = db
         .prepare(
-          `select invocation_id, cell_id, worker_id, team_id, min(ts_ms) as started, max(ts_ms) as finished,
-                  count(*) as log_count, sum(case when kind='exception' then 1 else 0 end) as exceptions,
-                  max(case when kind='outcome' or outcome is not null then ts_ms end) as outcome_ts
+          `select invocation_id, max(ts_ms) as finished
              from logs
             where invocation_id is not null and ${filter.sql}
-            group by invocation_id, cell_id, worker_id, team_id`
+            group by invocation_id, cell_id, worker_id, team_id
+            ${having}
+            order by finished desc, invocation_id desc
+            limit ?`
         )
-        .all(...filter.params) as unknown as Array<Record<string, unknown>>
-      for (const row of rows) {
-        const invocationId = String(row.invocation_id)
-        const key = `${row.team_id}:${invocationId}`
-        const outcome =
-          row.outcome_ts == null
-            ? null
-            : ((db
-                .prepare(
-                  `select outcome,status,"trigger",method,url,cpu_ms,wall_ms,script_version,client_ip,country,asn
-                     from logs where invocation_id=? and ts_ms=? and outcome is not null
-                     order by id desc limit 1`
-                )
-                .get(invocationId, Number(row.outcome_ts)) as
-                Record<string, unknown> | undefined) ?? null)
-        const current: InvocationSummary = {
-          invocationId,
-          teamId: String(row.team_id),
-          workerId: String(row.worker_id),
-          cellId: String(row.cell_id),
-          startedAtMs: Number(row.started),
-          finishedAtMs: Number(row.finished),
-          trigger: (outcome?.trigger as string | null) ?? null,
-          method: (outcome?.method as string | null) ?? null,
-          url: (outcome?.url as string | null) ?? null,
-          status: outcome?.status == null ? null : Number(outcome.status),
-          outcome: (outcome?.outcome as string | null) ?? null,
-          cpuMs: outcome?.cpu_ms == null ? null : Number(outcome.cpu_ms),
-          wallMs: outcome?.wall_ms == null ? null : Number(outcome.wall_ms),
-          scriptVersion: (outcome?.script_version as string | null) ?? null,
-          clientIp: (outcome?.client_ip as string | null) ?? null,
-          country: (outcome?.country as string | null) ?? null,
-          asn: outcome?.asn == null ? null : Number(outcome.asn),
-          logCount: Number(row.log_count),
-          exceptions: Number(row.exceptions ?? 0),
-        }
-        const existing = groups.get(key)
-        if (!existing) groups.set(key, current)
-        else {
-          existing.startedAtMs = Math.min(existing.startedAtMs, current.startedAtMs)
-          existing.finishedAtMs = Math.max(existing.finishedAtMs, current.finishedAtMs)
-          existing.logCount += current.logCount
-          existing.exceptions += current.exceptions
-          if (current.outcome && current.finishedAtMs >= existing.finishedAtMs)
-            Object.assign(existing, current)
+        .all(...params) as unknown as Array<{ invocation_id: string }>
+      for (const row of rows) candidateIds.add(String(row.invocation_id))
+    }
+    if (!candidateIds.size) return { invocations: [], hasMore: false, nextCursor: null }
+
+    // Phase 2: exact aggregation for the candidates only, so an invocation
+    // spanning several day files still reports the merged counts, times and
+    // outcome even when its row in one day fell outside that day's phase 1
+    // selection. Candidate ids are queried in chunks to stay well under
+    // SQLite's bound-variable limit.
+    const groups = new Map<string, InvocationSummary>()
+    const ids = [...candidateIds]
+    for (const day of days) {
+      const db = this.existing(day)
+      if (!db) continue
+      for (let startAt = 0; startAt < ids.length; startAt += 500) {
+        const chunk = ids.slice(startAt, startAt + 500)
+        const rows = db
+          .prepare(
+            `select invocation_id, cell_id, worker_id, team_id, min(ts_ms) as started, max(ts_ms) as finished,
+                    count(*) as log_count, sum(case when kind='exception' then 1 else 0 end) as exceptions,
+                    max(case when kind='outcome' or outcome is not null then ts_ms end) as outcome_ts
+               from logs
+              where invocation_id is not null and ${filter.sql}
+                and invocation_id in (${chunk.map(() => '?').join(',')})
+              group by invocation_id, cell_id, worker_id, team_id`
+          )
+          .all(...filter.params, ...chunk) as unknown as Array<Record<string, unknown>>
+        for (const row of rows) {
+          const invocationId = String(row.invocation_id)
+          const key = `${row.team_id}:${invocationId}`
+          const outcome =
+            row.outcome_ts == null
+              ? null
+              : ((db
+                  .prepare(
+                    `select outcome,status,"trigger",method,url,cpu_ms,wall_ms,script_version,client_ip,country,asn
+                       from logs where invocation_id=? and ts_ms=? and outcome is not null
+                       order by id desc limit 1`
+                  )
+                  .get(invocationId, Number(row.outcome_ts)) as
+                  Record<string, unknown> | undefined) ?? null)
+          const current: InvocationSummary = {
+            invocationId,
+            teamId: String(row.team_id),
+            workerId: String(row.worker_id),
+            cellId: String(row.cell_id),
+            startedAtMs: Number(row.started),
+            finishedAtMs: Number(row.finished),
+            trigger: (outcome?.trigger as string | null) ?? null,
+            method: (outcome?.method as string | null) ?? null,
+            url: (outcome?.url as string | null) ?? null,
+            status: outcome?.status == null ? null : Number(outcome.status),
+            outcome: (outcome?.outcome as string | null) ?? null,
+            cpuMs: outcome?.cpu_ms == null ? null : Number(outcome.cpu_ms),
+            wallMs: outcome?.wall_ms == null ? null : Number(outcome.wall_ms),
+            scriptVersion: (outcome?.script_version as string | null) ?? null,
+            clientIp: (outcome?.client_ip as string | null) ?? null,
+            country: (outcome?.country as string | null) ?? null,
+            asn: outcome?.asn == null ? null : Number(outcome.asn),
+            logCount: Number(row.log_count),
+            exceptions: Number(row.exceptions ?? 0),
+          }
+          const existing = groups.get(key)
+          if (!existing) groups.set(key, current)
+          else {
+            existing.startedAtMs = Math.min(existing.startedAtMs, current.startedAtMs)
+            existing.finishedAtMs = Math.max(existing.finishedAtMs, current.finishedAtMs)
+            existing.logCount += current.logCount
+            existing.exceptions += current.exceptions
+            if (current.outcome && current.finishedAtMs >= existing.finishedAtMs)
+              Object.assign(existing, current)
+          }
         }
       }
     }
@@ -552,12 +639,11 @@ export class LogStore {
       (a, b) => b.finishedAtMs - a.finishedAtMs || b.invocationId.localeCompare(a.invocationId)
     )
     let start = 0
-    if (q.cursor) {
-      const [ts, invocation] = q.cursor.split(':', 2)
+    if (cursor) {
       start = sorted.findIndex(
         (row) =>
-          row.finishedAtMs < Number(ts) ||
-          (row.finishedAtMs === Number(ts) && row.invocationId < invocation!)
+          row.finishedAtMs < cursor.ts ||
+          (row.finishedAtMs === cursor.ts && row.invocationId < cursor.invocationId)
       )
       if (start < 0) start = sorted.length
     }
@@ -593,10 +679,25 @@ export class LogStore {
     ) {
       throw new LogWhereError('interval must be an integer between 1000 and 86400000')
     }
+    this.assertAggregationWindow(q)
+    if (
+      q.since !== undefined &&
+      q.until !== undefined &&
+      (q.until - q.since) / opts.intervalMs > MAX_STATS_BUCKETS
+    ) {
+      throw new LogWhereError(
+        `interval too small for the time range (max ${MAX_STATS_BUCKETS} buckets)`
+      )
+    }
     const expr = whereExpression({ key: opts.groupBy, op: 'exists', value: '' })
     const filter = compileFilters(q)
     const buckets = new Map<number, LogStatsBucket>()
     const totals = new Map<string, number>()
+    // The grouped result is capped in SQL (`limit ?` below fetches at most
+    // one row past the cap, which the check then rejects), so a
+    // high-cardinality `groupBy` cannot materialize unbounded rows or
+    // distinct group values in JavaScript before the top-20 folding.
+    let groupedRows = 0
     for (const day of this.relevantDays({ ...q, before: undefined, after: undefined }, 'asc')) {
       const db = this.existing(day)
       if (!db) continue
@@ -605,14 +706,26 @@ export class LogStore {
           `select ts_ms - (ts_ms % ?) as bucket, coalesce(cast(${expr.sql} as text), '_null') as grp,
                   level, count(*) as count
              from logs where ${filter.sql}
-            group by bucket, grp, level`
+            group by bucket, grp, level
+            limit ?`
         )
-        .all(opts.intervalMs, ...filter.params) as unknown as Array<{
+        .all(
+          opts.intervalMs,
+          ...filter.params,
+          MAX_STATS_ROWS + 1 - groupedRows
+        ) as unknown as Array<{
         bucket: number
         grp: string
         level: string
         count: number
       }>
+      groupedRows += rows.length
+      if (groupedRows > MAX_STATS_ROWS) {
+        throw new LogWhereError(
+          `stats aggregation exceeds the maximum of ${MAX_STATS_ROWS} grouped rows; ` +
+            'narrow the time range or filters, or choose a lower-cardinality groupBy'
+        )
+      }
       for (const row of rows) {
         const key = Number(row.bucket)
         const bucket = buckets.get(key) ?? { startMs: key, total: 0, groups: {}, levels: {} }
@@ -621,6 +734,12 @@ export class LogStore {
         bucket.levels[row.level] = (bucket.levels[row.level] ?? 0) + Number(row.count)
         buckets.set(key, bucket)
         totals.set(row.grp, (totals.get(row.grp) ?? 0) + Number(row.count))
+        if (totals.size > MAX_STATS_GROUPS) {
+          throw new LogWhereError(
+            `stats aggregation exceeds the maximum of ${MAX_STATS_GROUPS} groups; ` +
+              'narrow the time range or filters, or choose a lower-cardinality groupBy'
+          )
+        }
       }
     }
     const top = new Set(

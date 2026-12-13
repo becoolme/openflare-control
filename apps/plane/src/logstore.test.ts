@@ -4,7 +4,13 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { applyClientIpMode } from './logstore/clientIp.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
-import { LogStore, dayForTs } from './logstore/store.js'
+import {
+  LogStore,
+  LogWhereError,
+  MAX_AGGREGATION_WINDOW_MS,
+  MAX_STATS_GROUPS,
+  dayForTs,
+} from './logstore/store.js'
 import { parsePushRecords } from './logstore/push.js'
 import { remaskRequestBody, sanitizeRequestBody } from './logstore/requestBody.js'
 import { TailHub, tailMatches } from './logstore/tail.js'
@@ -160,6 +166,171 @@ describe('LogStore', () => {
       )
       expect(buckets).toHaveLength(1)
       expect(buckets[0]!.total).toBe(2)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('pages invocations newest-first with bounded per-day selection', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch(
+        'cell-a',
+        'boot-1',
+        Array.from({ length: 25 }, (_, i) =>
+          record({
+            seq: i + 1,
+            tsMs: now - i * 1000,
+            invocationId: `inv-${String(i).padStart(2, '0')}`,
+          })
+        )
+      )
+      const window = { teamIds: ['team-a'], since: now - DAY, until: now + DAY }
+      const first = f.store.invocationPage({ ...window, limit: 10 })
+      expect(first.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `inv-${String(i).padStart(2, '0')}`)
+      )
+      expect(first.hasMore).toBe(true)
+      expect(first.nextCursor).toBe(`${now - 9000}:inv-09`)
+      const second = f.store.invocationPage({ ...window, limit: 10, cursor: first.nextCursor! })
+      expect(second.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `inv-${String(i + 10).padStart(2, '0')}`)
+      )
+      expect(second.hasMore).toBe(true)
+      const third = f.store.invocationPage({ ...window, limit: 10, cursor: second.nextCursor! })
+      expect(third.invocations.map((row) => row.invocationId)).toEqual(
+        Array.from({ length: 5 }, (_, i) => `inv-${String(i + 20).padStart(2, '0')}`)
+      )
+      expect(third.hasMore).toBe(false)
+      expect(third.nextCursor).toBeNull()
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('re-aggregates cross-day invocations exactly after candidate selection', () => {
+    const f = fixture()
+    try {
+      const day1 = Date.parse('2026-01-09T23:00:00Z')
+      const day2 = Date.parse('2026-01-10T00:01:00Z')
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: day1, invocationId: 'inv-span', message: 'start' }),
+        record({
+          seq: 2,
+          tsMs: day2,
+          invocationId: 'inv-span',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url: 'https://x/',
+            status: 200,
+            cpuMs: 2,
+            wallMs: 20,
+          },
+        }),
+        // Newer on day 1 than the spanning invocation's day-1 row, so with
+        // limit 2 the day-1 phase-1 selection (limit + 1 = 3) holds only
+        // these fillers; the merged summary must still count day 1.
+        record({
+          seq: 3,
+          tsMs: Date.parse('2026-01-09T23:59:30Z'),
+          invocationId: 'inv-filler-0',
+        }),
+        record({
+          seq: 4,
+          tsMs: Date.parse('2026-01-09T23:59:29Z'),
+          invocationId: 'inv-filler-1',
+        }),
+        record({
+          seq: 5,
+          tsMs: Date.parse('2026-01-09T23:59:28Z'),
+          invocationId: 'inv-filler-2',
+        }),
+      ])
+      const page = f.store.invocationPage({
+        teamIds: ['team-a'],
+        since: day1 - 1000,
+        until: day2 + 1000,
+        limit: 2,
+      })
+      expect(page.invocations.map((row) => row.invocationId)).toEqual(['inv-span', 'inv-filler-0'])
+      expect(page.invocations[0]).toMatchObject({
+        invocationId: 'inv-span',
+        startedAtMs: day1,
+        finishedAtMs: day2,
+        logCount: 2,
+        outcome: 'ok',
+        status: 200,
+      })
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('rejects invocation and stats windows older than the maximum aggregation window', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch('cell-a', 'boot-1', [record({ invocationId: 'inv-1' })])
+      const ancient = now - MAX_AGGREGATION_WINDOW_MS - 1
+      expect(() =>
+        f.store.invocationPage({ teamIds: ['team-a'], limit: 10, since: ancient })
+      ).toThrow(LogWhereError)
+      expect(() =>
+        f.store.invocationPage({ teamIds: ['team-a'], limit: 10, since: ancient })
+      ).toThrow(/maximum/)
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: ancient, until: now, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'level' }
+        )
+      ).toThrow(/maximum/)
+      expect(() =>
+        f.store.stats(
+          {
+            teamIds: ['team-a'],
+            since: now - 1000,
+            until: now + MAX_AGGREGATION_WINDOW_MS,
+            limit: 10,
+          },
+          { intervalMs: 60_000, groupBy: 'level' }
+        )
+      ).toThrow(/maximum/)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('rejects stats aggregation with too many distinct groups', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch(
+        'cell-a',
+        'boot-1',
+        Array.from({ length: MAX_STATS_GROUPS + 5 }, (_, i) =>
+          record({ seq: i + 1, message: `distinct-${i}` })
+        )
+      )
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'message' }
+        )
+      ).toThrow(LogWhereError)
+      expect(() =>
+        f.store.stats(
+          { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+          { intervalMs: 60_000, groupBy: 'message' }
+        )
+      ).toThrow(/groups/)
+      // A low-cardinality grouping over the same rows still aggregates.
+      const buckets = f.store.stats(
+        { teamIds: ['team-a'], since: now - 1000, until: now + 1000, limit: 10 },
+        { intervalMs: 60_000, groupBy: 'level' }
+      )
+      expect(buckets[0]!.total).toBe(MAX_STATS_GROUPS + 5)
     } finally {
       f.cleanup()
     }

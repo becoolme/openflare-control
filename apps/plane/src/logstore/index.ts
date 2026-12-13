@@ -2,7 +2,16 @@ import { logStoreConfigFromEnv } from './config.js'
 import { LogStore } from './store.js'
 
 export { DEFAULT_LOGS_DIR, logStoreConfigFromEnv } from './config.js'
-export { LogStore, dayForTs, LOG_CURSOR_PATTERN, LogWhereError } from './store.js'
+export {
+  LogStore,
+  dayForTs,
+  LOG_CURSOR_PATTERN,
+  LogWhereError,
+  MAX_AGGREGATION_WINDOW_MS,
+  MAX_STATS_BUCKETS,
+  MAX_STATS_GROUPS,
+  MAX_STATS_ROWS,
+} from './store.js'
 export { TailHub, tailMatches } from './tail.js'
 export { applyClientIpMode } from './clientIp.js'
 export { testLogStore } from './testing.js'
