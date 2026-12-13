@@ -498,6 +498,46 @@ maybe('MCP OAuth and meta-tools', () => {
     expect(rows.filter((row) => row.resource_id === '/api/v1/cells/:cellId/token').length).toBe(3)
   })
 
+  it('budgets access-request audit rows per principal without changing the response', async () => {
+    const budgetedApp = createTestApp({ accessRequestAuditBudget: 2 })
+    const { token } = await completeOAuthFlow(ADMIN_TOKEN, budgetedApp)
+    const {
+      rows: [before],
+    } = await pool.query('select coalesce(max(id), 0)::int as id from plane_audit_events')
+    const results: Array<{ requestId?: string; reviewUrl?: string }> = []
+    for (let i = 0; i < 4; i += 1) {
+      const response = await mcp(
+        token.access_token,
+        'tools/call',
+        {
+          name: 'access-request',
+          arguments: { reason: `request ${i}` },
+        },
+        1,
+        budgetedApp
+      )
+      expect(response.status).toBe(200)
+      expect(response.body.result.isError).toBeUndefined()
+      results.push(JSON.parse(response.body.result.content[0].text))
+    }
+    // Every call still returns the request id and review link — the tool
+    // contract never changes — but only the first two inserted audit rows.
+    for (const result of results) {
+      expect(result.requestId).toMatch(/^[0-9a-z]{26}$/)
+      expect(result.reviewUrl).toContain('mcp.access_request')
+    }
+    const { rows } = await pool.query(
+      `select resource_id from plane_audit_events
+        where action='mcp.access_request' and id>$1 order by id`,
+      [before.id]
+    )
+    expect(rows).toHaveLength(2)
+    expect(rows.map((row) => row.resource_id)).toEqual([
+      results[0]!.requestId,
+      results[1]!.requestId,
+    ])
+  })
+
   it('budgets audit rows for refused execute calls without dropping dispatched ones', async () => {
     const budgetedApp = createTestApp({ refusalAuditBudget: 2 })
     const { token } = await completeOAuthFlow(ADMIN_TOKEN, budgetedApp)
