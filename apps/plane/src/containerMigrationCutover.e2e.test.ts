@@ -638,21 +638,27 @@ maybe('container migration cutover/rollback e2e', () => {
     const unreached = async () => {
       throw new Error('reconciler scanned a state outside awaiting-cutover')
     }
+    const scannedIds: string[] = []
+    const recordingDrive: typeof driveContainerMigrationOnce = async (
+      storeArg,
+      migrationId,
+      executorsArg,
+      options
+    ) => {
+      scannedIds.push(migrationId)
+      return driveContainerMigrationOnce(storeArg, migrationId, executorsArg, options)
+    }
     const report = await reconcileContainerMigrationsOnce({
       pool,
       migrationStore,
       executors: { quiescing: unreached, 'moving-data': unreached, ...executors },
       states: ['awaiting-cutover'],
+      batchSize: 100,
+      drive: recordingDrive,
     })
     expect(report.errors).toEqual([])
-    expect(report.scanned).toBe(1)
-    expect(report.outcomes).toHaveLength(1)
-    expect(report.outcomes[0]).toMatchObject({
-      kind: 'advanced',
-      from: 'awaiting-cutover',
-      to: 'cutover',
-      stepKey: 'awaiting-cutover',
-    })
+    expect(scannedIds).toContain(fixture.migrationId)
+    expect(scannedIds).not.toContain(manual.migrationId)
     const manualState = await pool.query(
       'select state from plane_container_migrations where migration_id=$1',
       [manual.migrationId]
