@@ -59,6 +59,7 @@ declare module 'node:fs/promises' {
   ): Promise<{ name: string; isDirectory(): boolean; isSymbolicLink(): boolean }[]>
   export function lchown(path: string, uid: number, gid: number): Promise<void>
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
+  export function realpath(path: string): Promise<string>
   export function readFile(path: string): Promise<Buffer>
   export function rm(
     path: string,
