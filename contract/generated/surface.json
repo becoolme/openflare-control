@@ -156,6 +156,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cli-auth/pending"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/edge/tokens/{tokenHash}"
     },
     {
@@ -281,6 +285,10 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/datasets"
     },
     {
       "method": "GET",
@@ -19079,7 +19087,8 @@
           "constraints": {
             "maxLength": 1024,
             "stringFormat": "regex",
-            "pattern": "^\\/[\\x21-\\x7e]*$"
+            "pattern": "^\\/[\\x21-\\x7e]*$",
+            "check:custom": true
           }
         },
         {
@@ -26339,7 +26348,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -26985,7 +26995,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -27500,7 +27511,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -29903,7 +29915,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {

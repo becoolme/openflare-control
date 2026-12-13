@@ -60,6 +60,12 @@ Terminal (kept for history, listed with `state=all`): `CLOSED`, `EXPIRED`,
   unless the project sets `allowResourceBindings` (they then point at the same
   resources as production). Crons, queue consumers, tail consumers, containers
   and Durable Object bindings to another Worker's classes are always refused.
+- **Closing is final for deploys.** Once a preview enters `TEARDOWN_PENDING`
+  — the PR closed, previews were turned off, or the preview was deleted — any
+  of its deployments still in flight is refused at activation instead of
+  serving revoked code at the preview hostname for the rest of the teardown
+  window. The status still counts as live for quota and sweeping until the
+  resources are actually gone.
 - **Protected by default.** `accessMode: TOKEN` publishes the preview host to
   the edge with a token policy. The cell router answers `401` unless the
   request carries the token (`?openflare_preview_token=` once — exchanged for

@@ -164,7 +164,12 @@ maybe('trusted-runner artifact deployment API', () => {
     const installationId = String(installationCounter++)
     const bindingId = id26()
     const jobId = id26()
-    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    // The fixture cell has acked with its inventory: null capabilities fail
+    // closed (#911), so an ASSETS deploy needs the reported `assets` bit.
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)',
+      [cell, { cron: true, assets: true }]
+    )
     await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
       team,
       'Artifact Deploy',
@@ -324,6 +329,77 @@ maybe('trusted-runner artifact deployment API', () => {
     return workerId
   }
 
+  it('refuses to activate a preview deployment whose preview entered teardown', async () => {
+    const fixture = await createFixture()
+    // Attach a live preview to the fixture worker: the fixture worker name is
+    // not preview-shaped, so write a conforming row directly — the gate only
+    // reads status and the settings join.
+    const previewId = id26()
+    const insertPreview = (status: string) =>
+      pool.query(
+        `insert into plane_git_previews
+           (preview_id, binding_id, base_worker_id, team_id, cell_id, provider, pr_number,
+            is_fork, head_sha, worker_id, worker_name, hostname, access_mode, status, expires_at)
+         values ($1,$2,$3,$4,$5,'github',7,false,$6,$7,$8,$9,'PUBLIC',$10,now()+interval '1 day')`,
+        [
+          previewId,
+          fixture.bindingId,
+          fixture.workerId,
+          fixture.team,
+          fixture.cell,
+          commitSha(),
+          fixture.workerId,
+          `pr-7--${fixture.worker}`,
+          `pr-7--${fixture.worker}.preview.test`,
+          status,
+        ]
+      )
+    await insertPreview('ACTIVE')
+
+    // Positive control: a live (ACTIVE) preview accepts the deployment.
+    const bundle = makeBundle(`preview-active-${fixture.suffix}`)
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    const live = await deploy(fixture.jobId, deployBody(bundle, `pv-live-${fixture.suffix}`))
+    expect(live.status, JSON.stringify(live.body)).toBe(201)
+
+    // The close/disable/delete decision is made while a second deployment is
+    // in flight: the preview row flips to TEARDOWN_PENDING and teardown has
+    // not run yet. Activating now would serve revoked code at the preview
+    // hostname for the whole teardown window.
+    const second = await createFixture()
+    await pool.query(
+      `insert into plane_git_previews
+         (preview_id, binding_id, base_worker_id, team_id, cell_id, provider, pr_number,
+          is_fork, head_sha, worker_id, worker_name, hostname, access_mode, status, expires_at)
+       values ($1,$2,$3,$4,$5,'github',7,false,$6,$7,$8,$9,'PUBLIC','TEARDOWN_PENDING',now()+interval '1 day')`,
+      [
+        id26(),
+        second.bindingId,
+        second.workerId,
+        second.team,
+        second.cell,
+        commitSha(),
+        second.workerId,
+        `pr-7--${second.worker}`,
+        `pr-7--${second.worker}.preview.test`,
+      ]
+    )
+    const bundle2 = makeBundle(`preview-closing-${second.suffix}`)
+    await claimAndAdvance(second.jobId, 'UPLOADING')
+    expect((await uploadBundle(second.jobId, bundle2)).status).toBe(201)
+    await transition(second.jobId, 'DEPLOYING')
+    const refused = await deploy(second.jobId, deployBody(bundle2, `pv-dead-${second.suffix}`))
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409)
+    expect(JSON.stringify(refused.body)).toContain('preview has been closed')
+    // Nothing activated: the worker still has no active version.
+    const active = await pool.query('select active_version_id from plane_workers where id=$1', [
+      second.workerId,
+    ])
+    expect(active.rows[0]!.active_version_id).toBeNull()
+  })
+
   it('uploads a runtime bundle, atomically activates+publishes, and completes with matching coordinates', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')
@@ -394,6 +470,68 @@ maybe('trusted-runner artifact deployment API', () => {
     })
     expect(complete.status).toBe(200)
     expect(complete.body.data.job.status).toBe('SUCCEEDED')
+  })
+
+  it('refuses activation when the binding is disabled after the claim', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`revoked-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    // Operator revokes the source mid-build, before activation.
+    await pool.query("update plane_git_repositories set status='DISABLED' where binding_id=$1", [
+      fixture.bindingId,
+    ])
+    const res = await deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('OF_GIT_DEPLOYMENT_SOURCE_REVOKED')
+    const [worker] = (
+      await pool.query('select active_version_id from plane_workers where id=$1', [
+        fixture.workerId,
+      ])
+    ).rows
+    expect(worker.active_version_id).toBeNull()
+    const [job] = (
+      await pool.query(
+        'select status, version_id from plane_git_deployments where deployment_id=$1',
+        [fixture.jobId]
+      )
+    ).rows
+    expect(job.version_id).toBeNull()
+  })
+
+  it('refuses activation when the GitHub installation is suspended after the claim', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`suspended-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    await pool.query(
+      "update plane_github_installations set status='SUSPENDED' where installation_id=$1",
+      [fixture.installationId]
+    )
+    const res = await deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('OF_GIT_DEPLOYMENT_SOURCE_REVOKED')
+    const [worker] = (
+      await pool.query('select active_version_id from plane_workers where id=$1', [
+        fixture.workerId,
+      ])
+    ).rows
+    expect(worker.active_version_id).toBeNull()
+  })
+
+  it('still activates a job whose source stayed active, and pauses rather than blocks uploads', async () => {
+    // Positive control: the revocation fence does not fire for an active
+    // source, mirroring the main activation test's deploy step.
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`active-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    const res = await deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    expect(res.status).toBe(201)
+    expect(res.body.data.activated).toBe(true)
   })
 
   it('fails closed when a manual activation overtakes the in-flight deployment baseline', async () => {

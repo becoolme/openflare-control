@@ -96,6 +96,7 @@ test('honours pax long paths used by the pipeline packer', async () => {
     const result = await extract(destination, archive)
 
     assert.equal(result.entries, 1)
+    assert.equal(result.extractedBytes, data.byteLength)
     assert.equal(await readFile(join(destination, longName), 'utf8'), 'long path\n')
   })
 })
@@ -278,6 +279,115 @@ test('rejects a highly compressible decompression bomb', async () => {
   await withDestination(async (destination) => {
     await assert.rejects(
       () => extract(destination, bomb, { maxExtractedBytes: 64 * 1024 }),
+      (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED')
+    )
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('metadata headers count against the entry cap', async () => {
+  for (const type of ['x', 'g', 'L', 'K']) {
+    await withDestination(async (destination) => {
+      const data = type === 'x' || type === 'g' ? paxRecord('path', 'file') : Buffer.from('name\0')
+      const archive = gzipContext(
+        tar([
+          tarEntry({ name: 'Meta/1', type }, data),
+          tarEntry({ name: 'Meta/2', type }, data),
+          tarEntry({ name: 'Meta/3', type }, data),
+        ])
+      )
+      await assert.rejects(
+        extract(destination, archive, { maxEntries: 2 }),
+        (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED'),
+        `type ${type} metadata must consume the entry budget`
+      )
+      await assert.rejects(() => stat(destination))
+    })
+  }
+})
+
+test('metadata payload bytes share the extracted byte budget', async () => {
+  await withDestination(async (destination) => {
+    const record = paxRecord('path', 'file')
+    const archive = gzipContext(
+      tar([
+        tarEntry({ name: 'PaxHeaders/0', type: 'x' }, record),
+        tarEntry({ name: 'file' }, Buffer.from('x')),
+      ])
+    )
+    await assert.rejects(
+      extract(destination, archive, { maxExtractedBytes: record.byteLength }),
+      (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED')
+    )
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('global pax records are bounded in aggregate keys and bytes', async () => {
+  const cases = [
+    {
+      label: 'bytes',
+      entries: Array.from({ length: 40 }, (_, index) =>
+        tarEntry(
+          { name: `PaxHeaders/bytes-${index}`, type: 'g' },
+          paxRecord(`byte-key-${index}`, 'v'.repeat(2048))
+        )
+      ),
+    },
+    {
+      label: 'keys',
+      entries: Array.from({ length: 300 }, (_, index) =>
+        tarEntry({ name: `PaxHeaders/key-${index}`, type: 'g' }, paxRecord(`k${index}`, 'v'))
+      ),
+    },
+  ]
+  for (const { label, entries } of cases) {
+    await withDestination(async (destination) => {
+      const archive = gzipContext(tar([...entries, tarEntry({ name: 'file' }, Buffer.from('x'))]))
+      await assert.rejects(
+        extract(destination, archive),
+        (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED'),
+        label
+      )
+      await assert.rejects(() => stat(destination))
+    })
+  }
+})
+
+test('replacing one global pax key stays within the aggregate caps', async () => {
+  await withDestination(async (destination) => {
+    const entries = Array.from({ length: 300 }, (_, index) =>
+      tarEntry(
+        { name: `PaxHeaders/replace-${index}`, type: 'g' },
+        paxRecord('same-key', 'v'.repeat(256))
+      )
+    )
+    const archive = gzipContext(tar([...entries, tarEntry({ name: 'file' }, Buffer.from('x'))]))
+    const result = await extract(destination, archive)
+    assert.equal(result.entries, 1)
+    assert.equal(await readFile(join(destination, 'file'), 'utf8'), 'x')
+  })
+})
+
+test('implicit ancestor directories count against the entry cap', async () => {
+  await withDestination(async (destination) => {
+    const deep = Array.from({ length: 60 }, (_, index) => `d${index}`).join('/')
+    const archive = gzipContext(tar([tarEntry({ name: `${deep}/file` }, Buffer.from('x'))]))
+    await assert.rejects(extract(destination, archive, { maxEntries: 20 }), (error) =>
+      isRunnerError(error, 'BUILD_LIMIT_EXCEEDED')
+    )
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('decompressed tar padding cannot bypass the extraction budgets', async () => {
+  await withDestination(async (destination) => {
+    const archive = gzipContext(Buffer.concat([tar([]), Buffer.alloc(1024 * 1024)]))
+    await assert.rejects(
+      extract(destination, archive, {
+        maxEntries: 10,
+        maxExtractedBytes: 1024,
+      }),
       (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED')
     )
     await assert.rejects(() => stat(destination))

@@ -18,6 +18,10 @@ export interface BackupRouteDeps {
   pool: Pool
   backupToken?: string
   secrets: SecretsCipher
+  // Adjacent runner credentials, when configured, so registration can refuse
+  // a collapsed scope even when composition bypassed the startup validation.
+  gitRunnerToken?: string
+  buildRunnerToken?: string
 }
 
 const backupJobCreateSchema = z
@@ -69,6 +73,19 @@ function scrubBackupError(text: string, secrets: readonly string[]): string {
 }
 
 export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): void {
+  // A backup bearer equal to either runner token collapses the scoped queues:
+  // the runner host (executing untrusted tenant builds) would inherit plaintext
+  // offsite-destination credentials and full-plane backup artifacts. Startup
+  // validation is the primary control; assert again at composition because
+  // nothing else stops a miswired assembly.
+  if (deps.backupToken) {
+    if (deps.backupToken === deps.gitRunnerToken) {
+      throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_GIT_RUNNER_TOKEN')
+    }
+    if (deps.backupToken === deps.buildRunnerToken) {
+      throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_BUILD_RUNNER_TOKEN')
+    }
+  }
   // Backup-runner channel. One scoped bearer credential (shared-secret
   // provisioning like the git-runner token) because exactly one consumer
   // exists; the runner pulls work instead of the plane dialing out, same
@@ -278,10 +295,19 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
   // the directory write access) and drops the matching rows here — backup
   // history is exactly the extant restore-point set plus unpruned failures.
   app.delete('/api/internal/backup/jobs/:id', async (c) => {
+    // Return the recorded per-destination upload keys with the deletion:
+    // retention must delete the objects the job actually uploaded, not the
+    // keys the destination's current prefix would imply.
     const deleted = await deps.pool.query(
-      "delete from plane_backup_jobs where id=$1 and status in ('done','failed')",
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed') returning uploads",
       [c.req.param('id')]
     )
-    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
+    const row = deleted.rows[0] as { uploads?: unknown } | undefined
+    return c.json({
+      data: {
+        deleted: (deleted.rowCount ?? 0) > 0,
+        uploads: Array.isArray(row?.uploads) ? row.uploads : [],
+      },
+    })
   })
 }

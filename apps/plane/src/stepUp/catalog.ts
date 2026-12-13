@@ -105,6 +105,11 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
       "Revokes the caller's other sessions. Like a single revocation it only removes access and must work without a second factor.",
   },
   {
+    route: 'DELETE /api/v1/cli-auth/pending',
+    reason:
+      'Drops every still-redeemable CLI login code. It only removes access — a minted key is never affected — and is an incident-response control that must work without a second factor, like session revocation.',
+  },
+  {
     route: 'POST /api/v1/system/advisories/:id/dismiss',
     reason:
       'Hides a release advisory notice for the calling principal only. Dismissal is per actor, changes no shared state and never hides the advisory from anyone else.',

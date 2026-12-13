@@ -14,6 +14,8 @@ import {
   routeIndexEtag,
 } from './edgeRouteIndex.js'
 import { createPreviewHandler, teardownPreviews, wakeAppPreviews } from './gitPreviews.js'
+import { authorizePreviewLabelActor } from './gitProviders/previewApproval.js'
+import type { GitWebhookEvent } from './gitProviders/types.js'
 import { ifNoneMatchMatches } from './httpCache.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
@@ -123,6 +125,8 @@ export interface AppDeps {
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  d1TransferTeamQuotaBytes?: number
+  d1TransferTeamMaxArtifacts?: number
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('./containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -154,6 +158,9 @@ export interface AppDeps {
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Test DNS override for Browser Run admission egress checks. Production
+      uses the system resolver; the runner/browser egress revalidates at use time. */
+  browserRunDnsLookup?: import('./outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
   advisories?: import('./advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses. */
@@ -282,7 +289,7 @@ export function createApp(deps: AppDeps): Hono {
     await next()
   })
 
-  registerInternalBackupRoutes(app, deps)
+  registerInternalBackupRoutes(app, { ...deps, gitRunnerToken, buildRunnerToken })
 
   // The route index the cell-router fleet polls: worker hostname → cell →
   // upstream endpoint. Rows are exactly the hostnames the owning cell's
@@ -322,6 +329,12 @@ export function createApp(deps: AppDeps): Hono {
   // bearer-authenticated management API; the edge proxy is expected to expose
   // only this exact path on hooks.<base-domain> when gitdeploy is enabled.
   const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain
+  const authorizePreviewLabel = (event: GitWebhookEvent) =>
+    authorizePreviewLabelActor(event, {
+      pool: deps.pool,
+      secrets: deps.secrets,
+      ...(deps.gitBinding ?? {}),
+    })
   const previews = {
     handler: createPreviewHandler({
       ...(previewDomain ? { previewDomain } : {}),
@@ -339,6 +352,7 @@ export function createApp(deps: AppDeps): Hono {
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
     secrets: deps.secrets,
     previews,
+    authorizePreviewLabel,
     ...(deps.gitCompare ? { compare: { ...deps.gitCompare, secrets: deps.secrets } } : {}),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
@@ -350,6 +364,7 @@ export function createApp(deps: AppDeps): Hono {
         pool: deps.pool,
         secrets: deps.secrets,
         previews,
+        authorizePreviewLabel,
         ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
       })
     }

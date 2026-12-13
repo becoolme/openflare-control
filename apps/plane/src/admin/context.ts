@@ -89,6 +89,11 @@ export interface AdminDeps {
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
   d1TransferArtifactStore?: import('../d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  /** Per-team aggregate byte ceiling across live transfer artifacts plus
+   * in-flight upload reservations (PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES). */
+  d1TransferTeamQuotaBytes?: number
+  /** Per-team live transfer artifact count ceiling. */
+  d1TransferTeamMaxArtifacts?: number
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */
@@ -121,6 +126,9 @@ export interface AdminDeps {
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Test DNS override for Browser Run admission egress checks. Production
+      uses the system resolver; the runner/browser egress revalidates at use time. */
+  browserRunDnsLookup?: import('../outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed. Absent in tests that do not exercise it;
       the route then reports a neutral 503 instead of inventing advisories. */
   advisories?: import('../advisories.js').AdvisoryService

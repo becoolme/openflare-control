@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createPrivateKey, createPublicKey } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -50,6 +50,45 @@ test('generate writes a 0600 RSA key and publishable TXT records', async () => {
     .export({ type: 'spki', format: 'der' })
     .toString('base64')
   assert.equal(recordData(records), expected)
+})
+
+test('generate refuses a pre-existing output path instead of truncating it', async () => {
+  // A pre-created permissive file must not be truncated into a key file the
+  // attacker-controlled mode survives on, and an operator key must never be
+  // overwritten silently: rotation is a deliberate delete first.
+  const keyFile = join(dir, 'preexisting.pem')
+  await writeFile(keyFile, 'attacker-controlled', { mode: 0o666 })
+  await assert.rejects(
+    execFileAsync(process.execPath, [script, 'generate', '--out', keyFile]),
+    (error) => {
+      assert.match(error.stderr, /already exists/)
+      return true
+    }
+  )
+  assert.equal(
+    await readFile(keyFile, 'utf8'),
+    'attacker-controlled',
+    'the pre-existing file must be left untouched'
+  )
+})
+
+test('generate refuses a pre-planted symlink and never writes through it', async () => {
+  const victim = join(dir, 'victim.txt')
+  await writeFile(victim, 'victim-content')
+  const link = join(dir, 'link.pem')
+  await symlink(victim, link)
+  await assert.rejects(
+    execFileAsync(process.execPath, [script, 'generate', '--out', link]),
+    (error) => {
+      assert.match(error.stderr, /already exists/)
+      return true
+    }
+  )
+  assert.equal(
+    await readFile(victim, 'utf8'),
+    'victim-content',
+    'the symlink target must never receive key material'
+  )
 })
 
 test('records prints the same TXT records for an existing key', async () => {

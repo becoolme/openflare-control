@@ -18,6 +18,8 @@ const HEADER_ALLOWLIST = new Set([
   'x-real-ip',
 ])
 
+const URL_VALUED_HEADERS = new Set(['referer'])
+
 const META_BYTES = 16 * 1024
 const FIELDS_BYTES = 16 * 1024
 const RECORD_BYTES = 8 * 1024
@@ -26,6 +28,12 @@ const RECORD_BYTES = 8 * 1024
 // toISOString() and fail the whole batch forever; such records are stamped
 // with the ingest time instead.
 const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+// Matches the LogStore default retention (PLANE_LOG_RETENTION_DAYS=7). A
+// caller that knows the configured retention passes it explicitly; 0 means
+// keep forever and disables the lower bound here (the store still caps the
+// distinct days and open handles per batch).
+const DEFAULT_RETENTION_DAYS = 7
 
 const cleanText = (value: unknown, max: number): string =>
   String(value ?? '')
@@ -36,8 +44,8 @@ function objectSize(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length
 }
 
-function redactUrl(raw: unknown): unknown {
-  if (typeof raw !== 'string' || !raw) return raw
+function redactUrlString(raw: string): string {
+  if (!raw) return raw
   try {
     const url = new URL(raw, 'https://openflare.invalid')
     for (const key of url.searchParams.keys()) url.searchParams.set(key, '[REDACTED]')
@@ -47,8 +55,12 @@ function redactUrl(raw: unknown): unknown {
       : url.pathname + url.search + url.hash
   } catch {
     // ignore: an unparsable URL is reduced to its path without the query string
-    return cleanText(raw, 2048).split('?')[0]
+    return cleanText(raw, 2048).split('?')[0] ?? ''
   }
+}
+
+function redactUrl(raw: unknown): unknown {
+  return typeof raw === 'string' ? redactUrlString(raw) : raw
 }
 
 function sanitizeMeta(
@@ -71,7 +83,14 @@ function sanitizeMeta(
       for (const [name, headerValue] of Object.entries(value as Record<string, unknown>)) {
         const lower = name.toLowerCase()
         if (!HEADER_ALLOWLIST.has(lower)) continue
-        headers[lower] = typeof headerValue === 'string' ? headerValue.slice(0, 1024) : headerValue
+        if (typeof headerValue !== 'string') {
+          headers[lower] = headerValue
+          continue
+        }
+        const bounded = headerValue.slice(0, 1024)
+        headers[lower] = URL_VALUED_HEADERS.has(lower)
+          ? redactUrlString(bounded).slice(0, 1024)
+          : bounded
       }
       out.headers = headers
     } else if (key === 'url') {
@@ -124,11 +143,29 @@ function sanitizeFields(input: unknown): Record<string, unknown> | null {
 export function parsePushRecords(
   input: unknown,
   teamByWorker: (workerId: string) => string | undefined,
-  opts: { requestBodyMode?: RequestBodyMode } = {}
+  opts: {
+    requestBodyMode?: RequestBodyMode
+    retentionDays?: number
+    now?: () => number
+  } = {}
 ) {
   const malformed: Array<{ index: number; reason: string }> = []
   const records: LogWriteRecord[] = []
   const list = Array.isArray(input) ? input.slice(0, 500) : []
+  const nowMs = opts.now?.() ?? Date.now()
+  const retentionDays =
+    opts.retentionDays === undefined ||
+    !Number.isSafeInteger(opts.retentionDays) ||
+    opts.retentionDays < 0
+      ? DEFAULT_RETENTION_DAYS
+      : opts.retentionDays
+  // Align the lower bound with maintenance, which deletes whole day files
+  // strictly older than the cutoff day, so a record on the cutoff day is
+  // still accepted. Without this bound a cell could name hundreds of
+  // distinct past day files in one batch and force the store to create and
+  // open a SQLite database (plus WAL/SHM sidecars) for each of them.
+  const earliestMs =
+    retentionDays > 0 ? Math.floor((nowMs - retentionDays * DAY_MS) / DAY_MS) * DAY_MS : null
   list.forEach((raw, index) => {
     if (!raw || typeof raw !== 'object') {
       malformed.push({ index, reason: 'record must be an object' })
@@ -147,6 +184,10 @@ export function parsePushRecords(
       return
     }
     const tsMs = Math.trunc(Number(r.tsMs))
+    if (earliestMs !== null && Number.isSafeInteger(tsMs) && tsMs > 0 && tsMs < earliestMs) {
+      malformed.push({ index, reason: 'tsMs is older than the log retention window' })
+      return
+    }
     const status = Number(r.status)
     const message = cleanText(r.message ?? '', 4096)
     const meta = sanitizeMeta(r.meta, opts.requestBodyMode ?? 'allow')
@@ -173,9 +214,7 @@ export function parsePushRecords(
       bootId: '',
       seq,
       tsMs:
-        Number.isSafeInteger(tsMs) && tsMs > 0 && tsMs <= Date.now() + MAX_FUTURE_SKEW_MS
-          ? tsMs
-          : Date.now(),
+        Number.isSafeInteger(tsMs) && tsMs > 0 && tsMs <= nowMs + MAX_FUTURE_SKEW_MS ? tsMs : nowMs,
       level: cleanText(r.level ?? 'info', 16),
       kind: cleanText(r.kind ?? '', 32),
       message,
