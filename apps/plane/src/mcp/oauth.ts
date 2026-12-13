@@ -60,6 +60,10 @@ export interface McpOauthConfig {
   /** Process-wide cap per minute on audit rows for refused MCP execute calls
    * (denied operation or unknown route). Default 300. */
   refusalAuditBudget?: number
+  /** Per-principal cap per minute on audit rows for access-request tool
+   * calls; the tool response is unaffected once the budget is exhausted.
+   * Default 60. */
+  accessRequestAuditBudget?: number
 }
 
 export interface OAuthTokenRecord {
