@@ -14,6 +14,13 @@ export function ingressRequest(ingressUrl, host, path = '/', options = {}) {
       headers['content-type'] = 'application/json'
     }
   }
+  // Probe responses are small worker outputs. The peer controls chunk timing,
+  // and the socket-inactivity timeout below resets on every chunk — so bytes
+  // are additionally bounded in total and a single overall deadline applies
+  // regardless of activity. Without both, a trickling peer grows the chunk
+  // list without bound or holds the harness open indefinitely.
+  const maxResponseBytes = options.maxResponseBytes ?? 1024 * 1024
+  const deadlineMs = options.deadlineMs ?? 30_000
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -25,7 +32,15 @@ export function ingressRequest(ingressUrl, host, path = '/', options = {}) {
       },
       (res) => {
         const chunks = []
-        res.on('data', (chunk) => chunks.push(chunk))
+        let totalBytes = 0
+        res.on('data', (chunk) => {
+          totalBytes += chunk.length
+          if (totalBytes > maxResponseBytes) {
+            req.destroy(new Error(`ingress probe response exceeded ${maxResponseBytes} bytes`))
+            return
+          }
+          chunks.push(chunk)
+        })
         res.on('end', () =>
           resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') })
         )
@@ -35,6 +50,11 @@ export function ingressRequest(ingressUrl, host, path = '/', options = {}) {
     req.setTimeout(options.timeoutMs ?? 10_000, () =>
       req.destroy(new Error('ingress probe timed out'))
     )
+    const deadline = setTimeout(
+      () => req.destroy(new Error('ingress probe exceeded its overall deadline')),
+      deadlineMs
+    )
+    req.on('close', () => clearTimeout(deadline))
     req.end(body)
   })
 }
