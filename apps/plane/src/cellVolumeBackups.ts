@@ -107,6 +107,20 @@ async function activeBackup(deps: VolumeBackupDeps, cellId: string, opId: string
   return row
 }
 
+/** The upload channel fails closed the moment a destination is disabled:
+ * minting part URLs or completing objects against it would keep accepting
+ * data the operator already withdrew consent to store. Retention, release
+ * and cleanup keep the any-state loader — only start/parts/complete gate. */
+function assertDestinationEnabled(target: { enabled: boolean }): void {
+  if (!target.enabled) {
+    throw new OfControlError(
+      409,
+      'The backup destination is disabled',
+      'OF_VOLUME_BACKUP_DESTINATION_DISABLED'
+    )
+  }
+}
+
 async function audit(
   deps: VolumeBackupDeps,
   cellId: string,
@@ -166,6 +180,7 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NO_DESTINATION'
         )
       }
+      assertDestinationEnabled(target)
       const key = volumeObjectKey(target.dest, row)
       let uploadId: string
       try {
@@ -236,6 +251,7 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NO_DESTINATION'
         )
       }
+      assertDestinationEnabled(target)
       const now = new Date()
       const url = presignUploadPart(
         target.dest,
@@ -297,6 +313,7 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NO_DESTINATION'
         )
       }
+      assertDestinationEnabled(target)
       try {
         await completeMultipartUpload(
           target.dest,
