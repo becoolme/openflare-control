@@ -675,6 +675,7 @@ export async function pruneVolumeBackups(
         try {
           await deleteObject(target.dest, String(row.object_key))
         } catch {
+          // ignore: the delete is retried by the next sweep once the claim is undone.
           // The delete failed: undo the claim so the row is visible to the
           // next sweep (and to listings) instead of pointing at an object
           // that still exists. A protection that landed meanwhile is not
