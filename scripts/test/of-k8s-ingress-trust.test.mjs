@@ -14,11 +14,18 @@ ${toml
   .join('\n')}
 `
 
+// The policy must attach to the of-host pod (namespace, podSelector,
+// policyTypes) or tenantIngressNetpolFailures returns the attachment
+// failure before any trust assertion runs.
 const networkPolicy = (peers) => `---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: of-host}
+metadata: {name: of-host, namespace: openflare-system}
 spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: of-host
+  policyTypes: ['Ingress']
   ingress:
     - from:
 ${peers}
