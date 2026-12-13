@@ -228,6 +228,8 @@ function tlsHint(
       return 'The served certificate is not publicly trusted — the hostname may not point at this edge.'
     case 'tls':
       return 'The resolved address does not complete a TLS handshake — the hostname may not point at this edge.'
+    case 'blocked':
+      return 'The hostname resolves only to non-public addresses — point its DNS at a public address so the edge can be reached and checked.'
     default:
       return undefined
   }
