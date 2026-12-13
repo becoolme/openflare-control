@@ -10,6 +10,7 @@ import {
   standaloneStateNeedsStoppedState,
   standaloneStateNeedsStopTimeout,
   standaloneStateNeedsTcpPorts,
+  validContainerHealthCheckPath,
   type OfCellWorkerView,
   type OfStandaloneContainerView,
   type OfStandaloneState,
@@ -431,5 +432,84 @@ describe('per-container stop timeout', () => {
         containerStopTimeout: true,
       }).success
     ).toBe(true)
+  })
+})
+
+describe('http health check path', () => {
+  const health = (path: string) => ({
+    kind: 'http' as const,
+    portName: 'http',
+    path,
+    intervalSecs: 10,
+    timeoutSecs: 5,
+    retries: 3,
+    startPeriodSecs: 10,
+  })
+
+  // `//host`, `/\host` and encoded equivalents are network-path references:
+  // resolved against the cell probe base URL they would change the host.
+  const invalidPaths = [
+    '//evil.example/path',
+    '///evil.example/path',
+    '/\\evil.example/path',
+    '\\evil.example\\path',
+    '/%2fevil.example/path',
+    '/%2Fevil.example/path',
+    '/%5cevil.example/path',
+    '/%5Cevil.example/path',
+    '/%252fevil.example/path',
+    '/%255cevil.example/path',
+    '/%09/evil.example/path',
+    '/%0a/evil.example/path',
+    '/%2509/evil.example/path',
+    '/a\\b',
+    '/a/%2fb',
+    'healthz',
+    '',
+    '/health z',
+    '/héllo',
+  ]
+
+  it('validates exactly one leading slash and no encoded separators', () => {
+    for (const path of ['/', '/healthz', '/api/ready', '/health?probe=1', '/a%20b'])
+      expect(validContainerHealthCheckPath(path), path).toBe(true)
+    for (const path of invalidPaths) expect(validContainerHealthCheckPath(path), path).toBe(false)
+    for (const bad of [undefined, null, 42, {}])
+      expect(validContainerHealthCheckPath(bad)).toBe(false)
+  })
+
+  it('emits an ordinary http health path unchanged', () => {
+    const built = build(
+      [],
+      state({ workerNetworks: {}, containers: [container({ healthCheck: health('/healthz') })] })
+    )
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.standaloneContainers![0]!.healthCheck).toEqual(
+      health('/healthz')
+    )
+  })
+
+  it('excludes a container whose health path is a network-path reference', () => {
+    for (const path of invalidPaths) {
+      const built = build(
+        [],
+        state({ workerNetworks: {}, containers: [container({ healthCheck: health(path) })] })
+      )
+      expect(
+        built.excluded.map((e) => e.workerId),
+        path
+      ).toContain('ctr_api')
+      expect(built.payload.tenants[0]!.standaloneContainers, path).toBeUndefined()
+    }
+  })
+
+  it('keeps the wire length bound on top of the path shape', () => {
+    const long = '/' + 'a'.repeat(300)
+    expect(validContainerHealthCheckPath(long)).toBe(true)
+    const built = build(
+      [],
+      state({ workerNetworks: {}, containers: [container({ healthCheck: health(long) })] })
+    )
+    expect(built.excluded.map((e) => e.workerId)).toContain('ctr_api')
   })
 })
