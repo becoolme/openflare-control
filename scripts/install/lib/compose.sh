@@ -1146,6 +1146,104 @@ edge_https_mode_resolve_ip() {
   fi
 }
 
+# The plane admin token is a master credential, and a loopback URL only proves
+# where the request goes, not who receives it. When the plane container is
+# stopped, any unprivileged local user can bind the published loopback port
+# first and collect the bearer token. Before any request writes the token to a
+# curl config, prove the running plane container owns that Docker published
+# port (the same listener curl will reach) and fail closed otherwise.
+edge_plane_api_listener_verify() {
+  local base=${1:-${INSTALLER_PLANE_API_BASE:-http://127.0.0.1:8787}}
+  local scheme authority host port container state mappings mapping mapping_host
+  local need_v4=0 need_v6=0 have_v4=0 have_v6=0
+
+  scheme=${base%%://*}
+  authority=${base#*://}
+  authority=${authority%%/*}
+  authority=${authority%%\?*}
+  authority=${authority%%#*}
+
+  if [[ $authority == \[*\]* ]]; then
+    host=${authority#\[}
+    host=${host%%\]*}
+    port=${authority#*\]}
+    port=${port#:}
+  elif [[ $authority == *:* ]]; then
+    host=${authority%%:*}
+    port=${authority##*:}
+  else
+    host=$authority
+    port=''
+  fi
+  if [[ -z $port ]]; then
+    if [[ $scheme == https ]]; then
+      port=443
+    else
+      port=80
+    fi
+  fi
+  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+  case $host in
+    127.0.0.1)
+      need_v4=1
+      ;;
+    ::1)
+      need_v6=1
+      ;;
+    localhost)
+      # `localhost` can resolve to either family. Only accept it when the
+      # plane publishes both, so a resolver choice can never land on a
+      # foreign listener while the other loopback address stays unclaimed.
+      need_v4=1
+      need_v6=1
+      ;;
+    *)
+      EDGE_PLANE_LISTENER_ERROR="plane probe host $host is not a verified loopback alias"
+      return 1
+      ;;
+  esac
+  [[ $port =~ ^[0-9]{1,5}$ ]] || {
+    EDGE_PLANE_LISTENER_ERROR="plane probe port is not numeric; refusing to send the plane admin token"
+    return 1
+  }
+
+  container=$(compose_container_for_service plane)
+  if [[ -z $container ]]; then
+    EDGE_PLANE_LISTENER_ERROR='plane container is not present; refusing to send the plane admin token to an unverified loopback listener'
+    return 1
+  fi
+  state=$(installer_controlled_docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null) || state=''
+  if [[ $state != running ]]; then
+    EDGE_PLANE_LISTENER_ERROR="plane container $container is ${state:-not inspectable}, not running; refusing to send the plane admin token to an unverified loopback listener"
+    return 1
+  fi
+  mappings=$(installer_controlled_docker port "$container" '8787/tcp' 2>/dev/null) || mappings=''
+  while IFS= read -r mapping; do
+    [[ -n $mapping ]] || continue
+    mapping_host=${mapping%:*}
+    mapping_host=${mapping_host#\[}
+    mapping_host=${mapping_host%\]}
+    [[ ${mapping##*:} == "$port" ]] || continue
+    mapping_host=$(printf '%s' "$mapping_host" | tr '[:upper:]' '[:lower:]')
+    case $mapping_host in
+      0.0.0.0) have_v4=1 ;;
+      ::) have_v6=1 ;;
+      127.0.0.1) have_v4=1 ;;
+      ::1) have_v6=1 ;;
+    esac
+  done <<<"$mappings"
+
+  if (( need_v4 == 1 && have_v4 == 0 )); then
+    EDGE_PLANE_LISTENER_ERROR="plane container $container does not publish IPv4 loopback port $port (docker port: ${mappings:-none}); refusing to send the plane admin token to an unverified loopback listener"
+    return 1
+  fi
+  if (( need_v6 == 1 && have_v6 == 0 )); then
+    EDGE_PLANE_LISTENER_ERROR="plane container $container does not publish IPv6 loopback port $port (docker port: ${mappings:-none}); refusing to send the plane admin token to an unverified loopback listener"
+    return 1
+  fi
+  return 0
+}
+
 edge_plane_api_request() {
   local method=$1
   local path=$2
@@ -1171,6 +1269,14 @@ edge_plane_api_request() {
     EDGE_PLANE_BODY=''
     return 99
   }
+
+  if ! edge_plane_api_listener_verify "$base"; then
+    EDGE_PLANE_RC=98
+    EDGE_PLANE_STATUS=000
+    EDGE_PLANE_ERROR=${EDGE_PLANE_LISTENER_ERROR:-'plane loopback listener could not be verified'}
+    EDGE_PLANE_BODY=''
+    return 98
+  fi
 
   printf 'header = "Authorization: Bearer %s"\n' "$token" >"$config"
   chmod 600 "$config"

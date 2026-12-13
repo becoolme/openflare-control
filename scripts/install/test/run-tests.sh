@@ -5555,7 +5555,11 @@ setup_edge_postcheck_mocks() {
   installer_controlled_docker() {
     case ${1:-} in
       ps)
-        printf 'traefik-container\n'
+        case "$*" in
+          *'com.docker.compose.service=plane'*) printf 'plane-container\n' ;;
+          *'com.docker.compose.service=traefik'*) printf 'traefik-container\n' ;;
+          *) return 0 ;;
+        esac
         ;;
       cp)
         printf '{"le":{"account":{}}}\n' >"$3"
@@ -5565,6 +5569,11 @@ setup_edge_postcheck_mocks() {
         ;;
       inspect)
         printf 'running\n'
+        ;;
+      port)
+        case ${2:-} in
+          plane-container) printf '127.0.0.1:8787\n[::1]:8787\n127.0.0.1:9999\n[::1]:9999\n' ;;
+        esac
         ;;
       *)
         return 0
@@ -5839,6 +5848,149 @@ test_plane_api_base_is_loopback_only() {
   assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://[::1]:8787/api/v1/teams' || return 1
   assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://LOCALHOST:8787/api/v1/teams' || return 1
   unset -f plane_probe_with_base
+}
+
+test_plane_api_listener_identity_fails_closed() {
+  test_begin 'plane admin token is refused unless the running plane container owns the loopback port'
+  use_isolated_install_paths plane-listener
+  setup_edge_postcheck_mocks
+  local curl_log="$TEST_TMP/plane-listener-curl.log"
+  local err="$TEST_TMP/plane-listener.err"
+  local probe_err="$TEST_TMP/plane-listener-probe.err"
+  local rc
+
+  # A stopped plane container leaves its published loopback port free for any
+  # local user to claim. The request must fail before curl ever runs, because
+  # writing the bearer token to the curl config is the disclosure step.
+  : >"$curl_log"
+  if (
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'exited\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    if edge_plane_api_request GET /api/v1/teams; then
+      exit 0
+    else
+      rc=$?
+      printf '%s\n' "${EDGE_PLANE_ERROR:-}" >&2
+      exit "$rc"
+    fi
+  ) >/dev/null 2>"$err"; then
+    test_fail 'plane API request was sent while the plane container was stopped'
+    return 1
+  else
+    rc=$?
+  fi
+  assert_eq 98 "$rc" 'stopped plane refusal code' || return 1
+  grep -Fq 'not running' "$err" || {
+    test_fail "stopped plane refusal did not explain the listener identity: $(cat "$err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "the token-bearing request reached a listener while the plane was stopped: $(cat "$curl_log")"
+    return 1
+  }
+
+  # A running plane is still not enough if the requested loopback port is not
+  # the one Docker publishes for it.
+  : >"$curl_log"
+  if (
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'running\n' ;;
+        port) printf '127.0.0.1:8787\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    INSTALLER_PLANE_API_BASE='http://127.0.0.1:9999' edge_plane_api_request GET /api/v1/teams || rc=$?
+    printf '%s\n' "${EDGE_PLANE_ERROR:-}" >&2
+    exit "${rc:-0}"
+  ) >/dev/null 2>"$err"; then
+    test_fail 'plane API request was sent to an unpublished loopback port'
+    return 1
+  else
+    rc=$?
+  fi
+  assert_eq 98 "$rc" 'unpublished port refusal code' || return 1
+  grep -Fq 'does not publish' "$err" || {
+    test_fail "unpublished port refusal did not explain the port mapping: $(cat "$err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "the token-bearing request reached an unpublished port: $(cat "$curl_log")"
+    return 1
+  }
+
+  # The containers-disable guard probes the tenant projection before the env
+  # rewrite. With a stopped plane and an attacker holding the loopback port,
+  # that lookup must be refused before any tenant allocation or deletion can
+  # be read or acted on.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf 'OPENFLARE_ENABLE_CONTAINERS=1\n' >"$OPENFLARE_ENV_FILE"
+  : >"$curl_log"
+  if (
+    OPENFLARE_ENABLE_CONTAINERS=0
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'exited\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$err"; then
+    test_fail 'containers-disable guard accepted an unverified plane listener'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_ROLLBACK_UNKNOWN' "$err" || {
+    test_fail "containers-disable guard did not fail closed: $(cat "$err")"
+    return 1
+  }
+  grep -Fq 'not running' "$err" || {
+    test_fail "containers-disable guard did not report the listener identity: $(cat "$err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "containers-disable guard queried a foreign listener: $(cat "$curl_log")"
+    return 1
+  }
+
+  # The edge post-check allocates a dummy probe tenant before deleting it. A
+  # foreign listener must not receive that allocation (or any later delete).
+  : >"$curl_log"
+  : >"$probe_err"
+  if (
+    installer_controlled_docker() {
+      case $1 in
+        ps) printf 'plane-container\n' ;;
+        inspect) printf 'exited\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    edge_curl() { printf '%s\n' "$*" >>"$curl_log"; printf '200'; }
+    if ! edge_create_probe_resources; then
+      printf '%s\n' "$EDGE_PROBE_ERROR" >"$probe_err"
+      exit 1
+    fi
+  ) >/dev/null 2>&1; then
+    test_fail 'probe resources were allocated while the plane was stopped'
+    return 1
+  fi
+  grep -Fq 'not running' "$probe_err" || {
+    test_fail "probe allocation was not refused on listener identity: $(cat "$probe_err")"
+    return 1
+  }
+  [[ ! -s $curl_log ]] || {
+    test_fail "probe allocation or cleanup reached a foreign listener: $(cat $curl_log)"
+    return 1
+  }
 }
 
 wait_for_post_exec_ready() {
@@ -6602,13 +6754,26 @@ doctor_test_run() {
       local IFS=' '
       printf 'docker %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
       case $1 in
-        ps) printf '%s\n' "$DOCTOR_TEST_PS" ;;
+        ps)
+          case "$*" in
+            *'{{.Label'*) printf '%s\n' "$DOCTOR_TEST_PS" ;;
+            *'com.docker.compose.service=plane'*) printf 'oa-plane-1\n' ;;
+            *'com.docker.compose.service=traefik'*) printf 'oa-traefik-1\n' ;;
+            *) return 0 ;;
+          esac
+          ;;
         info)
           if [[ $* == *Runtimes* ]]; then
             printf '%s\n' "${DOCTOR_TEST_RUNTIMES:-{\"runc\":{}}}"
           else
             printf '/var/lib/docker\n'
           fi
+          ;;
+        inspect)
+          printf 'running\n'
+          ;;
+        port)
+          printf '127.0.0.1:8787\n'
           ;;
         exec)
           case "$*" in
@@ -9138,6 +9303,7 @@ main() {
   test_edge_postcheck_residual_cleanup_warning_is_explicit
   test_edge_postcheck_hairpin_fallback_is_explicit
   test_plane_api_base_is_loopback_only
+  test_plane_api_listener_identity_fails_closed
   test_dry_run_install_lock_is_read_only
   test_install_lock_concurrency_and_stale_reclaim
   test_updater_exclusion_active_interrupted_and_unknown
