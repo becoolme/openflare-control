@@ -827,6 +827,17 @@ normalize_backup_age_recipients_or_die() {
   OPENFLARE_BACKUP_AGE_RECIPIENTS=$out
 }
 
+# The plaintext acknowledgement means exactly `1`, same as the runner's
+# parseAllowPlaintext: a fat-fingered yes/true must fail input validation here
+# instead of silently keeping the runner's refusal after install.
+validate_backup_allow_plaintext_or_die() {
+  local value=${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-}
+  case $value in
+    ''|1) ;;
+    *) die_input 'E_BACKUP_PLAINTEXT' "OPENFLARE_BACKUP_ALLOW_PLAINTEXT must be exactly 1 or empty (got '${value:0:24}'); plaintext artifacts carry PLANE_SECRETS_KEY, so the acknowledgement spelling is deliberately strict" ;;
+  esac
+}
+
 # Release-evidence sigstore verification knobs. The hatch is a security
 # regression by deliberate operator request only: validate it as strictly as
 # every other boolean so a typo fails input validation instead of silently
@@ -1037,6 +1048,7 @@ validate_input_configuration() {
   normalize_reserved_labels_or_die "$PLANE_RESERVED_WORKER_LABELS"
   PLANE_RESERVED_WORKER_LABELS=$NORMALIZED_LABELS
   normalize_backup_age_recipients_or_die
+  validate_backup_allow_plaintext_or_die
 
   [[ -n ${OPENFLARE_ACME_EMAIL:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_ACME_EMAIL' "$INSTALLER_EXIT_NOINPUT"
   validate_email_or_die "$OPENFLARE_ACME_EMAIL"

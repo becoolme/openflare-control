@@ -157,6 +157,7 @@ doctor_load_config() {
   DOCTOR_CELL_ID=$(doctor_env OF_CELL_ID local)
   DOCTOR_BACKUP_HOURS=$(doctor_env OPENFLARE_BACKUP_SCHEDULE_HOURS 24)
   DOCTOR_AGE_RECIPIENTS=$(doctor_env OPENFLARE_BACKUP_AGE_RECIPIENTS)
+  DOCTOR_BACKUP_ALLOW_PLAINTEXT=$(doctor_env OPENFLARE_BACKUP_ALLOW_PLAINTEXT)
   DOCTOR_INSTALL_DIR=$(doctor_env OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR")
   if [[ -z ${SECRET_PLANE_ADMIN_TOKEN:-} ]]; then
     SECRET_PLANE_ADMIN_TOKEN=$(doctor_env PLANE_ADMIN_TOKEN)
@@ -808,8 +809,13 @@ doctor_check_backup_destinations() {
   fi
 
   if [[ -z $DOCTOR_AGE_RECIPIENTS ]]; then
-    doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: backups are written unencrypted and container volume backups are disabled' \
-      'set an age public key (age1...) in the env file and recreate plane and backup-runner; see docs/backup.zh-CN.md'
+    if [[ $DOCTOR_BACKUP_ALLOW_PLAINTEXT == '1' ]]; then
+      doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty and plaintext is explicitly accepted: system backups are written unencrypted; container volume backups stay disabled' \
+        'prefer an age public key (age1...) in the env file and recreate plane and backup-runner; see docs/backup.zh-CN.md'
+    else
+      doctor_report FAIL backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: the backup runner refuses to start, so no system backups run at all (container volume backups are disabled too)' \
+        'set an age public key (age1...) in the env file — or explicitly accept plaintext with OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1 — and recreate plane and backup-runner; see docs/backup.zh-CN.md'
+    fi
   elif [[ ! $DOCTOR_AGE_RECIPIENTS =~ (^|,)age1[02-9ac-hj-np-z]{58}(,|$) ]]; then
     doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS has no age1... recipient: container volume backups are disabled (SSH recipients cover system backups only)' \
       'add an age X25519 public key (age1...) next to the SSH key and recreate plane; see docs/backup.zh-CN.md'

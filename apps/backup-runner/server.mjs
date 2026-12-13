@@ -1,4 +1,5 @@
 import { effectiveSettings, loadConfig, scheduleDue } from './lib/config.mjs'
+import { encryptionRefusal } from './lib/encryptionPolicy.mjs'
 import {
   ARTIFACT_JOB_ID,
   checksumSidecarName,
@@ -41,9 +42,17 @@ if (config.ageRecipients.length > 0) {
     `[backup-runner] artifacts are age-encrypted to ${config.ageRecipients.length} recipient(s)`
   )
 } else {
+  const refusal = encryptionRefusal({
+    recipients: config.ageRecipients,
+    allowPlaintext: config.allowPlaintext,
+  })
+  if (refusal) {
+    console.error(`[backup-runner] ${refusal}`)
+    process.exit(1)
+  }
   console.warn(
-    '[backup-runner] WARNING: backup artifacts are NOT encrypted. They contain PLANE_SECRETS_KEY, ' +
-      'the signing secret and every stored credential. Set OPENFLARE_BACKUP_AGE_RECIPIENTS.'
+    '[backup-runner] WARNING: backup artifacts are NOT encrypted (BACKUP_ALLOW_PLAINTEXT=1). ' +
+      'They contain PLANE_SECRETS_KEY, the signing secret and every stored credential.'
   )
 }
 

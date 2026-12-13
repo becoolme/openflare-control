@@ -160,6 +160,16 @@ const lines = [
   '# CONSOLE_HOST=localhost    # TLS-profile console hostname',
   '# OF_TLS_EMAIL=you@example.com',
   '',
+  '# --- backups in this generated dev/eval environment ---',
+  '# The backup runner refuses to write plaintext artifacts without an explicit',
+  '# operator choice: they carry PLANE_SECRETS_KEY, so encryption is not opt-in.',
+  '# This generated file exists only for the local dev/evaluation quickstart,',
+  '# where the secrets are throwaway — plaintext is the deliberate dev choice.',
+  '# Production installs (scripts/install.sh) get no such default: set',
+  '# OPENFLARE_BACKUP_AGE_RECIPIENTS to an age public key whose identity stays',
+  '# offline instead, see docs/backup.zh-CN.md.',
+  'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1',
+  '',
 ]
 writeFileSync(target, lines.join('\n'), { mode: 0o600 })
 writeDatabaseUrlSecret(postgresPassword)

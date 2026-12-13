@@ -124,6 +124,17 @@ print_install_summary() {
       printf 'Public TCP: off (enable with install.sh --reconfigure --standalone-public-tcp-address <address>)\n'
     fi
   fi
+  # Backup encryption posture is install-time visible because the runner
+  # refuses to start when neither recipients nor the plaintext
+  # acknowledgement is configured: without this line a default install would
+  # silently end up with no system backups at all.
+  if [[ -n ${OPENFLARE_BACKUP_AGE_RECIPIENTS:-} ]]; then
+    printf 'Backup encryption: age recipients configured\n'
+  elif [[ ${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-} == 1 ]]; then
+    printf 'WARNING: backups are written unencrypted (OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1); every artifact carries PLANE_SECRETS_KEY.\n'
+  else
+    printf 'WARNING: system backups are NOT running — the backup runner refuses to start without age recipients; set OPENFLARE_BACKUP_AGE_RECIPIENTS or explicitly accept plaintext with OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1.\n'
+  fi
   if [[ $INSTALLER_DNS_CHECK_SKIPPED == 1 ]]; then
     printf 'DNS_CHECK_SKIPPED\n'
   fi

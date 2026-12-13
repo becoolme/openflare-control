@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 
+import { parseAllowPlaintext } from './encryptionPolicy.mjs'
+
 /** File-first secret resolution, same contract as every OpenFlare service. */
 const envSecret = (name, env) => {
   const file = env[`${name}_FILE`]
@@ -91,6 +93,9 @@ export function loadConfig(env = process.env) {
     backupDir,
     stateDir,
     ageRecipients,
+    // Explicit plaintext acknowledgement. Without recipients the runner
+    // refuses to start unless this is set — see encryptionPolicy.mjs.
+    allowPlaintext: parseAllowPlaintext(env.BACKUP_ALLOW_PLAINTEXT),
     ageBin: env.BACKUP_AGE_BIN || 'age',
     pg: {
       host: env.PGHOST ?? 'postgres',

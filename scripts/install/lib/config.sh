@@ -70,6 +70,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_SIGSTORE_TRUSTED_ROOT
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
   OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -329,6 +330,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS OF_STANDALONE_PUBLIC_TCP_PORTS
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
   reconfigure_load_env_key OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_AGE_RECIPIENTS
+  reconfigure_load_env_key OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_ALLOW_PLAINTEXT
   reconfigure_load_env_key OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   reconfigure_load_env_key OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_SIGSTORE_TRUSTED_ROOT
   reconfigure_load_env_key OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_BIN
@@ -1274,11 +1276,16 @@ render_env_content() {
   fi
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
   # Public age recipients only; empty means backups are written unencrypted
-  # (the runner and console both warn). The identity never lives on this host.
+  # and the runner refuses to start unless plaintext is explicitly accepted
+  # below. The identity never lives on this host.
   # Single-quoted: ssh recipients contain a space. restore.sh hands this file
   # to compose through --env-file (never a shell source); compose and
   # dotenv_get both strip the quotes.
   content+="OPENFLARE_BACKUP_AGE_RECIPIENTS='${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}'"$'\n'
+  # Plaintext acknowledgement: exactly 1 lets the backup runner write
+  # unencrypted artifacts (they carry PLANE_SECRETS_KEY) without recipients.
+  # Anything else — including a fat-fingered yes/true — keeps the refusal.
+  content+="OPENFLARE_BACKUP_ALLOW_PLAINTEXT='${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-}'"$'\n'
   # Sigstore verification policy is durable operator intent: an installation
   # created with the unsigned-evidence hatch or air-gap verifier overrides
   # must keep exactly that policy across in-panel updates, because the

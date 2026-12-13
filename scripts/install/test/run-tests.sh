@@ -115,7 +115,7 @@ reset_tracked_input_marks() {
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
@@ -1305,6 +1305,35 @@ test_install_summary_reports_standalone_public_tcp() {
     test_fail "summary mentions public TCP while Standalone is disabled: $out"
     return 1
   fi
+
+  # The backup posture is part of the install-time operator surface: the
+  # runner refuses to start when neither recipients nor the plaintext
+  # acknowledgement is configured, so the summary must say so.
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=
+  out=$(print_install_summary)
+  printf '%s\n' "$out" | grep -Fq 'WARNING: system backups are NOT running' || {
+    test_fail "summary lacks the backup refusal warning: $out"
+    return 1
+  }
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
+  out=$(print_install_summary)
+  printf '%s\n' "$out" | grep -Fq 'WARNING: backups are written unencrypted (OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1)' || {
+    test_fail "summary lacks the explicit plaintext warning: $out"
+    return 1
+  }
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+  out=$(print_install_summary)
+  printf '%s\n' "$out" | grep -Fq 'Backup encryption: age recipients configured' || {
+    test_fail "summary lacks the recipients-configured line: $out"
+    return 1
+  }
+  if printf '%s\n' "$out" | grep -Fq 'WARNING: backups'; then
+    test_fail "summary warns about backups while recipients are configured: $out"
+    return 1
+  fi
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=
   set_valid_inputs
 }
 
@@ -1866,6 +1895,31 @@ test_backup_age_recipients() {
   set_valid_inputs
   validate_input_configuration
   assert_eq '' "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'empty stays empty' || return 1
+
+  # The plaintext acknowledgement spelling is deliberately strict: only the
+  # exact string 1 counts, anything else fails input validation instead of
+  # silently keeping the runner's refusal after install.
+  set_valid_inputs
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=yes
+  expect_failure_with 'E_BACKUP_PLAINTEXT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=true
+  expect_failure_with 'E_BACKUP_PLAINTEXT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  assert_content_line "$content" "OPENFLARE_BACKUP_ALLOW_PLAINTEXT='1'" || return 1
+
+  set_valid_inputs
+  unset OPENFLARE_BACKUP_ALLOW_PLAINTEXT
+  validate_input_configuration
+  content=$(render_env_content)
+  assert_content_line "$content" "OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''" || return 1
 }
 
 test_restore_never_sources_archive_env() {
@@ -6756,6 +6810,7 @@ test_doctor_warnings_and_missing_env() {
   sed -i.bak -e 's/^OPENFLARE_BACKUP_AGE_RECIPIENTS=.*/OPENFLARE_BACKUP_AGE_RECIPIENTS=/' \
     -e 's/^OPENFLARE_CLOUDFLARE_EDGE_MODE=.*/OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied/' \
     -e 's#^OPENFLARE_TRAEFIK_TRUSTED_IPS=.*#OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,172.64.0.0/13#' "$OPENFLARE_ENV_FILE"
+  printf 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1\n' >>"$OPENFLARE_ENV_FILE"
   DOCTOR_TEST_DNS=104.16.1.1
   DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[]}}'
   printf 'MemTotal:        1536000 kB\nMemAvailable:     900000 kB\n' >"$DOCTOR_TEST_MEMINFO"
@@ -6763,8 +6818,16 @@ test_doctor_warnings_and_missing_env() {
   assert_eq 0 "$DOCTOR_TEST_RC" "warnings alone keep exit 0 ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^PASS  dns +console console.example.com -> 104.16.1.1 \(Cloudflare edge\)' || return 1
   doctor_test_expect_line '^WARN  memory +total memory 1500 MiB is below the recommended 2 GiB' || return 1
-  doctor_test_expect_line '^WARN  backup-dest +OPENFLARE_BACKUP_AGE_RECIPIENTS is empty' || return 1
+  doctor_test_expect_line '^WARN  backup-dest +OPENFLARE_BACKUP_AGE_RECIPIENTS is empty and plaintext is explicitly accepted' || return 1
   doctor_test_expect_line '^WARN  backup-dest +no enabled offsite destination' || return 1
+
+  doctor_test_fixture doctor-plaintext-refused
+  sed -i.bak -e 's/^OPENFLARE_BACKUP_AGE_RECIPIENTS=.*/OPENFLARE_BACKUP_AGE_RECIPIENTS=/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  printf 'MemTotal:        4028248 kB\nMemFree:          512000 kB\nMemAvailable:    2048000 kB\n' >"$DOCTOR_TEST_MEMINFO"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'refusing backup runner is a doctor failure' || return 1
+  doctor_test_expect_line '^FAIL  backup-dest +OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: the backup runner refuses to start' || return 1
 
   doctor_test_fixture doctor-noenv
   rm -f -- "$OPENFLARE_ENV_FILE"

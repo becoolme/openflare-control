@@ -50,11 +50,11 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 - **诚实语义**：本地产物决定 job 成败；目的地上传失败在该 job 的 uploads 里标红可见，但不会让一个备份「假装不存在」
 - path-style 寻址的手写 SigV4，AWS/R2/MinIO/Backblaze 兼容
 
-## 加密（强烈建议开启）
+## 加密（默认强制）
 
-归档里的 `state/.env` 含 `PLANE_SECRETS_KEY`、签名密钥和 admin token，数据库里的密文配上这把密钥即可全部解开。**未加密的备份一旦泄露（本地卷、S3 桶、运维笔记本），等于整套实例沦陷。**runner 和 console Backups 页都会对未加密备份给出告警。
+归档里的 `state/.env` 含 `PLANE_SECRETS_KEY`、签名密钥和 admin token，数据库里的密文配上这把密钥即可全部解开。**未加密的备份一旦泄露（本地卷、S3 桶、运维笔记本），等于整套实例沦陷。**因此未配置收件人时 backup-runner **拒绝启动**——写明文不是一种可以忘记关掉的默认——除非运维显式设置 `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1`（只有精确的 `1` 算数）承认这一选择。console Backups 页仍会对开启加密前遗留的明文归档给出告警。
 
-开启方式是 [age](https://age-encryption.org) 公钥加密：主机上只放**公钥**，私钥（identity）离线保存。
+加密方式是 [age](https://age-encryption.org) 公钥加密：主机上只放**公钥**，私钥（identity）离线保存。
 
 ```bash
 # 1. 在主机之外（运维笔记本 / 密码管理器 / 硬件密钥）生成 identity
@@ -66,6 +66,7 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 
 - 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档文件；S3 副本上传的就是密文。打包前的输入（pg_dump、state 副本）在 backup-data 卷上的 0700 暂存目录 `.work-<id>` 里，任务结束即删除，runner 被强杀遗留的暂存目录在下次启动时清理
 - 配置了收件人但 age 不可用 / 收件人无效时 runner **启动即失败**，绝不静默回退到明文
+- 未配置收件人时 runner 同样**拒绝启动**——除非 `.env` 里显式设置了 `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1`（安装器只接受精确的 `1`，`yes`/`true` 之类会在安装校验时直接报错）；`of` doctor 对未做选择的安装报 FAIL，对显式明文报 WARN
 - 安装器拒绝把 identity（`AGE-SECRET-KEY-...`）写进配置；也不要把 identity 放进 `state/`——它本身就在备份里
 - 建议至少两个收件人（例如一把日常 key + 一把锁在保险柜里的 break-glass key），丢失全部 identity 意味着加密备份无法恢复
 - 开启前产生的旧备份仍是明文（console 会提示数量），按保留策略自然淘汰，或在 Backups 页手动删除；已上传到 S3 的旧明文对象需在桶里自行删除
