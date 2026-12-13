@@ -32,10 +32,20 @@
  * authorizationError even with rejectUnauthorized=false, so the probe reads
  * the certificate, the chain verdict and the hostname verdict from a single
  * connection instead of paying for two.
+ *
+ * Egress guard: a verified hostname's DNS answers are tenant-controlled, so
+ * every resolved address is vetted before it is dialed. By default only
+ * globally routable addresses are probed (`globallyRoutableIp`, the shared
+ * `public` egress policy); a hostname that resolves only to private,
+ * loopback, link-local or metadata addresses is refused without any
+ * connection attempt instead of completing a handshake with an internal
+ * service. Hermetic and split-horizon test lanes whose edge legitimately
+ * lives on a private network opt out explicitly (see TlsProbeConfig).
  */
 import { lookup, Resolver } from 'node:dns/promises'
 import { connect, checkServerIdentity, rootCertificates } from 'node:tls'
 import type { ConnectionOptions, TLSSocket } from 'node:tls'
+import { globallyRoutableIp, type AddressGuard } from './outboundUrl.js'
 
 export type TlsProbeErrorKind =
   | 'dns'
@@ -46,6 +56,7 @@ export type TlsProbeErrorKind =
   | 'cert-mismatch'
   | 'cert-untrusted'
   | 'no-cert'
+  | 'blocked'
   | 'other'
 
 export interface TlsProbeSuccess {
@@ -82,6 +93,27 @@ export interface TlsProbeConfig {
    * always apply; these are appended, matching the way Traefik's own
    * caCertificates extend rather than replace verification. */
   ca?: string | undefined
+  /** Decides whether a resolved address may be dialed. Production composition
+   * leaves this unset, so only globally routable addresses are probed.
+   * Hermetic test lanes inject a permissive guard for their loopback servers;
+   * the plane composition widens it to private-network addresses only when
+   * the operator sets PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES=1 for a
+   * private test or split-horizon lane. Never widen this for a deployment
+   * where tenants control the probed DNS answers. */
+  addressGuard?: AddressGuard | undefined
+}
+
+/**
+ * Keep only the resolved addresses the guard allows. The probe dials the
+ * vetted address directly (with the hostname as SNI), so filtering here —
+ * between resolution and connect — leaves no second lookup for a rebinding
+ * answer to slip through.
+ */
+export function filterProbeAddresses(
+  addresses: readonly string[],
+  addressGuard: AddressGuard = globallyRoutableIp
+): string[] {
+  return addresses.filter((address) => addressGuard(address))
 }
 
 export const DEFAULT_TLS_PROBE_TIMEOUT_MS = 8000
@@ -543,6 +575,7 @@ function failureRank(kind: TlsProbeErrorKind): number {
     case 'connect':
       return 2
     case 'dns':
+    case 'blocked':
       return 1
     default:
       return 0
@@ -596,8 +629,27 @@ export async function probeHostnameTls(
       certExpiresAt: null,
     }
   }
+  // The hostname's owner controls these DNS answers, so an address is dialed
+  // only when the egress guard allows it. When no answer is allowed the
+  // probe refuses before any handshake: completing one against a private,
+  // loopback, link-local or metadata address would leak that service's
+  // certificate to the hostname owner.
+  const allowedAddresses = filterProbeAddresses(
+    addresses,
+    config.addressGuard ?? globallyRoutableIp
+  )
+  if (allowedAddresses.length === 0) {
+    return {
+      ok: false,
+      kind: 'blocked',
+      // Deliberately no addresses in the message: with a pinned
+      // split-horizon resolver the answers may be operator-internal.
+      error: 'DNS resolution returned only non-public addresses — refusing to probe',
+      certExpiresAt: null,
+    }
+  }
   const outcomes: AttemptOutcome[] = []
-  for (const address of addresses.slice(0, MAX_ADDRESSES)) {
+  for (const address of allowedAddresses.slice(0, MAX_ADDRESSES)) {
     const outcome = await attemptOnce(hostname, address, config)
     if (outcome.ok) {
       // verifyPeerCert only passes when a readable, in-window certificate was

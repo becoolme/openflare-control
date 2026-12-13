@@ -48,14 +48,16 @@ outputs:
   password:
     kind: password
     env: MYSQL_ROOT_PASSWORD
+  # No public URL or client hint: public TCP is a raw host-port splice with no
+  # TLS termination, so a generated public connection string would hand the
+  # root password to a channel a network attacker can downgrade. In-cell use
+  # stays available over the private network where the cell boundary guards it.
   url:
     kind: url
     internal: mysql://root:${password}@${host}:${port}/${database}
-    public: mysql://root:${password}@${publicHost}:${publicPort}/${database}
   cli:
     kind: command
     internal: mysql -h ${host} -P ${port} -u root -p'${password}' ${database}
-    public: mysql -h ${publicHost} -P ${publicPort} -u root -p'${password}' ${database}
   environment:
     DATABASE_URL: url
 # Root stays reachable because the database is a network service inside the

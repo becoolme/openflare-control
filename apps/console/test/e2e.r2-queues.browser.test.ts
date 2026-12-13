@@ -661,7 +661,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(await publicLink.getAttribute('href')).toBe(url)
     expect(await publicLink.getAttribute('target')).toBe('_blank')
     await viewer.getByRole('button', { name: `Copy public URL for ${managed}` }).click()
-    await expect.poll(() => toast(page, `copied ${url}`).isVisible(), T).toBe(true)
+    // the toast is a fixed label by design — the URL itself is verified through the clipboard, never echoed on screen
+    await expect.poll(() => toast(page, 'copied').isVisible(), T).toBe(true)
     await viewer.getByRole('button', { name: 'Close' }).click()
 
     // Delete is available in place and returns the operator to the bucket list.

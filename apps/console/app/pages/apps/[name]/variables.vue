@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'variables' }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'variables' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

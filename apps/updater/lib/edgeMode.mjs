@@ -64,14 +64,17 @@ export function edgeModeState(envText) {
   }
 }
 
-async function timedFetch(url, init) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), CF_API_TIMEOUT_MS)
-  try {
-    return await fetch(url, { ...init, signal: controller.signal })
-  } finally {
-    clearTimeout(timer)
-  }
+// Exported for the deadline regression test; the timeout parameter exists
+// only so the test does not wait out the production 30 seconds. One signal
+// covers the whole exchange — headers AND body: undici aborts an in-flight
+// body stream when the signal fires, while the previous manual controller
+// was cleared as soon as the header phase resolved, so a peer that sent
+// headers promptly and then stalled the body held the edge-mode job
+// non-terminal forever, and every later mutating updater request 409ed
+// behind it. AbortSignal.timeout needs no cleanup: firing after completion
+// is a no-op and the runtime does not hold the process open for it.
+export function timedFetch(url, init, timeoutMs = CF_API_TIMEOUT_MS) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
 }
 
 export async function performEdgeModeSwitch(job, store, options) {

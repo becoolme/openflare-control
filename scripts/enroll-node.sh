@@ -33,14 +33,49 @@ ADMIN="$(secret PLANE_ADMIN_TOKEN)"
 [ -n "$ADMIN" ] || die "PLANE_ADMIN_TOKEN(_FILE) is required"
 PLANE_URL="${PLANE_URL:-http://127.0.0.1:8787}"
 command -v curl >/dev/null || die "curl is required"
-command -v python3 >/dev/null || die "python3 is required for JSON assembly"
+command -v python3 >/dev/null || die "python3 is required for JSON assembly and URL validation"
+
+validate_plane_url() {
+  python3 - "$1" <<'PY'
+import sys
+from urllib.parse import urlsplit
+
+raw = sys.argv[1]
+if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in raw):
+    raise SystemExit(1)
+try:
+    parsed = urlsplit(raw)
+    parsed.port
+except ValueError:
+    raise SystemExit(1)
+
+if raw.startswith("https://"):
+    raise SystemExit(0 if parsed.hostname else 1)
+if not raw.startswith("http://"):
+    raise SystemExit(1)
+if parsed.username is not None or parsed.password is not None:
+    raise SystemExit(1)
+raise SystemExit(0 if parsed.hostname in {"127.0.0.1", "::1", "localhost"} else 1)
+PY
+}
+
+PLANE_URL_REQUIREMENTS='PLANE_URL must use https, or use http only with an exact loopback host (127.0.0.1, [::1], localhost) and no userinfo'
+validate_plane_url "$PLANE_URL" || die "$PLANE_URL_REQUIREMENTS"
+case "$PLANE_URL" in
+  https://*) PLANE_PROTO='=https' ;;
+  http://*) PLANE_PROTO='=http' ;;
+  *) die "$PLANE_URL_REQUIREMENTS" ;;
+esac
 
 api() {
   local method="$1" path="$2" body="${3:-}"
   # The bearer token goes to curl on stdin (`-H @-`, curl 7.55+), never in
   # argv: process arguments are readable by every local user through `ps`
   # and /proc/<pid>/cmdline.
-  local args=(-fsS -X "$method" -H @- -H 'content-type: application/json')
+  local args=(
+    -fsS -X "$method" -H @- -H 'content-type: application/json'
+    --proto "$PLANE_PROTO" --proto-redir "$PLANE_PROTO"
+  )
   [ -n "$body" ] && args+=(-d "$body")
   printf 'authorization: Bearer %s\n' "$ADMIN" | curl "${args[@]}" "${PLANE_URL}${path}"
 }

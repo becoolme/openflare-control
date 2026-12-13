@@ -57,6 +57,15 @@ maybe('containers API e2e', () => {
 
   const setCapabilities = (cellId: string, caps: Record<string, boolean> | null) =>
     pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [cellId, caps])
+  // What the fixture cells have acked with: null capabilities fail closed
+  // (#911), so a container-declaring version needs the reported bits.
+  const BASE_CAPS = {
+    cron: true,
+    assets: true,
+    containers: true,
+    containerInstanceTypes: true,
+    containerMaxInstances: true,
+  }
 
   async function provisionCell(cellId: string) {
     await pool.query(
@@ -117,6 +126,8 @@ maybe('containers API e2e', () => {
     })
     await provisionCell(cell)
     await provisionCell(otherCell)
+    await setCapabilities(cell, BASE_CAPS)
+    await setCapabilities(otherCell, BASE_CAPS)
     for (const teamId of [team, otherTeam])
       expect((await call('POST', '/api/v1/teams', { teamId, name: teamId })).status).toBe(201)
   })
@@ -392,7 +403,7 @@ maybe('containers API e2e', () => {
         baseVersionId,
         jsonVars: { FLAGS: { beta: true } },
       }
-    ).finally(() => setCapabilities(cell, null))
+    ).finally(() => setCapabilities(cell, BASE_CAPS))
     expect(edited.status, JSON.stringify(edited.body)).toBeLessThan(300)
     const list = await call('GET', `/api/v1/cells/${cell}/containers`)
     expect(list.body.data.containers).toHaveLength(1)
@@ -447,7 +458,7 @@ maybe('containers API e2e', () => {
       expect(activate.status).toBe(409)
       expect(activate.body.error.message).toContain('containers')
     } finally {
-      await setCapabilities(cell, null)
+      await setCapabilities(cell, BASE_CAPS)
     }
     const listed = (await call('GET', `/api/v1/cells/${cell}/containers`)).body.data.containers
     expect(listed.map((c: any) => c.workerName)).toEqual(['sandbox'])
@@ -514,7 +525,7 @@ maybe('containers API e2e', () => {
       )
       expect(activated.status, JSON.stringify(activated.body)).toBe(200)
     } finally {
-      await setCapabilities(cell, null)
+      await setCapabilities(cell, BASE_CAPS)
     }
     const ambiguous = await call('GET', `${detailPath}/Sandbox`)
     expect(ambiguous.status).toBe(409)

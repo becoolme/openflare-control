@@ -71,7 +71,9 @@ export const TLS_RENEWAL_OVERDUE_MS = 14 * 86_400_000
 
 /** Failures that can legitimately still be DNS propagation or in-flight ACME
  * issuance. Certificate-content failures are never transitional: a wrong,
- * expired or untrusted certificate is already broken for real clients. */
+ * expired or untrusted certificate is already broken for real clients. A
+ * `blocked` verdict (the hostname resolves only to non-public addresses) is
+ * likewise concrete, not transitional, and fails immediately. */
 const PROGRESS_CONSISTENT_KINDS: ReadonlySet<TlsProbeErrorKind> = new Set([
   'dns',
   'connect',

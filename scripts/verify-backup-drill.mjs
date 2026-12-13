@@ -68,7 +68,7 @@ export async function verifyBackupDrill({ api, waitFor, composeArgs, plane, admi
     // The drill untars inside the stack, which by design holds no identity.
     throw new Error(
       `artifact ${job.artifactFile} is age-encrypted: this drill verifies an unencrypted stack only — ` +
-        'run it with OPENFLARE_BACKUP_AGE_RECIPIENTS empty, and verify encrypted restores with scripts/restore.sh --identity'
+        'run it with OPENFLARE_BACKUP_AGE_RECIPIENTS empty and OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1, and verify encrypted restores with scripts/restore.sh --identity'
     )
   }
   assert.match(job.artifactFile, /^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz$/)
