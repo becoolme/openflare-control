@@ -6931,6 +6931,37 @@
       "parserCases": []
     },
     {
+      "id": "runtime-settings",
+      "owner": "runtime-settings",
+      "api": [
+        {
+          "key": "GET /api/v1/system/settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/system/settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "runtime-settings",
+          "source": "contract/definitions/runtime-settings.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": []
+    },
+    {
       "id": "secrets",
       "owner": "secrets",
       "api": [

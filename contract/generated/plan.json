@@ -8398,6 +8398,113 @@
     },
     {
       "schemaVersion": 1,
+      "id": "runtime-settings",
+      "version": 1,
+      "owner": "runtime-settings",
+      "operations": [
+        {
+          "id": "system.settings.get",
+          "method": "GET",
+          "path": "/api/v1/system/settings",
+          "owner": "runtime-settings",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "admin/runtimeSettings.ts#registerRuntimeSettings",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/runtimeSettings.e2e.test.ts"
+          ],
+          "description": "Administrator runtime configuration with per-group revision checks and write-only credentials."
+        },
+        {
+          "id": "system.settings.put",
+          "method": "PUT",
+          "path": "/api/v1/system/settings",
+          "owner": "runtime-settings",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "admin/runtimeSettings.ts#registerRuntimeSettings",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/runtimeSettings.e2e.test.ts"
+          ],
+          "description": "Administrator runtime configuration with per-group revision checks and write-only credentials."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "system.settings.put",
+          "method": "PUT",
+          "path": "/api/v1/system/settings",
+          "owner": "runtime-settings",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "io": "body",
+          "fields": [
+            "changes.*",
+            "group",
+            "revision"
+          ],
+          "evidence": "apps/plane/src/runtimeSettings.e2e.test.ts"
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "system.settings.get",
+          "method": "GET",
+          "path": "/api/v1/system/settings",
+          "owner": "runtime-settings",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "groups[].id",
+            "groups[].title",
+            "groups[].revision",
+            "groups[].fields[].key",
+            "groups[].fields[].label",
+            "groups[].fields[].kind",
+            "groups[].fields[].min",
+            "groups[].fields[].max",
+            "groups[].fields[].step",
+            "groups[].fields[].options[]",
+            "groups[].fields[].configured",
+            "groups[].fields[].value"
+          ],
+          "evidence": "apps/plane/src/runtimeSettings.e2e.test.ts"
+        },
+        {
+          "operation": "system.settings.put",
+          "method": "PUT",
+          "path": "/api/v1/system/settings",
+          "owner": "runtime-settings",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "groups[].id",
+            "groups[].title",
+            "groups[].revision",
+            "groups[].fields[].key",
+            "groups[].fields[].label",
+            "groups[].fields[].kind",
+            "groups[].fields[].min",
+            "groups[].fields[].max",
+            "groups[].fields[].step",
+            "groups[].fields[].options[]",
+            "groups[].fields[].configured",
+            "groups[].fields[].value"
+          ],
+          "evidence": "apps/plane/src/runtimeSettings.e2e.test.ts"
+        }
+      ],
+      "file": "runtime-settings.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "step-up",
       "version": 1,
       "owner": "step-up",
@@ -10653,6 +10760,36 @@
       "owner": "queues"
     },
     {
+      "id": "system.settings.get",
+      "method": "GET",
+      "path": "/api/v1/system/settings",
+      "owner": "runtime-settings",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/runtimeSettings.ts#registerRuntimeSettings",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/runtimeSettings.e2e.test.ts"
+      ],
+      "description": "Administrator runtime configuration with per-group revision checks and write-only credentials."
+    },
+    {
+      "id": "system.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/system/settings",
+      "owner": "runtime-settings",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/runtimeSettings.ts#registerRuntimeSettings",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/runtimeSettings.e2e.test.ts"
+      ],
+      "description": "Administrator runtime configuration with per-group revision checks and write-only credentials."
+    },
+    {
       "id": "step-up.actions.list",
       "method": "GET",
       "path": "/api/v1/auth/step-up/actions",
@@ -11136,6 +11273,18 @@
       {
         "surface": "zod-operation-body",
         "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+        "path": "<root>",
+        "reason": "required complex field prevents generated valid fixture"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "PUT /api/v1/system/settings",
+        "path": "changes.*",
+        "reason": "record-keyed field requires key-shape fixtures"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "PUT /api/v1/system/settings",
         "path": "<root>",
         "reason": "required complex field prevents generated valid fixture"
       }
@@ -348617,6 +348766,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "4acbb2c7f0b533c5063fb0957e60befcc7b9949171e78cd93001b4bd19e29228",
-  "planDigest": "ae24be9e055c966718b64d5daa6d82543f40ee6100d771cf6c28ea64aceed24f"
+  "definitionsDigest": "4128fbaa6684e578901b4794d67faba52d389e9450f62b0523ab70126d151525",
+  "planDigest": "6be1206b52ca73c9675c3241692799a43fed714f9f349f82e1c070133f01bc3b"
 }

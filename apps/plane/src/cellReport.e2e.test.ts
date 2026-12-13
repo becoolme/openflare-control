@@ -1116,4 +1116,130 @@ maybe('cell report e2e', () => {
     })
     expect((await call('DELETE', `/api/v1/cells/${other}`)).status).toBe(200)
   })
+
+  it('strips team labels and tenant usage the reporting cell does not own', async () => {
+    const scopedCell = `scope-${suffix}`
+    const victim = `victim-${suffix}`
+    const ctrId = `ctr-${suffix}`
+    const scopedWorker = `${team}:scope-${suffix}`
+    const emptyHistogram = { count: 0, sumSeconds: 0, buckets: [] }
+    await provisionCellToken(scopedCell)
+    await pool.query(
+      'insert into plane_teams (team_id, name) values ($1,$2) on conflict do nothing',
+      [team, team]
+    )
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [victim, victim])
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [scopedWorker, team, scopedCell, 'scope']
+    )
+    await pool.query(`insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)`, [
+      `prj_${suffix}`,
+      team,
+      'metrics-fixture',
+    ])
+    await pool.query(
+      `insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)`,
+      [`env_${suffix}`, `prj_${suffix}`, 'production']
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [ctrId, team, scopedCell, `env_${suffix}`, 'fixture']
+    )
+    try {
+      const sampledAtMs = Date.now()
+      const report = {
+        schemaVersion: 1,
+        cellId: scopedCell,
+        sampledAtMs,
+        windowMs: 30_000,
+        pods: [
+          {
+            podId: 'pod-scope',
+            bootId: 'boot-scope',
+            windowMs: 30_000,
+            firstSample: false,
+            reset: false,
+            workers: [
+              {
+                workerId: scopedWorker,
+                requests: 1,
+                errorRequests: 0,
+                serverErrors: 0,
+                exceptions: 0,
+                requestBytes: 0,
+                responseBytes: 0,
+                inflight: 0,
+                requestDuration: emptyHistogram,
+              },
+            ],
+            tenants: [
+              { tenantId: team, cpuSeconds: 0.25, memoryRssBytes: 1024, doStorage: [] },
+              { tenantId: victim, cpuSeconds: 42, memoryRssBytes: 1024, doStorage: [] },
+            ],
+            launches: { ready: 0, failed: 0 },
+            wakes: { ok: 0, failed: 0 },
+            wakeSeconds: emptyHistogram,
+          },
+        ],
+        containers: [
+          {
+            containerId: ctrId,
+            teamId: victim,
+            instance: 'i-1',
+            sampledAtMs,
+            cpuSeconds: 3,
+          },
+          {
+            containerId: 'ctr-never-existed',
+            teamId: victim,
+            instance: 'i-2',
+            sampledAtMs,
+            cpuSeconds: 3,
+          },
+        ],
+      }
+      const ingested = await call('POST', `/api/internal/clusters/${scopedCell}/of/metrics`, report)
+      expect(ingested.status).toBe(200)
+      expect(ingested.body.data.stored).toBe(true)
+      expect(ingested.body.data.dropped).toEqual({
+        workers: 0,
+        tenants: 1,
+        doStorage: 0,
+        d1: 0,
+        durableObjects: 0,
+        workflows: 0,
+        containers: 1,
+      })
+
+      expect(metricsStore.latestTs('tenant', { cell: scopedCell, tenant_id: victim })).toBeNull()
+      expect(metricsStore.latestTs('tenant', { cell: scopedCell, tenant_id: team })).toBe(
+        sampledAtMs
+      )
+      expect(
+        metricsStore.latestTs('container', {
+          cell: scopedCell,
+          container_id: ctrId,
+          team_id: victim,
+        })
+      ).toBeNull()
+      expect(
+        metricsStore.latestTs('container', { cell: scopedCell, container_id: ctrId, team_id: team })
+      ).toBe(sampledAtMs)
+      expect(
+        metricsStore.latestTs('container', { cell: scopedCell, container_id: 'ctr-never-existed' })
+      ).toBeNull()
+      const billing = await pool.query(
+        'select count(*)::int as n from plane_team_cpu_usage where team_id=$1 and cell_id=$2',
+        [victim, scopedCell]
+      )
+      expect(billing.rows[0].n).toBe(0)
+    } finally {
+      await pool.query('delete from plane_containers where container_id=$1', [ctrId])
+      await pool.query('delete from plane_projects where project_id=$1', [`prj_${suffix}`])
+      await pool.query('delete from plane_workers where id=$1', [scopedWorker])
+      await pool.query('delete from plane_teams where team_id=$1', [victim])
+    }
+  })
 })

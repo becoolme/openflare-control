@@ -301,6 +301,7 @@ const ACTION_OVERRIDES: Record<string, string> = {
     'worker.activate',
   'POST /api/v1/cells/:cellId/workers': 'worker.create',
   'GET /api/v1/backups/:id/download': 'backup.download',
+  'PUT /api/v1/system/settings': 'system.settings.update',
   'PUT /api/v1/backups/settings': 'backup.settings.set',
   'PUT /api/v1/backups/volumes/policies': 'backup.volume_policy.set',
   'DELETE /api/v1/backups/volumes/policies': 'backup.volume_policy.delete',

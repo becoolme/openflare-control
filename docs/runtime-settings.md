@@ -13,11 +13,48 @@ a settings API.
 | Area                        | Current behavior                                                                                                                            | Next action                                                                                                                                                                                        |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | PostgreSQL and MySQL        | Expose or edit a public port in the container overview. The URL and command are opt-in per allocation.                                      | No environment switch. This governs display only. The server and client still control TLS.                                                                                                         |
-| Worker logging              | Worker preferences exist. The instance policy is visible in the logs UI.                                                                    | Edit the instance ceiling separately. A worker cannot override a disabled capture policy.                                                                                                          |
+| Worker logging              | Worker preferences exist. Instance policy is editable in System settings.                                                                   | Keep the instance ceiling separate. A worker cannot override a disabled capture policy.                                                                                                            |
 | Edge mode and scale to zero | [Settings](../apps/console/app/pages/settings.vue) submits updater jobs for `OPENFLARE_CLOUDFLARE_EDGE_MODE` and `OPENFLARE_SCALE_TO_ZERO`. | Reuse the existing controls. Add `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` to the same form. [Updater](../apps/updater/lib/scaleZero.mjs) still writes the env file. Live changes require Runtime support. |
 | Service capabilities        | Installer selects `OPENFLARE_ENABLE_CONTAINERS`, `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` and Compose profiles.                             | Show installed capabilities and prerequisites. Adding services remains a deployment operation.                                                                                                     |
 
-## First migrations within the plane
+## Live settings
+
+Administrators can open **Settings → System settings** and choose Log privacy,
+Alert thresholds, Data retention, Metric retention, Outgoing mail or Console
+sessions. Each group starts with the plane's effective environment defaults.
+Saving persists that entire group encrypted under the plane secrets key.
+Saved groups override the defaults on restart. Retain the secrets key for
+recovery. Environment values still need to pass startup validation.
+
+Changes take effect on the handling replica immediately and on other healthy
+replicas within one refresh cycle (5 seconds plus query time). Log policy
+applies to new records, alerts on the next evaluation, retention at cleanup,
+mail on the next delivery and absolute lifetimes at session creation. Idle timeouts also apply on session renewal. Existing
+records are not rewritten. Zero has field-specific meanings. In particular,
+zero build images keeps only active or non-terminal images. Shortening
+retention can permanently remove data at the next cleanup.
+
+GET and PUT `/api/v1/system/settings` require a master principal. PUT accepts
+a group ID, its revision and a map of changed fields. Reload on 409.
+SMTP passwords are write-only. Changing the destination, authentication user
+or TLS mode requires supplying the password again or clearing it.
+
+### Adding a group
+
+Register defaults, labels, field validators, optional cross-field checks and
+a synchronous apply function in [settingGroups.ts](../apps/plane/src/settingGroups.ts).
+Use stable IDs. Always validate before saving. Apply should only swap local
+policy, never perform I/O. [RuntimeSettings](../apps/plane/src/runtimeSettings.ts)
+handles persistence, optimistic concurrency, replica refresh and secret masking.
+The [console form](../apps/console/app/components/RuntimeSettings.vue) renders
+the field descriptions. Exercise the actual consumer and a second replica.
+Use a separate operation for changes requiring a deployment or external job.
+
+## Plane migration inventory
+
+The first six groups above are implemented. The table also lists remaining
+timer, collection and certificate controls. Only the certificate warning
+threshold has moved so far among the certificate settings.
 
 Use instance-admin permissions for global policy. Where resource overrides
 are allowed, show the effective value and its origin. Never change existing

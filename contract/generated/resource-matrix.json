@@ -240,6 +240,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.runtime-settings.references",
+    "layer": "resource-catalog",
+    "resource": "runtime-settings",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.secrets-store.references",
     "layer": "resource-catalog",
     "resource": "secrets-store",

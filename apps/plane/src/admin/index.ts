@@ -1,3 +1,4 @@
+import { registerRuntimeSettings } from './runtimeSettings.js'
 import { authorizeMember, registerMembers } from './members.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
@@ -234,6 +235,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerGitDetectionPreview(app, normalizedDeps)
   registerEdge(app, normalizedDeps)
   // Before registerBackups: its /backups/:id would capture settings/volumes.
+  registerRuntimeSettings(app, normalizedDeps)
   registerVolumeBackups(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
