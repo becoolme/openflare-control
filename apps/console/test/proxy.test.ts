@@ -149,6 +149,45 @@ describe('createProxy', () => {
     up.srv.close()
   })
 
+  it('never relays client-controlled forwarding headers; the vouched address wins', async () => {
+    const up = await fakeUpstream()
+    const proxy = createProxy({ planeUrl: up.url, adminToken: 'adm' })
+    const res = await callProxy(proxy, {
+      method: 'GET',
+      headers: {
+        'x-forwarded-for': '9.9.9.9',
+        forwarded: 'for=9.9.9.9;host=spoofed.example',
+        'x-real-ip': '9.9.9.9',
+        'x-forwarded-host': 'spoofed.example',
+        'x-forwarded-proto': 'https',
+      },
+    })
+    expect(res.status).toBe(200)
+    // The forged address is gone from every forwarding channel upstream …
+    expect(up.seen.headers.forwarded).toBeUndefined()
+    expect(up.seen.headers['x-real-ip']).toBeUndefined()
+    expect(up.seen.headers['x-forwarded-host']).toBeUndefined()
+    expect(up.seen.headers['x-forwarded-proto']).toBeUndefined()
+    // … and x-forwarded-for carries only the address the console itself
+    // resolved for this hop (the real peer), never the client copy.
+    expect(up.seen.headers['x-forwarded-for']).toBe('127.0.0.1')
+    up.srv.close()
+  })
+
+  it('trustProxy mode still writes only the console-resolved address', async () => {
+    const up = await fakeUpstream()
+    const proxy = createProxy({ planeUrl: up.url, adminToken: 'adm', trustProxy: true })
+    const res = await callProxy(proxy, {
+      method: 'GET',
+      headers: { 'x-forwarded-for': '9.9.9.9, 203.0.113.7' },
+    })
+    expect(res.status).toBe(200)
+    // clientIp() picks the last inbound hop (what the front proxy appended);
+    // the point is the rewrite — never a verbatim relay of the client header.
+    expect(up.seen.headers['x-forwarded-for']).toBe('203.0.113.7')
+    up.srv.close()
+  })
+
   it('GET sends no body; upstream failure maps to 502', async () => {
     const up = await fakeUpstream()
     const proxy = createProxy({ planeUrl: up.url, adminToken: 'adm' })
