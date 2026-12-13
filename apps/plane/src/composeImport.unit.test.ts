@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSecretsCipher } from './secretsCipher.js'
 import { composeRevision, composeRevisionMatches } from './composeRevision.js'
+import { OF_MAX_CONTAINER_ENV, OF_MAX_CONTAINER_VOLUMES } from 'openflare-control'
 import {
   COMPOSE_ALLOWED_BIND_ROOT,
   composeProjectSlug,
@@ -238,6 +239,97 @@ services:
         expect.objectContaining({ code: 'compose_profile_skipped', severity: 'warning' }),
       ])
     )
+  })
+})
+
+describe('compose import resource caps', () => {
+  const envService = (entries: readonly string[]) =>
+    `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    environment:\n${entries
+      .map((entry) => `      - ${entry}`)
+      .join('\n')}\n`
+
+  it('rejects environment floods as soon as the cap is crossed', () => {
+    // Thousands of unique entries: parsing must stop at the cap instead of
+    // scanning the growing output list once per entry. The invalid entry and
+    // the second service sit behind the cap-crossing point: the invalid one
+    // must never be evaluated, while the other service is still folded.
+    const entries = Array.from({ length: 5000 }, (_, index) => `VAR_${index}=v${index}`)
+    entries.push('an entry without equals sign')
+    const yaml = envService(entries) + `  other:\n    image: example/other:1\n    ports: ["9090"]\n`
+    const issues = errorsOf(yaml)
+    expect(issues.filter((issue) => issue.code === 'compose_env_too_many')).toHaveLength(1)
+    expect(issues.some((issue) => issue.code === 'compose_env_passthrough_unsupported')).toBe(false)
+    expect(servicesOf(yaml).some((service) => service.name === 'other')).toBe(true)
+  })
+
+  it('accepts exactly the environment cap in order', () => {
+    const entries = Array.from(
+      { length: OF_MAX_CONTAINER_ENV },
+      (_, index) => `VAR_${index}=v${index}`
+    )
+    const folded = servicesOf(envService(entries))
+    const api = folded.find((service) => service.name === 'api')!
+    expect(api.env).toHaveLength(OF_MAX_CONTAINER_ENV)
+    expect(api.env[0]).toEqual({ name: 'VAR_0', value: 'v0' })
+    expect(api.env.at(-1)).toEqual({
+      name: `VAR_${OF_MAX_CONTAINER_ENV - 1}`,
+      value: `v${OF_MAX_CONTAINER_ENV - 1}`,
+    })
+    expect(errorsOf(envService(entries))).toHaveLength(0)
+  })
+
+  it('keeps last-wins ordering for duplicate environment names', () => {
+    const yaml = envService(['FIRST=one', 'SECOND=two', 'FIRST=three'])
+    const api = servicesOf(yaml).find((service) => service.name === 'api')!
+    expect(api.env).toEqual([
+      { name: 'SECOND', value: 'two' },
+      { name: 'FIRST', value: 'three' },
+    ])
+    expect(warningsOf(yaml).some((issue) => issue.code === 'compose_env_duplicate')).toBe(true)
+  })
+
+  it('duplicated names do not count towards the environment cap', () => {
+    // cap + 1 entries but only cap unique names: no overflow, matching the
+    // previous final-count semantics exactly.
+    const entries = Array.from({ length: OF_MAX_CONTAINER_ENV - 1 }, (_, index) => `V${index}=x`)
+    entries.push('REPEATED=one', 'REPEATED=two')
+    expect(entries).toHaveLength(OF_MAX_CONTAINER_ENV + 1)
+    const issues = errorsOf(envService(entries))
+    expect(issues.some((issue) => issue.code === 'compose_env_too_many')).toBe(false)
+    const api = servicesOf(envService(entries)).find((service) => service.name === 'api')!
+    expect(api.env).toHaveLength(OF_MAX_CONTAINER_ENV)
+    expect(api.env.at(-1)).toEqual({ name: 'REPEATED', value: 'two' })
+  })
+
+  it('rejects volume floods as soon as the cap is crossed', () => {
+    // Far more volume entries than the cap: parsing stops at the cap, so the
+    // duplicate-target probe behind the cap-crossing point is never evaluated.
+    const entries = Array.from({ length: 200 }, (_, index) => `      - vol${index}:/data${index}`)
+    entries.push('      - probe:/data0')
+    const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    volumes:\n${entries.join(
+      '\n'
+    )}\n`
+    const issues = errorsOf(yaml)
+    expect(issues.filter((issue) => issue.code === 'compose_volumes_too_many')).toHaveLength(1)
+    expect(issues.some((issue) => issue.code === 'compose_volume_duplicate_target')).toBe(false)
+  })
+
+  it('still detects duplicate volume targets within the cap', () => {
+    const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    volumes:\n      - one:/data\n      - two:/data\n`
+    expect(errorsOf(yaml).some((issue) => issue.code === 'compose_volume_duplicate_target')).toBe(
+      true
+    )
+  })
+
+  it('accepts exactly the volume cap', () => {
+    const entries = Array.from(
+      { length: OF_MAX_CONTAINER_VOLUMES },
+      (_, index) => `      - vol${index}:/data${index}`
+    )
+    const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    volumes:\n${entries.join(
+      '\n'
+    )}\n`
+    expect(errorsOf(yaml).some((issue) => issue.code === 'compose_volumes_too_many')).toBe(false)
   })
 })
 
