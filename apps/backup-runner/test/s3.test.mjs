@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   deleteFromS3,
+  deleteKeyFromS3,
   S3_UPLOAD_MAX_TIMEOUT_MS,
   S3_UPLOAD_MIN_TIMEOUT_MS,
   s3UploadTimeoutMs,
@@ -259,4 +260,21 @@ test('#919 multipart upload aborts mid-flight when shouldContinue vetoes a part'
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('a recorded key is deleted at exactly that key, with no prefix applied', async () => {
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    seen.push({ url: String(url), method: init.method })
+    return new Response(null, { status: 204 })
+  }
+  await deleteKeyFromS3(target, 'old-prefix/backup-1.tar.age', { timeoutMs: 1000, fetchImpl })
+  await deleteFromS3(target, 'backup-1.tar.age', { timeoutMs: 1000, fetchImpl })
+  assert.deepEqual(
+    seen.map((call) => [call.method, new URL(call.url).pathname]),
+    [
+      ['DELETE', '/backups/old-prefix/backup-1.tar.age'],
+      ['DELETE', '/backups/ofb/backup-1.tar.age'],
+    ]
+  )
 })

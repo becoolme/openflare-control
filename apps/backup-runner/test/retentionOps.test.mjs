@@ -117,7 +117,10 @@ test('#872 offsite deletion follows recorded keys and flags orphaned copies', as
   const api = fakeApi([['GET', '/api/internal/backup/destinations', { destinations }]])
   const deleted = []
   const deleteImpl = async (target, object) => {
-    deleted.push({ prefix: target.prefix, object })
+    deleted.push({ by: 'name', prefix: target.prefix, object })
+  }
+  const deleteKeyImpl = async (target, object) => {
+    deleted.push({ by: 'key', bucket: target.bucket, object })
   }
   const logs = []
   const result = await pruneOffsite({
@@ -130,12 +133,16 @@ test('#872 offsite deletion follows recorded keys and flags orphaned copies', as
       { destinationId: 'd-gone', key: 'old-prefix/backup-2026-01-10-job1.tar.age' },
     ],
     deleteImpl,
+    deleteKeyImpl,
     log: (m) => logs.push(m),
   })
-  // Recorded key deleted prefix-free: the upload-time prefix travels inside the key.
+  // Recorded key deleted by its exact key: the upload-time prefix travels inside it.
   assert.ok(
     deleted.some(
-      (d) => d.prefix === '' && d.object === 'old-prefix/backup-2026-01-10-job1.tar.age'
+      (d) =>
+        d.by === 'key' &&
+        d.bucket === 'backups' &&
+        d.object === 'old-prefix/backup-2026-01-10-job1.tar.age'
     ),
     JSON.stringify(deleted)
   )
@@ -143,14 +150,19 @@ test('#872 offsite deletion follows recorded keys and flags orphaned copies', as
   assert.ok(
     deleted.some(
       (d) =>
-        d.prefix === '' &&
+        d.by === 'key' &&
         d.object.includes('old-prefix/') &&
         d.object !== 'old-prefix/backup-2026-01-10-job1.tar.age'
     )
   )
   // Legacy fallback still applies the current prefix for rows without records.
   assert.ok(
-    deleted.some((d) => d.prefix === 'new-prefix/' && d.object === 'backup-2026-01-10-job1.tar.age')
+    deleted.some(
+      (d) =>
+        d.by === 'name' &&
+        d.prefix === 'new-prefix/' &&
+        d.object === 'backup-2026-01-10-job1.tar.age'
+    )
   )
   // The orphan on the removed destination is flagged, not silently dropped.
   assert.equal(result.orphans, 1)

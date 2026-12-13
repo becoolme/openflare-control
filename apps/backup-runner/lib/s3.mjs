@@ -313,8 +313,16 @@ export async function uploadToS3(
  * answers 204 either way, and a 404 from a stricter implementation means
  * the goal is already met.
  */
-export async function deleteFromS3(s3, name, { timeoutMs, fetchImpl } = {}) {
-  const key = s3ObjectKey(s3, name)
+export async function deleteFromS3(s3, name, options = {}) {
+  return deleteKeyFromS3(s3, s3ObjectKey(s3, name), options)
+}
+
+/**
+ * Delete one object by its full key, as an upload recorded it. Unlike
+ * `deleteFromS3` no destination prefix is applied: the recorded key already
+ * carries the prefix that was in effect at upload time.
+ */
+export async function deleteKeyFromS3(s3, key, { timeoutMs, fetchImpl } = {}) {
   const res = await signedRequest(s3, 'DELETE', key, { timeoutMs, fetchImpl })
   if (!res.ok && res.status !== 404) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')

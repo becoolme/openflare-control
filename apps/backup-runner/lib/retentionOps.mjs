@@ -6,7 +6,7 @@
  * were recorded under rather than what a destination's current prefix
  * would imply.
  */
-import { deleteFromS3, scrubUrlCredentials } from './s3.mjs'
+import { deleteFromS3, deleteKeyFromS3, scrubUrlCredentials } from './s3.mjs'
 import { checksumSidecarName } from './backup.mjs'
 
 /**
@@ -64,13 +64,20 @@ export function throttledDestinationCheck(api, destinationId, intervalMs = 5000,
 /**
  * Delete pruned artifacts (and their checksum sidecars) offsite, keyed by
  * the uploads the jobs actually recorded. Recorded keys carry their
- * upload-time prefix inside the key, so their deletion target applies no
- * current prefix; bare names remain as the fallback for rows that predate
+ * upload-time prefix inside the key, so they are deleted by that exact key
+ * with no current prefix applied; bare names remain as the fallback for rows that predate
  * key recording. Copies recorded against destinations that no longer accept
  * deletion are flagged as operator-managed orphans, not silent leaks.
  * Best effort: a failed delete is logged and the object stays.
  */
-export async function pruneOffsite({ api, names, recorded = [], log, deleteImpl = deleteFromS3 }) {
+export async function pruneOffsite({
+  api,
+  names,
+  recorded = [],
+  log,
+  deleteImpl = deleteFromS3,
+  deleteKeyImpl = deleteKeyFromS3,
+}) {
   let destinations = []
   try {
     destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
@@ -92,10 +99,10 @@ export async function pruneOffsite({ api, names, recorded = [], log, deleteImpl 
     const base = slash < 0 ? key : key.slice(slash + 1)
     return `${slash < 0 ? '' : key.slice(0, slash + 1)}${checksumSidecarName(base)}`
   }
-  const deletePair = async (target, key, label) => {
+  const deletePair = async (target, key, label, remove) => {
     for (const object of [key, sidecarKeyOf(key)]) {
       try {
-        await deleteImpl(target, object)
+        await remove(target, object)
       } catch (error) {
         log(
           `retention: delete of ${object} from '${label}' failed: ` +
@@ -117,13 +124,12 @@ export async function pruneOffsite({ api, names, recorded = [], log, deleteImpl 
       region: dest.region,
       prefix: dest.prefix,
     }
-    for (const name of names) await deletePair(s3Target, name, dest.name)
-    const prefixFree = { ...s3Target, prefix: '' }
+    for (const name of names) await deletePair(s3Target, name, dest.name, deleteImpl)
     const seen = new Set()
     for (const rec of recorded) {
       if (rec.destinationId !== dest.id || seen.has(rec.key)) continue
       seen.add(rec.key)
-      await deletePair(prefixFree, rec.key, dest.name)
+      await deletePair(s3Target, rec.key, dest.name, deleteKeyImpl)
     }
   }
   return { destinations: destinations.length, orphans: orphaned.length }
