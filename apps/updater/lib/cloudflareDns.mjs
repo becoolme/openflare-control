@@ -109,11 +109,73 @@ export function isPlainCidr(value) {
   return IPV6_CIDR.test(value) && value.includes(':')
 }
 
+/** Pinned expected Cloudflare edge ranges (the ranges published at
+ *  cloudflare.com/ips-v4 and ips-v6; refresh these lists when Cloudflare
+ *  publishes new ranges). Fetched ranges become traefik forwardedHeaders
+ *  trustedIPs, so syntax validation alone is not enough: a hostile or
+ *  corrupted fetch response could otherwise install an attacker-chosen CIDR
+ *  (down to a single /32 or /128 host) as a trusted forwarding-header proxy
+ *  and let direct-to-origin connections from that range spoof
+ *  X-Forwarded-For client IPs. Every fetched range must therefore be a
+ *  member of the pinned set for its family, duplicates are refused, and the
+ *  distinct pinned counts must clear a floor (10 IPv4 / 5 IPv6 of the 15 / 7
+ *  pinned) so a truncated response cannot shrink the trusted set to a token
+ *  entry. Prefix floors match the downstream client-IP contract (/8 IPv4,
+ *  /16 IPv6). */
+export const CLOUDFLARE_EDGE_IPV4_CIDRS = Object.freeze([
+  '173.245.48.0/20',
+  '103.21.244.0/22',
+  '103.22.200.0/22',
+  '103.31.4.0/22',
+  '141.101.64.0/18',
+  '108.162.192.0/18',
+  '190.93.240.0/20',
+  '188.114.96.0/20',
+  '197.234.240.0/22',
+  '198.41.128.0/17',
+  '162.158.0.0/15',
+  '104.16.0.0/13',
+  '104.24.0.0/14',
+  '172.64.0.0/13',
+  '131.0.72.0/22',
+])
+export const CLOUDFLARE_EDGE_IPV6_CIDRS = Object.freeze([
+  '2400:cb00::/32',
+  '2606:4700::/32',
+  '2803:f800::/32',
+  '2405:b500::/32',
+  '2405:8100::/32',
+  '2a06:98c0::/29',
+  '2c0f:f248::/32',
+])
+
+const EXPECTED_IPV4_CIDRS = new Set(CLOUDFLARE_EDGE_IPV4_CIDRS)
+const EXPECTED_IPV6_CIDRS = new Set(CLOUDFLARE_EDGE_IPV6_CIDRS)
+const MIN_IPV4_EDGE_RANGES = 10
+const MIN_IPV6_EDGE_RANGES = 5
+
 /** The published Cloudflare edge ranges. These are the CIDRs traefik must
  *  trust in proxied mode so tenant client IPs survive the proxy hop. */
 export async function fetchCloudflareEdgeCidrs(fetchImpl) {
   const ranges = []
-  for (const path of ['https://cloudflare.com/ips-v4/', 'https://cloudflare.com/ips-v6/']) {
+  const seen = new Set()
+  let countV4 = 0
+  let countV6 = 0
+  const lists = [
+    {
+      path: 'https://cloudflare.com/ips-v4/',
+      version: 4,
+      expected: EXPECTED_IPV4_CIDRS,
+      minPrefix: 8,
+    },
+    {
+      path: 'https://cloudflare.com/ips-v6/',
+      version: 6,
+      expected: EXPECTED_IPV6_CIDRS,
+      minPrefix: 16,
+    },
+  ]
+  for (const { path, version, expected, minPrefix } of lists) {
     let response
     try {
       response = await fetchImpl(path)
@@ -141,10 +203,36 @@ export async function fetchCloudflareEdgeCidrs(fetchImpl) {
       // must never get anything but a plain CIDR through.
       if (!isPlainCidr(cidr))
         fail('E_CLOUDFLARE_UNAVAILABLE', `${path} returned a malformed CIDR line`)
-      ranges.push(cidr)
+      const normalized = version === 6 ? cidr.toLowerCase() : cidr
+      const isV6 = normalized.includes(':')
+      if ((version === 6) !== isV6)
+        fail(
+          'E_CLOUDFLARE_UNAVAILABLE',
+          `${path} returned an unexpected-family CIDR line: ${normalized}`
+        )
+      const prefix = Number(normalized.split('/')[1])
+      if (prefix < minPrefix)
+        fail(
+          'E_CLOUDFLARE_UNAVAILABLE',
+          `${path} returned an over-broad CIDR below the /${minPrefix} floor for IPv${version}: ${normalized}`
+        )
+      if (!expected.has(normalized))
+        fail(
+          'E_CLOUDFLARE_UNAVAILABLE',
+          `${path} returned unexpected CIDR ${normalized} outside the pinned expected Cloudflare range set; refusing to trust it as a forwarded-headers proxy`
+        )
+      if (seen.has(normalized))
+        fail('E_CLOUDFLARE_UNAVAILABLE', `${path} returned a duplicate CIDR line: ${normalized}`)
+      seen.add(normalized)
+      ranges.push(normalized)
+      if (version === 6) countV6 += 1
+      else countV4 += 1
     }
   }
-  if (ranges.length === 0)
-    fail('E_CLOUDFLARE_UNAVAILABLE', 'Cloudflare edge range lists were empty')
+  if (countV4 < MIN_IPV4_EDGE_RANGES || countV6 < MIN_IPV6_EDGE_RANGES)
+    fail(
+      'E_CLOUDFLARE_UNAVAILABLE',
+      `Cloudflare edge range lists were incomplete: got ${countV4} IPv4 and ${countV6} IPv6 pinned ranges, expected at least ${MIN_IPV4_EDGE_RANGES} IPv4 and ${MIN_IPV6_EDGE_RANGES} IPv6`
+    )
   return ranges
 }
