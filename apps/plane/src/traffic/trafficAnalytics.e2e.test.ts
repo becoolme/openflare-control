@@ -302,4 +302,41 @@ maybe('traffic analytics e2e', () => {
     )
     expect(dayLeft.rows[0].n).toBe(0)
   })
+
+  it('purges traffic rows when the hostname claim is released', async () => {
+    // #990: traffic rows key on the hostname alone while reads resolve the
+    // hostname to its current owner, so rows written under one claim must not
+    // survive into the next. The release trigger purges minute rows (with
+    // cascading detail) and day rows explicitly.
+    const released = `released-${suffix}.example.com`
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4)`,
+      [`hst_rel_${suffix}`, released, workerId, team]
+    )
+    const start = minute(-5 * 60_000)
+    expect((await ingest([windowSnapshot(start, { hostname: released })])).status).toBe(200)
+    const before = await pool.query(
+      'select count(*)::int as n from plane_traffic_minute where hostname=$1',
+      [released]
+    )
+    expect(before.rows[0].n).toBeGreaterThan(0)
+
+    await pool.query('delete from plane_hostnames where hostname=$1', [released])
+
+    for (const table of [
+      'plane_traffic_minute',
+      'plane_traffic_path_minute',
+      'plane_traffic_country_minute',
+      'plane_traffic_visitor_minute',
+      'plane_traffic_day',
+      'plane_traffic_path_day',
+      'plane_traffic_country_day',
+    ]) {
+      const left = await pool.query(`select count(*)::int as n from ${table} where hostname=$1`, [
+        released,
+      ])
+      expect(left.rows[0].n, `${table} must not outlive the claim`).toBe(0)
+    }
+  })
 })

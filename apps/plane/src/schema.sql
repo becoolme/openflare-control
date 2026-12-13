@@ -3309,6 +3309,15 @@ begin
     on conflict (hostname) do update
       set team_id = excluded.team_id, kind = excluded.kind, released_at = excluded.released_at;
   end if;
+  -- Traffic rows are keyed by hostname alone and reads resolve the hostname
+  -- to its CURRENT owner, so rows written under the previous claim would
+  -- leak one tenant's analytics to whoever claims the name next (#990).
+  -- The minute detail tables cascade from plane_traffic_minute; the day
+  -- detail tables carry no foreign keys and are purged explicitly.
+  delete from plane_traffic_minute where hostname = old.hostname;
+  delete from plane_traffic_day where hostname = old.hostname;
+  delete from plane_traffic_path_day where hostname = old.hostname;
+  delete from plane_traffic_country_day where hostname = old.hostname;
   return null;
 end
 $$;
