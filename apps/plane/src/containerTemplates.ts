@@ -403,10 +403,11 @@ export function templateConnection(
   const render = (template: string) =>
     template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
   const internal = render(t.outputs.url.internal ?? '')
-  // A template may deliberately omit the public form when the public
-  // endpoint cannot present a certificate the client can verify (MySQL, for
-  // example). Returning null keeps credentials and client hints on the
-  // internal form instead of rendering an empty string.
+  // Templates that cannot offer a verified-TLS public path (Redis, MongoDB,
+  // MariaDB, MySQL) omit the public form entirely; rendering it anyway would
+  // hand out credentials over a cleartext endpoint. Returning null keeps
+  // credentials and client hints on the internal form instead of rendering
+  // an empty string.
   const publicUrl = publicEndpoint && t.outputs.url.public ? render(t.outputs.url.public) : null
   vars.internalUrl = internal
   if (publicUrl) vars.publicUrl = publicUrl

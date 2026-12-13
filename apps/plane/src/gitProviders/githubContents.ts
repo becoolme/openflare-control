@@ -159,6 +159,18 @@ async function tree(
 }
 
 /**
+ * Deepest root directory a detection preview will walk.
+ *
+ * Resolving the root spends one Git Trees API call per segment against the
+ * App installation's shared rate limit, so the walk needs its own bound. It is
+ * deliberately not tied to the app-build file depth: detected file paths are
+ * relative to the resolved root, so a deep root still yields files. It is also
+ * kept out of the shared `isValidRootDirectory` validator so stored bindings
+ * and Worker git roots are not narrowed by a preview-only cost limit.
+ */
+export const GIT_PREVIEW_ROOT_MAX_DEPTH = 32
+
+/**
  * Open a bounded view of one repository root. The installation token stays in
  * this closure; callers only receive normalized paths and a read callback.
  */
@@ -166,6 +178,16 @@ export async function openGitHubSource(
   input: GitHubSourceInput,
   options: CompareHttpOptions = {}
 ): Promise<GitHubSource> {
+  const rootSegments = input.rootDirectory === '.' ? [] : input.rootDirectory.split('/')
+  // Reject an over-deep root before minting a token or reading a tree: the walk
+  // spends one Git Trees API call per segment.
+  if (rootSegments.length > GIT_PREVIEW_ROOT_MAX_DEPTH) {
+    throw new OfControlError(
+      400,
+      `rootDirectory must be at most ${GIT_PREVIEW_ROOT_MAX_DEPTH} directories deep`,
+      'OF_GIT_ROOT_DIRECTORY_TOO_DEEP'
+    )
+  }
   const token = await fetchGitHubInstallationToken(input, options)
   if (!token) {
     throw new OfControlError(
@@ -190,7 +212,7 @@ export async function openGitHubSource(
     throw new OfControlError(502, 'GitHub API returned an invalid branch', 'OF_GITHUB_API_INVALID')
   }
 
-  for (const segment of input.rootDirectory === '.' ? [] : input.rootDirectory.split('/')) {
+  for (const segment of rootSegments) {
     const entries = await tree(input, token, treeSha, false, options)
     const next = entries.find((entry) => entry.type === 'tree' && entry.path === segment)
     if (!next) {

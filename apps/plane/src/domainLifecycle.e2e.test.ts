@@ -229,6 +229,14 @@ maybe('domain lifecycle and takeover review', () => {
       expect((await routeIndex()).has(host)).toBe(false)
       expect((await call('POST', `${hostnamesPath(teamB, b)}/${host}/verify`)).status).toBe(409)
       dns.set(claim.body.data.verification.name, [[claim.body.data.verification.value]])
+      // A correct TXT proof inside the release cooldown is still refused:
+      // the window exists because cells may still serve the old snapshot.
+      const cooling = await call('POST', `${hostnamesPath(teamB, b)}/${host}/verify`)
+      expect(cooling.status).toBe(409)
+      expect((await routeIndex()).has(host)).toBe(false)
+      // Once every cell must have dropped the previous owner, the same
+      // challenge verifies and the claim routes.
+      await expireRelease(host)
       expect((await call('POST', `${hostnamesPath(teamB, b)}/${host}/verify`)).status).toBe(200)
       expect((await routeIndex()).get(host)).toMatchObject({ workerId: `${teamB}:${b}` })
     })

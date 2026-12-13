@@ -14,6 +14,7 @@
       "id": "analytics-engine",
       "owner": "analytics-engine",
       "api": [
+        "GET /api/v1/cells/{cellId}/analytics/datasets",
         "GET /api/v1/cells/{cellId}/analytics/ops",
         "GET /api/v1/cells/{cellId}/analytics/ops/{opId}",
         "POST /api/v1/cells/{cellId}/analytics/query"
@@ -1058,6 +1059,7 @@
       "metrics-alert-rules": ["metrics"],
       "system-advisories": ["system-advisories"],
       "member-api-keys": ["member-api-keys"],
+      "analytics-engine-datasets": ["analytics-engine"],
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
       "installation-update": ["installation"]
