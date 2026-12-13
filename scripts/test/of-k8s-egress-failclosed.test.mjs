@@ -98,7 +98,7 @@ ${policyDoc({
   )
 })
 
-test('probe rules scoped only by pod selectors are rejected in deployable renders', () => {
+test('selector-scoped rules on a probe port are pod traffic, not probe findings', () => {
   const rendered = `${HOST_DEPLOYMENT}
 ---
 ${policyDoc({
@@ -113,11 +113,7 @@ ${policyDoc({
         - { port: 8082, protocol: TCP }`,
   ],
 })}`
-  const failures = probeIngressNetpolFailures(rendered)
-  assert.ok(
-    failures.some((f) => /no ipBlock peer/.test(f)),
-    `expected a no-ipBlock finding, got: ${JSON.stringify(failures)}`
-  )
+  assert.deepEqual(probeIngressNetpolFailures(rendered), [])
 })
 
 test('ipBlock-scoped probe rules pass deployable mode, and template mode keeps the documented default', () => {

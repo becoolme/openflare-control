@@ -1700,13 +1700,10 @@ export function probeIngressNetpolFailures(rendered, { template = false } = {}) 
         out.push(
           `${tag} probe ingress rule on ports {${[...ports].join(',')}} has no \`from:\` — kubelet probes arrive from node IPs, so any pod can reach the health port; scope it with an ipBlock for the node/pod CIDR (docs/kubernetes.md "Probe ingress")`
         )
-        continue
       }
-      if (!r.from.some((peer) => peer?.ipBlock)) {
-        out.push(
-          `${tag} probe ingress rule on ports {${[...ports].join(',')}} has no ipBlock peer — pod/namespace selectors never match node-sourced kubelet probes`
-        )
-      }
+      // A rule whose peers are only pod/namespace selectors is ordinary
+      // pod-to-pod traffic on the same port (of-sql admits of-host on 8082),
+      // not the probe rule, so it is not a finding.
     }
   }
   return out
