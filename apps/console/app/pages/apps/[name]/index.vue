@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import { containerInstanceLabel } from '~/utils/containers'
 import { containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name) }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

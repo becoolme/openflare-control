@@ -2088,6 +2088,37 @@ test_atomic_writes() {
   expect_failure_with 'E_CONFIG_PATH' atomic_write_text "$symlink_target" 0600 'bad' || return 1
 }
 
+test_redaction_strips_terminal_controls() {
+  test_begin 'redact_text strips C0 control bytes before secret substitution'
+  installer_init_core
+  register_secret_value 'supersecretvalue123'
+
+  # ESC (title/OSC/cursor sequences), CR (overwrite spoofing) and BEL vanish;
+  # the text they carried remains as harmless printable characters.
+  local attack stripped
+  attack=$(printf 'worker-\033]2;pwned\007name\r\033[2K over secret supersecretvalue123 end')
+  stripped=$(redact_text "$attack")
+  case $stripped in
+    *$(printf '\033')*|*$(printf '\r')*|*$(printf '\007')*)
+      test_fail 'control bytes survive redaction'; return 1 ;;
+  esac
+  [[ $stripped == *'[redacted]'* ]] || { test_fail 'secret substitution regressed'; return 1; }
+  [[ $stripped == *'worker-'*' end' ]] || { test_fail 'printable content was damaged'; return 1; }
+
+  # Tab is legitimate formatting and survives; multibyte UTF-8 is unaffected.
+  local benign
+  benign=$(printf 'col1\tcol2 caf\xc3\xa9')
+  assert_eq 'col1	col2 café' "$(redact_text "$benign")" 'tab and UTF-8 survive' || return 1
+
+  # The stream wrapper applies the same sanitization line by line.
+  local streamed
+  streamed=$(printf 'one\033[1m-x\ntwo\r-y\n' | redact_stream)
+  case $streamed in
+    *$(printf '\033')*|*$(printf '\r')*) test_fail 'redact_stream leaks controls'; return 1 ;;
+  esac
+  assert_eq "$(printf 'one[1m-x\ntwo-y')" "$streamed" 'stream content shape' || return 1
+}
+
 test_dotenv_secret_preservation() {
   test_begin 'existing secrets are preserved and duplicate keys fail closed'
   set_valid_inputs
@@ -8972,6 +9003,7 @@ main() {
   test_restore_never_sources_archive_env
   test_restore_verifies_archive_checksum
   test_atomic_writes
+  test_redaction_strips_terminal_controls
   test_dotenv_secret_preservation
   test_release_generated_secrets_from_manifest
   test_release_generated_secret_overrides_builtin_length

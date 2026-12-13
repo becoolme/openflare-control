@@ -182,6 +182,17 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       // insert. An existing id is a retry or conflict, not a new placement, so
       // it skips the quota check and keeps its idempotent response.
       await lockTeamWorkerQuota(client, body.teamId)
+      // requireTeam ran before this transaction began; a team deletion that
+      // committed in between must not leave this insert orphaned into a
+      // team id a different owner can later recreate. The deletion holds
+      // this same advisory lock while it recounts and removes the team, so
+      // under the lock the team either still exists or never will again.
+      const [teamStillThere] = (
+        await client.query('select 1 as one from plane_teams where team_id=$1', [body.teamId])
+      ).rows
+      if (teamStillThere === undefined) {
+        throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+      }
       const alreadyExists = await client.query('select 1 from plane_workers where id=$1', [id])
       if ((alreadyExists.rowCount ?? 0) === 0) await assertTeamWorkerQuota(client, body.teamId)
       const inserted = await client.query(

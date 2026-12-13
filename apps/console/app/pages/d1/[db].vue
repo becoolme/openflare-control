@@ -3,6 +3,7 @@
  *  the SQL console, metric history, migrations and settings. Queries run as
  *  cell ops (the data plane executes SQLite on the cell); when no cell is
  *  connected the op stays PENDING and the UI says so. */
+import { paramText } from '~/utils/routeParam'
 import type { D1BoundWorker } from '~/components/D1Settings.vue'
 import {
   cellText,
@@ -21,7 +22,7 @@ definePageMeta({
   // switching tabs / tables only changes the query: keep the page mounted
   key: (route) => `${route.path}?id=${String(route.query.id ?? '')}`,
   nav: 'D1',
-  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: decodeURIComponent(String(r.params.db ?? '')) }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: paramText(r.params.db) }],
 })
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
