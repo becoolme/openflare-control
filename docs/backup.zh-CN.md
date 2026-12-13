@@ -97,7 +97,7 @@ sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
 
 校验值和归档存放在同一位置，因此 sidecar 防的是截断、位腐烂和拿错文件，而不是能同时改写两者的攻击者；恢复授权依赖从 console/API 独立获取的 `artifactSha256`（灾备前应离线保存），机密性依赖 age 加密（AEAD）。
 
-解包前 restore.sh 还会用不写入文件系统的解析器检查完整 tar 成员表：只允许 `manifest.json`、`plane.pgdump`、`bundles/`、`assets/`、`state/` 下的普通文件和目录，拒绝绝对路径、`..`、symlink、hard link、设备节点和 FIFO。解包使用 `--no-same-owner` 与 `--no-same-permissions`，随后重新推导安装器要求的 secret ownership/mode，而不是信任归档里的 uid/gid。该检查需要主机上有 `python3`。
+解包前 restore.sh 还会用不写入文件系统的解析器检查完整 tar 成员表：只允许 `manifest.json`、`plane.pgdump`、`bundles/`、`assets/`、`state/` 下的普通文件和目录，拒绝绝对路径、`..`、symlink、hard link、设备节点和 FIFO。成员表同时有上限，避免以 root 解包时被成员数量或解压膨胀耗尽磁盘：默认最多 100,000 个归档或解包文件系统项、单成员 64 GiB、展开后总计 256 GiB，并且按成员负载和每文件系统项开销估算后，解包文件系统必须至少保留 1 GiB 可用空间。确实更大的控制面备份可用 `OPENFLARE_RESTORE_MAX_MEMBERS`、`OPENFLARE_RESTORE_MAX_MEMBER_BYTES`、`OPENFLARE_RESTORE_MAX_TOTAL_BYTES`、`OPENFLARE_RESTORE_MIN_FREE_BYTES` 显式调整。解包使用 `--no-same-owner` 与 `--no-same-permissions`，随后重新推导安装器要求的 secret ownership/mode，而不是信任归档里的 uid/gid。该检查需要主机上有 `python3`。
 
 恢复流程不会执行归档里的 `state/docker-compose.yml`；该文件即使存在也会被忽略并从暂存区删除。Compose 输入始终来自运行 restore.sh 的完整 release checkout 中的 `docker-compose.all-in-one.yml`（以及 `.env` 选择的 containers/standalone overlay），归档只提供状态与秘密材料。
 

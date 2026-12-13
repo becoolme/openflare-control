@@ -279,6 +279,65 @@ for (const [label, entry, pattern] of [
   })
 }
 
+for (const [label, env, entry, pattern] of [
+  ['member count', { OPENFLARE_RESTORE_MAX_MEMBERS: '3' }, {}, /more than 3 members/],
+  [
+    'single member size',
+    { OPENFLARE_RESTORE_MAX_MEMBER_BYTES: '1024' },
+    { extraEntries: [{ name: 'assets/oversized', content: Buffer.alloc(2048) }] },
+    /per-member limit/,
+  ],
+  ['expanded size', { OPENFLARE_RESTORE_MAX_TOTAL_BYTES: '120' }, {}, /restore limit/],
+  [
+    'implicit directory count',
+    { OPENFLARE_RESTORE_MAX_MEMBERS: '12' },
+    { extraEntries: [{ name: 'state/deep/a/b/c/file', content: 'x' }] },
+    /more than 12 filesystem entries/,
+  ],
+  [
+    'filesystem quota',
+    { OPENFLARE_RESTORE_MIN_FREE_BYTES: '999999999999999999' },
+    {},
+    /extraction must leave at least 999999999999999999 bytes free/,
+  ],
+]) {
+  test(`archive ${label} limit is enforced before extraction writes as root`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive(backupBytes(entry))
+      const result = f.run([f.archive, '--sha256', sha], env)
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, pattern)
+      assert.match(result.stderr, /not a valid or safe backup archive/)
+      assert.equal(existsSync(f.configRoot), false)
+      const calls = existsSync(f.dockerLog) ? readFileSync(f.dockerLog, 'utf8') : ''
+      assert.doesNotMatch(calls, /docker compose/)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+for (const [name, value] of [
+  ['OPENFLARE_RESTORE_MAX_MEMBERS', '0'],
+  ['OPENFLARE_RESTORE_MAX_MEMBER_BYTES', 'not-a-number'],
+  ['OPENFLARE_RESTORE_MAX_TOTAL_BYTES', '-1'],
+  ['OPENFLARE_RESTORE_MIN_FREE_BYTES', '0'],
+]) {
+  test(`invalid ${name} fails closed before extraction`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive()
+      const result = f.run([f.archive, '--sha256', sha], { [name]: value })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, new RegExp(name))
+      assert.equal(existsSync(f.configRoot), false)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
 function checksumPairFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-restore-checksum-'))
   const archive = join(dir, 'backup.tar.gz')

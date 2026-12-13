@@ -8728,6 +8728,62 @@ EOF
   ' _ "$INSTALLER_ROOT" "$linked" "$(sha256_hex "$linked/backup.tar.gz")" || return 1
   [[ ! -e $linked/plan.json ]] || { test_fail 'link-member archive wrote a restore plan'; return 1; }
 
+  local bounded="$root/restore-bounds"
+  mkdir -p "$bounded"
+  local bounded_sha
+  bounded_sha=$(write_restore_fixture_archive "$bounded")
+  expect_failure_with 'more than 3 members' \
+    env OPENFLARE_RESTORE_MAX_MEMBERS=3 bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$3" --plan-out "$2/plan-members.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$bounded" "$bounded_sha" || return 1
+  [[ ! -e $bounded/plan-members.json ]] || {
+    test_fail 'member-count-bound archive wrote a restore plan'
+    return 1
+  }
+
+  expect_failure_with 'per-member limit' \
+    env OPENFLARE_RESTORE_MAX_MEMBER_BYTES=64 bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$3" --plan-out "$2/plan-member-size.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$bounded" "$bounded_sha" || return 1
+  [[ ! -e $bounded/plan-member-size.json ]] || {
+    test_fail 'member-size-bound archive wrote a restore plan'
+    return 1
+  }
+
+  expect_failure_with 'restore limit' \
+    env OPENFLARE_RESTORE_MAX_TOTAL_BYTES=120 bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$3" --plan-out "$2/plan-size.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$bounded" "$bounded_sha" || return 1
+  [[ ! -e $bounded/plan-size.json ]] || {
+    test_fail 'expansion-bound archive wrote a restore plan'
+    return 1
+  }
+
+  expect_failure_with 'extraction must leave at least 999999999999999999 bytes free' \
+    env OPENFLARE_RESTORE_MIN_FREE_BYTES=999999999999999999 bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --sha256 "$3" --plan-out "$2/plan-quota.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$bounded" "$bounded_sha" || return 1
+  [[ ! -e $bounded/plan-quota.json ]] || {
+    test_fail 'filesystem-quota-bound archive wrote a restore plan'
+    return 1
+  }
+
   # A non-empty target is refused before anything is staged or applied.
   mkdir -p "$root/full"
   printf 'occupied\n' >"$root/full/existing"

@@ -22,16 +22,26 @@ restore_archive_error() {
 # exposes members with precise types, avoiding the unsound parsing of
 # human-oriented `tar -tv` output (whitespace, newlines and link targets).
 restore_archive_validate_members() {
-  local archive=$1
+  local archive=$1 dest=${2:-}
+  if [[ -z $dest ]]; then
+    restore_archive_error 'an extraction target is required for backup archive validation'
+    return 69
+  fi
   if ! command -v python3 >/dev/null 2>&1; then
     restore_archive_error 'python3 is required to validate a system backup archive before extraction'
     return 69
   fi
-  python3 - "$archive" <<'PY'
+  python3 - "$archive" "$dest" \
+    "${OPENFLARE_RESTORE_MAX_MEMBERS:-}" \
+    "${OPENFLARE_RESTORE_MAX_MEMBER_BYTES:-}" \
+    "${OPENFLARE_RESTORE_MAX_TOTAL_BYTES:-}" \
+    "${OPENFLARE_RESTORE_MIN_FREE_BYTES:-}" <<'PY'
+import os
 import sys
 import tarfile
 
 archive = sys.argv[1]
+dest = sys.argv[2]
 allowed_exact = {"manifest.json", "plane.pgdump"}
 allowed_roots = {"bundles", "assets", "state"}
 
@@ -39,6 +49,30 @@ allowed_roots = {"bundles", "assets", "state"}
 def reject(message):
     print(f"restore-archive: unsafe backup archive: {message}", file=sys.stderr)
     sys.exit(65)
+
+
+def bounded_limit(name, raw, default):
+    if raw == "":
+        return default
+    try:
+        value = int(raw, 10)
+    except ValueError:
+        reject(f"{name} is not an integer: {raw!r}")
+    if value < 1:
+        reject(f"{name} must be a positive integer: {raw!r}")
+    return value
+
+
+max_members = bounded_limit("OPENFLARE_RESTORE_MAX_MEMBERS", sys.argv[3], 100_000)
+max_member_bytes = bounded_limit(
+    "OPENFLARE_RESTORE_MAX_MEMBER_BYTES", sys.argv[4], 64 * 1024 * 1024 * 1024
+)
+max_total_bytes = bounded_limit(
+    "OPENFLARE_RESTORE_MAX_TOTAL_BYTES", sys.argv[5], 256 * 1024 * 1024 * 1024
+)
+min_free_bytes = bounded_limit(
+    "OPENFLARE_RESTORE_MIN_FREE_BYTES", sys.argv[6], 1024 * 1024 * 1024
+)
 
 
 def normalize(name):
@@ -62,6 +96,7 @@ except (OSError, EOFError, tarfile.TarError) as error:
     reject(f"not a readable gzipped tar ({error})")
 
 entries = []
+total_bytes = 0
 try:
     with tar:
         for member in tar:
@@ -85,12 +120,56 @@ try:
                     f"member {member.name!r} is outside the backup contract "
                     "(manifest.json, plane.pgdump, bundles/, assets/, state/)"
                 )
+            if kind == "file":
+                if member.size < 0:
+                    reject(f"member {member.name!r} has a negative size")
+                if member.size > max_member_bytes:
+                    reject(
+                        f"member {member.name!r} is {member.size} bytes, above the "
+                        f"{max_member_bytes}-byte per-member limit"
+                    )
+                total_bytes += member.size
+                if total_bytes > max_total_bytes:
+                    reject(
+                        f"archive expands to more than the {max_total_bytes}-byte "
+                        "restore limit"
+                    )
             entries.append((path, kind, member.name))
+            if len(entries) > max_members:
+                reject(f"archive has more than {max_members} members")
 except (EOFError, tarfile.TarError) as error:
     reject(f"damaged tar member table ({error})")
 
 if not entries:
     reject("archive has no restorable backup members")
+
+extracted_paths = set()
+for path, _, _ in entries:
+    extracted_paths.add(path)
+    parts = path.split("/")
+    for index in range(1, len(parts)):
+        extracted_paths.add("/".join(parts[:index]))
+if len(extracted_paths) > max_members:
+    reject(f"archive expands to more than {max_members} filesystem entries")
+
+estimated_bytes = total_bytes + len(extracted_paths) * 4096
+probe = os.path.abspath(dest)
+while not os.path.exists(probe):
+    parent = os.path.dirname(probe)
+    if parent == probe:
+        break
+    probe = parent
+try:
+    stat = os.statvfs(probe)
+    free_bytes = stat.f_bavail * stat.f_frsize
+except OSError as error:
+    reject(f"unable to inspect free space at the extraction target ({error})")
+if estimated_bytes + min_free_bytes > free_bytes:
+    reject(
+        f"archive requires about {estimated_bytes} bytes on the extraction filesystem "
+        f"(including per-entry overhead), but only {free_bytes} bytes are free; "
+        f"extraction must leave at least {min_free_bytes} bytes free"
+    )
 
 seen = {}
 for path, kind, original in entries:
@@ -132,7 +211,7 @@ restore_archive_validate_extracted_tree() {
 # secret files are tightened by the caller's state normalization.
 restore_archive_extract() {
   local archive=$1 dest=$2
-  restore_archive_validate_members "$archive" || return $?
+  restore_archive_validate_members "$archive" "$dest" || return $?
   (
     umask 022
     tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$dest"
