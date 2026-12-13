@@ -7577,6 +7577,67 @@ EOF_FAKE_COSIGN
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   expect_failure_with 'E_RELEASE_SIGNATURE_ASSET'     sigstore_verify_blob_or_die "$work/clean.txt" "$work/absent-bundle.json" v9.9.9 'test evidence' || return 1
 
+  printf 'clean evidence\n' >"$INSTALLER_TMPDIR/release-image-digests.txt"
+  sigstore_bundle_download_success_fixture() {
+    curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2
+            shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      if [[ -n $out ]]; then
+        printf '%s\n' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{}}' >"$out"
+      else
+        printf '%s\n' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{}}'
+      fi
+      return 0
+    }
+    sigstore_verify_release_digest_evidence_or_die 1
+  }
+  if ! ( trap - EXIT; sigstore_bundle_download_success_fixture ) >"$work/bundle-download.out" 2>"$work/bundle-download.err"; then
+    test_fail "in-bound sigstore bundle download was rejected: $(cat "$work/bundle-download.err")"
+    return 1
+  fi
+
+  sigstore_bundle_download_oversize_fixture() {
+    curl() {
+      local out=''
+      while (($#)); do
+        case $1 in
+          -o)
+            out=$2
+            shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      if [[ -n $out ]]; then
+        {
+          printf '%s' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{}}'
+          head -c 1048576 /dev/zero | tr '\0' ' '
+        } >"$out"
+      else
+        printf '%s' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{}}'
+        head -c 1048576 /dev/zero | tr '\0' ' '
+      fi
+    }
+    sigstore_verify_release_digest_evidence_or_die 1
+  }
+  expect_failure_with 'exceeded the 256 KiB installer bound' \
+    sigstore_bundle_download_oversize_fixture || return 1
+  local capped_bundle_size
+  capped_bundle_size=$(stat -c %s "$INSTALLER_TMPDIR/release-image-digests.txt.sigstore.download" 2>/dev/null || stat -f %z "$INSTALLER_TMPDIR/release-image-digests.txt.sigstore.download" 2>/dev/null || echo 0)
+  assert_eq 262145 "$capped_bundle_size" 'oversized sigstore bundle must stop at the byte-capped sink' || return 1
+
   # --- checkout commit binding: match passes, mismatch dies with the typed error
   local repodir="$work/repo"
   mkdir -p "$repodir"
