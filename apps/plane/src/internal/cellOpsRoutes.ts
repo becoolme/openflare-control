@@ -210,6 +210,9 @@ export function registerCellOpsAckRoutes(
           continue
         }
         let volumeFailure: Record<string, unknown> | null = null
+        // Transfer artifacts retired by a successful D1 DROP in this ack's
+        // transaction; their bytes are deleted after commit below.
+        const droppedD1Artifacts: { cellId: string; artifactId: string }[] = []
         const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
           try {
@@ -389,6 +392,32 @@ export function registerCellOpsAckRoutes(
                       [done.resource_key, p.tenantId, cellId]
                     )
                   } else if (p.kind === 'd1') {
+                    // Retire the database's transfer artifacts with the
+                    // catalog row: export bytes behind a signed URL and
+                    // import assets must not outlive the dropped database
+                    // until ops retention happens to cascade them. The
+                    // EXPORT op rows stay as history; the signed-download
+                    // verify also re-joins the live catalog row, so a
+                    // surviving row alone can never serve bytes again.
+                    const { rows: doomedArtifacts } = await tx.query(
+                      `select cell_id, artifact_id from plane_d1_transfer_artifacts
+                        where database_id=$1 and team_id=$2 and cell_id=$3`,
+                      [done.resource_key, p.tenantId, cellId]
+                    )
+                    for (const row of doomedArtifacts as {
+                      cell_id: string
+                      artifact_id: string
+                    }[]) {
+                      droppedD1Artifacts.push({
+                        cellId: String(row.cell_id),
+                        artifactId: String(row.artifact_id),
+                      })
+                    }
+                    await tx.query(
+                      `delete from plane_d1_transfer_artifacts
+                        where database_id=$1 and team_id=$2 and cell_id=$3`,
+                      [done.resource_key, p.tenantId, cellId]
+                    )
                     await tx.query(
                       `delete from plane_d1_databases
                       where database_id=$1 and team_id=$2 and cluster_id=$3`,
@@ -446,6 +475,17 @@ export function registerCellOpsAckRoutes(
           if (volumeFailure) await finishFailedVolumeBackup(deps, cellId, volumeFailure)
           else if (volumeRef)
             await auditVolumeBackupDone(deps, cellId, pendingLifecycle!.id, volumeRef)
+        }
+        if (written > 0 && droppedD1Artifacts.length > 0 && deps.d1TransferArtifactStore) {
+          for (const artifact of droppedD1Artifacts) {
+            try {
+              await deps.d1TransferArtifactStore.delete(artifact.cellId, artifact.artifactId)
+            } catch {
+              // ignore: best-effort byte cleanup after the metadata row is
+              // gone; the prune scan collects orphaned bytes, so a failed
+              // delete only leaves them unreachable on disk until then.
+            }
+          }
         }
       }
       return c.json({ data: { acked, malformed } })

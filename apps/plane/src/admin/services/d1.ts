@@ -1179,11 +1179,17 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(opIdParam)) {
         throw new OfControlError(400, 'invalid op id')
       }
+      // A dropped database must not mint new URLs for its surviving export
+      // artifacts: require the live catalog row first, exactly like the
+      // export/import endpoints do.
+      await requireDatabase(deps, cell, id)
       const [artifact] = await rows(
         deps,
         `select a.artifact_id from plane_d1_transfer_artifacts a
          join plane_cell_ops o on o.id = a.op_id
+          and o.cell_id = a.cell_id and o.resource_key = a.database_id
         where a.cell_id=$1 and a.database_id=$2 and a.op_id=$3
+          and a.direction='export'
           and o.kind='EXPORT' and o.status='DONE'`,
         [cell, id, opIdParam]
       )
@@ -1239,10 +1245,23 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!store) {
         throw new OfControlError(501, 'D1 transfer artifact store is not configured')
       }
+      // Re-join the live catalog row and the DONE EXPORT op: a URL minted
+      // before a DROP or team deletion must stop working the moment the
+      // database is gone, even while the artifact row and bytes still
+      // survive (ops retention otherwise keeps them for days).
       const [artifact] = await rows(
         deps,
-        `select cell_id, sha256, bytes from plane_d1_transfer_artifacts
-          where artifact_id=$1`,
+        `select a.cell_id, a.sha256, a.bytes from plane_d1_transfer_artifacts a
+         join plane_d1_databases d
+           on d.database_id = a.database_id
+          and d.cluster_id = a.cell_id
+          and d.team_id = a.team_id
+         join plane_cell_ops o
+           on o.id = a.op_id
+          and o.cell_id = a.cell_id
+          and o.resource_key = a.database_id
+         where a.artifact_id=$1 and a.direction='export'
+           and o.kind='EXPORT' and o.status='DONE'`,
         [artifactId]
       )
       if (!artifact) {
