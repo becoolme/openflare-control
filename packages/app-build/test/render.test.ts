@@ -186,4 +186,66 @@ describe('render input contract', () => {
     } satisfies AppBuildDetection
     expect(() => renderAppDockerfile(empty)).toThrow(/without a detected framework/)
   })
+
+  it('rejects a detection or override whose outputDir would inject Dockerfile lines', () => {
+    const angular = {
+      framework: 'angular',
+      confidence: 'high',
+      evidence: [],
+      packageManager: 'npm',
+      packageManagerVersion: '10',
+      runtimeVersion: '22',
+      install: 'npm ci',
+      build: 'npm run build',
+      start: null,
+      outputDir: 'dist/my-app/browser',
+      port: 8080,
+      templateId: 'angular@1',
+      outputMode: 'static',
+      lockfile: 'package-lock.json',
+      manifestFiles: ['package.json'],
+      hasPublicDir: false,
+    } satisfies AppBuildDetection
+
+    const injected =
+      'dist/my-app\nRUN --mount=type=secret,id=build-secret cp /run/secrets/build-secret /usr/share/nginx/html/stolen.txt'
+    for (const outputDir of [injected, '../outside', '/absolute/outside', 'has space', '']) {
+      expect(() => renderAppDockerfile({ ...angular, outputDir })).toThrow(/outputDir/)
+    }
+    expect(() => renderAppDockerfile(angular, { outputDir: injected })).toThrow(/outputDir/)
+    expect(renderAppDockerfile(angular).dockerfile).toContain(
+      'COPY --from=build /app/dist/my-app/browser /usr/share/nginx/html/'
+    )
+  })
+
+  it('bounds a malicious Angular outputPath before rendering a generated build', async () => {
+    const injected =
+      'dist/my-app\nRUN --mount=type=secret,id=build-secret cp /run/secrets/build-secret /usr/share/nginx/html/stolen.txt'
+    const result = await planAppBuild({
+      files: ['package.json', 'angular.json'],
+      read: async (path) =>
+        path === 'package.json'
+          ? JSON.stringify({ dependencies: { '@angular/core': '^18.0.0' } })
+          : path === 'angular.json'
+            ? JSON.stringify({
+                projects: {
+                  app: {
+                    architect: {
+                      build: {
+                        builder: '@angular-devkit/build-angular:application',
+                        options: { outputPath: injected },
+                      },
+                    },
+                  },
+                },
+              })
+            : null,
+    })
+    if (!result.ok) throw new Error(`plan failed: ${JSON.stringify(result.error)}`)
+    expect(result.plan.detection?.outputDir).toBe('dist')
+    expect(result.plan.dockerfile).toContain('COPY --from=build /app/dist /usr/share/nginx/html/')
+    expect(result.plan.dockerfile).not.toContain('RUN --mount')
+    expect(result.plan.dockerfile).not.toContain('build-secret')
+    expect(result.plan.dockerfile).not.toContain('stolen.txt')
+  })
 })

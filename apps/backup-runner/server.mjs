@@ -1,4 +1,9 @@
-import { effectiveSettings, loadConfig, scheduleDue } from './lib/config.mjs'
+import {
+  backupEncryptionRefusal,
+  effectiveSettings,
+  loadConfig,
+  scheduleDue,
+} from './lib/config.mjs'
 import {
   ARTIFACT_JOB_ID,
   checksumSidecarName,
@@ -7,7 +12,13 @@ import {
   sweepRetention,
   sweepStale,
 } from './lib/backup.mjs'
-import { deleteFromS3, scrubCredentialValues, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
+import { scrubCredentialValues, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
+import {
+  destinationStillEnabled,
+  loadRetentionSettings,
+  pruneOffsite,
+  throttledDestinationCheck,
+} from './lib/retentionOps.mjs'
 import { mkdir } from 'node:fs/promises'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
 import { createPlaneApi } from './lib/planeApi.mjs'
@@ -27,10 +38,20 @@ await mkdir(config.backupDir, { recursive: true })
 // dir behind; drop it before anything else.
 await sweepStale({ backupDir: config.backupDir })
 
-// Encryption is all-or-nothing per configuration: with recipients set, a
-// recipient age cannot use is a startup failure (crash loop, visible), never
-// a silent fallback to plaintext artifacts.
-if (config.ageRecipients.length > 0) {
+// Encryption is all-or-nothing per configuration. Without a recipient and
+// without the explicit plaintext opt-in, every job fails before it stages or
+// writes anything (executeBackup enforces the same policy), because the
+// artifact would carry PLANE_SECRETS_KEY beside the ciphertexts it opens.
+// The process itself stays up: the installer and the updater both wait for
+// this service to be healthy, so a crash loop here would fail fresh installs
+// and roll back every upgrade of an install that has not configured a key
+// yet. Failed jobs are visible in the console and in `ofctl doctor` instead.
+// With recipients set, one age cannot use is still a startup failure (crash
+// loop, visible), never a silent fallback to plaintext artifacts.
+const encryptionRefusal = backupEncryptionRefusal(config)
+if (encryptionRefusal) {
+  console.error(`[backup-runner] backups are DISABLED, every job will fail: ${encryptionRefusal}`)
+} else if (config.ageRecipients.length > 0) {
   try {
     await checkAgeRecipients({ recipients: config.ageRecipients, ageBin: config.ageBin })
   } catch (error) {
@@ -42,8 +63,8 @@ if (config.ageRecipients.length > 0) {
   )
 } else {
   console.warn(
-    '[backup-runner] WARNING: backup artifacts are NOT encrypted. They contain PLANE_SECRETS_KEY, ' +
-      'the signing secret and every stored credential. Set OPENFLARE_BACKUP_AGE_RECIPIENTS.'
+    '[backup-runner] WARNING: backup artifacts are NOT encrypted because BACKUP_ALLOW_PLAINTEXT=1. ' +
+      'They contain PLANE_SECRETS_KEY, the signing secret and every stored credential.'
   )
 }
 
@@ -63,9 +84,27 @@ async function executeOne(job) {
     try {
       const destinations =
         (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+      // A destination is a stale authorization snapshot: the operator can
+      // disable it while a job — or a long multipart upload — is in flight.
+      // Revalidate against the live list immediately before each upload and,
+      // for multipart copies, between parts (throttled: one revalidation per
+      // destination per few seconds, never one per part).
+      const stillEnabled = (destinationId) => destinationStillEnabled(api, destinationId)
+      const throttledContinue = (destinationId) => throttledDestinationCheck(api, destinationId)
       uploads = await Promise.all(
         destinations.map(async (dest) => {
           try {
+            if (!(await stillEnabled(dest.id))) {
+              console.log(
+                `[backup-runner] job ${job.id}: destination '${dest.name}' disabled before upload, skipping`
+              )
+              return {
+                destinationId: dest.id,
+                name: dest.name,
+                status: 'failed',
+                error: 'destination disabled before upload',
+              }
+            }
             const s3Target = {
               endpoint: dest.endpoint,
               bucket: dest.bucket,
@@ -77,13 +116,17 @@ async function executeOne(job) {
             const uploaded = await uploadToS3(
               s3Target,
               `${config.backupDir}/${artifact.file}`,
-              artifact.file
+              artifact.file,
+              { shouldContinue: throttledContinue(dest.id) }
             )
             // The checksum sidecar travels with the offsite copy as a
             // corruption check only. It is uploaded under the same
             // credentials and prefix as the artifact, so it is not a trust
             // gate: scripts/restore.sh requires the independently recorded
             // console/API artifactSha256 (--sha256) for a root restore.
+            if (!(await stillEnabled(dest.id))) {
+              throw new Error('destination disabled while the artifact upload was in flight')
+            }
             await uploadToS3(
               s3Target,
               `${config.backupDir}/${checksumSidecarName(artifact.file)}`,
@@ -147,78 +190,55 @@ async function executeOne(job) {
 async function sweepAfterAttempt() {
   // Retention follows every attempt: artifact files pruned here, rows dropped
   // plane-side through the internal API (job ids ride in the filenames), and
-  // the offsite copies deleted from every current destination.
+  // the offsite copies deleted from every current destination. The sweep is
+  // destructive, so it fails closed: unless the authoritative settings are
+  // confirmed — or the plane is confirmed to predate the settings endpoint —
+  // nothing is deleted on the strength of a guess.
   try {
-    const settings = await loadSettings()
+    const settings = await loadRetentionSettings({
+      api,
+      effective: (plane) => effectiveSettings(config, plane),
+      log: (message, level) =>
+        level === 'error'
+          ? console.error(`[backup-runner] ${message}`)
+          : console.log(`[backup-runner] ${message}`),
+    })
+    if (!settings) {
+      console.error('[backup-runner] retention sweep skipped: settings unconfirmed')
+      return
+    }
     const pruned = await sweepRetention({
       backupDir: config.backupDir,
       retentionCount: settings.retentionCount,
       retentionDays: settings.retentionDays,
     })
-    if (pruned.length > 0) await pruneOffsite(pruned)
-    for (const name of pruned) {
-      const m = ARTIFACT_JOB_ID.exec(name)
-      if (m) {
-        await api('DELETE', `/api/internal/backup/jobs/${m[1]}`).catch(() => {})
+    if (pruned.length > 0) {
+      // Row deletions return the upload keys the job actually recorded —
+      // the only authoritative evidence of where the copies landed. They are
+      // captured before the rows go away and drive the offsite deletion.
+      const recorded = []
+      for (const name of pruned) {
+        const m = ARTIFACT_JOB_ID.exec(name)
+        if (!m) continue
+        const res = await api('DELETE', `/api/internal/backup/jobs/${m[1]}`).catch(() => null)
+        for (const up of res?.uploads ?? []) {
+          if (up && typeof up.key === 'string' && typeof up.destinationId === 'string') {
+            recorded.push({ destinationId: up.destinationId, key: up.key })
+          }
+        }
       }
+      await pruneOffsite({
+        api,
+        names: pruned,
+        recorded,
+        log: (message, level) =>
+          level === 'error'
+            ? console.error(`[backup-runner] ${message}`)
+            : console.warn(`[backup-runner] ${message}`),
+      })
     }
   } catch (error) {
     console.error(`[backup-runner] retention sweep failed: ${error.message}`)
-  }
-}
-
-/** Plane settings over env defaults; env alone when the plane is unreachable. */
-async function loadSettings() {
-  try {
-    const data = await api('GET', '/api/internal/backup/settings')
-    return effectiveSettings(config, data?.settings)
-  } catch (error) {
-    if (error.status !== 404) {
-      console.error(`[backup-runner] settings fetch failed, using env: ${error.message}`)
-    }
-    return effectiveSettings(config, null)
-  }
-}
-
-/**
- * Delete pruned artifacts (and their checksum sidecars) from every current
- * destination. Best effort: a failed delete is logged and the object stays —
- * deleting too little is recoverable by hand, deleting too much is not.
- */
-async function pruneOffsite(names) {
-  let destinations = []
-  try {
-    destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
-  } catch (error) {
-    console.error(
-      `[backup-runner] retention: destination fetch failed: ${scrubUrlCredentials(error.message)}`
-    )
-    return
-  }
-  for (const dest of destinations) {
-    const s3Target = {
-      endpoint: dest.endpoint,
-      bucket: dest.bucket,
-      accessKey: dest.accessKey,
-      secretKey: dest.secretKey,
-      region: dest.region,
-      prefix: dest.prefix,
-    }
-    for (const name of names) {
-      for (const object of [name, checksumSidecarName(name)]) {
-        try {
-          await deleteFromS3(s3Target, object)
-        } catch (error) {
-          console.error(
-            `[backup-runner] retention: delete of ${object} from '${dest.name}' failed: ` +
-              scrubUrlCredentials(error instanceof Error ? error.message : String(error)).slice(
-                0,
-                300
-              )
-          )
-        }
-      }
-    }
   }
 }
 
@@ -253,7 +273,17 @@ void jobPoller.pollOnce()
 const bootAt = Date.now()
 let lastEnqueueAt = null
 const scheduleTimer = setInterval(async () => {
-  const { scheduleHours } = await loadSettings()
+  // Scheduling is not destructive: an unconfirmed settings fetch falls back
+  // to env rather than deferring the cadence.
+  const settings = await loadRetentionSettings({
+    api,
+    effective: (plane) => effectiveSettings(config, plane),
+    log: (message, level) =>
+      level === 'error'
+        ? console.error(`[backup-runner] ${message}`)
+        : console.log(`[backup-runner] ${message}`),
+  })
+  const scheduleHours = settings?.scheduleHours ?? config.scheduleHours
   if (!scheduleDue({ now: Date.now(), bootAt, lastEnqueueAt, scheduleHours })) return
   lastEnqueueAt = Date.now()
   await scheduleTick()

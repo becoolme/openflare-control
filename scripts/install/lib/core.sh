@@ -152,6 +152,15 @@ register_secret_value() {
 redact_text() {
   local text=$1
   local secret
+  # Terminal safety before anything else: tenant-influenced strings (worker
+  # and container names, runtime error text) reach the docker logs and plane
+  # output this prints during install diagnosis. C0 control bytes in them —
+  # ESC for title setting, OSC-8 hyperlinks and cursor movement, CR for
+  # overwrite spoofing — would otherwise execute in the operator's terminal
+  # and persist into captured CI logs. Strip the whole C0 range except tab
+  # plus DEL; none of them can appear inside valid UTF-8, so legitimate
+  # multibyte text is unaffected.
+  text=$(printf '%s' "$text" | tr -d '\000-\010\013-\037\177')
   for secret in "${SECRET_REDACTION_VALUES[@]}"; do
     [[ -n $secret ]] || continue
     text=${text//"$secret"/'[redacted]'}

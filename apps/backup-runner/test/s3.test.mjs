@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   deleteFromS3,
+  deleteKeyFromS3,
   S3_UPLOAD_MAX_TIMEOUT_MS,
   S3_UPLOAD_MIN_TIMEOUT_MS,
   s3UploadTimeoutMs,
@@ -253,6 +254,63 @@ test('an s3 upload error never echoes the destination access or secret key', asy
   }
 })
 
+test('#919 multipart upload aborts mid-flight when shouldContinue vetoes a part', async () => {
+  const { dir, file } = await artifactFile()
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url)
+    calls.push({ method: init.method, url: parsed })
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return new Response(
+        '<InitiateMultipartUploadResult><UploadId>up-1</UploadId></InitiateMultipartUploadResult>',
+        { status: 200 }
+      )
+    }
+    if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      const number = parsed.searchParams.get('partNumber')
+      return new Response('', { status: 200, headers: { etag: `"etag-${number}"` } })
+    }
+    if (init.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-1') {
+      return new Response('', { status: 204 })
+    }
+    throw new Error(`unexpected request ${init.method} ${url}`)
+  }
+  try {
+    // The destination is revoked after the first part: the veto trips before
+    // part two, the upload never completes, and the multipart session is aborted.
+    let part = 0
+    const shouldContinue = async () => {
+      part += 1
+      return part <= 1
+    }
+    await assert.rejects(
+      uploadToS3(target, file, 'artifact.tar.gz', {
+        fetchImpl,
+        multipartThresholdBytes: 1,
+        partBytes: 2,
+        shouldContinue,
+      }),
+      /aborted by the caller/
+    )
+    assert.ok(
+      !calls.some(
+        (c) =>
+          c.method === 'POST' &&
+          c.url.searchParams.get('uploadId') === 'up-1' &&
+          !c.url.searchParams.has('uploads')
+      ),
+      'never completes'
+    )
+    const abort = calls.find((c) => c.method === 'DELETE')
+    assert.ok(abort, 'multipart abort issued')
+    assert.equal(abort.url.searchParams.get('uploadId'), 'up-1')
+    // Only the first part went out before the veto.
+    assert.equal(calls.filter((c) => c.url.searchParams.has('partNumber')).length, 1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('an s3 delete error never echoes the destination access key', async () => {
   const accessKey = 'AKIDEXAMPLE777'
   const echoBody = `<Error><AWSAccessKeyId>${accessKey}</AWSAccessKeyId></Error>`
@@ -267,4 +325,21 @@ test('an s3 delete error never echoes the destination access key', async () => {
   )
   assert.equal(error.message.includes(accessKey), false, 'access key echoed into the delete error')
   assert.match(error.message, /\[redacted\]/)
+})
+
+test('a recorded key is deleted at exactly that key, with no prefix applied', async () => {
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    seen.push({ url: String(url), method: init.method })
+    return new Response(null, { status: 204 })
+  }
+  await deleteKeyFromS3(target, 'old-prefix/backup-1.tar.age', { timeoutMs: 1000, fetchImpl })
+  await deleteFromS3(target, 'backup-1.tar.age', { timeoutMs: 1000, fetchImpl })
+  assert.deepEqual(
+    seen.map((call) => [call.method, new URL(call.url).pathname]),
+    [
+      ['DELETE', '/backups/old-prefix/backup-1.tar.age'],
+      ['DELETE', '/backups/ofb/backup-1.tar.age'],
+    ]
+  )
 })

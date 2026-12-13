@@ -250,7 +250,7 @@ async function uploadMultipart(
   key,
   filePath,
   size,
-  { fetchImpl, partBytes = S3_MULTIPART_PART_BYTES } = {}
+  { fetchImpl, partBytes = S3_MULTIPART_PART_BYTES, shouldContinue } = {}
 ) {
   if (!Number.isSafeInteger(partBytes) || partBytes < 1) {
     throw new Error('S3 multipart part size must be a positive integer')
@@ -263,6 +263,12 @@ async function uploadMultipart(
       let offset = 0
       let number = 1
       while (offset < size) {
+        // A caller-provided veto (for example a destination disabled while
+        // parts are in flight) abandons the upload: the catch below issues
+        // the multipart abort so no orphaned parts bill in the bucket.
+        if (shouldContinue && !(await shouldContinue())) {
+          throw new Error('S3 multipart upload aborted by the caller')
+        }
         const length = Math.min(partBytes, size - offset)
         const part = Buffer.allocUnsafe(length)
         const { bytesRead } = await handle.read(part, 0, length, offset)
@@ -300,12 +306,13 @@ export async function uploadToS3(
     fetchImpl,
     multipartThresholdBytes = S3_MULTIPART_THRESHOLD_BYTES,
     partBytes = S3_MULTIPART_PART_BYTES,
+    shouldContinue,
   } = {}
 ) {
   const size = (await stat(filePath)).size
   const key = s3ObjectKey(s3, name)
   if (size > multipartThresholdBytes) {
-    await uploadMultipart(s3, key, filePath, size, { fetchImpl, partBytes })
+    await uploadMultipart(s3, key, filePath, size, { fetchImpl, partBytes, shouldContinue })
     return { key, bytes: size, multipart: true }
   }
   const payloadHash = await hashFile(filePath)
@@ -332,8 +339,16 @@ export async function uploadToS3(
  * answers 204 either way, and a 404 from a stricter implementation means
  * the goal is already met.
  */
-export async function deleteFromS3(s3, name, { timeoutMs, fetchImpl } = {}) {
-  const key = s3ObjectKey(s3, name)
+export async function deleteFromS3(s3, name, options = {}) {
+  return deleteKeyFromS3(s3, s3ObjectKey(s3, name), options)
+}
+
+/**
+ * Delete one object by its full key, as an upload recorded it. Unlike
+ * `deleteFromS3` no destination prefix is applied: the recorded key already
+ * carries the prefix that was in effect at upload time.
+ */
+export async function deleteKeyFromS3(s3, key, { timeoutMs, fetchImpl } = {}) {
   const res = await signedRequest(s3, 'DELETE', key, { timeoutMs, fetchImpl })
   if (!res.ok && res.status !== 404) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
