@@ -18,6 +18,10 @@ export interface BackupRouteDeps {
   pool: Pool
   backupToken?: string
   secrets: SecretsCipher
+  // Adjacent runner credentials, when configured, so registration can refuse
+  // a collapsed scope even when composition bypassed the startup validation.
+  gitRunnerToken?: string
+  buildRunnerToken?: string
 }
 
 const backupJobCreateSchema = z
@@ -69,6 +73,19 @@ function scrubBackupError(text: string, secrets: readonly string[]): string {
 }
 
 export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): void {
+  // A backup bearer equal to either runner token collapses the scoped queues:
+  // the runner host (executing untrusted tenant builds) would inherit plaintext
+  // offsite-destination credentials and full-plane backup artifacts. Startup
+  // validation is the primary control; assert again at composition because
+  // nothing else stops a miswired assembly.
+  if (deps.backupToken) {
+    if (deps.backupToken === deps.gitRunnerToken) {
+      throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_GIT_RUNNER_TOKEN')
+    }
+    if (deps.backupToken === deps.buildRunnerToken) {
+      throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_BUILD_RUNNER_TOKEN')
+    }
+  }
   // Backup-runner channel. One scoped bearer credential (shared-secret
   // provisioning like the git-runner token) because exactly one consumer
   // exists; the runner pulls work instead of the plane dialing out, same

@@ -284,7 +284,7 @@ export function createApp(deps: AppDeps): Hono {
     await next()
   })
 
-  registerInternalBackupRoutes(app, deps)
+  registerInternalBackupRoutes(app, { ...deps, gitRunnerToken, buildRunnerToken })
 
   // The route index the cell-router fleet polls: worker hostname → cell →
   // upstream endpoint. Rows are exactly the hostnames the owning cell's
