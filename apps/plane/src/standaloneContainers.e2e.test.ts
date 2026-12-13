@@ -2037,7 +2037,7 @@ maybe('standalone containers e2e', () => {
     expect(pw.name).toBe('POSTGRES_PASSWORD')
     expect(pw.value).toMatch(/^[A-Za-z0-9]{32}$/)
     expect(created.body.data.connection.internal).toBe(
-      `postgres://postgres:${pw.value}@tpl-db.internal:5432/shop`
+      `postgres://app:${pw.value}@tpl-db.internal:5432/shop`
     )
     const ctr = created.body.data.container
     expect(ctr.template).toEqual({
@@ -2046,9 +2046,9 @@ maybe('standalone containers e2e', () => {
       unverifiedConnectionPort: 'pg',
       passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
-        internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
+        internal: 'postgres://app:***@tpl-db.internal:5432/shop',
         public: null,
-        cli: 'psql "postgres://postgres:***@tpl-db.internal:5432/shop"',
+        cli: 'psql "postgres://app:***@tpl-db.internal:5432/shop"',
       },
     })
     expect(ctr.secrets).toEqual(['POSTGRES_PASSWORD'])
@@ -2099,7 +2099,7 @@ maybe('standalone containers e2e', () => {
       })
     expect((await editPort(true)).status).toBe(200)
     expect((await editPort()).status).toBe(200)
-    const publicUrl = 'postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer'
+    const publicUrl = 'postgres://app:***@203.0.113.10:20100/shop?sslmode=prefer'
     expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
     expect((await editPort(false)).status).toBe(200)
     expect((await connection()).public).toBeNull()
@@ -2593,7 +2593,7 @@ maybe('standalone containers e2e', () => {
     expect(revealed.headers.get('cache-control')).toBe('no-store')
     expect(revealed.body.data).toMatchObject({ name: 'POSTGRES_PASSWORD', value: pw.value })
     expect(revealed.body.data.connection.internal).toBe(
-      `postgres://postgres:${pw.value}@reveal-db.internal:5432/shop`
+      `postgres://app:${pw.value}@reveal-db.internal:5432/shop`
     )
     expect(revealed.body.data.connection.cli).toContain(pw.value)
 
