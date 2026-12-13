@@ -12,6 +12,8 @@
  * - Previews are opt-in per binding (`plane_git_preview_settings.enabled`).
  * - A fork pull request never builds automatically: a maintainer must approve
  *   the exact head commit (console/API) or add the configured approval label.
+ *   A label only counts when its sender has write (or higher) repository
+ *   permission; the webhook ingress verifies that before this handler runs.
  *   Approval is pinned to one head SHA; a later push needs a new approval.
  * - A preview never inherits production configuration: the build environment
  *   is null and the runtime receives only the preview environment explicitly
@@ -1130,9 +1132,15 @@ export function createPreviewHandler(deps: PreviewDeps): GitWebhookPreviewHandle
         if (pr.kind === 'label') {
           const label = nullableText(binding.approval_label)
           // A label approves a fork build only when it is the configured
-          // approval label and this event added it. Same-repository pull
+          // approval label, this event added it, and the ingress verified that
+          // the sender may write to the repository. Same-repository pull
           // requests already build on open/synchronize.
-          if (!pr.isFork || !label || !pr.addedLabels.includes(label)) {
+          if (
+            !pr.isFork ||
+            !label ||
+            !pr.addedLabels.includes(label) ||
+            event.labelApprovalAuthorized !== true
+          ) {
             steps.push({
               outcome: 'PREVIEW_IGNORED',
               previewId: null,

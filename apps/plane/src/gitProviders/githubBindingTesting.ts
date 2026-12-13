@@ -35,6 +35,10 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 export const allowGitHubBinding: GitHubBindingHandler = (call) => {
   if (call.url.endsWith('/access_tokens')) return jsonResponse({ token: 'installation-token' })
+  // Label-based fork preview approval asks for the sender's permission.
+  if (call.url.endsWith('/permission')) {
+    return jsonResponse({ permission: 'admin', role_name: 'admin' })
+  }
   // A branch payload carries its head commit, like the real GitHub API, so
   // create-from-GitHub can resolve the exact first commit through it.
   if (call.url.includes('/branches/'))
