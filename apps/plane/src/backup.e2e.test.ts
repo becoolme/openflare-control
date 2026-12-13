@@ -107,7 +107,13 @@ maybe('backup module e2e', () => {
     const done = await call(
       'POST',
       `/api/internal/backup/jobs/${jobId}/complete`,
-      { outcome: 'done', artifact: { file, bytes: 16, sha256: 'a'.repeat(64) } },
+      {
+        outcome: 'done',
+        artifact: { file, bytes: 16, sha256: 'a'.repeat(64) },
+        uploads: [
+          { destinationId: 'dest-1', name: 'offsite', status: 'done', key: `pref/${file}` },
+        ],
+      },
       runner
     )
     expect(done.status).toBe(200)
@@ -129,9 +135,13 @@ maybe('backup module e2e', () => {
     expect(res.headers.get('content-disposition')).toContain(file)
     expect(await res.text()).toBe('fixture-artifact')
 
-    // retention prune: internal delete drops finished rows
+    // retention prune: internal delete drops finished rows and returns the
+    // recorded upload keys so the runner deletes by key, not by recompute (#872)
     const pruned = await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
     expect(pruned.body.data.deleted).toBe(true)
+    expect(pruned.body.data.uploads).toEqual([
+      { destinationId: 'dest-1', name: 'offsite', status: 'done', key: `pref/${file}` },
+    ])
     const gone = await call('GET', '/api/v1/backups')
     expect(gone.body.data.backups.some((b: any) => b.id === jobId)).toBe(false)
   })
