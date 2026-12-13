@@ -84,13 +84,42 @@ export function validContainerMountPath(value: unknown): value is string {
   return !FORBIDDEN_MOUNT_ROOTS.some((root) => value === root || value.startsWith(root + '/'))
 }
 
+/** Strict lowercase repository grammar, mirroring the distribution-spec
+ *  reference the plane's parseImageReference enforces for tag resolution. */
+const DIGEST_REPOSITORY =
+  /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$/
+const DIGEST_REGISTRY = /^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/
+const IMAGE_TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/
+
 export function validContainerImageDigestRef(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > 512)
     return false
   // eslint-disable-next-line no-control-regex -- reject control characters
   if (value.includes('://') || /[\s"\\\x00-\x1f\x7f]/.test(value)) return false
   const at = value.split('@')
-  return at.length === 2 && at[0]!.length > 0 && /^sha256:[0-9a-f]{64}$/.test(at[1]!)
+  if (at.length !== 2 || at[0]!.length === 0 || !/^sha256:[0-9a-f]{64}$/.test(at[1]!)) return false
+  // The name part carries the pull destination, so the loose shape check is
+  // not enough: parse it as [registry[:port]/]repository with the same
+  // grammar the resolver applies to tags. Without this a digest-pinned ref
+  // smuggles unparseable or oddly cased names straight into the signed
+  // snapshot the cell pulls from (#982).
+  const parts = at[0]!.split('/')
+  if (parts.some((part) => part.length === 0)) return false
+  if (parts.length > 1 && (/[.:]/.test(parts[0]!) || parts[0] === 'localhost')) {
+    if (!DIGEST_REGISTRY.test(parts[0]!)) return false
+    parts.shift()
+    if (parts.length === 0) return false
+  }
+  // `name:tag@sha256:…` is a valid reference (the digest wins, the tag is
+  // informational) and existing specs such as `postgres:16@sha256:…` rely on
+  // it, so a tag on the last path component is allowed but must be well formed.
+  const last = parts[parts.length - 1]!
+  const colon = last.indexOf(':')
+  if (colon >= 0) {
+    if (!IMAGE_TAG.test(last.slice(colon + 1))) return false
+    parts[parts.length - 1] = last.slice(0, colon)
+  }
+  return DIGEST_REPOSITORY.test(parts.join('/'))
 }
 
 export function validContainerInstanceSize(

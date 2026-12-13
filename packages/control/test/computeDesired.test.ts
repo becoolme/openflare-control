@@ -238,6 +238,89 @@ describe('compute.desired validation and eviction', () => {
   })
 })
 
+describe('tail consumer fixpoint exclusion', () => {
+  const tailWorker = (workerId: string, over: Partial<OfCellWorkerView> = {}) =>
+    view({ workerId, name: workerId, hostnames: [], ...over })
+
+  it('excludes a worker whose tail consumer never materialized', () => {
+    const built = build([
+      tailWorker('producer', { tailConsumers: ['consumer'] as never }),
+      tailWorker('consumer', {
+        quotas: { cpuMs: 0, memoryMb: 128, subrequests: 1, outboundConnections: 1 },
+      }),
+    ])
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual([])
+    const reasons = built.excluded.map((e) => `${e.workerId}: ${e.reason}`)
+    expect(reasons.some((r) => r.startsWith('consumer:'))).toBe(true)
+    expect(built.excluded).toContainEqual({
+      workerId: 'producer',
+      reason: expect.stringContaining('tail consumer target is not serving'),
+    })
+  })
+
+  it('excludes a worker whose streaming tail consumer is dropped in the fixpoint', () => {
+    const built = build([
+      tailWorker('producer', { streamingTailConsumers: ['consumer'] as never }),
+      tailWorker('consumer', {
+        bindings: [
+          {
+            name: 'SVC',
+            type: 'SERVICE',
+            resourceId: 'gone',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ] as never,
+      }),
+    ])
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual([])
+    expect(built.excluded).toContainEqual({
+      workerId: 'consumer',
+      reason: expect.stringContaining('service binding target is not serving'),
+    })
+    expect(built.excluded).toContainEqual({
+      workerId: 'producer',
+      reason: expect.stringContaining('tail consumer target is not serving'),
+    })
+  })
+
+  it('keeps a legal self-tail and a serving consumer pair', () => {
+    const built = build([
+      tailWorker('producer', {
+        tailConsumers: ['producer', 'consumer'] as never,
+        streamingTailConsumers: ['consumer'] as never,
+      }),
+      tailWorker('consumer'),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId).sort()).toEqual([
+      'consumer',
+      'producer',
+    ])
+  })
+
+  it('cascades through a tail chain one deterministic drop per pass', () => {
+    const built = build([
+      tailWorker('w-producer', { tailConsumers: ['w-mid'] as never }),
+      tailWorker('w-mid', { tailConsumers: ['w-leaf'] as never }),
+      tailWorker('w-leaf', {
+        bindings: [
+          {
+            name: 'SVC',
+            type: 'SERVICE',
+            resourceId: 'gone',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ] as never,
+      }),
+    ])
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual([])
+    expect(built.excluded).toHaveLength(3)
+    expect(built.excluded.map((e) => e.workerId)).toEqual(['w-leaf', 'w-mid', 'w-producer'])
+  })
+})
+
 describe('cross-worker workflow uniqueness fixpoint', () => {
   const wf = (name: string, target: string | undefined, binding: string) => ({
     name,
@@ -509,5 +592,41 @@ describe('containers wire emission', () => {
       expect(rejected.payload.tenants[0]!.workers).toEqual([])
       expect(rejected.excluded).toHaveLength(1)
     }
+  })
+
+  it('releases the queue-consumer claim when a later validation step excludes the worker', () => {
+    const queueId = 'q'.repeat(26).replace(/q/g, 'a')
+    const consumer = {
+      queueId,
+      queueName: 'jobs',
+      deadLetterQueueId: null,
+      maxBatchSize: null,
+      maxBatchTimeoutMs: null,
+      maxRetries: null,
+      retryDelaySeconds: null,
+      maxConcurrency: null,
+    }
+    // The earlier-sorting worker claims the queue mid-validation but then
+    // throws on an invalid tail consumer; the legitimate consumer of the
+    // same queue must still serve — the claim must die with the exclusion.
+    const poisoned = view({
+      workerId: 'aa-poisoned',
+      name: 'aa-poisoned',
+      queueConsumers: [consumer],
+      tailConsumers: ['no-such-worker'],
+      hostnames: [],
+    })
+    const legitimate = view({
+      workerId: 'zz-legit',
+      name: 'zz-legit',
+      queueConsumers: [consumer],
+      hostnames: [],
+    })
+    const built = build([poisoned, legitimate])
+    expect(built.excluded.map((e) => e.workerId)).toEqual(['aa-poisoned'])
+    const tenant = built.payload.tenants.find((t) => t.tenantId === 't1')
+    const serving = tenant?.workers.map((w) => w.workerId) ?? []
+    expect(serving).toEqual(['zz-legit'])
+    expect(tenant?.workers[0]?.queueConsumers).toHaveLength(1)
   })
 })

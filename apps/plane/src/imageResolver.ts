@@ -15,6 +15,7 @@
  * addresses, including via DNS rebinding.
  */
 import { request as httpsRequest } from 'node:https'
+import { isIP } from 'node:net'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { OfControlError, validContainerImageDigestRef } from 'openflare-control'
 import type { McpDnsLookup } from './mcp/oauth.js'
@@ -60,6 +61,13 @@ export function parseImageReference(image: string): ParsedImage {
   if (at >= 0) {
     reference = rest.slice(at + 1)
     rest = rest.slice(0, at)
+    // `name:tag@digest`: the digest is the reference; the tag is informational
+    // but must still be well formed.
+    const colon = rest.lastIndexOf(':')
+    if (colon > rest.lastIndexOf('/')) {
+      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(rest.slice(colon + 1))) throw bad()
+      rest = rest.slice(0, colon)
+    }
   } else {
     const slash = rest.lastIndexOf('/')
     const colon = rest.lastIndexOf(':')
@@ -367,7 +375,55 @@ export function createImageDigestResolver(opts: ManifestResolverOptions = {}): R
   return async (image, resolveOpts) => {
     const credential = resolveOpts?.credential
     if (credential) assertCredentialScope(image, credential)
-    if (validContainerImageDigestRef(image)) return image
+    if (validContainerImageDigestRef(image)) {
+      // A digest ref needs no resolution fetch, but the registry it names is
+      // still a pull destination the cell will dial — so it must pass the
+      // same parse and address classification a resolved tag would (#982).
+      // IP literals classify directly; names resolve once and every answer
+      // must pass the guard. This is a deploy-time screen, not a pin of the
+      // cell's own resolution: its job is to stop loopback, link-local,
+      // metadata and arbitrary private literals or internal names from ever
+      // entering the signed snapshot.
+      const parsed = parseImageReference(image)
+      const guard = registryAddressGuard(parsed.registry, resolved.allowedPrivateRegistryHosts)
+      const host = parsed.registry.replace(/:\d+$/, '')
+      const literal = unbracketIpLiteral(host)
+      if (isIP(literal)) {
+        if (!guard(literal)) {
+          throw new OfControlError(
+            422,
+            `Could not resolve image '${image}' to a digest (registry address is not routable); pass an @sha256: digest`,
+            'OF_IMAGE_UNRESOLVED'
+          )
+        }
+      } else {
+        // Names classify through resolution: localhost resolves to loopback,
+        // .internal names to private answers, and every answer must pass the
+        // same guard a manifest fetch would pin at connect time.
+        try {
+          const answers = await resolved.resolve(literal, { all: true, verbatim: true })
+          const list = Array.isArray(answers) ? answers : []
+          if (
+            list.length === 0 ||
+            !list.every((entry) => guard((entry as { address: string }).address))
+          ) {
+            throw new OfControlError(
+              422,
+              `Could not resolve image '${image}' to a digest (registry resolves outside the egress policy); pass an @sha256: digest`,
+              'OF_IMAGE_UNRESOLVED'
+            )
+          }
+        } catch (error) {
+          if (error instanceof OfControlError) throw error
+          throw new OfControlError(
+            422,
+            `Could not resolve image '${image}' to a digest (registry DNS resolution failed); pass an @sha256: digest`,
+            'OF_IMAGE_UNRESOLVED'
+          )
+        }
+      }
+      return image
+    }
     const failure = (why: string) =>
       new OfControlError(
         422,

@@ -276,6 +276,37 @@ maybe('standalone containers e2e', () => {
     expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
   })
 
+  it('renders container secrets only for containers inside the serving projection', async () => {
+    const res = await call(
+      'POST',
+      base,
+      createBody('secproj', { secrets: [{ name: 'PROJ_KEY', value: 'proj-secret-value' }] })
+    )
+    expect(res.status).toBe(201)
+    const containerId = res.body.data.container.containerId
+    const ref = `ctrsec:${containerId}:PROJ_KEY`
+    const secretsFor = async () =>
+      (await collectRenderInputs(pool, cell, cipher)).tenants[team]?.secrets ?? {}
+
+    // Positive control: ACTIVE container with an ACTIVE deployment renders.
+    expect((await secretsFor())[ref]).toBe('proj-secret-value')
+
+    // A container in ERROR is not served by the cell; its decrypted secret
+    // must not be distributed either.
+    await pool.query(`update plane_containers set status='ERROR' where container_id=$1`, [
+      containerId,
+    ])
+    expect((await secretsFor())[ref]).toBeUndefined()
+
+    // Restored to ACTIVE but with the active deployment broken off, the
+    // container is still outside the projection.
+    await pool.query(
+      `update plane_containers set status='ACTIVE', active_deployment_id=null where container_id=$1`,
+      [containerId]
+    )
+    expect((await secretsFor())[ref]).toBeUndefined()
+  })
+
   it('stops and starts a container, keeping volumes and the same deployment', async () => {
     const desiredFor = async (cellId: string): Promise<any> => {
       const res = await app.request(`/api/internal/clusters/${cellId}/of/desired`, {
@@ -1896,6 +1927,30 @@ maybe('standalone containers e2e', () => {
       template: { id: 'redis', major: '8' },
     })
     expect(refused.status).toBeGreaterThanOrEqual(400)
+
+    // Cleartext-TLS database templates never render a public connection:
+    // exposing their TCP port must leave connection.public null and keep the
+    // public address out of every rendered hint (#969, #995, #1009).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20300,20310]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    for (const n of ['tpl-cache', 'tpl-mariadb', 'tpl-mongo']) {
+      const exposed = await call('POST', `${base}/${n}/public-ports`, {
+        portName: n === 'tpl-cache' ? 'redis' : n === 'tpl-mariadb' ? 'mysql' : 'mongo',
+        allowCidrs: ['198.51.100.0/24'],
+      })
+      expect(exposed.status, n).toBe(201)
+      const view = (await call('GET', `${base}/${n}`)).body.data.container
+      expect(view.template.connection.public, n).toBeNull()
+      expect(JSON.stringify(view.template.connection), n).not.toContain('203.0.113.10')
+    }
+    // Restore the capabilities this test inherits in suite order (the
+    // stop-timeout test leaves tcp ports and the 20400-20410 pool enabled).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20400,20410]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
 
     for (const n of ['tpl-db', 'tpl-cache', 'tpl-mysql', 'tpl-mariadb', 'tpl-mongo'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)

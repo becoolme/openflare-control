@@ -51,11 +51,9 @@ outputs:
   url:
     kind: url
     internal: mongodb://root:${password}@${host}:${port}/${database}?authSource=admin&directConnection=true
-    public: mongodb://root:${password}@${publicHost}:${publicPort}/${database}?authSource=admin&directConnection=true
   cli:
     kind: command
     internal: mongosh "${internalUrl}"
-    public: mongosh "${publicUrl}"
   environment:
     DATABASE_URL: url
 env:

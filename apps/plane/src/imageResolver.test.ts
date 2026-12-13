@@ -113,12 +113,69 @@ describe('image resolver credential scope', () => {
   })
 
   it('checks scope before short-circuiting digest-pinned images', async () => {
-    const resolve = createImageDigestResolver()
+    const resolve = createImageDigestResolver({
+      resolve: async () => [{ address: '20.0.0.1', family: 4 }],
+    })
     await expect(resolve(`ghcr.io/acme/api@${DIGEST}`, { credential })).resolves.toBe(
       `ghcr.io/acme/api@${DIGEST}`
     )
     await expect(resolve(`ghcr.io/other/api@${DIGEST}`, { credential })).rejects.toMatchObject({
       errorCode: 'OF_REGISTRY_CREDENTIAL_SCOPE',
+    })
+  })
+})
+
+describe('digest-pinned image classification (#982)', () => {
+  const publicDns = async () => [{ address: '20.0.0.1', family: 4 }]
+
+  it('rejects digest refs naming loopback, metadata or private literal registries', async () => {
+    const resolve = createImageDigestResolver({ resolve: publicDns })
+    for (const host of ['127.0.0.1:5000', '169.254.169.254', '10.0.0.5', '192.168.1.7:5000']) {
+      await expect(
+        resolve(`${host}/acme/api@${DIGEST}`),
+        `${host} must not enter the signed snapshot`
+      ).rejects.toMatchObject({ errorCode: 'OF_IMAGE_UNRESOLVED' })
+    }
+  })
+
+  it('rejects digest refs whose registry resolves outside the egress policy', async () => {
+    const resolve = createImageDigestResolver({
+      resolve: async () => [{ address: '169.254.169.254', family: 4 }],
+    })
+    await expect(resolve(`evil.example.com/acme/api@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_UNRESOLVED',
+    })
+  })
+
+  it('passes digest refs naming globally routable registries through unchanged', async () => {
+    const resolve = createImageDigestResolver({ resolve: publicDns })
+    await expect(resolve(`ghcr.io/acme/api@${DIGEST}`)).resolves.toBe(`ghcr.io/acme/api@${DIGEST}`)
+    await expect(resolve(`1.2.3.4:5000/acme/api@${DIGEST}`)).resolves.toBe(
+      `1.2.3.4:5000/acme/api@${DIGEST}`
+    )
+    // name:tag@digest is still a digest pin; the tag is informational.
+    await expect(resolve(`postgres:16@${DIGEST}`)).resolves.toBe(`postgres:16@${DIGEST}`)
+  })
+
+  it('honours the first-party private registry widening for digest refs', async () => {
+    const resolve = createImageDigestResolver({
+      resolve: async () => [{ address: '10.0.0.5', family: 4 }],
+      allowedPrivateRegistryHosts: ['registry.example.test'],
+    })
+    await expect(resolve(`registry.example.test/acme/api@${DIGEST}`)).resolves.toBe(
+      `registry.example.test/acme/api@${DIGEST}`
+    )
+    // …but only for the exact allowlisted host.
+    await expect(resolve(`other.example.test/acme/api@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_UNRESOLVED',
+    })
+  })
+
+  it('rejects digest refs that fail the strict repository grammar', async () => {
+    const resolve = createImageDigestResolver({ resolve: publicDns })
+    // Grammar-invalid input is a bad reference, not a resolution failure.
+    await expect(resolve(`ghcr.io/Acme/api@${DIGEST}`)).rejects.toMatchObject({
+      errorCode: 'OF_IMAGE_INVALID',
     })
   })
 })

@@ -917,6 +917,8 @@ maybe('version-scoped fields', () => {
         modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
       })
     await call('POST', '/api/v1/cells', { cellId: target })
+    // The cell has reported an R2 backend: null capabilities fail closed (#911).
+    await store.recordCellCapabilities(target, { cron: true, assets: true, r2: true })
     await call('POST', '/api/v1/teams', { teamId: target, name: target })
     await call('POST', root + '/workers', { teamId: target, name: 'app' })
     const original = (await bucket()).body.data.bucket
@@ -958,6 +960,74 @@ maybe('version-scoped fields', () => {
     const legacy = await deploy(legacyName)
     expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
   })
+  it('refuses binding-carrying versions and templates on a cell with null capabilities (#911)', async () => {
+    const target = 'nullcaps-' + suffix
+    const owner = target
+    const root = '/api/v1/cells/' + target
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: owner, name: 'NullCaps' })
+    await provisionCellToken(target)
+    // No recordCellCapabilities: the cell's inventory is unknown, which must
+    // fail closed rather than skip the gate.
+
+    // Template creation refuses up front — the kv-d1 template ships KV and D1
+    // bindings a never-reported cell cannot prove.
+    const templated = await call('POST', root + '/workers', {
+      teamId: owner,
+      name: 'templated',
+      creationKey: randomUUID(),
+      template: 'kv-d1',
+    })
+    expect(templated.status).toBe(409)
+    expect(templated.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    // The message names the unreported state (retryable), not a verdict
+    // that the cell lacks the feature.
+    expect(templated.body.error.message).toContain('has not reported its capabilities yet')
+
+    // A version carrying a cron trigger is refused at creation the same way.
+    expect((await call('POST', root + '/workers', { teamId: owner, name: 'crony' })).status).toBe(
+      201
+    )
+    const bundle = new TextEncoder().encode(`export default { fetch: () => new Response('ok') }`)
+    const digest = sha256(bundle)
+    const put = await app.request(`${root}/bundles/${digest}`, {
+      method: 'PUT',
+      headers: auth,
+      body: bundle,
+    })
+    expect(put.status).toBe(201)
+    const cronned = await call('POST', `${root}/teams/${owner}/workers/crony/versions`, {
+      versionId: `v-cron-${suffix}`,
+      bundleSha256: digest,
+      bundleBytes: bundle.byteLength,
+      crons: [{ scheduleId: 's1', expression: '*/5 * * * *' }],
+    })
+    expect(cronned.status).toBe(409)
+    expect(cronned.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(cronned.body.error.message).toContain('has not reported its capabilities yet')
+    expect(cronned.body.error.message).toContain('cron')
+
+    // A version needing nothing still passes: the closure is precise, not a
+    // blanket refusal of null-inventory cells.
+    const plain = await call('POST', `${root}/teams/${owner}/workers/crony/versions`, {
+      versionId: `v-plain-${suffix}`,
+      bundleSha256: digest,
+      bundleBytes: bundle.byteLength,
+    })
+    expect(plain.status).toBe(201)
+
+    // The refusal is retryable: once the cell acks with its inventory the
+    // same cron-carrying version is admitted.
+    await store.recordCellCapabilities(target, { cron: true, assets: true })
+    const retried = await call('POST', `${root}/teams/${owner}/workers/crony/versions`, {
+      versionId: `v-cron-${suffix}`,
+      bundleSha256: digest,
+      bundleBytes: bundle.byteLength,
+      crons: [{ scheduleId: 's1', expression: '*/5 * * * *' }],
+    })
+    expect(retried.status).toBe(201)
+  })
+
   it('refuses R2 bindings on a cell without the r2 capability', async () => {
     // #991: a version carrying an R2 binding must not be admitted onto a
     // cell that reports no R2 backend — the unbacked binding would render
@@ -1006,6 +1076,10 @@ maybe('version-scoped fields', () => {
     const path = root + '/teams/' + owner + '/workers/'
     await call('POST', '/api/v1/cells', { cellId: target })
     await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates' })
+    // Templates whose versions carry bindings need the cell capabilities for
+    // them; null capabilities fail closed since #911, so this lifecycle suite
+    // records the inventory its templates require.
+    await store.recordCellCapabilities(target, { kv: true, d1: true, cron: true, assets: true })
     const creation = { teamId: owner, name: 'shop', creationKey: randomUUID(), template: 'kv-d1' }
     const create = (overrides: Record<string, unknown> = {}) =>
       call('POST', root + '/workers', { ...creation, ...overrides })

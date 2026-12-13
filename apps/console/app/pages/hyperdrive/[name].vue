@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 /** Hyperdrive config detail: connection target, credential state and
  *  connection editing, the binding to paste into a Worker, and which Workers bind it. */
@@ -19,7 +20,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'hyperdrive', to: '/hyperdrive' },
-    { label: decodeURIComponent(String(r.params.name ?? '')) },
+    { label: paramText(r.params.name) },
   ],
 })
 const route = useRoute()

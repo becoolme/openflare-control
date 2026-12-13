@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import type { ContainerMetricsInfo, MetricSeries } from '../../../composables/useConsoleApi'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
 import { formatBytes } from '~/utils/format'
@@ -7,7 +8,7 @@ definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [
     { label: 'apps', to: '/apps' },
-    { label: decodeURIComponent(String(r.params.name ?? '')) },
+    { label: paramText(r.params.name) },
   ],
 })
 

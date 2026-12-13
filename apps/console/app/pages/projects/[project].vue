@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import { workerPath } from '~/utils/workerPath'
 import {
   DNS_LABEL,
@@ -13,7 +14,7 @@ import {
  *  belong to the selected environment. */
 definePageMeta({
   nav: 'Projects',
-  crumbs: (r) => [{ label: 'projects', to: '/projects' }, { label: decodeURIComponent(String(r.params.project ?? '')) }],
+  crumbs: (r) => [{ label: 'projects', to: '/projects' }, { label: paramText(r.params.project) }],
 })
 const route = useRoute()
 const router = useRouter()

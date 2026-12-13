@@ -115,7 +115,7 @@ reset_tracked_input_marks() {
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
@@ -186,6 +186,7 @@ set_valid_inputs() {
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -240,6 +241,31 @@ test_cli_precedence() {
   assert_eq debug "$TRAEFIK_LOG_LEVEL" 'Traefik log level parsing before normalization' || return 1
   assert_eq 1 "$INSTALLER_ASSUME_YES" 'assume-yes parsing' || return 1
   unset OPENFLARE_BASE_DOMAIN OPENFLARE_API_HOST
+}
+
+test_cli_token_refusal_never_echoes_value() {
+  test_begin 'cloudflare token refusals never echo the supplied token value'
+  installer_init_defaults
+  expect_failure_with '--cloudflare-zone-api-token is refused' \
+    installer_parse_args --cloudflare-zone-api-token=CFSECRETVALUE-xyz || return 1
+  if grep -Fq 'CFSECRETVALUE-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  expect_failure_with '--cloudflare-dns-api-token is refused' \
+    installer_parse_args --cloudflare-dns-api-token=CFDNSSECRET-xyz || return 1
+  if grep -Fq 'CFDNSSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'dns token refusal echoed the supplied token value to stderr'
+    return 1
+  fi
+  # A misspelled secret flag lands in the unknown-option branch, which must
+  # strip the value the same way instead of copying it into scrollback.
+  expect_failure_with 'unknown option: --cloudflare-zone-api-tokn' \
+    installer_parse_args --cloudflare-zone-api-tokn=CFTYPOSECRET-xyz || return 1
+  if grep -Fq 'CFTYPOSECRET-xyz' "$TEST_TMP/expect.err"; then
+    test_fail 'unknown-option refusal echoed the misspelled token value to stderr'
+    return 1
+  fi
 }
 
 test_validation_and_normalization() {
@@ -1785,6 +1811,7 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -2063,6 +2090,37 @@ test_atomic_writes() {
   expect_failure_with 'E_CONFIG_PATH' atomic_write_text "$symlink_target" 0600 'bad' || return 1
 }
 
+test_redaction_strips_terminal_controls() {
+  test_begin 'redact_text strips C0 control bytes before secret substitution'
+  installer_init_core
+  register_secret_value 'supersecretvalue123'
+
+  # ESC (title/OSC/cursor sequences), CR (overwrite spoofing) and BEL vanish;
+  # the text they carried remains as harmless printable characters.
+  local attack stripped
+  attack=$(printf 'worker-\033]2;pwned\007name\r\033[2K over secret supersecretvalue123 end')
+  stripped=$(redact_text "$attack")
+  case $stripped in
+    *$(printf '\033')*|*$(printf '\r')*|*$(printf '\007')*)
+      test_fail 'control bytes survive redaction'; return 1 ;;
+  esac
+  [[ $stripped == *'[redacted]'* ]] || { test_fail 'secret substitution regressed'; return 1; }
+  [[ $stripped == *'worker-'*' end' ]] || { test_fail 'printable content was damaged'; return 1; }
+
+  # Tab is legitimate formatting and survives; multibyte UTF-8 is unaffected.
+  local benign
+  benign=$(printf 'col1\tcol2 caf\xc3\xa9')
+  assert_eq 'col1	col2 café' "$(redact_text "$benign")" 'tab and UTF-8 survive' || return 1
+
+  # The stream wrapper applies the same sanitization line by line.
+  local streamed
+  streamed=$(printf 'one\033[1m-x\ntwo\r-y\n' | redact_stream)
+  case $streamed in
+    *$(printf '\033')*|*$(printf '\r')*) test_fail 'redact_stream leaks controls'; return 1 ;;
+  esac
+  assert_eq "$(printf 'one[1m-x\ntwo-y')" "$streamed" 'stream content shape' || return 1
+}
+
 test_dotenv_secret_preservation() {
   test_begin 'existing secrets are preserved and duplicate keys fail closed'
   set_valid_inputs
@@ -2219,6 +2277,7 @@ GIT_RUNNER_ID=stored-runner
 GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
 OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
@@ -2239,6 +2298,7 @@ EOF
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
+  assert_eq 1 "$OPENFLARE_BACKUP_ALLOW_PLAINTEXT" 'stored backup plaintext override' || return 1
   assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
@@ -8939,6 +8999,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 
 main() {
   test_cli_precedence
+  test_cli_token_refusal_never_echoes_value
   test_validation_and_normalization
   test_gitdeploy_input_validation
   test_env_rendering
@@ -8946,6 +9007,7 @@ main() {
   test_restore_never_sources_archive_env
   test_restore_verifies_archive_checksum
   test_atomic_writes
+  test_redaction_strips_terminal_controls
   test_dotenv_secret_preservation
   test_release_generated_secrets_from_manifest
   test_release_generated_secret_overrides_builtin_length

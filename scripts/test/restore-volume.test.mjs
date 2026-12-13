@@ -61,16 +61,45 @@ case "$1 $2" in
     esac
     exit 0 ;;
   "volume inspect")
-    if [ "$3" = "-f" ]; then exit 0; fi
+    if [ "$3" = "-f" ]; then
+      key=$(printf '%s' "$4" | cut -d'"' -f2)
+      vol="$5"
+      if [ -f "$VOLROOT/.labels/$(basename "$vol")/$key" ]; then
+        cat "$VOLROOT/.labels/$(basename "$vol")/$key"
+      fi
+      exit 0
+    fi
     [ -e "$(map_vol "$3")" ] || [ -d "$VOLROOT/$3" ] || [ "$3" = "$TARGET" ] || exit 1
     exit 0 ;;
   "volume create")
-    for a in "$@"; do last="$a"; done
+    last=""
+    rm -rf "$VOLROOT/.labels-pending"
+    mkdir -p "$VOLROOT/.labels-pending"
+    for a in "$@"; do
+      last="$a"
+      case "$a" in
+        --label) ;;
+      esac
+    done
+    prev=""
+    for a in "$@"; do
+      case "$prev" in
+        --label)
+          key="\${a%%=*}"; val="\${a#*=}"
+          printf '%s' "$val" >"$VOLROOT/.labels-pending/$key"
+          ;;
+      esac
+      prev="$a"
+    done
     mkdir -p "$(map_vol "$last")"
+    rm -rf "$VOLROOT/.labels/$(basename "$last")"
+    mkdir -p "$VOLROOT/.labels"
+    mv "$VOLROOT/.labels-pending" "$VOLROOT/.labels/$(basename "$last")"
     exit 0 ;;
   "volume rm")
     for a in "$@"; do last="$a"; done
     rm -rf "$(map_vol "$last")"
+    rm -rf "$VOLROOT/.labels/$(basename "$last")"
     exit 0 ;;
   "ps -q") printf '%s' ${JSON.stringify(inUse)}; exit 0 ;;
   "run --rm")
@@ -323,6 +352,89 @@ test('refuses a second apply while the per-volume lock is held', () => {
     assert.match(r.stderr, /another apply is already running/)
     assert.equal(existsSync(join(f.lockDir, `${f.target}.lock`)), true)
     rmSync(join(f.lockDir, `${f.target}.lock`), { recursive: true, force: true })
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a plan whose staging volume lacks the matching sha256 label (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    // A hand-written plan pairing some staged payload with an arbitrary live
+    // target: the stage either lacks prepare's attestation labels or carries
+    // a different sha. Simulate by corrupting the label the mock recorded.
+    const labelDir = join(f.state, '.labels', plan.stageVolume)
+    writeFileSync(join(labelDir, 'openflare.restore.sha256'), 'f'.repeat(64))
+    const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /does not carry the plan's archive sha256 label/)
+    // The target volume was never cleared.
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a plan whose staging volume targets a different volume identity (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    writeFileSync(join(f.state, '.labels', plan.stageVolume, 'openflare.restore.of'), 'vol_other')
+    const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /labelled for 'vol_other'/)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a plan another user could have written or read (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    chmodSync(f.plan, 0o644)
+    const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /grant group\/other access/)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a symlinked plan and crafted volume names (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    // Crafted name with shell metacharacters never reaches docker: the strict
+    // parser rejects it as not a volume name.
+    const crafted = { ...plan, dockerVolume: 'x"; rm -rf /; "' }
+    writeFileSync(f.plan, JSON.stringify(crafted))
+    chmodSync(f.plan, 0o600)
+    const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /not a valid volume name/)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a plan that is not strict JSON at all (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    writeFileSync(f.plan, 'version = 1\nsha256: whatever\n')
+    chmodSync(f.plan, 0o600)
+    const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /not valid JSON/)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
   } finally {
     f.cleanup()
   }

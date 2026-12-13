@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { lstat, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { dirname, join, sep } from 'node:path'
 import {
   assertVerifySummaryMatchesManifest,
   MAX_MANIFEST_BYTES,
@@ -132,6 +132,44 @@ export function verifierEnvironment(homeDir, hostEnv = {}) {
 }
 
 /**
+ * Resolve `artifactDir` to its real path, proving the artifact root itself is
+ * a genuine directory contained under its parent workspace mount. The build
+ * container share-controls the mount: it can replace the nested `artifact`
+ * directory with a symlink, and every trusted read downstream — the verifier
+ * binary, the manifest parse, the payload uploads — would follow it outside
+ * the job workspace. The lstat rejects a symlinked root outright; the
+ * realpath prefix check is the defense-in-depth half for symlinked path
+ * components above it.
+ *
+ * @param {string} artifactDir job artifact root (`<artifact mount>/artifact`)
+ */
+async function containedArtifactRoot(artifactDir) {
+  /** @type {{ isDirectory(): boolean, isSymbolicLink(): boolean }} */
+  let info
+  try {
+    info = /** @type {never} */ (await lstat(artifactDir))
+  } catch (cause) {
+    throw new RunnerError('ARTIFACT_ROOT_INVALID', 'artifact directory is missing', {
+      step: 'artifact',
+      cause,
+    })
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new RunnerError('ARTIFACT_ROOT_INVALID', 'artifact directory is not a real directory', {
+      step: 'artifact',
+    })
+  }
+  const real = await realpath(artifactDir)
+  const parent = await realpath(dirname(artifactDir))
+  if (real !== parent && !real.startsWith(parent + sep)) {
+    throw new RunnerError('ARTIFACT_ROOT_INVALID', 'artifact directory escapes its job workspace', {
+      step: 'artifact',
+    })
+  }
+  return real
+}
+
+/**
  * Read one manifest-declared payload file and re-verify its exact digest and
  * size against the validated manifest. The trusted verifier already scanned
  * the tree; this re-check binds the uploaded bytes to the attested digest at
@@ -172,6 +210,20 @@ export async function readVerifiedPayload(
     throw new RunnerError('ARTIFACT_PAYLOAD_INVALID', 'artifact payload is not a regular file', {
       step: 'upload',
     })
+  }
+  // lstat only guards the final component: a symlinked intermediate
+  // directory inside the artifact tree would still resolve the payload
+  // outside the job workspace, publishing bytes the tenant never built.
+  const realPayload = await realpath(fullPath)
+  const realRoot = await realpath(artifactDir)
+  if (!realPayload.startsWith(realRoot + sep)) {
+    throw new RunnerError(
+      'ARTIFACT_PAYLOAD_INVALID',
+      'artifact payload escapes the artifact tree',
+      {
+        step: 'upload',
+      }
+    )
   }
   if (info.size !== expectedSize) {
     throw new RunnerError(
@@ -468,6 +520,7 @@ export class GitArtifactPipeline {
     const { job, artifactDir, signal } = input
     const homeDir = input.homeDir ?? artifactDir
     throwIfAborted(signal, 'ARTIFACT_VALIDATE_CANCELED', 'artifact')
+    await containedArtifactRoot(artifactDir)
     const summary = await this.executeVerifier(
       artifactDir,
       homeDir,
