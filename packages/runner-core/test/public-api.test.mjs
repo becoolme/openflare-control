@@ -251,11 +251,10 @@ test('bounded process execution captures output without a shell and enforces out
   assert.equal(Buffer.byteLength(noisy.stdout) + Buffer.byteLength(noisy.stderr) <= 64, true)
 })
 
-test('timeout kills the whole process group instead of orphaning pipe-holding descendants', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('process-group signalling is POSIX-only')
-    return
-  }
+test('timeout kills the whole process group instead of orphaning pipe-holding descendants', async () => {
+  // Process-group signalling is POSIX-only; on win32 the direct-child
+  // fallback is the best available and this scenario does not apply.
+  if (process.platform === 'win32') return
   // #983: the background subshell inherits the stdout pipe. Killing only the
   // direct child leaves the descendant alive, the pipe pinned open and the
   // close event — and therefore the runner — hanging forever. The marker file
