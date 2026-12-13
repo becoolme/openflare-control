@@ -46,7 +46,13 @@ const CONTAINERS_OVERLAY = 'docker-compose.all-in-one.containers.yml'
 const STANDALONE_CONTAINERS_OVERLAY = 'docker-compose.all-in-one.standalone-containers.yml'
 const GENERATED_CONFIG_BACKUP_LIMIT = 2 * 1024 * 1024
 
-const SECRET_KEY_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY)/
+// Key-material names: the R2 access keys (OF_R2_ACCESS_KEY and the binding
+// pair) end in ACCESS_KEY, not in one of the classic secret words, yet their
+// values are half of a credential pair that compose failure output can echo
+// after interpolation. `_KEY` covers them and every other key-shaped secret;
+// over-redacting a rare non-secret `_KEY` value in an error is the safe
+// direction.
+const SECRET_KEY_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY|_KEY)/
 
 export class ReconcileError extends Error {
   constructor(code, message, options = {}) {

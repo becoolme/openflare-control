@@ -111,9 +111,12 @@ maybe('R2 public bucket domain ownership', () => {
       secrets: createSecretsCipher('r2-public-domain-secrets-01'),
       defaultWorkerDomain: BASE_DOMAIN,
     })
+    // The cell has acked with its inventory: null capabilities fail closed
+    // (#911), so the R2-bound public-access worker needs the `r2` bit.
     await pool.query(
-      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
-      [cell]
+      `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)
+         on conflict (cell_id) do nothing`,
+      [cell, { cron: true, assets: true, r2: true }]
     )
     await pool.query(
       `insert into plane_teams (team_id, name) values ($1,'A'),($2,'B')

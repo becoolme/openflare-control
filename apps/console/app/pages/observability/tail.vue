@@ -10,7 +10,7 @@ interface TailRow {
   clientIp: string | null
 }
 definePageMeta({
-  nav: 'Logs',
+  nav: 'Tail',
   crumbs: () => [{ label: 'observability' }, { label: 'live tail' }],
 })
 const route = useRoute()

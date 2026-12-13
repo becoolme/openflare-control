@@ -64,6 +64,46 @@ describe('resolvePushChangedFiles', () => {
     expect(event.changedFiles).toEqual({ files: ['apps/api/a.ts'], incomplete: false })
   })
 
+  it('clears the set when the compare result is itself incomplete', async () => {
+    // A diff at or beyond the provider cap is indistinguishable from a
+    // truncated one: treating it as authoritative would skip every service
+    // whose changed files sit beyond the cap. Routing must deploy everything.
+    const pool = poolWith([
+      { app_id: '123', private_key_secret_ref: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE' },
+    ])
+    const capped = Array.from({ length: 300 }, (_, i) => ({ filename: `apps/web/f${i}.ts` }))
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/access_tokens')) return jsonResponse({ token: 'token' })
+      return jsonResponse({ files: capped })
+    })
+    const event = await resolvePushChangedFiles(pool as never, githubEvent(), {
+      fetchImpl: fetchImpl as typeof fetch,
+      readSecretReference: () => privateKeyPem,
+      githubApiBaseUrl: 'https://github.test',
+    })
+    expect(event.changedFiles).toBeUndefined()
+  })
+
+  it('keeps a complete compare result as the routing filter', async () => {
+    const pool = poolWith([
+      { app_id: '123', private_key_secret_ref: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE' },
+    ])
+    const underCap = Array.from({ length: 299 }, (_, i) => ({ filename: `apps/web/f${i}.ts` }))
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/access_tokens')) return jsonResponse({ token: 'token' })
+      return jsonResponse({ files: underCap })
+    })
+    const event = await resolvePushChangedFiles(pool as never, githubEvent(), {
+      fetchImpl: fetchImpl as typeof fetch,
+      readSecretReference: () => privateKeyPem,
+      githubApiBaseUrl: 'https://github.test',
+    })
+    expect(event.changedFiles).toEqual({
+      files: underCap.map((f) => f.filename),
+      incomplete: false,
+    })
+  })
+
   it('clears the set when the compare fails', async () => {
     const pool = poolWith([
       { app_id: '123', private_key_secret_ref: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE' },

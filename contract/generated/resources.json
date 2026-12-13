@@ -49,6 +49,11 @@
       "owner": "analytics-engine",
       "api": [
         {
+          "key": "GET /api/v1/cells/{cellId}/analytics/datasets",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/analytics/ops",
           "schema": null,
           "typed": false
@@ -91,6 +96,11 @@
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "analytics-engine-datasets",
+          "source": "contract/definitions/analytics-engine-datasets.v1.json"
+        },
         {
           "repo": "control",
           "id": "extended-binding-smokes",

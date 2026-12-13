@@ -11,6 +11,13 @@ const envSecret = (name, env) => {
   return env[name] ?? ''
 }
 
+const booleanFlag = (value, name) => {
+  if (value === undefined || value === '') return false
+  if (value === '1') return true
+  if (value === '0') return false
+  throw new Error(`${name} must be 1 or 0`)
+}
+
 const integerInRange = (value, name, fallback, min, max) => {
   if (value === undefined || value === '') return fallback
   if (!/^[0-9]+$/.test(value)) throw new Error(`${name} must be an integer`)
@@ -85,12 +92,18 @@ export function loadConfig(env = process.env) {
   // with the operator and is only needed by scripts/restore.sh.
   const ageRecipients = parseAgeRecipients(envSecret('BACKUP_AGE_RECIPIENTS', env))
 
+  // Secure by default: without a recipient the archive would carry the master
+  // key in plaintext, so the runner refuses to write any artifact. This override
+  // is the only way to accept that trade-off, and it must be explicit.
+  const allowPlaintext = booleanFlag(env.BACKUP_ALLOW_PLAINTEXT, 'BACKUP_ALLOW_PLAINTEXT')
+
   return {
     planeUrl,
     backupToken,
     backupDir,
     stateDir,
     ageRecipients,
+    allowPlaintext,
     ageBin: env.BACKUP_AGE_BIN || 'age',
     pg: {
       host: env.PGHOST ?? 'postgres',
@@ -129,6 +142,24 @@ export function loadConfig(env = process.env) {
     // the newest artifact always survives.
     retentionDays: integerInRange(env.BACKUP_RETENTION_DAYS, 'BACKUP_RETENTION_DAYS', 0, 0, 3650),
   }
+}
+
+/**
+ * Why the runner must not start, or null when its encryption policy is safe.
+ * An empty recipient list is a startup failure rather than a warning: the
+ * first artifact would otherwise be a plaintext copy of PLANE_SECRETS_KEY and
+ * every credential it decrypts. BACKUP_ALLOW_PLAINTEXT=1 is the deliberate
+ * opt-out for an operator who accepts that risk.
+ */
+export function backupEncryptionRefusal(config) {
+  if ((config.ageRecipients?.length ?? 0) > 0) return null
+  if (config.allowPlaintext) return null
+  return (
+    'backup encryption is not configured: the archive would contain PLANE_SECRETS_KEY and ' +
+    'the signing secret in plaintext. Set BACKUP_AGE_RECIPIENTS ' +
+    '(OPENFLARE_BACKUP_AGE_RECIPIENTS) to a public age key, or set ' +
+    'BACKUP_ALLOW_PLAINTEXT=1 (OPENFLARE_BACKUP_ALLOW_PLAINTEXT) to accept unencrypted artifacts'
+  )
 }
 
 const settingInRange = (value, min, max) =>
