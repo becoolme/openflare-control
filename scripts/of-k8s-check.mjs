@@ -1559,15 +1559,35 @@ export function tenantEgressNetpolFailures(rendered) {
       d.kind === 'NetworkPolicy' &&
       d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
   )
-  if (!hostPolicies.length) return out
-  const fixture = JSON.parse(
-    readFileSync(
-      new URL(
-        resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
-        import.meta.url
+  // Fail closed: an overlay that retargets or drops the of-host egress
+  // policy must not silently skip every tenant-egress assertion.
+  if (!hostPolicies.length) {
+    const hasHost = docs.some((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
+    if (hasHost && docs.some((d) => d.kind === 'NetworkPolicy')) {
+      out.push(
+        'no NetworkPolicy selects of-host pods — tenant egress (MIG-10/MIG-14) is unreviewed, the gate must not pass'
+      )
+    }
+    return out
+  }
+  let fixture
+  try {
+    fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
+          import.meta.url
+        )
       )
     )
-  )
+  } catch (error) {
+    // Fail closed: without the mirrored deny ranges there is nothing to
+    // check the public ipBlock excepts against.
+    out.push(
+      `egress deny-range fixture unreadable (${error?.code ?? error}) — set OPENFLARE_DIR to the runtime checkout; the gate must not pass unreviewed`
+    )
+    return out
+  }
   const needV4 = new Set(fixture.ipv4.map((r) => r.cidr))
   // The k8s API server rejects IPv4-mapped ipBlock excepts; that prefix
   // stays worker-side only (a v4-mapped connect() leaves as an IPv4
@@ -1650,6 +1670,43 @@ export function tenantEgressNetpolFailures(rendered) {
       out.push(
         `of-host pod has no public ipBlock egress rule for TCP ${port} — tenant fetch()/connect() to the internet is denied (MIG-10/MIG-14 regression)`
       )
+    }
+  }
+  return out
+}
+
+/// M4/L12: kubelet health probes originate from the node, so pod/namespace
+/// selectors can never match them — a probe rule either ships bare (any
+/// source, the documented template default awaiting the operator's node
+/// CIDR) or carries ipBlock scope. In a deployable render a bare probe rule
+/// is a fail-closed finding: the operator must scope it consciously instead
+/// of applying an any-source rule by accident.
+export function probeIngressNetpolFailures(rendered, { template = false } = {}) {
+  const out = []
+  if (template) return out // the shipped overlay documents the bare default
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out // unparsable text is reported by the other checks
+  }
+  const probePorts = new Set([9090, 8082])
+  for (const np of docs.filter((d) => d.kind === 'NetworkPolicy')) {
+    const tag = `NetworkPolicy ${np.metadata?.name}`
+    for (const r of np.spec?.ingress ?? []) {
+      const ports = new Set((r?.ports ?? []).map((p) => Number(p?.port)))
+      if (![...ports].some((p) => probePorts.has(p))) continue
+      if (!Array.isArray(r.from) || !r.from.length) {
+        out.push(
+          `${tag} probe ingress rule on ports {${[...ports].join(',')}} has no \`from:\` — kubelet probes arrive from node IPs, so any pod can reach the health port; scope it with an ipBlock for the node/pod CIDR (docs/kubernetes.md "Probe ingress")`
+        )
+        continue
+      }
+      if (!r.from.some((peer) => peer?.ipBlock)) {
+        out.push(
+          `${tag} probe ingress rule on ports {${[...ports].join(',')}} has no ipBlock peer — pod/namespace selectors never match node-sourced kubelet probes`
+        )
+      }
     }
   }
   return out
@@ -1738,6 +1795,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...vectorizeFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),
+    ...probeIngressNetpolFailures(rendered, { template }),
     ...portNameFailures(rendered),
     ...portNameFormatFailures(rendered),
     ...durabilityFailures(rendered, { template })
