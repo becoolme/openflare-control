@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { fetchWithTimeout } from './fetchWithTimeout.mjs'
 import { readResponseTextPrefix } from './httpResponse.mjs'
+import { createPinnedRequest } from './pinnedRequest.mjs'
 
 /**
  * Minimal S3 SigV4 single-shot PUT. Zero-dependency on purpose: the runner
@@ -52,14 +53,27 @@ async function hashFile(path) {
   })
 }
 
-async function fetchScrubbed(url, init, timeoutMs, fetchImpl) {
+/**
+ * Transport used unless a test injects `fetchImpl`. Unlike global fetch it
+ * resolves the destination through the pinned egress lookup at connect time
+ * (see pinnedRequest.mjs), so a DNS answer that changed after the plane's
+ * registration check cannot redirect the signed request to loopback,
+ * link-local or a cloud metadata endpoint.
+ */
+export const s3Request = createPinnedRequest({ label: 'S3 endpoint' })
+
+async function sendScrubbed(url, init, timeoutMs, { fetchImpl, requestImpl }) {
   try {
-    return await fetchWithTimeout(fetchImpl, url, init, timeoutMs)
+    if (fetchImpl) return await fetchWithTimeout(fetchImpl, url, init, timeoutMs)
+    return await requestImpl(url, init, timeoutMs)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(scrubUrlCredentials(message))
   }
 }
+
+/** Release a success response we do not read, so its socket can close. */
+const discardBody = (res) => res.body?.cancel().catch(() => {})
 
 const objectPath = (s3, key) =>
   `/${encodeURIComponent(s3.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`
@@ -78,7 +92,8 @@ async function signedRequest(
     body,
     query = {},
     timeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
-    fetchImpl = fetch,
+    fetchImpl,
+    requestImpl = s3Request,
   } = {}
 ) {
   const endpoint = new URL(s3.endpoint)
@@ -124,7 +139,7 @@ async function signedRequest(
     `AWS4-HMAC-SHA256 Credential=${s3.accessKey}/${scope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`
 
-  return fetchScrubbed(
+  return sendScrubbed(
     `${s3.endpoint.replace(/\/+$/, '')}${path}${canonicalQuery ? `?${canonicalQuery}` : ''}`,
     {
       method,
@@ -139,7 +154,7 @@ async function signedRequest(
       ...(body ? { duplex: 'half' } : {}),
     },
     timeoutMs,
-    fetchImpl
+    { fetchImpl, requestImpl }
   )
 }
 
@@ -160,12 +175,13 @@ const xmlEscape = (value) =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;')
 
-async function initiateMultipart(s3, key, { fetchImpl } = {}) {
+async function initiateMultipart(s3, key, { fetchImpl, requestImpl } = {}) {
   const res = await signedRequest(s3, 'POST', key, {
     query: { uploads: '' },
     payloadHash: sha256Hex(''),
     timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
     ...(fetchImpl ? { fetchImpl } : {}),
+    ...(requestImpl ? { requestImpl } : {}),
   })
   if (!res.ok) throw await s3Failure(res, 'multipart initiate')
   const text = await readResponseTextPrefix(res, 64 * 1024)
@@ -174,7 +190,7 @@ async function initiateMultipart(s3, key, { fetchImpl } = {}) {
   return uploadId
 }
 
-async function uploadPart(s3, key, uploadId, number, part, { fetchImpl } = {}) {
+async function uploadPart(s3, key, uploadId, number, part, { fetchImpl, requestImpl } = {}) {
   const res = await signedRequest(s3, 'PUT', key, {
     query: { partNumber: String(number), uploadId },
     payloadHash: sha256Hex(part),
@@ -182,14 +198,16 @@ async function uploadPart(s3, key, uploadId, number, part, { fetchImpl } = {}) {
     body: part,
     timeoutMs: s3UploadTimeoutMs(part.length),
     ...(fetchImpl ? { fetchImpl } : {}),
+    ...(requestImpl ? { requestImpl } : {}),
   })
   if (!res.ok) throw await s3Failure(res, `multipart part ${number}`)
   const etag = res.headers.get('etag')
   if (!etag) throw new Error(`S3 multipart part ${number} returned no ETag`)
+  await discardBody(res)
   return etag
 }
 
-async function completeMultipart(s3, key, uploadId, parts, { fetchImpl } = {}) {
+async function completeMultipart(s3, key, uploadId, parts, { fetchImpl, requestImpl } = {}) {
   const body = Buffer.from(
     '<CompleteMultipartUpload>' +
       parts
@@ -207,16 +225,19 @@ async function completeMultipart(s3, key, uploadId, parts, { fetchImpl } = {}) {
     body,
     timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
     ...(fetchImpl ? { fetchImpl } : {}),
+    ...(requestImpl ? { requestImpl } : {}),
   })
   if (!res.ok) throw await s3Failure(res, 'multipart complete')
+  await discardBody(res)
 }
 
-async function abortMultipart(s3, key, uploadId, { fetchImpl } = {}) {
+async function abortMultipart(s3, key, uploadId, { fetchImpl, requestImpl } = {}) {
   // Best effort: the original failure is the one the caller needs to see.
   await signedRequest(s3, 'DELETE', key, {
     query: { uploadId },
     timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
     ...(fetchImpl ? { fetchImpl } : {}),
+    ...(requestImpl ? { requestImpl } : {}),
   }).catch(() => {})
 }
 
@@ -225,14 +246,14 @@ async function uploadMultipart(
   key,
   filePath,
   size,
-  { fetchImpl, partBytes = S3_MULTIPART_PART_BYTES } = {}
+  { fetchImpl, requestImpl, partBytes = S3_MULTIPART_PART_BYTES } = {}
 ) {
   if (!Number.isSafeInteger(partBytes) || partBytes < 1) {
     throw new Error('S3 multipart part size must be a positive integer')
   }
   const handle = await open(filePath, 'r')
   try {
-    const uploadId = await initiateMultipart(s3, key, { fetchImpl })
+    const uploadId = await initiateMultipart(s3, key, { fetchImpl, requestImpl })
     try {
       const parts = []
       let offset = 0
@@ -246,14 +267,14 @@ async function uploadMultipart(
         }
         parts.push({
           number,
-          etag: await uploadPart(s3, key, uploadId, number, part, { fetchImpl }),
+          etag: await uploadPart(s3, key, uploadId, number, part, { fetchImpl, requestImpl }),
         })
         offset += length
         number += 1
       }
-      await completeMultipart(s3, key, uploadId, parts, { fetchImpl })
+      await completeMultipart(s3, key, uploadId, parts, { fetchImpl, requestImpl })
     } catch (error) {
-      await abortMultipart(s3, key, uploadId, { fetchImpl })
+      await abortMultipart(s3, key, uploadId, { fetchImpl, requestImpl })
       throw error
     }
   } finally {
@@ -273,6 +294,7 @@ export async function uploadToS3(
   {
     timeoutMs,
     fetchImpl,
+    requestImpl,
     multipartThresholdBytes = S3_MULTIPART_THRESHOLD_BYTES,
     partBytes = S3_MULTIPART_PART_BYTES,
   } = {}
@@ -280,7 +302,7 @@ export async function uploadToS3(
   const size = (await stat(filePath)).size
   const key = s3ObjectKey(s3, name)
   if (size > multipartThresholdBytes) {
-    await uploadMultipart(s3, key, filePath, size, { fetchImpl, partBytes })
+    await uploadMultipart(s3, key, filePath, size, { fetchImpl, requestImpl, partBytes })
     return { key, bytes: size, multipart: true }
   }
   const payloadHash = await hashFile(filePath)
@@ -293,11 +315,13 @@ export async function uploadToS3(
     body: createReadStream(filePath),
     timeoutMs: timeoutMs ?? s3UploadTimeoutMs(size),
     ...(fetchImpl ? { fetchImpl } : {}),
+    ...(requestImpl ? { requestImpl } : {}),
   })
   if (!res.ok) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
     throw new Error(`S3 upload failed: HTTP ${res.status} ${text.slice(0, 300)}`)
   }
+  await discardBody(res)
   return { key, bytes: size }
 }
 
@@ -306,12 +330,13 @@ export async function uploadToS3(
  * answers 204 either way, and a 404 from a stricter implementation means
  * the goal is already met.
  */
-export async function deleteFromS3(s3, name, { timeoutMs, fetchImpl } = {}) {
+export async function deleteFromS3(s3, name, { timeoutMs, fetchImpl, requestImpl } = {}) {
   const key = s3ObjectKey(s3, name)
-  const res = await signedRequest(s3, 'DELETE', key, { timeoutMs, fetchImpl })
+  const res = await signedRequest(s3, 'DELETE', key, { timeoutMs, fetchImpl, requestImpl })
   if (!res.ok && res.status !== 404) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
     throw new Error(`S3 delete failed: HTTP ${res.status} ${text.slice(0, 300)}`)
   }
+  await discardBody(res)
   return { key }
 }

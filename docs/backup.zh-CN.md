@@ -49,6 +49,7 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 - **加密存储**：secretKey 以 AES-256-GCM 加密存库（密钥由 `PLANE_SECRETS_KEY` 经 HKDF 派生，与 worker secrets 同一机制）；admin API 永不回传 secretKey（write-only）；唯一明文读路径是 runner 的 scoped internal 通道——与数据库本身同一信任域
 - **诚实语义**：本地产物决定 job 成败；目的地上传失败在该 job 的 uploads 里标红可见，但不会让一个备份「假装不存在」
 - path-style 寻址的手写 SigV4，AWS/R2/MinIO/Backblaze 兼容
+- **连接时校验**：目的地注册时 plane 只同步检查主机名（回环、链路本地、云元数据字面量直接拒绝，DNS 名不解析）；runner 对每次签名请求（含重试与 multipart 的每个分片）在建立连接时重新解析 DNS，并对实际拨号的地址套用同一私有网络策略——回环、169.254/fe80 链路本地、云元数据地址（包括注册后才改答的 DNS）一律拒绝。RFC 1918 / IPv6 ULA 仍允许，自建 MinIO 不受影响
 
 ## 加密（强烈建议开启）
 
