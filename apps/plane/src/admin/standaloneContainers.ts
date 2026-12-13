@@ -1649,6 +1649,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         probeConfig: tls.probeConfig,
         pendingWindowMs: tls.pendingWindowMs,
         intervalMs: tls.intervalMs,
+        limiter: tls.limiter,
       },
       containerId,
       deploymentId
@@ -3692,7 +3693,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const [row] = await rows(
       deps,
       `select id, hostname, kind, status, verified_at, tls_status, tls_error, tls_error_kind,
-         tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at, route_enabled
+         tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at, route_enabled, team_id
          from plane_hostnames where container_id=$1 and hostname=$2`,
       [container.container_id, host]
     )
@@ -3719,6 +3720,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         probeConfig: tls.probeConfig,
         pendingWindowMs: tls.pendingWindowMs,
         intervalMs: tls.intervalMs,
+        limiter: tls.limiter,
       },
       row
     )

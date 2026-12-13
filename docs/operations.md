@@ -294,6 +294,17 @@ claimed first on the next pass. Periodic passes are single-flight in each
 process and leader-elected across plane replicas, so an overrunning pass
 never overlaps itself.
 
+**Concurrency bound.** A probe keeps one pooled database connection for its
+whole outbound handshake, so the plane bounds how many handshakes run at once:
+at most four probe sessions per process, and at most one on-demand `tls-check`
+per team at a time. The slot is reserved before a probe connection is taken.
+When the bound is full, an on-demand check answers `429`
+`OF_TLS_CHECK_THROTTLED` and leaves the stored verdict untouched; the sweep
+and post-deploy audits wait for a slot instead of skipping, and the sweep
+ignores the per-team bound so a single-team fleet still drains its whole
+backlog in one pass. This leaves the rest of the database pool available to
+ordinary control-plane requests even while the slowest probes run.
+
 **What the verdict does and does not prove.** The probe is single vantage
 point: `ACTIVE` proves the edge serves a valid, hostname-covering certificate
 **as reachable from the plane** — it does not prove public reachability

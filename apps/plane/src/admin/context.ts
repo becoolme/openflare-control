@@ -143,6 +143,9 @@ export interface AdminDeps {
     pendingWindowMs: number
     /** Sweep cadence — read paths derive verdict staleness from it. */
     intervalMs: number
+    /** Process-wide probe concurrency gate, shared by on-demand checks and
+     * post-deploy audits. Absent: the module default. */
+    limiter?: import('../tlsProbeLimiter.js').TlsProbeLimiter
   }
   /** Imported-certificate takeover window, in days. Defaults to 7. */
   certificateTakeoverDays?: number

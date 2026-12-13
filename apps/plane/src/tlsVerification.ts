@@ -47,10 +47,20 @@
  * lock is try-only: a contender skips instead of queueing, and the holder
  * enforces a per-host minimum interval between handshakes, so bursts of
  * retries collapse into at most one handshake per interval.
+ *
+ * The per-host lock bounds one hostname, not the process: a probe keeps its
+ * pooled connection for the whole outbound handshake, so ten concurrent
+ * probes for ten distinct hostnames could still pin every pooled connection.
+ * A process-wide probe limiter (see tlsProbeLimiter) therefore bounds how many
+ * handshakes run at once and how many of them one team may run on demand. The
+ * slot is taken before `pool.connect()`, so a refused probe performs no
+ * database work; background work queues for a slot, while an interactive
+ * check answers 429 instead of making the request wait on network I/O.
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { enqueueNotification } from './notifications/outbox.js'
+import { createTlsProbeLimiter, type TlsProbeLimiter } from './tlsProbeLimiter.js'
 import {
   probeHostnameTls,
   DEFAULT_TLS_PROBE_INTERVAL_MS,
@@ -122,6 +132,10 @@ export interface TlsProbeDeps {
    * TLS_PROBE_MIN_INTERVAL_MS. A stored verdict younger than this is returned
    * instead of probing again, even when it is actionable. */
   minProbeIntervalMs?: number
+  /** Process-wide probe concurrency gate. Every probe path of one process
+   * should share one limiter; an absent binding uses the module default so
+   * tests and embedders still get a bound. */
+  limiter?: TlsProbeLimiter
 }
 
 export interface HostnameTlsRow {
@@ -129,6 +143,9 @@ export interface HostnameTlsRow {
   hostname: string
   verified_at: Date | null
   tls_status: string | null
+  /** Owning team, charged against the per-team probe cap. Absent/null rows
+   * are charged only against the process-wide cap. */
+  team_id?: string | null
   /** Optional route eligibility columns re-read inside the advisory lock. */
   status?: string | null
   kind?: string | null
@@ -173,7 +190,31 @@ export interface BusyTlsState {
   checkedAt: Date
 }
 
-export type TlsProbeRunState = PersistedTlsState | CachedTlsState | UnknownTlsState | BusyTlsState
+/** The process is already running its maximum number of TLS handshakes (or the
+ * team already holds its on-demand probe slot). No handshake ran, no pooled
+ * connection was taken, and nothing was written. */
+export interface ThrottledTlsState {
+  outcome: 'throttled'
+  hostname: string
+  error: string
+  checkedAt: Date
+}
+
+export type TlsProbeRunState =
+  PersistedTlsState | CachedTlsState | UnknownTlsState | BusyTlsState | ThrottledTlsState
+
+export interface TlsProbeRunOptions {
+  /** Queue for a free probe slot instead of returning `throttled` at once.
+   * Background work (the sweep, post-deploy audits) queues; an interactive
+   * request refuses so a client never waits on someone else's handshake. */
+  waitForSlot?: boolean
+  /** Per-team slot cap for this run. The sweep passes Infinity so one team's
+   * backlog drains in a single pass; on-demand checks keep the default. */
+  maxProbesPerTeam?: number
+}
+
+/** Process-wide gate shared by every probe path when deps do not carry one. */
+const defaultTlsProbeLimiter = createTlsProbeLimiter()
 
 export type TlsHostnameLockResult<T> = { acquired: true; value: T } | { acquired: false }
 
@@ -258,8 +299,36 @@ function storedTlsState(row: LockedHostnameRow, now: Date): CachedTlsState {
  * on-demand endpoints and post-deploy audits so all write exactly the same
  * state shape and pass through the same per-host issuance lock. Contention
  * returns `busy` without waiting; a verdict younger than the minimum probe
- * interval returns `cached` without a handshake. */
+ * interval returns `cached` without a handshake. A probe slot is taken from
+ * the process-wide limiter before any database work, so a full limiter returns
+ * `throttled` with the row untouched. */
 export async function probeAndPersistTlsState(
+  deps: TlsProbeDeps,
+  row: HostnameTlsRow,
+  options: TlsProbeRunOptions = {}
+): Promise<TlsProbeRunState> {
+  const limiter = deps.limiter ?? defaultTlsProbeLimiter
+  const lease = await limiter.acquire({
+    teamId: row.team_id ?? null,
+    ...(options.maxProbesPerTeam === undefined ? {} : { maxPerTeam: options.maxProbesPerTeam }),
+    wait: options.waitForSlot ?? true,
+  })
+  if (!lease) {
+    return {
+      outcome: 'throttled',
+      hostname: row.hostname,
+      error: `probe capacity is busy: ${limiter.maxConcurrent} TLS handshakes are already in flight on this control plane`,
+      checkedAt: new Date(),
+    }
+  }
+  try {
+    return await probeAndPersistTlsStateLocked(deps, row)
+  } finally {
+    lease.release()
+  }
+}
+
+async function probeAndPersistTlsStateLocked(
   deps: TlsProbeDeps,
   row: HostnameTlsRow
 ): Promise<TlsProbeRunState> {
@@ -416,10 +485,14 @@ export interface TlsSweepReport {
   /** Rows another probe held the lock for, or probed inside the minimum
    * interval; their stored verdict is already current. */
   skipped: number
+  /** Rows the pass could not even start because the process-wide probe
+   * limiter stayed full. They remain due for the next pass. */
+  throttled: number
   /** Due rows selected when the pass started. `candidates - scanned` is the
-   * part of that snapshot the pass never started because its budget expired. */
+   * part of that snapshot the pass left for the next one — because its budget
+   * expired or probe capacity stayed saturated. */
   candidates: number
-  /** True when the time budget stopped the pass before every candidate ran. */
+  /** True when the pass did not start a probe for every candidate. */
   truncated: boolean
 }
 
@@ -481,7 +554,7 @@ export async function runTlsVerificationSweep(
   // stale half use the partial sweep index directly; one ORed query can make
   // the planner bitmap the two ranges and sort the whole backlog again.
   const { rows: neverProbed } = await deps.pool.query<HostnameTlsRow>(
-    `select id, hostname, verified_at, tls_status
+    `select id, hostname, verified_at, tls_status, team_id
        from plane_hostnames
       where kind='CUSTOM' and status='VERIFIED' and route_enabled
         and tls_checked_at is null
@@ -492,7 +565,7 @@ export async function runTlsVerificationSweep(
   const rows = [...neverProbed]
   if (remaining === null || remaining > 0) {
     const { rows: stale } = await deps.pool.query<HostnameTlsRow>(
-      `select id, hostname, verified_at, tls_status
+      `select id, hostname, verified_at, tls_status, team_id
          from plane_hostnames
         where kind='CUSTOM' and status='VERIFIED' and route_enabled
           and tls_checked_at is not null and tls_checked_at < $2
@@ -509,8 +582,17 @@ export async function runTlsVerificationSweep(
     failed: 0,
     unknown: 0,
     skipped: 0,
+    throttled: 0,
     candidates: rows.length,
     truncated: false,
+  }
+  // The sweep is background work: a full probe limiter is a reason to wait for
+  // the next slot, not to abandon the pass. The per-team cap is deliberately
+  // disabled so a single-team fleet drains its whole backlog in one pass; the
+  // process-wide cap still bounds how many handshakes run at once.
+  const sweepProbeOptions: TlsProbeRunOptions = {
+    waitForSlot: true,
+    maxProbesPerTeam: Number.POSITIVE_INFINITY,
   }
   let nextIndex = 0
   const workers = Array.from({ length: Math.min(concurrency, rows.length) }, async () => {
@@ -520,7 +602,15 @@ export async function runTlsVerificationSweep(
       nextIndex += 1
       if (!row) return
       try {
-        const state = await probeAndPersistTlsState(deps, row)
+        const state = await probeAndPersistTlsState(deps, row, sweepProbeOptions)
+        if (state.outcome === 'throttled') {
+          // Only reachable when the limiter's bounded wait queue is full.
+          // Leave this row and the rest due for the next pass instead of
+          // spinning through the whole backlog.
+          report.throttled += 1
+          return
+        }
+        report.scanned += 1
         if (state.outcome === 'unknown') report.unknown += 1
         else if (state.outcome === 'busy' || state.outcome === 'cached') report.skipped += 1
         else if (state.status === 'ACTIVE') report.active += 1
@@ -529,16 +619,16 @@ export async function runTlsVerificationSweep(
       } catch (error) {
         // A database hiccup on one row must not cancel the rest of the batch.
         report.unknown += 1
+        report.scanned += 1
         console.error(
           `[openflare-plane] tls probe persist failed for ${row.hostname}:`,
           error instanceof Error ? error.message : error
         )
       }
-      report.scanned += 1
     }
   })
   await Promise.all(workers)
-  report.truncated = nextIndex < rows.length
+  report.truncated = report.scanned < rows.length
   return report
 }
 
@@ -623,7 +713,8 @@ export function mapTlsWireFields(
  * per-host minimum probe interval, or younger than TLS_CHECK_FRESH_MS and not
  * actionable. Contention with another probe answers 409
  * OF_TLS_CHECK_IN_PROGRESS; an inconclusive probe answers 503
- * OF_TLS_CHECK_UNKNOWN. Neither writes anything.
+ * OF_TLS_CHECK_UNKNOWN; a saturated probe limiter answers 429
+ * OF_TLS_CHECK_THROTTLED. None of them writes anything.
  */
 export async function runManualTlsCheck(
   deps: TlsProbeDeps,
@@ -640,17 +731,32 @@ export async function runManualTlsCheck(
   if (row.tls_status && checkedAt && now.getTime() - checkedAt.getTime() < freshForMs) {
     return { hostname, cached: true, ...mapTlsWireFields(row, deps.intervalMs, now) }
   }
-  const state = await probeAndPersistTlsState(deps, {
-    id: String(row.id),
-    hostname,
-    verified_at: asDate(row.verified_at),
-    tls_status: asString(row.tls_status),
-  })
+  // An on-demand check is tenant-triggerable, so it refuses instead of joining
+  // the background wait queue when probe capacity is full. The slot is checked
+  // before any probe connection is taken; the row is not touched either way.
+  const state = await probeAndPersistTlsState(
+    deps,
+    {
+      id: String(row.id),
+      hostname,
+      verified_at: asDate(row.verified_at),
+      tls_status: asString(row.tls_status),
+      team_id: asString(row.team_id),
+    },
+    { waitForSlot: false }
+  )
   if (state.outcome === 'busy') {
     throw new OfControlError(
       409,
       'A TLS check for this hostname is already running; its result will be stored shortly',
       'OF_TLS_CHECK_IN_PROGRESS'
+    )
+  }
+  if (state.outcome === 'throttled') {
+    throw new OfControlError(
+      429,
+      'Too many TLS checks are running on this control plane; retry shortly',
+      'OF_TLS_CHECK_THROTTLED'
     )
   }
   if (state.outcome === 'unknown') {

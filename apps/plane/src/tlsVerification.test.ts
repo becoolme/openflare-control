@@ -8,6 +8,7 @@ import {
   runTlsVerificationSweep,
   withTlsHostnameLock,
 } from './tlsVerification.js'
+import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
 import type { TlsProbeResult } from './tlsProbe.js'
 
 const now = new Date('2026-01-15T12:00:00Z')
@@ -502,5 +503,166 @@ describe('runTlsVerificationSweep scheduling', () => {
 
     expect(report.scanned).toBe(3)
     expect(report.truncated).toBe(false)
+  })
+
+  it("drains one team's whole backlog despite the per-team on-demand cap", async () => {
+    const rows = Array.from({ length: 4 }, (_, index) => ({
+      ...sweepRow(index),
+      team_id: 'team-a',
+    }))
+    const db = fakeSweepPool(rows)
+    const limiter = createTlsProbeLimiter({ maxConcurrent: 4, maxPerTeam: 1 })
+    let started = 0
+    let releaseAll!: () => void
+    const gate = new Promise<void>((resolve) => (releaseAll = resolve))
+
+    const sweep = runTlsVerificationSweep(
+      {
+        ...depsFor(db.pool, async () => {
+          started += 1
+          await gate
+          return success
+        }),
+        limiter,
+      },
+      { concurrency: 4, budgetMs: 0 }
+    )
+    // The sweep overrides the per-team cap, so every worker starts its
+    // handshake before any of them finishes.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(started).toBe(4)
+    releaseAll()
+    const report = await sweep
+    expect(report.scanned).toBe(4)
+    expect(report.throttled).toBe(0)
+    expect(report.truncated).toBe(false)
+  })
+})
+
+describe('probeAndPersistTlsState probe capacity', () => {
+  const hostRow = (over: Record<string, unknown> = {}) => ({
+    id: 'h1',
+    hostname: 'app.example.com',
+    verified_at: recentVerify,
+    tls_status: null,
+    status: 'VERIFIED',
+    kind: 'CUSTOM',
+    route_enabled: true,
+    tls_error: null,
+    tls_error_kind: null,
+    tls_checked_at: null,
+    cert_expires_at: null,
+    tls_action_required: false,
+    tls_next_retry_at: null,
+    ...over,
+  })
+  const probeDeps = (pool: Pool, limiter = createTlsProbeLimiter({ maxConcurrent: 1 })) => ({
+    pool,
+    probe: async () => success,
+    probeConfig: { timeoutMs: 1000, port: 443 },
+    pendingWindowMs: windowMs,
+    intervalMs: 600_000,
+    limiter,
+  })
+
+  it('refuses an on-demand probe before taking a pooled connection when the process cap is full', async () => {
+    const limiter = createTlsProbeLimiter({ maxConcurrent: 1 })
+    const held = await limiter.acquire()
+    let connects = 0
+    const pool = {
+      connect: async () => {
+        connects += 1
+        throw new Error('probe must not connect when its slot was refused')
+      },
+    } as unknown as Pool
+    let probes = 0
+    const deps = {
+      ...probeDeps(pool, limiter),
+      probe: async () => {
+        probes += 1
+        return success
+      },
+    }
+
+    const state = await probeAndPersistTlsState(
+      deps,
+      { id: 'h1', hostname: 'app.example.com', verified_at: recentVerify, tls_status: null },
+      { waitForSlot: false }
+    )
+
+    expect(state).toMatchObject({ outcome: 'throttled', hostname: 'app.example.com' })
+    expect(connects).toBe(0)
+    expect(probes).toBe(0)
+    held!.release()
+    expect(limiter.running).toBe(0)
+  })
+
+  it('charges the team of the hostname so one tenant cannot use every probe slot', async () => {
+    const limiter = createTlsProbeLimiter({ maxConcurrent: 2, maxPerTeam: 1 })
+    const held = await limiter.acquire({ teamId: 'team-a' })
+    let connects = 0
+    const db = scriptedPool((sql) =>
+      sql.includes('from plane_hostnames where id')
+        ? { rows: [hostRow({ team_id: 'team-b' })] }
+        : lockAnswer()(sql)
+    )
+    const pool = {
+      connect: async () => {
+        connects += 1
+        return db.client
+      },
+    } as unknown as Pool
+    const deps = probeDeps(pool, limiter)
+
+    const sameTeam = await probeAndPersistTlsState(
+      deps,
+      {
+        id: 'h1',
+        hostname: 'app.example.com',
+        verified_at: recentVerify,
+        tls_status: null,
+        team_id: 'team-a',
+      },
+      { waitForSlot: false }
+    )
+    expect(sameTeam.outcome).toBe('throttled')
+    expect(connects).toBe(0)
+
+    // Another team still has a free slot and keeps probing.
+    const otherTeam = await probeAndPersistTlsState(
+      deps,
+      {
+        id: 'h2',
+        hostname: 'other.example.com',
+        verified_at: recentVerify,
+        tls_status: null,
+        team_id: 'team-b',
+      },
+      { waitForSlot: false }
+    )
+    expect(otherTeam.outcome).toBe('ok')
+    expect(connects).toBe(1)
+    held!.release()
+    expect(limiter.running).toBe(0)
+  })
+
+  it('releases the probe slot when the critical section fails', async () => {
+    const limiter = createTlsProbeLimiter({ maxConcurrent: 1 })
+    const db = scriptedPool(lockAnswer({ lockError: new Error('connection lost') }))
+    const deps = probeDeps(db.pool, limiter)
+
+    await expect(
+      probeAndPersistTlsState(deps, {
+        id: 'h1',
+        hostname: 'app.example.com',
+        verified_at: recentVerify,
+        tls_status: null,
+      })
+    ).rejects.toThrow('connection lost')
+    expect(limiter.running).toBe(0)
+
+    const next = await limiter.acquire({ wait: false })
+    expect(next).not.toBeNull()
+    next!.release()
   })
 })
