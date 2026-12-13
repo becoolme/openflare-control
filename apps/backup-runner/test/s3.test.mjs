@@ -11,6 +11,7 @@ import {
   s3UploadTimeoutMs,
   uploadToS3,
 } from '../lib/s3.mjs'
+import { createPinnedFetch } from '../lib/pinnedFetch.mjs'
 
 const target = {
   endpoint: 'https://s3.example.com',
@@ -201,5 +202,34 @@ test('a large s3 error body is canceled after its bounded prefix', async () => {
     assert.ok(pulls <= 3, `expected at most 3 bounded reads, got ${pulls}`)
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('s3 delete releases the 2xx response body so the pinned socket is not held open', async () => {
+  // The pinned transport is node http on a keep-alive agent: an unread 2xx
+  // body keeps its socket checked out, so the server sees the connection
+  // close only once the client lets the response go.
+  let closed = 0
+  const server = createServer((req, res) => {
+    res.on('close', () => closed++)
+    res.writeHead(200, { 'content-type': 'application/xml' })
+    res.write('<DeleteResult>')
+    // Never end: only a client that discards the body releases the socket.
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  try {
+    const fetchImpl = createPinnedFetch({ isAllowed: () => true })
+    const result = await deleteFromS3(
+      { ...target, endpoint: `http://127.0.0.1:${port}` },
+      'artifact.tar.gz',
+      { timeoutMs: 5_000, fetchImpl }
+    )
+    assert.equal(result.key, 'ofb/artifact.tar.gz')
+    for (let i = 0; i < 50 && closed === 0; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.equal(closed, 1, 'the unread body must be cancelled, closing the connection')
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
   }
 })

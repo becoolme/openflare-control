@@ -62,6 +62,16 @@ async function fetchScrubbed(url, init, timeoutMs, fetchImpl) {
   }
 }
 
+/**
+ * Release a response whose body the caller does not read. The pinned
+ * transport is plain node http on a keep-alive agent: an unread body keeps
+ * its socket checked out until the response is garbage collected, so a
+ * many-part upload would pile up open connections.
+ */
+async function discardBody(res) {
+  await res.body?.cancel?.().catch(() => undefined)
+}
+
 const objectPath = (s3, key) =>
   `/${encodeURIComponent(s3.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`
 
@@ -195,6 +205,7 @@ async function uploadPart(s3, key, uploadId, number, part, { fetchImpl } = {}) {
   })
   if (!res.ok) throw await s3Failure(res, `multipart part ${number}`)
   const etag = res.headers.get('etag')
+  await discardBody(res)
   if (!etag) throw new Error(`S3 multipart part ${number} returned no ETag`)
   return etag
 }
@@ -219,6 +230,7 @@ async function completeMultipart(s3, key, uploadId, parts, { fetchImpl } = {}) {
     ...(fetchImpl ? { fetchImpl } : {}),
   })
   if (!res.ok) throw await s3Failure(res, 'multipart complete')
+  await discardBody(res)
 }
 
 async function abortMultipart(s3, key, uploadId, { fetchImpl } = {}) {
@@ -227,7 +239,9 @@ async function abortMultipart(s3, key, uploadId, { fetchImpl } = {}) {
     query: { uploadId },
     timeoutMs: S3_CONTROL_REQUEST_TIMEOUT_MS,
     ...(fetchImpl ? { fetchImpl } : {}),
-  }).catch(() => {})
+  })
+    .then(discardBody)
+    .catch(() => {})
 }
 
 async function uploadMultipart(
@@ -308,6 +322,7 @@ export async function uploadToS3(
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
     throw new Error(`S3 upload failed: HTTP ${res.status} ${text.slice(0, 300)}`)
   }
+  await discardBody(res)
   return { key, bytes: size }
 }
 
@@ -323,5 +338,6 @@ export async function deleteFromS3(s3, name, { timeoutMs, fetchImpl } = {}) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
     throw new Error(`S3 delete failed: HTTP ${res.status} ${text.slice(0, 300)}`)
   }
+  await discardBody(res)
   return { key }
 }
