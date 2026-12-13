@@ -639,6 +639,40 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   })
 }
 
+/**
+ * Re-verify a scoped key after a long-poll wait. The initial admission check
+ * runs before the wait begins, so a key revoked, narrowed or expired while
+ * the handler slept would otherwise still receive the terminal result. This
+ * re-reads the row and re-evaluates the exact same scope requirement for the
+ * original request; master/session/member/worker callers carry no `apiKey`
+ * context and are outside this matrix exactly as at admission time.
+ */
+export async function reauthorizeApiKeyAfterWait(c: Context, deps: AdminDeps): Promise<void> {
+  const context = c.get('apiKey') as { id?: unknown } | undefined
+  if (!context || typeof context.id !== 'string') return
+  const {
+    rows: [key],
+  } = await deps.pool.query(
+    `select id,scopes from plane_api_keys
+      where id=$1 and revoked_at is null and (expires_at is null or expires_at>now())`,
+    [context.id]
+  )
+  if (!key) throw new OfControlError(401, 'Invalid management token')
+  const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
+  const url = new URL(c.req.url)
+  const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
+  if (!admittedByScopes(scopes, requirement, true)) {
+    const needed = requirement.type === 'anyOf' ? requirement.scopes[0]! : null
+    throw new OfControlError(
+      403,
+      needed
+        ? `API key lacks the required scope '${needed}'`
+        : 'API keys may not use this part of the management surface',
+      'OF_API_KEY_SCOPE'
+    )
+  }
+}
+
 export const createApiKeyInput = z
   .object({
     label: z.string().min(1).max(80),

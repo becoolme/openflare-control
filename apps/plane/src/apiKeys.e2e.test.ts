@@ -325,6 +325,73 @@ maybe('api keys e2e', () => {
       ).toBe(403)
     })
 
+    it('re-authorizes a waited op result against key revocation and narrowing', async () => {
+      const queryPath = `${fixture.base}/d1/databases/${fixture.databaseId}/query`
+      const queryBody = { sql: 'select 1 as n' }
+
+      async function mintScoped(label: string, scopes: string[]) {
+        const created = await call('POST', '/api/v1/api-keys', { label, scopes })
+        expect(created.status).toBe(201)
+        return {
+          id: created.body.data.key.id as string,
+          auth: {
+            authorization: `Bearer ${created.body.data.key.token}`,
+            'content-type': 'application/json',
+          },
+        }
+      }
+
+      // Fire one waited poll and return only once it is certainly inside the
+      // wait loop: the op stays PENDING (no cell executes in this harness),
+      // so after 350ms the long poll has passed its initial authorization and
+      // is sleeping between re-reads. The caller then mutates the key and
+      // completes the row, in that order.
+      async function startWaitedPoll(auth: Record<string, string>) {
+        const created = await call('POST', queryPath, queryBody, auth)
+        expect(created.status).toBe(202)
+        const opId = created.body.data.opId as string
+        const waiting = call('GET', `${fixture.base}/ops/${opId}?waitMs=8000`, undefined, auth)
+        await new Promise((resolve) => setTimeout(resolve, 350))
+        return { waiting, opId }
+      }
+
+      async function completeOp(opId: string) {
+        await pool.query(
+          `update plane_d1_ops set status='DONE', result='{"results":[]}'::jsonb where id=$1`,
+          [opId]
+        )
+      }
+
+      // Revocation mid-wait: the terminal result must not reach the dead key.
+      const revoked = await mintScoped('revoked mid wait', ['d1:write'])
+      const revokedPoll = await startWaitedPoll(revoked.auth)
+      expect((await call('DELETE', `/api/v1/api-keys/${revoked.id}`)).status).toBe(200)
+      await completeOp(revokedPoll.opId)
+      expect((await revokedPoll.waiting).status).toBe(401)
+
+      // Narrowing mid-wait: dropping the admitting scope is the same failure
+      // even though the key itself stays alive.
+      const narrowed = await mintScoped('narrowed mid wait', ['d1:write'])
+      const narrowedPoll = await startWaitedPoll(narrowed.auth)
+      expect(
+        (
+          await call('PATCH', `/api/v1/api-keys/${narrowed.id}`, {
+            scopes: ['kv:read'],
+          })
+        ).status
+      ).toBe(200)
+      await completeOp(narrowedPoll.opId)
+      expect((await narrowedPoll.waiting).status).toBe(403)
+
+      // Control: a key that stays live and scoped still receives its result.
+      const live = await mintScoped('live key control', ['d1:write'])
+      const livePoll = await startWaitedPoll(live.auth)
+      await completeOp(livePoll.opId)
+      const finished = await livePoll.waiting
+      expect(finished.status).toBe(200)
+      expect(finished.body.data.op.status).toBe('DONE')
+    })
+
     it('fails closed for ambiguous d1 sql and mutating queue operations', async () => {
       const d1Read = await mintKey('d1 read', ['d1:read'])
       const d1Write = await mintKey('d1 write', ['d1:write'])
