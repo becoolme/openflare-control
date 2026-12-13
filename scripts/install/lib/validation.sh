@@ -1007,6 +1007,17 @@ validate_input_configuration() {
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_CPUS must be no greater than 16'
     [[ $OPENFLARE_GIT_BUILDER_MEMORY =~ ^[1-9][0-9]*[bkmgBKMG]$ ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_MEMORY must be a Docker byte limit such as 512m or 1g'
+    # Mirror the runner-side ceiling (16 GiB) so a planted or mistyped value
+    # can never hand one build container effectively unbounded host memory.
+    # awk doubles represent integers exactly far beyond the ceiling, so the
+    # comparison is exact at the boundary and safe for absurd magnitudes.
+    git_builder_memory_value=${OPENFLARE_GIT_BUILDER_MEMORY%[bkmgBKMG]}
+    git_builder_memory_suffix=${OPENFLARE_GIT_BUILDER_MEMORY: -1}
+    awk -v n="$git_builder_memory_value" -v s="$git_builder_memory_suffix" 'BEGIN {
+      mult = (s == "b" || s == "B") ? 1 : (s == "k" || s == "K") ? 1024 : (s == "m" || s == "M") ? 1048576 : 1073741824
+      exit !(n * mult <= 17179869184)
+    }' || die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g'
+    unset git_builder_memory_value git_builder_memory_suffix
     [[ $OPENFLARE_GIT_BUILDER_PIDS_LIMIT =~ ^[0-9]+$ && $OPENFLARE_GIT_BUILDER_PIDS_LIMIT -ge 32 && $OPENFLARE_GIT_BUILDER_PIDS_LIMIT -le 4096 ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_PIDS_LIMIT must be an integer between 32 and 4096'
     [[ $OPENFLARE_GIT_BUILDER_TIMEOUT_MS =~ ^[0-9]+$ && $OPENFLARE_GIT_BUILDER_TIMEOUT_MS -ge 1000 && $OPENFLARE_GIT_BUILDER_TIMEOUT_MS -le 3600000 ]] || \
