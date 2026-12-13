@@ -139,6 +139,14 @@ describe('OpenAPI management spec', () => {
     expect(op('POST', '/api/v1/api-keys')).toMatchObject({ 'x-mcp': false })
     expect(op('POST', '/api/v1/auth/sign-in')).toMatchObject({ 'x-mcp': false })
     expect(op('POST', '/api/v1/cells/:cellId/token')).toMatchObject({ 'x-mcp': false })
+    // The container preview link decrypts the access token into accessUrl —
+    // the same persistent-secret refusal as its Worker sibling.
+    expect(
+      op(
+        'POST',
+        '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link'
+      )
+    ).toMatchObject({ 'x-mcp': false })
     expect(
       op('PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key')
     ).toMatchObject({ 'x-mcp': true })
