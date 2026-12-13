@@ -375,6 +375,12 @@ maybe('traffic analytics e2e', () => {
       country_days: 0,
     })
 
+    // Another team may only claim the name once the release cooldown has
+    // elapsed; age the release past it rather than waiting.
+    await pool.query(
+      "update plane_hostname_releases set released_at=now()-interval '25 hours' where hostname=$1",
+      [transferHost]
+    )
     await verifyCustomHostname(teamB, workerBName, transferHost)
     const afterReclaim = await query(
       `hostname=${transferHost}&from=${start}&to=${start + 60_000}&granularity=minute&top=5`,
