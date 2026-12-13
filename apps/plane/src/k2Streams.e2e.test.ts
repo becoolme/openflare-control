@@ -77,6 +77,12 @@ maybe('k2 stream management e2e', () => {
 
   it('owns streams by team/cell and validates version bindings at the write boundary', async () => {
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    // The cell has acked with its inventory: null capabilities fail closed
+    // (#911), so a K2-bound version needs the reported `d1`/`k2` bits.
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cell,
+      JSON.stringify({ cron: true, assets: true, d1: true, k2: true }),
+    ])
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'K2' })).status).toBe(201)
     expect((await call('POST', '/api/v1/teams', { teamId: otherTeam, name: 'Other' })).status).toBe(
       201

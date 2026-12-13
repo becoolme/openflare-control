@@ -47,6 +47,25 @@ type TransactionalVersionStore = {
   ): ReturnType<AdminDeps['store']['cellCapabilities']>
 }
 
+/** The 409 for a version or template whose required capability bits the
+ * cell does not report as `true`. A cell that has never reported (`null`) is
+ * refused the same way (#911: unknown is not supported), but the message says
+ * so — that state clears by itself once the cell controller pulls its first
+ * publication and acks with its inventory, so the refusal is retryable rather
+ * than a verdict that the cell lacks the feature. */
+export function cellCapabilityMissingError(
+  missing: readonly string[],
+  capabilities: unknown
+): OfControlError {
+  return new OfControlError(
+    409,
+    capabilities == null
+      ? `Cell has not reported its capabilities yet (required: ${missing.join(', ')}); retry once its cell controller has acknowledged a publication`
+      : `Cell lacks capabilities: ${missing.join(', ')}`,
+    'OF_CELL_CAPABILITY_MISSING'
+  )
+}
+
 const requestBodyCaptureOf = (observability: unknown): boolean =>
   !!observability &&
   typeof observability === 'object' &&
@@ -535,13 +554,7 @@ export async function createVersionInTransaction(
     // inventory is missing everything, not everything-exempt — otherwise the
     // whole gate evaporates for exactly the cells least able to prove support.
     const missing = missingCapabilities(required, capabilities)
-    if (missing.length > 0) {
-      throw new OfControlError(
-        409,
-        `Cell lacks capabilities: ${missing.join(', ')}`,
-        'OF_CELL_CAPABILITY_MISSING'
-      )
-    }
+    if (missing.length > 0) throw cellCapabilityMissingError(missing, capabilities)
   }
 
   const envNames = new Set<string>()

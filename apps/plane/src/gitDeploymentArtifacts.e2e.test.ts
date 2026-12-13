@@ -164,7 +164,12 @@ maybe('trusted-runner artifact deployment API', () => {
     const installationId = String(installationCounter++)
     const bindingId = id26()
     const jobId = id26()
-    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    // The fixture cell has acked with its inventory: null capabilities fail
+    // closed (#911), so an ASSETS deploy needs the reported `assets` bit.
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)',
+      [cell, { cron: true, assets: true }]
+    )
     await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
       team,
       'Artifact Deploy',

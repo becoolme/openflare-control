@@ -66,6 +66,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
     browser = await chromium.launch()
     for (const c of [cell, jsonCell, depCell, capCell, cronCell])
       await ok('POST', '/api/v1/cells', { cellId: c })
+    // Every cell but capCell models one whose controller has acked with its
+    // inventory: null capabilities fail closed (#911), so cron and resource
+    // bindings need reported bits. capCell stays unreported on purpose.
+    await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id = any($2)', [
+      JSON.stringify({ cron: true, assets: true, kv: true, d1: true, r2: true, queue: true }),
+      [cell, jsonCell, depCell, cronCell],
+    ])
     fakeCell = await startFakeCell(h, cronCell)
     await ok('POST', '/api/v1/teams', { teamId: team, name: 'Workers E2E' })
     await createWorker(main)
