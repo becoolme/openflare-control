@@ -13,7 +13,7 @@
  *     --key-name _dcpubkeyv1 --domain domainconnect.example.com
  *   node scripts/domain-connect-key.mjs records --key ./domain-connect.pem
  */
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
 
 const MAX_TXT_LENGTH = 255
@@ -69,8 +69,19 @@ if (command === 'generate') {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: bits })
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
   if (out) {
-    writeFileSync(out, pem, { mode: 0o600 })
-    chmodSync(out, 0o600)
+    // Exclusive creation at 0600: the mode applies at open time, so the key
+    // never sits in a permissively-moded file waiting for a chmod, and 'wx'
+    // refuses pre-existing paths — including planted symlinks — instead of
+    // truncating or following them. A pre-existing key is never overwritten
+    // silently; rotating means deleting the old file deliberately first.
+    try {
+      writeFileSync(out, pem, { mode: 0o600, flag: 'wx' })
+    } catch (error) {
+      if (error && error.code === 'EEXIST') {
+        usage(`${out} already exists; remove it deliberately before generating a replacement key`)
+      }
+      throw error
+    }
     console.log(`Wrote a ${bits}-bit RSA private key to ${out} (mode 0600).`)
     console.log('Mount it into the plane as PLANE_DOMAIN_CONNECT_PRIVATE_KEY_FILE.\n')
   } else {

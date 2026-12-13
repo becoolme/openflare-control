@@ -53,6 +53,25 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     h = await bootHarness()
     browser = await chromium.launch()
     expect((await api(h.consolePort, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    // The cell has acked with its inventory: null capabilities fail closed
+    // (#911), so the bindings and crons these settings save need reported bits.
+    await h.pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+      cell,
+      JSON.stringify({
+        cron: true,
+        assets: true,
+        kv: true,
+        d1: true,
+        r2: true,
+        queue: true,
+        flagship: true,
+        secretsStore: true,
+        serviceEntrypoint: true,
+        serviceProps: true,
+        analyticsEngine: true,
+        email: true,
+      }),
+    ])
     expect(
       (await api(h.consolePort, 'POST', '/api/v1/teams', { teamId: team, name: 'WS' })).status
     ).toBe(201)

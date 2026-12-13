@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertRecipe, resolveRecipe } from '../lib/live-recipes.mjs'
+import { assertRecipe, resolveRecipe, websocketExchange } from '../lib/live-recipes.mjs'
 test('live recipe assertions reject wrong observations, missing rows and malformed numbers', () => {
   assertRecipe({ rows: [{ n: 42 }] }, [{ path: 'rows.0.n', value: 42 }])
   for (const body of [{ rows: [{ n: 41 }] }, { rows: [] }, {}])
@@ -110,4 +110,68 @@ test('post-restart evidence rejects cached, missing and invalid source timestamp
     assert.throws(() => assertFreshMetric({ sampledAt }, boundary))
   for (const invalid of [undefined, null, '1', NaN, Infinity, 0, -1])
     assert.throws(() => assertFreshMetric({ sampledAt: '2026-12-07T01:00:00.001Z' }, invalid))
+})
+
+// WebSocket peer-budget contracts: the exchange drives a deterministic echo
+// conversation, so extra or oversized peer traffic is misbehavior by
+// definition and must be rejected and terminated rather than buffered
+// without bound inside the 12-second timer window.
+const wsServer = async (behave) => {
+  const { WebSocketServer } = await import('ws')
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  server.on('connection', (socket) => behave(socket))
+  await new Promise((resolve) => server.on('listening', resolve))
+  return server
+}
+
+test('websocketExchange resolves a well-behaved echo conversation', async () => {
+  const server = await wsServer((socket) => {
+    socket.on('message', (data) => socket.send(`echo:${data}`))
+  })
+  try {
+    const { port } = server.address()
+    const result = await websocketExchange(`ws://127.0.0.1:${port}`, 'x.test', ['a', 'b'])
+    assert.deepEqual(result.messages, ['echo:a', 'echo:b'])
+    assert.equal(result.closeCode, 1000)
+  } finally {
+    server.close()
+  }
+})
+
+test('websocketExchange rejects a peer that exceeds the byte budget', async () => {
+  const server = await wsServer((socket) => {
+    socket.on('message', () => {
+      // One oversized blast instead of an echo: the observed-bytes budget
+      // must trip well before this can accumulate in memory.
+      socket.send('x'.repeat(2 * 1024 * 1024))
+    })
+  })
+  try {
+    const { port } = server.address()
+    await assert.rejects(
+      websocketExchange(`ws://127.0.0.1:${port}`, 'x.test', ['a']),
+      /byte budget/
+    )
+  } finally {
+    server.close()
+  }
+})
+
+test('websocketExchange rejects a peer that floods more messages than the recipe expects', async () => {
+  const server = await wsServer((socket) => {
+    socket.on('message', () => {
+      // Spam without ever following the echo protocol: count exceeds the
+      // one-message recipe almost immediately.
+      for (let i = 0; i < 50; i += 1) socket.send(`flood-${i}`)
+    })
+  })
+  try {
+    const { port } = server.address()
+    await assert.rejects(
+      websocketExchange(`ws://127.0.0.1:${port}`, 'x.test', ['a']),
+      /more messages than the recipe expects/
+    )
+  } finally {
+    server.close()
+  }
 })

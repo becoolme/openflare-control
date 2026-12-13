@@ -24,7 +24,7 @@ import {
   workerId,
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
-import { assertHostnameWritesSafe } from '../hostnames.js'
+import { assertHostnameWritesSafe, assertReleaseCooldownClear } from '../hostnames.js'
 import { runManualTlsCheck } from '../tlsVerification.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import {
@@ -428,7 +428,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       const host = normalizeHostname(c.req.param('hostname'))
       const [challenge] = await rows(
         deps,
-        `select id, verification_token from plane_hostnames
+        `select id, verification_token, team_id from plane_hostnames
       where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
         [id, host]
       )
@@ -453,6 +453,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           target: { workerId: id, requestTeamId: c.req.param('teamId') },
         },
         async (client) => {
+          // The claim was PENDING at insert, so it never faced the release
+          // cooldown: becoming routable is the moment the window must bite.
+          await assertReleaseCooldownClear(
+            client,
+            host,
+            (challenge.team_id as string | null) ?? null
+          )
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
         last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,
