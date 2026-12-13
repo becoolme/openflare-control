@@ -1,4 +1,9 @@
-import { effectiveSettings, loadConfig, scheduleDue } from './lib/config.mjs'
+import {
+  backupEncryptionRefusal,
+  effectiveSettings,
+  loadConfig,
+  scheduleDue,
+} from './lib/config.mjs'
 import {
   ARTIFACT_JOB_ID,
   checksumSidecarName,
@@ -27,9 +32,16 @@ await mkdir(config.backupDir, { recursive: true })
 // dir behind; drop it before anything else.
 await sweepStale({ backupDir: config.backupDir })
 
-// Encryption is all-or-nothing per configuration: with recipients set, a
-// recipient age cannot use is a startup failure (crash loop, visible), never
-// a silent fallback to plaintext artifacts.
+// Encryption is all-or-nothing per configuration. A missing recipient is a
+// startup failure unless the operator explicitly accepts plaintext: the first
+// backup would otherwise carry PLANE_SECRETS_KEY beside the ciphertexts it
+// opens. With recipients set, one age cannot use is also a startup failure
+// (crash loop, visible), never a silent fallback to plaintext artifacts.
+const encryptionRefusal = backupEncryptionRefusal(config)
+if (encryptionRefusal) {
+  console.error(`[backup-runner] refusing to start: ${encryptionRefusal}`)
+  process.exit(1)
+}
 if (config.ageRecipients.length > 0) {
   try {
     await checkAgeRecipients({ recipients: config.ageRecipients, ageBin: config.ageBin })
@@ -42,8 +54,8 @@ if (config.ageRecipients.length > 0) {
   )
 } else {
   console.warn(
-    '[backup-runner] WARNING: backup artifacts are NOT encrypted. They contain PLANE_SECRETS_KEY, ' +
-      'the signing secret and every stored credential. Set OPENFLARE_BACKUP_AGE_RECIPIENTS.'
+    '[backup-runner] WARNING: backup artifacts are NOT encrypted because BACKUP_ALLOW_PLAINTEXT=1. ' +
+      'They contain PLANE_SECRETS_KEY, the signing secret and every stored credential.'
   )
 }
 

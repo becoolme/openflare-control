@@ -1006,9 +1006,14 @@ services:
       BACKUP_RETENTION_DAYS: ${OPENFLARE_BACKUP_RETENTION_DAYS:-0}
       # Public age recipients (age1… or ssh-ed25519 …, comma-separated). Set,
       # every artifact is sealed as .tar.gz.age; the matching identity stays
-      # OFF this host and is only needed by scripts/restore.sh. Empty means
-      # plaintext artifacts that carry PLANE_SECRETS_KEY — the runner warns.
+      # OFF this host and is only needed by scripts/restore.sh. Empty makes
+      # the runner refuse to start, because a plaintext artifact carries
+      # PLANE_SECRETS_KEY; see BACKUP_ALLOW_PLAINTEXT for the explicit opt-out.
       BACKUP_AGE_RECIPIENTS: ${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
+      # Only 1 is accepted here. The runner otherwise refuses to write an
+      # artifact without an age recipient: the archive holds the master key
+      # that opens every stored ciphertext. Do not set this on a real install.
+      BACKUP_ALLOW_PLAINTEXT: ${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-0}
       # Offsite upload destinations are database rows managed through the
       # console/API — deliberately NOT env vars, so they are plural and
       # dynamic without service recreation.

@@ -4,6 +4,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { backupEncryptionRefusal } from './config.mjs'
 
 const run = promisify(execFile)
 
@@ -16,9 +17,9 @@ const run = promisify(execFile)
  *   state/         — installer state: env file, secrets, rendered configs;
  *                    the irreplaceable cryptographic identity of the install
  *   manifest.json  — what/when/how, so a restore knows what it is holding
- * With age recipients configured the whole tar.gz is sealed with age
- * (`…tar.gz.age`): the archive carries PLANE_SECRETS_KEY beside the
- * ciphertexts it opens, so only whole-artifact encryption protects it.
+ * The whole tar.gz is sealed with age (`…tar.gz.age`) unless the operator
+ * explicitly accepts plaintext: the archive carries PLANE_SECRETS_KEY beside
+ * the ciphertexts it opens, so only whole-artifact encryption protects it.
  * The pg dump and manifest are staged in a 0700 `.work-<job>` dir on the
  * backup volume while the job runs; the data trees stream from their
  * read-only mounts. The work dir is removed when
@@ -244,6 +245,11 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
   // this function refuses it again so no other caller can reach the paths
   // below with a peer-chosen string. Both values become path components.
   assertExecutableJob({ id: jobId, kind })
+  // Fail before pg_dump, staging or tar: the startup check already refuses a
+  // runner without an encryption policy, but a job must never write a
+  // plaintext artifact even if it is handed a stale or hand-built config.
+  const refusal = backupEncryptionRefusal(config)
+  if (refusal) throw new Error(`refusing to write a plaintext backup: ${refusal}`)
   // The staging dir name is a local random value, never the plane job id, so
   // the id selects nothing on disk even when it passes validation.
   const work = join(config.backupDir, `.work-${randomUUID()}`)
