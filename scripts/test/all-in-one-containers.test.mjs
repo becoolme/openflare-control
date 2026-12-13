@@ -155,6 +155,10 @@ test('digest validation mirrors the runtime contract', () => {
     `docker.io/library/nginx@sha256:${hex}`,
     `my_repo/img-1.2@sha256:${hex}`,
     `a/b_c-d.e@sha256:${hex}`,
+    // 'repo:tag@sha256:...' is what docker inspect/pull print.
+    `ghcr.io/org/img:v1@sha256:${hex}`,
+    `nginx:1.2@sha256:${hex}`,
+    `r.example:5000/org/img:1.0-rc_1@sha256:${hex}`,
   ]) {
     assert.equal(validDigestImageReference(ok), true, ok)
   }
@@ -195,6 +199,10 @@ test('digest validation mirrors the runtime contract', () => {
     `r.example:99999/img@sha256:${hex}`,
     `r.example:abc/img@sha256:${hex}`,
     `r.example:/img@sha256:${hex}`,
+    `ghcr.io/org/img:@sha256:${hex}`,
+    `img:-bad@sha256:${hex}`,
+    `img:v1:v2@sha256:${hex}`,
+    `img:$(id)@sha256:${hex}`,
     `repo@sha256:${hex}\n`,
     `repo@sha256:${hex}\nINJECTED=1`,
   ]) {

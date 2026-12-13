@@ -518,6 +518,9 @@ test_containers_inputs_env_and_compose() {
     "r.example:0/img@sha256:$hex64" \
     "r.example:99999/img@sha256:$hex64" \
     "r.example:abc/img@sha256:$hex64" \
+    "ghcr.io/org/img:@sha256:$hex64" \
+    "img:v1:v2@sha256:$hex64" \
+    "img:\$(id>$TEST_TMP/pwned)@sha256:$hex64" \
     "repo@sha256:$hex64"$'\n'; do
     OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$invalid_image
     expect_failure_with 'digest-pinned' validate_input_configuration || return 1
@@ -528,6 +531,12 @@ test_containers_inputs_env_and_compose() {
   fi
   # A registry with an in-range port and a nested repository stays valid.
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="r.example:5000/org/img@sha256:$hex64"
+  validate_input_configuration
+  # 'repo:tag@sha256:...' (docker inspect/pull output) stays valid, so an
+  # existing install that persisted a tagged digest still reconfigures.
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="ghcr.io/org/img:v1@sha256:$hex64"
+  validate_input_configuration
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="nginx:1.2@sha256:$hex64"
   validate_input_configuration
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runc

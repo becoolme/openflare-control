@@ -39,15 +39,16 @@ function fail(message) {
 // Restricted to env-file-safe Docker reference grammar (mirroring the
 // installer's validate_digest_image_reference): lowercase
 // registry/repository components separated by '.', '_', '-' or '/', an
-// optional ':port' on the first component, and one
-// '@sha256:<64 lowercase hex>' suffix. Shell metacharacters ('$', ';',
+// optional ':port' on the first component when more components follow, an
+// optional ':tag' on the last component (what `docker inspect` prints as
+// 'repo:tag@sha256:...'), and one '@sha256:<64 lowercase hex>' suffix. Shell metacharacters ('$', ';',
 // '>', '`', '|', quotes, backslash, whitespace, control) can never match,
 // so a value loaded from a persisted env file cannot smuggle command
 // substitution into a shell that later sources that file.
 export function validDigestImageReference(value) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512) return false
   const match =
-    /^([a-z0-9]+(?:[._-]*[a-z0-9]+)*)(?::([0-9]{1,5}))?(?:\/[a-z0-9]+(?:[._-]*[a-z0-9]+)*)*@sha256:[0-9a-f]{64}$/.exec(
+    /^([a-z0-9]+(?:[._-]*[a-z0-9]+)*)(?::([0-9]{1,5})(?=\/))?(?:\/[a-z0-9]+(?:[._-]*[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$/.exec(
       value
     )
   if (!match) return false

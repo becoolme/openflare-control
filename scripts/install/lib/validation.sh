@@ -624,15 +624,16 @@ validate_modes_or_die() {
 # Mirrors of_config::valid_digest_image_reference (and init-cell's
 # containers-config.mjs), restricted to env-file-safe Docker reference
 # grammar: lowercase registry/repository components separated by '.', '_',
-# '-' or '/', an optional ':port' on the first component, one
-# '@sha256:<64 lowercase hex>' suffix, at most 512 bytes. Shell
+# '-' or '/', an optional ':port' on the first component, an optional
+# ':tag' on the last component, one '@sha256:<64 lowercase hex>' suffix, at
+# most 512 bytes. Shell
 # metacharacters ('$', ';', '>', '`', '|', quotes, backslash, whitespace,
 # control) can never match, so a tampered persisted env value cannot
 # smuggle command substitution into a shell that later sources the
 # rendered .env file.
 validate_digest_image_reference() {
   local value=$1
-  local digest_re='^[a-z0-9]+([._-]*[a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-]*[a-z0-9]+)*)*@sha256:[0-9a-f]{64}$'
+  local digest_re='^[a-z0-9]+([._-]*[a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-]*[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$'
   local repo=${value%@*}
   local hostport port
   ((${#value} > 0 && ${#value} <= 512)) || return 1
@@ -640,6 +641,9 @@ validate_digest_image_reference() {
   # whitespace/control explicitly instead of trusting the regex alone.
   [[ $value != *[[:space:][:cntrl:]]* ]] || return 1
   [[ $value =~ $digest_re ]] || return 1
+  # A ':port' exists only on the first of several components; a lone
+  # component's ':suffix' is a tag ('nginx:1.2@sha256:...').
+  [[ $repo == */* ]] || return 0
   hostport=${repo%%/*}
   if [[ $hostport == *:* ]]; then
     port=${hostport##*:}
