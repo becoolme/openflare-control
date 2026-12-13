@@ -355,6 +355,10 @@ jobs:
       OF_CACHE_PURGE_TOKEN: mn-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: mn-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: mn-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly instead of relying on
+      # the removed insecure default.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: mn-e2e-r2-access-key
       OF_R2_SECRET_KEY: mn-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: mn-e2e-r2-binding-access
@@ -414,6 +418,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: ctr-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: ctr-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: ctr-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: ctr-e2e-r2-access-key
       OF_R2_SECRET_KEY: ctr-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: ctr-e2e-r2-binding-access
@@ -505,6 +512,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: tls-edge-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: tls-edge-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: tls-edge-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: tls-edge-r2-access-key
       OF_R2_SECRET_KEY: tls-edge-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: tls-edge-r2-binding-access
@@ -613,6 +623,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: prebuilt-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: prebuilt-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: prebuilt-e2e-backup-token-0123456789abcdef00
+      # This lane boots an unencrypted stack (no backup identity is available),
+      # so it opts in to plaintext artifacts explicitly.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: prebuilt-e2e-r2-access-key
       OF_R2_SECRET_KEY: prebuilt-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: prebuilt-e2e-r2-binding-access
