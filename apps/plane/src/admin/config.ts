@@ -31,6 +31,7 @@ import {
   mutateCellAndPublish,
   publishCellInTransaction,
 } from '../publish.js'
+import { assertNotSystemWorker } from './workerGuards.js'
 
 const workerEnvValue = z.string().superRefine((value, ctx) => {
   if (Buffer.byteLength(value, 'utf8') > OF_MAX_WORKER_ENV_VALUE_BYTES) {
@@ -158,6 +159,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -184,6 +186,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(
@@ -213,6 +216,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
@@ -239,6 +243,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
+    assertNotSystemWorker(c.req.param('name'))
     await assertWorkerOnCell(c)
     const id = worker(c)
     const mutation = await mutateCellAndPublish(

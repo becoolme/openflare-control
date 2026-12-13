@@ -356,8 +356,13 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/config.ts',
-    why: 'worker env writes cannot amplify render-inputs or database memory without a namespace budget',
-    tokens: ['OF_MAX_WORKER_ENV_ENTRIES', 'OF_MAX_WORKER_ENV_VALUE_BYTES', 'assertWorkerEnvBudget'],
+    why: 'worker env writes cannot amplify render-inputs or database memory without a namespace budget, and mutating var/secret routes refuse platform-managed and preview Workers',
+    tokens: [
+      'OF_MAX_WORKER_ENV_ENTRIES',
+      'OF_MAX_WORKER_ENV_VALUE_BYTES',
+      'assertWorkerEnvBudget',
+      { token: "assertNotSystemWorker(c.req.param('name'))", min: 4 },
+    ],
   },
   {
     file: 'apps/plane/src/admin/workerVersions.ts',

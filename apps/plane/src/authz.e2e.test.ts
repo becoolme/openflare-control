@@ -230,6 +230,51 @@ maybe('authorization negative matrix e2e', () => {
       // The guard runs before version creation or publication allocation.
       expect(await counts()).toEqual(before)
     })
+
+    it('a scoped workers:write key cannot overwrite the runner token through env routes', async () => {
+      const auth = await key(['workers:write'])
+      const id = `authz-a:${reserved}`
+      await pool.query(
+        `insert into plane_secrets (worker_id, key, value) values ($1,'BROWSER_RUN_TOKEN',$2)
+         on conflict (worker_id, key) do update set value=excluded.value`,
+        [id, 'existing-runner-token-0123456789ab']
+      )
+      await pool.query(
+        `insert into plane_vars (worker_id, key, value) values ($1,'BROWSER_RUN_TOKEN',$2)
+         on conflict (worker_id, key) do update set value=excluded.value`,
+        [id, 'existing-var-value']
+      )
+      const snapshot = async () => {
+        const { rows } = await pool.query(
+          `select (select value from plane_secrets where worker_id=$1 and key='BROWSER_RUN_TOKEN') as secret,
+                  (select value from plane_vars where worker_id=$1 and key='BROWSER_RUN_TOKEN') as var,
+                  (select count(*)::int from plane_publications where worker_id=$1) as publications`,
+          [id]
+        )
+        return rows[0]
+      }
+      const before = await snapshot()
+      const requests: [string, string, unknown?][] = [
+        [
+          'PUT',
+          `${target}/secrets/BROWSER_RUN_TOKEN`,
+          { value: 'attacker-known-token-0123456789abcdef' },
+        ],
+        ['DELETE', `${target}/secrets/BROWSER_RUN_TOKEN`],
+        ['PUT', `${target}/vars/BROWSER_RUN_TOKEN`, { value: 'attacker-known-value' }],
+        ['DELETE', `${target}/vars/BROWSER_RUN_TOKEN`],
+      ]
+      for (const [method, path, body] of requests) {
+        const res = await call(method, path, auth, body)
+        expect(res.status, `${method} ${path}`).toBe(403)
+        expect(res.body.error.message, `${method} ${path}`).toBe(
+          'This Worker is managed by the platform'
+        )
+      }
+      // The guard runs before the cell lookup and mutation: the seeded
+      // secret/var and the publication count are untouched.
+      expect(await snapshot()).toEqual(before)
+    })
   })
 
   describe('API keys: master-only surfaces', () => {
