@@ -19079,7 +19079,8 @@
           "constraints": {
             "maxLength": 1024,
             "stringFormat": "regex",
-            "pattern": "^\\/[\\x21-\\x7e]*$"
+            "pattern": "^\\/[\\x21-\\x7e]*$",
+            "check:custom": true
           }
         },
         {
@@ -26339,7 +26340,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -26985,7 +26987,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -27500,7 +27503,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
@@ -29903,7 +29907,8 @@
                 "constraints": {
                   "maxLength": 1024,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                  "pattern": "^\\/[\\x21-\\x7e]*$",
+                  "check:custom": true
                 }
               },
               {
