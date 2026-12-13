@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { applyClientIpMode } from './clientIp.js'
+import { applyClientIpMode, sanitizeMetaClientIp } from './clientIp.js'
 import { PRAGMAS, SCHEMA } from './schema.js'
 import type {
   ClientIpMode,
@@ -360,7 +360,12 @@ export class LogStore {
       db.exec('begin immediate')
       try {
         for (const record of rows) {
-          const columns = metaColumns(record.meta, this.opts.clientIpMode ?? 'full')
+          const mode = this.opts.clientIpMode ?? 'full'
+          const columns = metaColumns(record.meta, mode)
+          // The serialized meta and the tail payload get the privacy-mode
+          // copy: the raw object would carry clientIp and the forwarding
+          // headers past the control unchanged.
+          const meta = sanitizeMetaClientIp(record.meta, mode)
           const inserted = insert.get(
             cellId,
             record.workerId,
@@ -385,12 +390,13 @@ export class LogStore {
             columns.clientIp,
             columns.country,
             columns.asn,
-            record.meta ? JSON.stringify(record.meta) : null,
+            meta ? JSON.stringify(meta) : null,
             record.fields ? JSON.stringify(record.fields) : null
           ) as { id: number } | undefined
           if (!inserted) continue
           written.push({
             ...record,
+            meta,
             id: `${day}:${inserted.id}`,
             rowId: inserted.id,
             day,

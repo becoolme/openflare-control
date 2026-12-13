@@ -384,6 +384,80 @@ describe('LogStore', () => {
       f.cleanup()
     }
   })
+
+  it('applies the client IP mode inside the stored meta object and tail payload', () => {
+    const meta = {
+      clientIp: '203.0.113.99',
+      method: 'GET',
+      headers: {
+        'cf-connecting-ip': '203.0.113.99',
+        'x-real-ip': '2001:db8:abcd:1234::1',
+        'x-forwarded-for': '203.0.113.99, unknown, 198.51.100.7',
+        'user-agent': 'of-test',
+      },
+    }
+
+    // truncate: every IP inside the serialized meta is rewritten to its
+    // truncated form — in clientIp, the single-IP forwarding headers and
+    // each hop of the forwarded chain — while non-IP data survives.
+    const trunc = fixture({ clientIpMode: 'truncate' })
+    try {
+      const written = trunc.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+      // The tail payload must carry the sanitized copy, not the raw input.
+      const tailMeta = written[0]!.meta as Record<string, unknown>
+      expect(tailMeta.clientIp).toBe('203.0.113.0')
+      // The caller's object is never mutated.
+      expect(meta.clientIp).toBe('203.0.113.99')
+
+      const log = trunc.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
+      const stored = log.meta as Record<string, unknown>
+      expect(stored.clientIp).toBe('203.0.113.0')
+      expect(stored.method).toBe('GET')
+      const headers = stored.headers as Record<string, string>
+      expect(headers['cf-connecting-ip']).toBe('203.0.113.0')
+      expect(headers['x-real-ip']).toBe('2001:db8:abcd::')
+      // Chain hops that are IPs are truncated hop by hop; non-IP segments
+      // carry no address and stay verbatim.
+      expect(headers['x-forwarded-for']).toBe('203.0.113.0, unknown, 198.51.100.0')
+      expect(headers['user-agent']).toBe('of-test')
+    } finally {
+      trunc.cleanup()
+    }
+
+    // off: the addresses are gone from the meta object entirely, while
+    // unrelated meta survives.
+    const off = fixture({ clientIpMode: 'off' })
+    try {
+      off.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+      const stored = off.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!.meta as Record<
+        string,
+        unknown
+      >
+      expect('clientIp' in stored).toBe(false)
+      expect(stored.method).toBe('GET')
+      const headers = stored.headers as Record<string, string>
+      expect('cf-connecting-ip' in headers).toBe(false)
+      expect('x-real-ip' in headers).toBe(false)
+      expect(headers['x-forwarded-for']).toBe('unknown')
+      expect(headers['user-agent']).toBe('of-test')
+    } finally {
+      off.cleanup()
+    }
+
+    // full: the meta object is stored byte-for-byte, exactly as before.
+    const full = fixture({ clientIpMode: 'full' })
+    try {
+      full.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+      const stored = full.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!.meta as Record<
+        string,
+        unknown
+      >
+      expect(stored.clientIp).toBe('203.0.113.99')
+      expect((stored.headers as Record<string, string>)['cf-connecting-ip']).toBe('203.0.113.99')
+    } finally {
+      full.cleanup()
+    }
+  })
 })
 
 describe('push parsing and tail hub', () => {

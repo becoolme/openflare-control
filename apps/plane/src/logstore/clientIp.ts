@@ -48,3 +48,62 @@ export function applyClientIpMode(value: string | null, mode: ClientIpMode): str
   }
   return null
 }
+
+/** The forwarding headers whose values are end-user IP addresses. They are
+ * on the meta header allowlist for operational value, but in any privacy
+ * mode other than `full` they must not carry a raw IP to disk. */
+const IP_VALUED_HEADERS = ['cf-connecting-ip', 'x-real-ip'] as const
+
+/** One x-forwarded-for chain hop after the privacy mode: valid IPs are
+ * truncated or dropped by the mode; segments that are not IPs at all carry
+ * no address privacy value, only chain structure, and are kept verbatim. */
+function sanitizeChainHop(segment: string, mode: ClientIpMode): string | null {
+  const trimmed = segment.trim()
+  if (!trimmed) return null
+  if (!isIP(trimmed)) return trimmed.slice(0, 64)
+  return applyClientIpMode(trimmed, mode)
+}
+
+/**
+ * The privacy mode applied to the meta object itself. The dedicated
+ * client_ip column is already mode-applied at extraction, but the same
+ * addresses reach the serialized meta JSON verbatim — as `meta.clientIp`
+ * and inside the allowlisted forwarding headers — and from there the log
+ * API and the SSE tail, bypassing the control entirely. `full` keeps the
+ * object unchanged; `truncate` rewrites every IP to its truncated form;
+ * `off` removes them. Returns a copy — the caller's record is never
+ * mutated — so the unsanitized input cannot leak into either consumer.
+ */
+export function sanitizeMetaClientIp(
+  meta: Record<string, unknown> | null,
+  mode: ClientIpMode
+): Record<string, unknown> | null {
+  if (!meta || mode === 'full') return meta
+  const out: Record<string, unknown> = { ...meta }
+  if (typeof out.clientIp === 'string') {
+    const applied = applyClientIpMode(out.clientIp, mode)
+    if (applied === null) delete out.clientIp
+    else out.clientIp = applied
+  }
+  if (out.headers && typeof out.headers === 'object' && !Array.isArray(out.headers)) {
+    const headers = { ...(out.headers as Record<string, unknown>) }
+    for (const name of IP_VALUED_HEADERS) {
+      const value = headers[name]
+      if (typeof value !== 'string') continue
+      const applied = applyClientIpMode(value, mode)
+      if (applied === null) delete headers[name]
+      else headers[name] = applied
+    }
+    const chain = headers['x-forwarded-for']
+    if (typeof chain === 'string') {
+      const hops = chain
+        .split(',')
+        .map((hop) => sanitizeChainHop(hop, mode))
+        .filter((hop): hop is string => hop !== null)
+      if (hops.length === 0) delete headers['x-forwarded-for']
+      else headers['x-forwarded-for'] = hops.join(', ')
+    }
+    out.headers = headers
+  }
+  return out
+}

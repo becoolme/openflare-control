@@ -1145,7 +1145,11 @@ outside the system backup set like the metrics store. Rows are idempotent on
 oldest day files when the store exceeds the cap. `PLANE_LOGS_MAINTAIN_MS`
 (default 300000) controls the maintenance cadence. Client IP handling is
 controlled by `PLANE_LOGS_CLIENT_IP=full|truncate|off` (default `full`);
-`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. IP and country fields
+`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. The mode applies not
+only to the dedicated client-IP field but also to the copies inside the
+stored log `meta` — `meta.clientIp` and the allowlisted `cf-connecting-ip`,
+`x-real-ip` and `x-forwarded-for` headers — in both the persisted rows and
+the live tail; `off` removes them there entirely. IP and country fields
 are present only when the cell ingress forwards them.
 
 A worker may opt in to masked request body capture with the version setting
