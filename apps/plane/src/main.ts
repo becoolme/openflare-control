@@ -71,6 +71,7 @@ import {
   probeHostnameTls,
   type TlsProbeConfig,
 } from './tlsProbe.js'
+import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
@@ -234,6 +235,14 @@ function parseTlsProbeConfig(): {
       throw new Error('PLANE_TLS_PROBE_CA_FILE must point at a PEM certificate bundle')
     }
   }
+  // Resolved addresses are tenant-controlled DNS answers, so the probe dials
+  // only globally routable ones by default. PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES=1
+  // is the explicit operator opt-out for hermetic test lanes and split-horizon
+  // deployments whose edge legitimately answers on a private network: it
+  // widens the guard to private-network addresses while loopback, link-local
+  // and cloud-metadata addresses stay blocked. Never set it where tenants
+  // control the probed DNS answers.
+  const allowPrivateAddresses = process.env.PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES?.trim() === '1'
   return {
     intervalMs,
     pendingWindowMs,
@@ -242,6 +251,7 @@ function parseTlsProbeConfig(): {
       port: DEFAULT_TLS_PROBE_PORT,
       ...(dnsServers.length > 0 ? { dnsServers } : {}),
       ...(ca ? { ca } : {}),
+      ...(allowPrivateAddresses ? { addressGuard: addressGuardFor('private-network') } : {}),
     },
   }
 }
