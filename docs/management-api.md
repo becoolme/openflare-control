@@ -1031,7 +1031,14 @@ the runtime reads as its default `prefer` posture. Any other query parameter
 (`connect_timeout`, `application_name`, …), a duplicated parameter, an unknown
 sslmode value and fragments are rejected at creation rather than silently
 ignored — a TLS posture must never be dropped or reinterpreted between the
-stored origin and the rendered credential. Credential rotation also refuses a
+stored origin and the rendered credential. Creation and connection replacement
+also resolve the origin host and require every answer to be globally routable;
+unresolvable names and mixed public/private answer sets are rejected. The cell
+provider applies the same public-only policy at connect time and dials only
+the vetted answers, so later DNS rebinding cannot redirect an accepted origin
+to loopback, private, link-local or metadata addresses. For an intentionally
+private origin in a trusted deployment, set `OF_ALLOW_PRIVATE_PG_ORIGIN=1` on
+both the plane and the provider. Credential rotation also refuses a
 legacy row whose stored origin is not a valid postgres TCP URL, because such
 a credential could never be rendered to the cell. A version binding must reference `ofdb:<server-minted-id>`
 owned by the same team and cell, and the resource must already have a

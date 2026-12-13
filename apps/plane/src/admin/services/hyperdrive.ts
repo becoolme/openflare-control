@@ -1,9 +1,16 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError, hyperdriveResourceId } from 'openflare-control'
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { parseTcpOrigin } from '../../hyperdriveOrigin.js'
-import { blockedEgressHost, normalizeHostname, unbracketIpLiteral } from '../../outboundUrl.js'
+import {
+  blockedEgressHost,
+  normalizeHostname,
+  resolvesGloballyRoutable,
+  unbracketIpLiteral,
+  type OutboundDnsLookup,
+} from '../../outboundUrl.js'
 import {
   type AdminDeps,
   assertOriginNoCredentials,
@@ -66,14 +73,22 @@ function isClusterOrUnqualifiedHost(host: string): boolean {
   return !lower.includes('.')
 }
 
-function assertPublicHyperdriveHost(host: string): void {
+async function assertPublicHyperdriveHost(host: string, resolve: OutboundDnsLookup): Promise<void> {
   if (process.env.OF_ALLOW_PRIVATE_PG_ORIGIN === '1') return
   if (blockedEgressHost(host, 'public') || isClusterOrUnqualifiedHost(host)) {
     throw new OfControlError(400, 'Hyperdrive origin host is not allowed by the egress policy')
   }
+  if (!(await resolvesGloballyRoutable(host, resolve))) {
+    throw new OfControlError(
+      400,
+      'Hyperdrive origin host must resolve only to globally routable addresses'
+    )
+  }
 }
 
 export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
+  const resolveHyperdriveHost =
+    deps.hyperdriveDnsLookup ?? (dnsLookup as unknown as OutboundDnsLookup)
   app.get('/api/v1/cells/:cellId/hyperdrive', async (c) => {
     const team = c.req.query('teamId')
     const list = await rows(
@@ -96,7 +111,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     if (!originShape.ok) {
       throw new OfControlError(400, originShape.error)
     }
-    await assertPublicHyperdriveHost(originShape.parts.host)
+    await assertPublicHyperdriveHost(originShape.parts.host, resolveHyperdriveHost)
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
     const inserted = await deps.pool.query(
@@ -220,7 +235,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     if (!connectionShape.ok) {
       throw new OfControlError(400, connectionShape.error)
     }
-    await assertPublicHyperdriveHost(connectionShape.parts.host)
+    await assertPublicHyperdriveHost(connectionShape.parts.host, resolveHyperdriveHost)
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
     const updated = await deps.pool.query(
       `update plane_hyperdrives

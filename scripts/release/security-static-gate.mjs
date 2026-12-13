@@ -165,6 +165,11 @@ const requiredTokens = [
     tokens: ['requireMasterToken(c, deps)'],
   },
   {
+    file: 'apps/plane/src/admin/services/hyperdrive.ts',
+    why: 'Hyperdrive origins reject non-public DNS answers before credentials are stored or replaced',
+    tokens: ['resolvesGloballyRoutable', 'globally routable addresses'],
+  },
+  {
     file: 'apps/plane/src/outboundUrl.ts',
     why: 'single SSRF guard: webhooks/MCP metadata dial only globally routable addresses; forge URLs never reach loopback, link-local or metadata hosts',
     tokens: [

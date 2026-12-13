@@ -119,3 +119,56 @@ export function readRuntimeCapabilities(upstream) {
   const source = readFileSync(join(upstream, 'cell-controller/src/ack.rs'), 'utf8')
   return parseRuntimeCapabilities(source).map((field) => field.name)
 }
+
+const HYPERDRIVE_PGWIRE_REQUIREMENTS = [
+  [
+    /pub\s+async\s+fn\s+connect\s*\(\s*tcp:\s*&PgTcpCredential,\s*timeout:\s*Duration[\s\S]*?connect_with_policy\(tcp,\s*timeout,\s*true\)/,
+    'pgwire.rs public connect entry no longer enforces the public egress policy',
+  ],
+  [
+    /\bif\s+enforce_public\s*&&\s*!allow_private_pg_origin\(\)\s*\{[\s\S]*?crate::egress_guard::resolve_public_tcp\(host,\s*port\)/,
+    'pgwire.rs does not resolve through egress_guard::resolve_public_tcp when public egress is enforced',
+  ],
+  [
+    /\bfor\s+addr\s+in\s+addrs\s*\{[\s\S]*?TcpStream::connect\(addr\)\.await/,
+    'pgwire.rs does not dial the vetted SocketAddr values returned by resolve_public_tcp',
+  ],
+  [
+    /connect_rejects_loopback_imds_and_private_hosts_before_dial/,
+    'pgwire.rs no longer carries the connect-time loopback/private/metadata regression test',
+  ],
+]
+
+const HYPERDRIVE_EGRESS_GUARD_REQUIREMENTS = [
+  [
+    /resolver_refuses_non_public_answers/,
+    'egress_guard.rs no longer carries the mixed/non-public answer regression test',
+  ],
+  [
+    /pub\s+async\s+fn\s+resolve_public_tcp\s*\(\s*host:\s*&str,\s*port:\s*u16\s*\)/,
+    'egress_guard.rs does not expose resolve_public_tcp(host, port)',
+  ],
+  [
+    /tokio::net::lookup_host\(\(bare,\s*port\)\)[\s\S]*?addrs\.iter\(\)\.find_map\(\|a\|\s*deny_code\(a\.ip\(\)\)\)[\s\S]*?Ok\(addrs\)/,
+    'egress_guard.rs does not reject every non-public resolved IP before returning those SocketAddr values for dialing',
+  ],
+]
+
+function missingRequirements(source, requirements) {
+  return requirements.filter(([pattern]) => !pattern.test(source)).map(([, message]) => message)
+}
+
+export function validateHyperdrivePinnedTcpEgressSource(pgwireSource, egressGuardSource) {
+  const missing = [
+    ...missingRequirements(pgwireSource, HYPERDRIVE_PGWIRE_REQUIREMENTS),
+    ...missingRequirements(egressGuardSource, HYPERDRIVE_EGRESS_GUARD_REQUIREMENTS),
+  ]
+  if (missing.length > 0) throw new Error(missing.join('; '))
+}
+
+export function readHyperdrivePinnedTcpEgress(upstream) {
+  validateHyperdrivePinnedTcpEgressSource(
+    readFileSync(join(upstream, 'of-provider/src/pgwire.rs'), 'utf8'),
+    readFileSync(join(upstream, 'of-provider/src/egress_guard.rs'), 'utf8')
+  )
+}
