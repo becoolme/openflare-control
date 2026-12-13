@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
-import { lstat, readFile, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, open, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   assertVerifySummaryMatchesManifest,
+  MAX_MANIFEST_BYTES,
   parseArtifactManifest,
   parseArtifactVerifySummary,
   safeArtifactPayloadPath,
@@ -265,6 +267,81 @@ export function classifyProbeTransport(error) {
 }
 
 /**
+ * Read manifest.json with a hard allocation bound. The build container owns
+ * the artifact tree, so neither the file type nor its reported size can be
+ * trusted: a large or sparse file would otherwise be fully allocated by
+ * `readFile` before the 1 MiB format check ran. Reject symlinks and
+ * non-regular files, reject an oversized inode before allocating, then read at
+ * most `maxBytes + 1` bytes so a file that grows between the check and the
+ * read still fails bounded.
+ *
+ * @param {string} path manifest.json path
+ * @param {number} maxBytes format limit
+ * @returns {Promise<Buffer>} manifest bytes, at most maxBytes long
+ */
+async function readBoundedManifest(path, maxBytes) {
+  /** @type {{ isFile(): boolean, isSymbolicLink(): boolean, size: number }} */
+  let check
+  try {
+    check = /** @type {never} */ (await lstat(path))
+  } catch (cause) {
+    throw new RunnerError('ARTIFACT_MANIFEST_INVALID', 'manifest.json is missing or not readable', {
+      step: 'artifact',
+      cause,
+    })
+  }
+  if (check.isSymbolicLink() || !check.isFile()) {
+    throw new RunnerError('ARTIFACT_MANIFEST_INVALID', 'manifest.json is not a regular file', {
+      step: 'artifact',
+    })
+  }
+  if (check.size > maxBytes) {
+    throw new RunnerError(
+      'ARTIFACT_MANIFEST_INVALID',
+      'manifest.json exceeds the 1 MiB format limit',
+      { step: 'artifact' }
+    )
+  }
+
+  // O_NOFOLLOW keeps the final component from being swapped for a symlink
+  // after the lstat above. The fstat on the opened handle binds both the type
+  // and the size check to the inode actually being read.
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) {
+      throw new RunnerError('ARTIFACT_MANIFEST_INVALID', 'manifest.json is not a regular file', {
+        step: 'artifact',
+      })
+    }
+    if (info.size > maxBytes) {
+      throw new RunnerError(
+        'ARTIFACT_MANIFEST_INVALID',
+        'manifest.json exceeds the 1 MiB format limit',
+        { step: 'artifact' }
+      )
+    }
+    const buffer = Buffer.alloc(Math.min(info.size, maxBytes) + 1)
+    let total = 0
+    while (total < buffer.byteLength) {
+      const { bytesRead } = await handle.read(buffer, total, buffer.byteLength - total, total)
+      if (bytesRead === 0) break
+      total += bytesRead
+    }
+    if (total > maxBytes) {
+      throw new RunnerError(
+        'ARTIFACT_MANIFEST_INVALID',
+        'manifest.json exceeds the 1 MiB format limit',
+        { step: 'artifact' }
+      )
+    }
+    return buffer.subarray(0, total)
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
  * Real artifact pipeline. Validation is the trusted `of artifact verify`
  * execution; upload is exact canonical bytes to job-scoped endpoints;
  * deploy is the atomic plane activation; verification is an honest HTTPS
@@ -479,17 +556,11 @@ export class GitArtifactPipeline {
     /** @type {unknown} */
     let decoded
     try {
-      const manifestBytes = await readFile(join(artifactDir, 'manifest.json'))
-      if (manifestBytes.byteLength > 1024 * 1024) {
-        throw new RunnerError(
-          'ARTIFACT_MANIFEST_INVALID',
-          'manifest.json exceeds the 1 MiB format limit',
-          {
-            step: 'artifact',
-          }
-        )
-      }
-      decoded = JSON.parse(Buffer.from(manifestBytes).toString('utf8'))
+      const manifestBytes = await readBoundedManifest(
+        join(artifactDir, 'manifest.json'),
+        MAX_MANIFEST_BYTES
+      )
+      decoded = JSON.parse(manifestBytes.toString('utf8'))
     } catch (error) {
       if (error instanceof RunnerError) throw error
       throw new RunnerError('ARTIFACT_MANIFEST_INVALID', 'manifest.json is missing or not JSON', {

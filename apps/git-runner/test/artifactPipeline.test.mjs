@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { GitArtifactPipeline, verifierEnvironment } from '../lib/artifactPipeline.mjs'
@@ -414,6 +414,58 @@ test('validateArtifact honors pre-invocation cancellation without executing the 
       }
     )
     assert.equal(proc.calls.length, 0)
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('validateArtifact bounds manifest.json before reading build-controlled bytes', async () => {
+  const dirs = await makeDirs()
+  try {
+    const fixture = await writeArtifactFixture(dirs.artifactDir)
+    const pipeline = () =>
+      new GitArtifactPipeline({
+        planeClient: /** @type {never} */ (planePipelineMock()),
+        runnerId: 'runner-test',
+        ofBinary: '/usr/local/bin/of',
+        processRunner: /** @type {never} */ (processRunnerMock(verifySuccess(fixture.summary))),
+        statFile: /** @type {never} */ (executableStat),
+      })
+    const input = {
+      job: /** @type {never} */ (testJob()),
+      artifactDir: dirs.artifactDir,
+      homeDir: dirs.homeDir,
+    }
+    const manifestPath = join(dirs.artifactDir, 'manifest.json')
+
+    // A sparse file far above the format limit must be refused from its
+    // reported size before a buffer for its contents is allocated.
+    await truncate(manifestPath, 64 * 1024 * 1024)
+    await assert.rejects(pipeline().validateArtifact(input), (error) => {
+      assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_MANIFEST_INVALID')
+      assert.match(/** @type {Error} */ (error).message, /1 MiB/)
+      return true
+    })
+
+    // A symlink must never be followed, even if its target is a valid file.
+    const target = join(dirs.homeDir, 'elsewhere.json')
+    await writeFile(target, JSON.stringify(fixture.manifest))
+    await rm(manifestPath, { force: true })
+    await symlink(target, manifestPath)
+    await assert.rejects(pipeline().validateArtifact(input), (error) => {
+      assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_MANIFEST_INVALID')
+      assert.match(/** @type {Error} */ (error).message, /not a regular file/)
+      return true
+    })
+
+    // A directory is a non-regular file and must be refused as one.
+    await rm(manifestPath, { force: true })
+    await mkdir(manifestPath)
+    await assert.rejects(pipeline().validateArtifact(input), (error) => {
+      assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_MANIFEST_INVALID')
+      assert.match(/** @type {Error} */ (error).message, /not a regular file/)
+      return true
+    })
   } finally {
     await dirs.cleanup()
   }

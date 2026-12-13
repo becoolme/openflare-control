@@ -11,6 +11,7 @@ declare class Buffer extends Uint8Array {
   static alloc(size: number): Buffer
   static isBuffer(data: unknown): data is Buffer
   copy(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number): number
+  subarray(start?: number, end?: number): Buffer
   equals(other: Uint8Array): boolean
   toString(encoding?: string): string
 }
@@ -28,6 +29,7 @@ declare const process: {
 
 declare module 'node:fs' {
   export function readFileSync(path: string, encoding: 'utf8'): string
+  export const constants: { O_RDONLY: number; O_NOFOLLOW?: number }
   export interface ReadStream {
     [Symbol.asyncIterator](): AsyncIterator<Buffer>
   }
@@ -37,6 +39,18 @@ declare module 'node:fs' {
 }
 
 declare module 'node:fs/promises' {
+  export interface FileHandle {
+    stat(): Promise<{ isFile(): boolean; isSymbolicLink(): boolean; size: number }>
+    read(
+      buffer: Uint8Array,
+      offset: number,
+      length: number,
+      position: number
+    ): Promise<{ bytesRead: number }>
+    close(): Promise<void>
+  }
+  export function open(path: string, flags?: number | string): Promise<FileHandle>
+  export function truncate(path: string, length: number): Promise<void>
   export function chmod(path: string, mode: number): Promise<void>
   export function lstat(path: string): Promise<{
     isDirectory(): boolean
