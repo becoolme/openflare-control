@@ -7,7 +7,8 @@ import {
   sweepRetention,
   sweepStale,
 } from './lib/backup.mjs'
-import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
+import { deleteFromS3, scrubUrlCredentials } from './lib/s3.mjs'
+import { uploadForDestination } from './lib/offsiteUpload.mjs'
 import { mkdir } from 'node:fs/promises'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
 import { createPlaneApi } from './lib/planeApi.mjs'
@@ -64,45 +65,26 @@ async function executeOne(job) {
       const destinations =
         (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
       uploads = await Promise.all(
-        destinations.map(async (dest) => {
-          try {
-            const s3Target = {
-              endpoint: dest.endpoint,
-              bucket: dest.bucket,
-              accessKey: dest.accessKey,
-              secretKey: dest.secretKey,
-              region: dest.region,
-              prefix: dest.prefix,
-            }
-            const uploaded = await uploadToS3(
-              s3Target,
-              `${config.backupDir}/${artifact.file}`,
-              artifact.file
-            )
+        destinations.map(async (dest) =>
+          uploadForDestination({
+            dest,
+            artifactPath: `${config.backupDir}/${artifact.file}`,
+            artifactName: artifact.file,
             // The checksum sidecar travels with the offsite copy as a
             // corruption check only. It is uploaded under the same
             // credentials and prefix as the artifact, so it is not a trust
             // gate: scripts/restore.sh requires the independently recorded
             // console/API artifactSha256 (--sha256) for a root restore.
-            await uploadToS3(
-              s3Target,
-              `${config.backupDir}/${checksumSidecarName(artifact.file)}`,
-              checksumSidecarName(artifact.file)
-            )
-            console.log(
-              `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
-            )
-            return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
-          } catch (error) {
-            const message = scrubUrlCredentials(
-              error instanceof Error ? error.message : String(error)
-            ).slice(0, 500)
-            console.error(
-              `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
-            )
-            return { destinationId: dest.id, name: dest.name, status: 'failed', error: message }
-          }
-        })
+            sidecarPath: `${config.backupDir}/${checksumSidecarName(artifact.file)}`,
+            sidecarName: checksumSidecarName(artifact.file),
+            fetchDestinations: async () =>
+              (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? [],
+            scrub: scrubUrlCredentials,
+            jobId: job.id,
+            log: (message) => console.log(message),
+            errorLog: (message) => console.error(message),
+          })
+        )
       )
     } catch (error) {
       // The destination LIST failing is not a backup failure — the artifact
