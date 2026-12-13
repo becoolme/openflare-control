@@ -1,11 +1,18 @@
 <script setup lang="ts">
 definePageMeta({ layout: false })
 const auth = useConsoleAuth()
+const toasts = useToasts()
 const signingOut = ref(false)
 onMounted(() => void auth.refresh())
 async function signOut() {
   signingOut.value = true
-  await auth.signOut()
+  try {
+    if (!(await auth.signOut())) {
+      toasts.err('Sign-out failed: the session is still active. Check the connection and try again.')
+    }
+  } finally {
+    signingOut.value = false
+  }
 }
 interface Worker {
   cellId: string

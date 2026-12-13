@@ -163,11 +163,13 @@ restore authorization; `restore.sh --verify-only` may use it only with the
 explicit `--trust-adjacent-sidecar` inspection flag. Archive member validation
 before extraction uses the host `python3` tar parser. Apply
 needs the release checkout's `scripts/restore.sh` (found under
-`OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
-override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
-have no surviving installation, it is the one command that does not load the
-installation or enforce release alignment; it does refuse a non-empty config
-root exactly like the existing procedure.
+`OPENFLARE_INSTALL_DIR`, default `/opt/openflare`, or override it with
+`OPENFLARE_RESTORE_SCRIPT`). It is never resolved from the current working
+directory: a planted `$PWD/scripts/restore.sh` must not be able to run as root
+on a fresh recovery host. Because a disaster restore may have no surviving
+installation, it is the one command that does not load the installation or
+enforce release alignment; it does refuse a non-empty config root exactly like
+the existing procedure.
 
 Every other mutating command takes the installer lock and honours the updater
 exclusion check. `--dry-run` prints the same refusals and the planned Compose
@@ -282,6 +284,16 @@ Configuration (all optional, with production-safe defaults):
   to system roots, for private or staging ACME CAs. A missing file degrades
   to system roots with a boot warning (the file often appears only after a
   sidecar renders it); malformed content fails fast.
+- `PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES` — unset by default. The probe
+  dials only globally routable addresses returned for a hostname, because
+  those DNS answers are tenant-controlled; a hostname resolving only to
+  private, loopback, link-local or cloud-metadata addresses is refused
+  without connecting and reported as `blocked`. Set `1` only for a hermetic
+  test lane or a split-horizon deployment whose edge legitimately answers
+  on a private network: the guard then widens to private-network addresses
+  (RFC 1918, shared address space and IPv6 unique-local, plus public
+  addresses), while loopback, link-local and metadata addresses stay
+  blocked. Never set it where tenants control the probed DNS answers.
 
 Each sweep pass claims every verified custom hostname that has never been
 probed or whose last probe is older than the sweep cadence, oldest first;

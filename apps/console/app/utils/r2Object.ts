@@ -111,10 +111,84 @@ export function r2RelativeName(key: string, prefix: string): string {
   return prefix && key.startsWith(prefix) ? key.slice(prefix.length) : key
 }
 
-/** Content types worth fetching for an inline preview. */
+/** Raster image types that may be inline-previewed. The stored content type
+ *  is attacker-controlled, so this fixed list — never `image/*` — bounds what
+ *  can become a same-origin preview blob: SVG/HTML is excluded because a
+ *  top-level navigation to such a blob executes its inline script in the
+ *  console origin. */
+export const r2InlinePreviewImageTypes = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+] as const
+
+/** Blob type for downloads: always `application/octet-stream`, never the
+ *  object's stored content type, so a download blob URL cannot be parsed as
+ *  an HTML/SVG document if the browser navigates to it instead of saving. */
+export const r2SafeDownloadContentType = 'application/octet-stream'
+
+function mediaTypeOf(contentType: string | undefined): string {
+  return (contentType ?? '').split(';', 1)[0]!.trim().toLowerCase()
+}
+
+/** The canonical inline-preview image type for a declared content type, or
+ *  `null` when it is not on the fixed raster allowlist. Parameters, case and
+ *  the common `image/jpg` alias are normalized; every other `image/*` type
+ *  (notably `image/svg+xml`) is refused. */
+export function r2PreviewImageType(contentType: string | undefined): string | null {
+  const type = mediaTypeOf(contentType)
+  const canonical = type === 'image/jpg' ? 'image/jpeg' : type
+  return (r2InlinePreviewImageTypes as readonly string[]).includes(canonical) ? canonical : null
+}
+
+/** Markup types whose bytes must never be inline-previewed or turned into a
+ *  typed blob: SVG and HTML carry executable script when parsed as a
+ *  document. Matched on the normalized media type, so parameters and case
+ *  cannot smuggle them past. */
+export function r2ActiveMarkupType(contentType: string | undefined): boolean {
+  const type = mediaTypeOf(contentType)
+  return type.includes('svg') || type.includes('html')
+}
+
+function hasBytes(bytes: Uint8Array, offset: number, expected: readonly number[]): boolean {
+  return expected.every((byte, i) => bytes[offset + i] === byte)
+}
+
+function hasAscii(bytes: Uint8Array, offset: number, text: string): boolean {
+  return [...text].every((ch, i) => bytes[offset + i] === ch.charCodeAt(0))
+}
+
+/** Sniff the raster image type from the leading magic bytes, or `null`. */
+export function sniffR2PreviewImageType(bytes: Uint8Array): string | null {
+  if (hasBytes(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png'
+  if (hasBytes(bytes, 0, [0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (hasAscii(bytes, 0, 'GIF87a') || hasAscii(bytes, 0, 'GIF89a')) return 'image/gif'
+  if (hasAscii(bytes, 0, 'RIFF') && hasAscii(bytes, 8, 'WEBP')) return 'image/webp'
+  return null
+}
+
+/** The inline-preview image type for an object body: the declared content
+ *  type must be on the raster allowlist *and* the bytes must actually sniff
+ *  as that type. A mislabelled body (e.g. SVG bytes declared `image/png`)
+ *  returns `null`, so the caller falls back to a download-typed blob and
+ *  never creates a same-origin preview URL for it. */
+export function r2VerifiedInlineImageType(
+  contentType: string | undefined,
+  bytes: Uint8Array
+): string | null {
+  const declared = r2PreviewImageType(contentType)
+  return declared !== null && sniffR2PreviewImageType(bytes) === declared ? declared : null
+}
+
+/** Content types worth fetching for an inline preview. Active markup (SVG,
+ *  HTML) is never previewable; raster images are limited to the fixed
+ *  allowlist, and the remaining text-like types are shown as escaped text,
+ *  never as a typed blob URL. */
 export function r2Previewable(contentType: string | undefined, size: number | undefined): boolean {
-  const type = (contentType ?? '').toLowerCase()
-  if (type.startsWith('image/') || type.startsWith('text/')) return true
-  if (/json|xml|javascript|yaml|toml|csv|svg/.test(type)) return true
+  const type = mediaTypeOf(contentType)
+  if (r2ActiveMarkupType(type)) return false
+  if (r2PreviewImageType(type) !== null || type.startsWith('text/')) return true
+  if (/json|xml|javascript|yaml|toml|csv/.test(type)) return true
   return (size ?? Infinity) <= 64 * 1024
 }
