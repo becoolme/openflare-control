@@ -115,7 +115,7 @@ reset_tracked_input_marks() {
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
@@ -186,6 +186,7 @@ set_valid_inputs() {
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -1810,6 +1811,7 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -2275,6 +2277,7 @@ GIT_RUNNER_ID=stored-runner
 GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
 OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
@@ -2295,6 +2298,7 @@ EOF
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
+  assert_eq 1 "$OPENFLARE_BACKUP_ALLOW_PLAINTEXT" 'stored backup plaintext override' || return 1
   assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1

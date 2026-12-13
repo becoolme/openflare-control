@@ -28,7 +28,13 @@ import {
   sweepStale,
   tarSourceArgs,
 } from '../lib/backup.mjs'
-import { effectiveSettings, loadConfig, parseAgeRecipients, scheduleDue } from '../lib/config.mjs'
+import {
+  backupEncryptionRefusal,
+  effectiveSettings,
+  loadConfig,
+  parseAgeRecipients,
+  scheduleDue,
+} from '../lib/config.mjs'
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
 import { createServer } from 'node:http'
 
@@ -222,6 +228,7 @@ exit 1
       stateDir: join(dir, 'state'),
       pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
       ageRecipients: [],
+      allowPlaintext: true,
       ageBin: 'age',
     }
 
@@ -370,6 +377,56 @@ test('age recipients parse, normalize, dedupe and reject identities or garbage',
     () => loadConfig({ ...base, BACKUP_AGE_RECIPIENTS: 'nope' }),
     /BACKUP_AGE_RECIPIENTS/
   )
+})
+
+test('config requires an encryption policy: recipients or explicit plaintext opt-in', () => {
+  const base = { BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'pw' }
+  const unconfigured = loadConfig(base)
+  assert.equal(unconfigured.allowPlaintext, false)
+  assert.match(backupEncryptionRefusal(unconfigured), /BACKUP_ALLOW_PLAINTEXT/)
+
+  // A recipient is enough, whether native age or SSH.
+  assert.equal(backupEncryptionRefusal(loadConfig({ ...base, BACKUP_AGE_RECIPIENTS: AGE_A })), null)
+  assert.equal(
+    backupEncryptionRefusal(loadConfig({ ...base, BACKUP_AGE_RECIPIENTS: SSH_KEY })),
+    null
+  )
+
+  // The plaintext opt-out is accepted only as the literal 1.
+  const optedOut = loadConfig({ ...base, BACKUP_ALLOW_PLAINTEXT: '1' })
+  assert.equal(optedOut.allowPlaintext, true)
+  assert.equal(backupEncryptionRefusal(optedOut), null)
+  assert.equal(loadConfig({ ...base, BACKUP_ALLOW_PLAINTEXT: '0' }).allowPlaintext, false)
+  assert.throws(
+    () => loadConfig({ ...base, BACKUP_ALLOW_PLAINTEXT: 'true' }),
+    /BACKUP_ALLOW_PLAINTEXT must be 1 or 0/
+  )
+})
+
+test('executeBackup refuses before staging when no recipient and no opt-in is configured', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'backup-refuse-'))
+  const logged = []
+  try {
+    await assert.rejects(
+      executeBackup({
+        config: {
+          backupDir: dir,
+          stateDir: join(dir, 'state'),
+          ageRecipients: [],
+          allowPlaintext: false,
+        },
+        kind: 'manual',
+        jobId: 'a'.repeat(26),
+        logger: { log: (line) => logged.push(line) },
+      }),
+      /refusing to write a plaintext backup.*PLANE_SECRETS_KEY/
+    )
+    // The refusal happens before the work dir, pg_dump or an artifact exists.
+    assert.deepEqual(await readdir(dir), [])
+    assert.deepEqual(logged, [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 // A stand-in for age: records its argv, writes a header plus stdin to
