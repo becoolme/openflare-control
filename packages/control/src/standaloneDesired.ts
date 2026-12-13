@@ -107,6 +107,24 @@ export function validContainerInstanceSize(
   )
 }
 
+/**
+ * HTTP health-check path: printable ASCII with exactly one leading `/`.
+ * A second `/`, any `\`, or an encoded slash/backslash/control character
+ * (`%2f`/`%5c`/`%09`…, also after repeated `%25` encoding) is rejected so
+ * the path can never be a network-path reference (`//host`) when the cell
+ * resolves it against its probe base URL. Encoded forms are rejected
+ * anywhere in the path, not only in the second position, because
+ * intermediate decoding differs.
+ */
+export function validContainerHealthCheckPath(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 1024) return false
+  if (!value.startsWith('/') || value[1] === '/' || value[1] === '\\') return false
+  if (!/^\/[\x21-\x7e]*$/.test(value)) return false
+  if (value.includes('\\')) return false
+  if (/%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return false
+  return true
+}
+
 function parseIpv4(addr: string): bigint | null {
   const parts = addr.split('.')
   if (parts.length !== 4) return null
@@ -270,10 +288,8 @@ export function serializeStandaloneContainer(
     if (h.kind === 'http') {
       if (
         typeof h.path !== 'string' ||
-        !h.path.startsWith('/') ||
         h.path.length > 256 ||
-        // eslint-disable-next-line no-control-regex -- reject control characters
-        /[\s\x00-\x1f\x7f]/.test(h.path)
+        !validContainerHealthCheckPath(h.path)
       )
         throw invalid('healthCheck.path')
     } else if (h.path !== undefined) throw invalid('healthCheck.path')

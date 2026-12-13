@@ -737,10 +737,19 @@ maybe('management API edges', () => {
     const bounded = (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}`)).body
       .data.invocations as { invocationId: string }[]
     expect(bounded.map((row) => row.invocationId)).not.toContain('inv-old')
-    const unbounded = (
-      await call(app, 'GET', `/api/v1/observability/invocations?team=${team}&since=0`)
+    // Aggregation windows older than the fixed maximum are refused; widen
+    // the window to three days instead to reach the two-day-old record.
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}&since=0`)).status
+    ).toBe(400)
+    const widened = (
+      await call(
+        app,
+        'GET',
+        `/api/v1/observability/invocations?team=${team}&since=${Date.now() - 72 * 3_600_000}`
+      )
     ).body.data.invocations as { invocationId: string }[]
-    expect(unbounded.map((row) => row.invocationId)).toContain('inv-old')
+    expect(widened.map((row) => row.invocationId)).toContain('inv-old')
     expect(
       (
         await call(

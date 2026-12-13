@@ -145,8 +145,14 @@ main is protected (becoolme/openflare-control#326). The settings are:
   `updater-drill`, `e2e-docker`, `e2e-kind`, `e2e-fullstack`,
   `e2e-multi-node`, `e2e-all-in-one-containers`, `e2e-tls-edge`,
   `e2e-all-in-one-prebuilt`, `k8s`.
-- The branch must be up to date with main before merging. Use
-  `gh pr update-branch N`, or rebase, and let CI run again.
+- PRs merge through the GitHub merge queue (ruleset "main merge queue").
+  The branch does not need to be up to date with main: the queue tests each
+  PR on top of main and the entries ahead of it. Once the PR's checks are
+  green, enqueue it with `gh pr merge N`.
+- Do not run `gh pr update-branch` or rebase only to catch up with main.
+  Every update re-runs the full CI on the PR, and those runs compete with the
+  merge queue's runs for the same runners. Update a branch only to resolve a
+  conflict or to pick up a fix the PR needs.
 - Admins are not enforced. The owner may still push small changes directly to
   main, and can override with `gh pr merge --admin`. Use the override only as
   a deliberate owner decision, never to get a red or pending PR in.
@@ -157,3 +163,9 @@ same change. Read the current settings with
 `gh api repos/<repo>/branches/main/protection` and write them with
 `gh api -X PUT .../protection`. Otherwise PRs wait forever for a check that no
 longer exists, or the new job is not enforced.
+
+Two CI jobs are deliberately not required checks. `changes` only picks which
+lanes run, and every lane falls back to running when it fails. `installer`
+runs the installer harness only when its inputs change; the required `image`
+job fails unless `installer` passed or was skipped. A required check that open
+PRs never report would block all of them.

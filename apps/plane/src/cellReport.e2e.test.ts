@@ -49,6 +49,19 @@ maybe('cell report e2e', () => {
       [cellId, createHash('sha256').update(TOKEN).digest('hex')]
     )
   }
+  /** Tests backdate report samples before the Worker row exists; ownership is
+   * checked against the placement history at the sample time, so move the
+   * open placement back to cover them. */
+  const backdatePlacement = async (workerId: string, cellId: string, placedAt: Date) => {
+    await pool.query(
+      'update plane_worker_placements set removed_at=now() where worker_id=$1 and removed_at is null',
+      [workerId]
+    )
+    await pool.query(
+      'insert into plane_worker_placements (worker_id, cell_id, placed_at) values ($1,$2,$3)',
+      [workerId, cellId, placedAt]
+    )
+  }
   const team = `team-${suffix}`
   const worker = 'w'
   const workerId = `${team}:${worker}`
@@ -716,6 +729,8 @@ maybe('cell report e2e', () => {
     const target = 'execute-' + suffix
     await call('POST', base + '/workers', { teamId: team, name: target })
     const executionWorker = team + ':' + target
+    await backdatePlacement(workerId, cell, earlier)
+    await backdatePlacement(executionWorker, cell, earlier)
     await pool.query(
       'update plane_workflows set created_at=$1,service_worker_id=$3 where worker_id=$2',
       [earlier, workerId, executionWorker]
@@ -846,13 +861,54 @@ maybe('cell report e2e', () => {
     )
   })
 
+  it('drops a report naming a foreign tenant, worker and database', async () => {
+    const other = 'forged-' + suffix
+    await provisionCellToken(other)
+    const forged = await fixtureReport()
+    forged.cellId = other
+    forged.sampledAtMs = Date.now()
+    forged.resources.sampledAtMs = forged.sampledAtMs
+    const res = await call('POST', `/api/internal/clusters/${other}/of/metrics`, forged)
+    expect(res.status).toBe(200)
+    // Everything the report names belongs to `cell`, except the fixture's own
+    // legacy ids, so nothing survives (queues are not identity-checked here).
+    expect(res.body.data.dropped).toEqual({
+      workers: 1,
+      tenants: 1,
+      doStorage: 0,
+      d1: 1,
+      durableObjects: 2,
+      workflows: 2,
+      containers: 0,
+    })
+    // No billing row and no query-shape bucket is attributed to the intruder.
+    const cpu = await pool.query(
+      'select 1 from plane_team_cpu_usage where team_id=$1 and cell_id=$2',
+      [team, other]
+    )
+    expect(cpu.rows).toHaveLength(0)
+    const shapes = await pool.query('select 1 from plane_d1_query_shape_buckets where cell_id=$1', [
+      other,
+    ])
+    expect(shapes.rows).toHaveLength(0)
+  })
+
   it('merges latency histograms across pods and UTC windows without mixing teams or inferring missing samples', async () => {
     const other = 'latency-' + suffix
     await provisionCellToken(other)
+    // The report may only name Workers the receiving cell hosts: give `other`
+    // its own Worker of the same team instead of reusing the one in `cell`.
+    const otherName = 'latency'
+    const otherWorker = `${team}:${otherName}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [otherWorker, team, other, otherName]
+    )
     const report = await fixtureReport()
     const raw = report.pods[0]
     const minute = 60_000
     const start = Math.floor(Date.now() / minute) * minute - 5 * minute
+    await backdatePlacement(otherWorker, other, new Date(start - minute))
     const hist = (count: number, sumSeconds: number, bounds: number[][]) => ({
       count,
       sumSeconds,
@@ -890,7 +946,7 @@ maybe('cell report e2e', () => {
     const first = [
       makePod(
         'a',
-        workerId,
+        otherWorker,
         hist(8, 0.08, [
           [0.002, 2],
           [0.01, 8],
@@ -899,7 +955,7 @@ maybe('cell report e2e', () => {
       ),
       makePod(
         'b',
-        workerId,
+        otherWorker,
         hist(2, 0.4, [
           [0.01, 0],
           [0.1, 0],
@@ -909,10 +965,10 @@ maybe('cell report e2e', () => {
     ]
     await push(1000, first)
     expect((await push(1000, first)).duplicate).toBe(true)
-    await push(500, [makePod('older', workerId, hist(0, 0, []), 0)])
-    await push(minute + 1, [makePod('a', workerId, hist(0, 0, []), 0)])
-    await push(2 * minute + 5, [makePod('a', workerId, hist(1, 0.5, []), 0)])
-    const prefix = '/api/v1/cells/' + other + '/teams/' + team + '/workers/' + worker
+    await push(500, [makePod('older', otherWorker, hist(0, 0, []), 0)])
+    await push(minute + 1, [makePod('a', otherWorker, hist(0, 0, []), 0)])
+    await push(2 * minute + 5, [makePod('a', otherWorker, hist(1, 0.5, []), 0)])
+    const prefix = '/api/v1/cells/' + other + '/teams/' + team + '/workers/' + otherName
     const query = await call('GET', prefix + '/usage/series?windowMs=3600000&metric=latency')
     expect(query.status).toBe(200)
     expect(query.body.data).toMatchObject({ source: 'runtime', stepMs: minute })
@@ -960,7 +1016,15 @@ maybe('cell report e2e', () => {
   it('includes the newest report after more than ten thousand samples in one window', async () => {
     const other = 'busy-lat-' + suffix
     await provisionCellToken(other)
+    const busyName = 'busy'
+    const busyWorker = `${team}:${busyName}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [busyWorker, team, other, busyName]
+    )
     const r = await fixtureReport()
+    r.pods[0].workers[0].workerId = busyWorker
+    r.pods[0].tenants[0].doStorage = []
     const now = Date.now()
     const start = now - 10020
     const samples = Array.from({ length: 10001 }, (_, n) => ({
@@ -977,7 +1041,7 @@ maybe('cell report e2e', () => {
       samples.map((p) => ({
         ...p,
         metric: 'requests',
-        labels: { cell: other, worker_id: String(r.pods[0].workers[0].workerId) },
+        labels: { cell: other, worker_id: busyWorker },
       }))
     )
     expect(

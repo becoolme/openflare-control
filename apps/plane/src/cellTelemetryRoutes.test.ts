@@ -2,10 +2,13 @@ import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { describe, expect, it, vi } from 'vitest'
 import { registerCellTelemetryRoutes } from './internal/cellTelemetryRoutes.js'
+import { MAX_REPORT_AGE_MS, MAX_REPORT_FUTURE_SKEW_MS } from './cellReportScope.js'
 import type { AppDeps } from './routes.js'
 import { testMetricsStore } from './metrics/testing.js'
 
 const CELL = 'cell-a'
+const OWNED_D1 = '0123456789abcdefghijklmnop'
+const FOREIGN_D1 = '0123456789abcdefghijklmnoq'
 
 function baseReport() {
   return {
@@ -30,11 +33,48 @@ function baseReport() {
   }
 }
 
-function harness() {
+interface QueryCall {
+  text: string
+  values: unknown[]
+}
+
+interface HarnessOptions {
+  ownedWorkers?: string[]
+  ownedTeams?: string[]
+  ownedDatabases?: string[]
+  ownedContainers?: Array<{ container_id: string; team_id: string }>
+}
+
+function harness(options: HarnessOptions = {}) {
   const app = new Hono()
-  const connect = vi.fn()
   const metrics = testMetricsStore()
-  const deps = { pool: { connect }, metrics } as unknown as AppDeps
+  const poolCalls: QueryCall[] = []
+  const clientCalls: QueryCall[] = []
+  const query = vi.fn(async (text: string, values: unknown[] = []) => {
+    poolCalls.push({ text, values })
+    if (text.includes('plane_worker_placements')) {
+      return { rows: (options.ownedWorkers ?? []).map((worker_id) => ({ worker_id })) }
+    }
+    if (text.includes('plane_containers')) {
+      return { rows: options.ownedContainers ?? [] }
+    }
+    if (text.includes('plane_d1_databases')) {
+      return { rows: (options.ownedDatabases ?? []).map((database_id) => ({ database_id })) }
+    }
+    if (text.includes('plane_workers')) {
+      return { rows: (options.ownedTeams ?? []).map((team_id) => ({ team_id })) }
+    }
+    throw new Error(`unexpected query: ${text}`)
+  })
+  const client = {
+    query: vi.fn(async (text: string, values: unknown[] = []) => {
+      clientCalls.push({ text, values })
+      return { rows: [], rowCount: text.startsWith('insert') ? 1 : 0 }
+    }),
+    release: vi.fn(),
+  }
+  const connect = vi.fn(async () => client)
+  const deps = { pool: { connect, query }, metrics } as unknown as AppDeps
   registerCellTelemetryRoutes(
     app,
     deps,
@@ -50,17 +90,133 @@ function harness() {
       )
     }
   )
-  return { app, connect, metrics }
+  return { app, connect, query, poolCalls, clientCalls, metrics }
 }
 
-async function post(report: ReturnType<typeof baseReport>) {
-  const h = harness()
+async function post(report: Record<string, unknown>, h: ReturnType<typeof harness> = harness()) {
   const res = await h.app.request(`/api/internal/clusters/${CELL}/of/metrics`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(report),
   })
   return { status: res.status, body: await res.json(), ...h }
+}
+
+const histogram = (count: number) => ({
+  count,
+  sumSeconds: count ? 0.01 : 0,
+  buckets: count ? [{ le: 0.01, count }] : [],
+})
+
+const worker = (workerId: string) => ({
+  workerId,
+  requests: 1,
+  errorRequests: 0,
+  serverErrors: 0,
+  exceptions: 0,
+  requestBytes: 0,
+  responseBytes: 0,
+  inflight: 0,
+  requestDuration: histogram(1),
+})
+
+const tenant = (tenantId: string, cpuSeconds: number, storage: string[] = []) => ({
+  tenantId,
+  cpuSeconds,
+  memoryRssBytes: 1024,
+  doStorage: storage.map((workerId) => ({ workerId, objects: 1, storageBytes: 1 })),
+})
+
+const d1Stats = (queryShapes: boolean) => ({
+  sizeBytes: 4096,
+  pageCount: 1,
+  pageSize: 4096,
+  tableCount: 1,
+  tables: ['t'],
+  indexCount: 0,
+  userVersion: 0,
+  ...(queryShapes
+    ? {
+        queryShapes: {
+          captureEnabled: true,
+          intervalMs: 60_000,
+          buckets: [
+            {
+              bucketStartMs: 1_767_225_600_000,
+              complete: true,
+              droppedShapes: 0,
+              shapes: [
+                {
+                  shape: 'SELECT * FROM t WHERE id = ?',
+                  source: 'worker' as const,
+                  count: 1,
+                  errors: 0,
+                  rowsRead: 1,
+                  rowsWritten: 0,
+                  totalSeconds: 0.001,
+                  maxSeconds: 0.001,
+                  lastSeenMs: 1_767_225_600_000,
+                  latencyBuckets: [{ le: 0.005, count: 1 }],
+                },
+              ],
+            },
+          ],
+        },
+      }
+    : {}),
+})
+
+const instances = (workerId: string, sampledAtMs: number) => ({
+  declared: true,
+  instances: [{ id: `${workerId}/i`, bytes: 1 }],
+  instanceCount: 1,
+  storageBytes: 1,
+  truncated: false,
+  sampledAtMs,
+})
+
+function scopingReport(sampledAtMs: number) {
+  return {
+    schemaVersion: 1 as const,
+    cellId: CELL,
+    sampledAtMs,
+    windowMs: 30_000,
+    pods: [
+      {
+        podId: 'pod-a',
+        bootId: 'boot-a',
+        windowMs: 30_000,
+        firstSample: false,
+        reset: false,
+        workers: [worker('team-a:api'), worker('team-b:api')],
+        tenants: [
+          tenant('team-a', 0.25, ['team-a:api', 'team-b:api']),
+          tenant('team-b', 9, ['team-b:api']),
+        ],
+        launches: { ready: 0, failed: 0 },
+        wakes: { ok: 0, failed: 0 },
+        wakeSeconds: histogram(0),
+      },
+    ],
+    containers: [
+      { containerId: 'ctr-owned', teamId: 'team-a', instance: 'i-0', sampledAtMs, cpuSeconds: 1 },
+      { containerId: 'ctr-foreign', teamId: 'team-b', instance: 'i-0', sampledAtMs, cpuSeconds: 1 },
+    ],
+    resources: {
+      sampledAtMs,
+      d1: { [OWNED_D1]: d1Stats(true), [FOREIGN_D1]: d1Stats(false) },
+      queues: {},
+      workflows: {
+        'team-a:api': { OrderWorkflow: instances('team-a:api', sampledAtMs) },
+        'team-b:api': { OrderWorkflow: instances('team-b:api', sampledAtMs) },
+      },
+      durableObjects: {
+        'team-a:api': { Counter: instances('team-a:api', sampledAtMs) },
+        'team-b:api': { Counter: instances('team-b:api', sampledAtMs) },
+      },
+      errors: [],
+    },
+  }
 }
 
 describe('cell telemetry metrics report validation', () => {
@@ -120,4 +276,87 @@ describe('cell telemetry metrics report validation', () => {
       expect(res.metrics.latestTs('container', { cell: CELL })).toBeNull()
     }
   )
+
+  it('drops identities the authenticated cell does not own before storage', async () => {
+    const sampledAtMs = Date.now()
+    const res = await post(
+      scopingReport(sampledAtMs),
+      harness({
+        ownedWorkers: ['team-a:api'],
+        ownedTeams: ['team-a'],
+        ownedDatabases: [OWNED_D1],
+        ownedContainers: [{ container_id: 'ctr-owned', team_id: 'team-a' }],
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({
+      stored: true,
+      dropped: {
+        workers: 1,
+        tenants: 1,
+        doStorage: 1,
+        d1: 1,
+        durableObjects: 1,
+        workflows: 1,
+        containers: 1,
+      },
+    })
+    expect(res.metrics.latestTs('container', { cell: CELL, container_id: 'ctr-owned' })).toBe(
+      sampledAtMs
+    )
+    expect(
+      res.metrics.latestTs('container', { cell: CELL, container_id: 'ctr-foreign' })
+    ).toBeNull()
+
+    // Only the owned tenant and worker reach the metrics store.
+    expect(res.metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-a' })).toBe(sampledAtMs)
+    expect(res.metrics.latestTs('tenant', { cell: CELL, tenant_id: 'team-b' })).toBeNull()
+    expect(res.metrics.latestTs('worker', { cell: CELL, worker_id: 'team-a:api' })).toBe(
+      sampledAtMs
+    )
+    expect(res.metrics.latestTs('worker', { cell: CELL, worker_id: 'team-b:api' })).toBeNull()
+
+    // Billing CPU is written from the filtered report only.
+    const cpu = res.clientCalls.find((call) => call.text.includes('plane_team_cpu_usage'))
+    expect(cpu?.values[0]).toMatchObject({ pods: [{ tenants: [{ tenantId: 'team-a' }] }] })
+
+    // The resource snapshot and D1 query shapes carry only owned ids.
+    const snapshot = res.clientCalls.find((call) => call.text.includes('plane_cell_resources'))
+    const payload = snapshot?.values[2] as
+      | {
+          d1: Record<string, unknown>
+          durableObjects: Record<string, unknown>
+          workflows: Record<string, unknown>
+        }
+      | undefined
+    expect(Object.keys(payload?.d1 ?? {})).toEqual([OWNED_D1])
+    expect(Object.keys(payload?.durableObjects ?? {})).toEqual(['team-a:api'])
+    expect(Object.keys(payload?.workflows ?? {})).toEqual(['team-a:api'])
+    const shape = res.clientCalls.find((call) => call.text.includes('plane_d1_query_shape_buckets'))
+    expect(shape?.values[1]).toBe(OWNED_D1)
+  })
+
+  it('refuses a report sampled in the future before any lookup or write', async () => {
+    const res = await post({
+      ...scopingReport(Date.now() + MAX_REPORT_FUTURE_SKEW_MS + 1_000),
+    })
+    expect(res.status).toBe(400)
+    expect(res.body).toMatchObject({
+      error: { message: 'Invalid cell report: sampledAtMs is in the future' },
+    })
+    expect(res.query).not.toHaveBeenCalled()
+    expect(res.connect).not.toHaveBeenCalled()
+  })
+
+  it('refuses a report older than the accepted window before any lookup or write', async () => {
+    const res = await post({
+      ...scopingReport(Date.now() - MAX_REPORT_AGE_MS - 1_000),
+    })
+    expect(res.status).toBe(400)
+    expect(res.body).toMatchObject({
+      error: { message: 'Invalid cell report: sampledAtMs is too old' },
+    })
+    expect(res.query).not.toHaveBeenCalled()
+    expect(res.connect).not.toHaveBeenCalled()
+  })
 })

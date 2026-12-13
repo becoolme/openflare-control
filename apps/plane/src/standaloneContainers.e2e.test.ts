@@ -1950,6 +1950,23 @@ maybe('standalone containers e2e', () => {
       "mysql -h tpl-mysql.internal -P 3306 -u root -p'***' shop"
     )
     expect(JSON.stringify(mysql.body.data.container)).not.toContain(mysqlPw)
+    // Public TCP carries no verified TLS identity, so an exposed MySQL port
+    // must not produce a public URL or CLI that hands out the root password.
+    const mysqlExposed = await call('POST', `${base}/tpl-mysql/public-ports`, {
+      portName: 'mysql',
+      allowCidrs: ['198.51.100.0/24'],
+    })
+    expect(mysqlExposed.status).toBe(201)
+    const mysqlPublic = await call('GET', `${base}/tpl-mysql`)
+    expect(mysqlPublic.body.data.container.template.connection).toEqual({
+      internal: `mysql://root:***@tpl-mysql.internal:3306/shop`,
+      public: null,
+      cli: "mysql -h tpl-mysql.internal -P 3306 -u root -p'***' shop",
+    })
+    expect(JSON.stringify(mysqlPublic.body.data.container.template.connection)).not.toContain(
+      '203.0.113.10'
+    )
+    expect(JSON.stringify(mysqlPublic.body.data.container)).not.toContain(mysqlPw)
     // Dotted majors pin the line; minor tags inside it pass the guard.
     expect((await call('PATCH', `${base}/tpl-mysql`, { image: 'mysql:8.4.5' })).status).toBe(200)
     expect((await call('PATCH', `${base}/tpl-mysql`, { image: 'mysql:9.0' })).status).toBe(409)

@@ -461,6 +461,20 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
   validate_input_configuration
 
+  # The builder memory ceiling mirrors the runner boundary: values at the
+  # exact 16 GiB boundary pass in any suffix while anything beyond fails.
+  OPENFLARE_GIT_BUILDER_MEMORY=16g
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16777216k
+  validate_input_configuration
+  OPENFLARE_GIT_BUILDER_MEMORY=16385m
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=16777217k
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=999999999999999g
+  expect_failure_with 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g' validate_input_configuration || return 1
+  OPENFLARE_GIT_BUILDER_MEMORY=512m
+
   # Workspace exclusion follows the configured install/config paths, not the
   # upstream default literals. With custom install/config locations, the
   # upstream-looking default-shaped path is therefore allowed; overlap with the
@@ -497,6 +511,47 @@ test_containers_inputs_env_and_compose() {
   expect_failure_with 'digest-pinned' validate_input_configuration || return 1
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="https://r.example/x@sha256:$(printf 'a%.0s' {1..64})"
   expect_failure_with 'digest-pinned' validate_input_configuration || return 1
+  # Shell metacharacters in the repo part must be refused before the value
+  # can be rendered unquoted into the env file a later shell sources.
+  local hex64 invalid_image
+  hex64=$(printf 'a%.0s' {1..64})
+  for invalid_image in \
+    "x\$(id>$TEST_TMP/pwned)@sha256:$hex64" \
+    "x;id>$TEST_TMP/pwned;@sha256:$hex64" \
+    "x\`id\`@sha256:$hex64" \
+    "x|id@sha256:$hex64" \
+    "x&id@sha256:$hex64" \
+    "x>id@sha256:$hex64" \
+    "x'id@sha256:$hex64" \
+    'x\id@sha256:'"$hex64" \
+    "Repo@sha256:$hex64" \
+    "GHCR.IO/org/img@sha256:$hex64" \
+    "ghcr.io//org/img@sha256:$hex64" \
+    "/ghcr.io/org/img@sha256:$hex64" \
+    "ghcr.io/org/img/@sha256:$hex64" \
+    "r.example:0/img@sha256:$hex64" \
+    "r.example:99999/img@sha256:$hex64" \
+    "r.example:abc/img@sha256:$hex64" \
+    "ghcr.io/org/img:@sha256:$hex64" \
+    "img:v1:v2@sha256:$hex64" \
+    "img:\$(id>$TEST_TMP/pwned)@sha256:$hex64" \
+    "repo@sha256:$hex64"$'\n'; do
+    OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$invalid_image
+    expect_failure_with 'digest-pinned' validate_input_configuration || return 1
+  done
+  if [[ -e $TEST_TMP/pwned ]]; then
+    test_fail 'shell metacharacters in the interceptor image reached a shell'
+    return 1
+  fi
+  # A registry with an in-range port and a nested repository stays valid.
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="r.example:5000/org/img@sha256:$hex64"
+  validate_input_configuration
+  # 'repo:tag@sha256:...' (docker inspect/pull output) stays valid, so an
+  # existing install that persisted a tagged digest still reconfigures.
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="ghcr.io/org/img:v1@sha256:$hex64"
+  validate_input_configuration
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="nginx:1.2@sha256:$hex64"
+  validate_input_configuration
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runc
   expect_failure_with 'container-allow-runc-dev' validate_input_configuration || return 1
@@ -6072,6 +6127,25 @@ test_release_image_digest_enforcement() {
     return 1
   fi
 
+  # curl's --max-filesize is decorative for chunked responses: a peer that
+  # streams past the 64 KiB bound must be refused by the byte-capped sink
+  # instead of filling the installer tempdir before verification ever runs.
+  compose_fetch_release_image_digests_oversize_fixture() {
+    curl() {
+      head -c 262144 /dev/zero | tr '\0' 'x'
+      return 0
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'exceeded the 64 KiB installer bound' \
+    compose_fetch_release_image_digests_oversize_fixture || return 1
+  local capped_size
+  capped_size=$(stat -c %s "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || stat -f %z "$INSTALLER_TMPDIR/release-image-digests.download" 2>/dev/null || echo 0)
+  if (( capped_size > 65537 )); then
+    test_fail "byte-capped sink wrote $capped_size bytes — the tempdir fill the bound exists to prevent"
+    return 1
+  fi
+
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.
   if ! (
@@ -6890,6 +6964,140 @@ EOF_FAKE_COSIGN
   unset OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_SHA256 OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   return 0
+}
+
+# A restored backup or a compromised neighbouring container can plant these
+# overrides in the persisted env file. They are re-rendered into that same
+# file, which disaster-recovery flows source with bash, so every value must
+# be refused unless it is plain data (a normalized absolute path or a plain
+# URL) and must be rendered quoted so sourcing can never execute it.
+test_sigstore_override_env_safety() {
+  test_begin 'sigstore overrides are refused unless env-file-safe and render quoted'
+  local work="$TEST_TMP/sigstore-overrides"
+  local trusted_root="$work/trusted-root.json"
+  local cosign_bin="$work/cosign"
+  local pwned="$work/pwned"
+  # This test runs directly before the ofctl block, which does not call
+  # set_valid_inputs. Restore the installer mode so the leaked dry-run and
+  # reconfigure switches cannot change a later test's expected invocation.
+  local saved_installer_dry_run=${INSTALLER_DRY_RUN:-0}
+  mkdir -p "$work"
+  printf '{}\n' >"$trusted_root"
+  local content sourced malicious invalid_case
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-validate
+
+  for malicious in \
+    "$cosign_bin;touch $pwned" \
+    "$cosign_bin\$(touch $pwned)" \
+    "$cosign_bin\`touch $pwned\`" \
+    "$cosign_bin'touch $pwned" \
+    "$cosign_bin"$'\n'"touch $pwned"; do
+    OPENFLARE_COSIGN_BIN=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_BIN' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_BIN
+  done
+  OPENFLARE_COSIGN_BIN='relative/cosign'
+  expect_failure_with 'OPENFLARE_COSIGN_BIN must be absolute' validate_input_configuration || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  for malicious in \
+    "$trusted_root;touch $pwned" \
+    "$trusted_root\$(touch $pwned)" \
+    "$trusted_root\`touch $pwned\`" \
+    "$trusted_root'touch $pwned" \
+    "$trusted_root"$'\n'"touch $pwned"; do
+    OPENFLARE_SIGSTORE_TRUSTED_ROOT=$malicious
+    expect_failure_with 'OPENFLARE_SIGSTORE_TRUSTED_ROOT' validate_input_configuration || return 1
+    unset OPENFLARE_SIGSTORE_TRUSTED_ROOT
+  done
+
+  for malicious in \
+    "https://mirror.example/cosign;touch $pwned" \
+    "https://mirror.example/cosign\$(touch $pwned)" \
+    "https://mirror.example/cosign\`touch $pwned\`" \
+    "https://mirror.example/cosign'touch $pwned" \
+    "https://mirror.example/cosign"$'\n'"touch $pwned" \
+    "file://$work/cosign\$(touch $pwned)" \
+    'http://mirror.example/cosign'; do
+    OPENFLARE_COSIGN_URL=$malicious
+    expect_failure_with 'OPENFLARE_COSIGN_URL' validate_input_configuration || return 1
+    unset OPENFLARE_COSIGN_URL
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a sigstore override reached a shell before validation'
+    return 1
+  }
+
+  # The supported operator forms still validate: the pin-verified pre-staged
+  # binary, an https mirror, and the file:// drill source.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-forms
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_BIN
+  OPENFLARE_COSIGN_URL='https://mirror.example/cosign?arch=amd64'
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  unset OPENFLARE_COSIGN_URL
+
+  # A validated override renders as one single-quoted line that survives bash
+  # sourcing as the exact same data.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-bin
+  OPENFLARE_COSIGN_BIN=$cosign_bin
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_COSIGN_BIN='$cosign_bin'" || return 1
+  sourced=$(printf '%s\n' "$content" | grep '^OPENFLARE_COSIGN_BIN=' | { set -a; . /dev/stdin; printf '%s' "$OPENFLARE_COSIGN_BIN"; })
+  assert_eq "$cosign_bin" "$sourced" 'rendered cosign binary survives bash sourcing' || return 1
+  printf '%s\n' "$content" >"$work/rendered.env"
+  dotenv_get "$work/rendered.env" OPENFLARE_COSIGN_BIN
+  assert_eq "$cosign_bin" "$DOTENV_VALUE" 'dotenv reader strips the protective quotes' || return 1
+  unset OPENFLARE_COSIGN_BIN
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-render-root
+  OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root
+  OPENFLARE_COSIGN_URL="file://$cosign_bin"
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_SIGSTORE_TRUSTED_ROOT='$trusted_root'" || return 1
+  assert_content_line "$content" "OPENFLARE_COSIGN_URL='file://$cosign_bin'" || return 1
+
+  # The reconfigure path is the attack path from the finding: the value is
+  # loaded from the existing env file and must fail before it is rendered
+  # again, not execute when the file is sourced.
+  set_valid_inputs
+  use_isolated_install_paths sigstore-override-reconfigure
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  for invalid_case in \
+    "OPENFLARE_COSIGN_BIN=$cosign_bin\$(touch $pwned)" \
+    "OPENFLARE_SIGSTORE_TRUSTED_ROOT=$trusted_root;touch $pwned" \
+    "OPENFLARE_COSIGN_URL=https://mirror.example/cosign\$(touch $pwned)"; do
+    printf '%s\n' "$invalid_case" >"$OPENFLARE_ENV_FILE"
+    unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+    reconfigure_load_existing_nonsecrets
+    expect_failure_with "${invalid_case%%=*}" validate_input_configuration || return 1
+  done
+  [[ ! -e $pwned ]] || {
+    test_fail 'a stored sigstore override executed while reconfigure refused it'
+    return 1
+  }
+
+  unset OPENFLARE_COSIGN_BIN OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_COSIGN_URL
+  INSTALLER_RECONFIGURE=0
+  INSTALLER_DRY_RUN=$saved_installer_dry_run
 }
 
 test_ofctl_fixture_installation() {
@@ -7869,8 +8077,19 @@ test_ofctl_backup_delegates_to_plane() {
   printf 'artifact-bytes\n' >"$source"
   local sha
   sha=$(sha256_hex "$source")
+  # Regression coverage for the predictable, permissively-modeled backup
+  # temp file: a permissive source artifact and umask (below), plus symlinks
+  # pre-planted at the old predictable temp paths in a shared output
+  # directory. The copy must neither expose the artifact bytes through a
+  # world-readable temp file nor follow those symlinks.
+  chmod 644 "$source"
+  mkdir -p "$root/backups"
+  printf 'victim\n' >"$root/victim"
+  ln -s "$root/victim" "$root/backups/.$artifact.part.$$"
+  ln -s "$root/victim" "$root/backups/$artifact.sha256.part.$$"
   local out
   out=$(
+    umask 022
     ROOT=$root ARTIFACT="$artifact" SHA=$sha
     ofctl_begin_mutation() { return 0; }
     compose_container_for_service() { printf 'ctr-plane'; }
@@ -7887,8 +8106,14 @@ test_ofctl_backup_delegates_to_plane() {
       esac
     }
     installer_controlled_docker() {
-      if [[ $1 == cp ]]; then
-        cp "$ROOT/artifact-src" "$3"
+      if [[ $1 == exec && $3 == cat ]]; then
+        local found
+        found=$(find "$ROOT/backups" -type f 2>/dev/null | head -n 1)
+        if [[ -n $found ]]; then
+          printf '%s %s' "$(file_mode "$found")" "$(file_mode "$(dirname "$found")")" \
+            >"$ROOT/copy-tmp-mode"
+        fi
+        cat "$ROOT/artifact-src"
         return 0
       fi
       return 0
@@ -7911,6 +8136,22 @@ test_ofctl_backup_delegates_to_plane() {
   }
   assert_eq "$sha  $artifact" "$(cat "$root/backups/$artifact.sha256")" \
     'backup writes a sidecar from the verified local bytes' || return 1
+  assert_eq '600 700' "$(cat "$root/copy-tmp-mode")" \
+    'backup temp file is mode 0600 in a mode 0700 staging directory during the copy' || return 1
+  assert_eq '600' "$(file_mode "$root/backups/$artifact")" \
+    'copied backup artifact is mode 0600 when published' || return 1
+  assert_eq '600' "$(file_mode "$root/backups/$artifact.sha256")" \
+    'backup sidecar is mode 0600 when published' || return 1
+  assert_eq 'victim' "$(cat "$root/victim")" \
+    'pre-planted predictable temp symlink target is not overwritten' || return 1
+  [[ -L "$root/backups/.$artifact.part.$$" && -L "$root/backups/$artifact.sha256.part.$$" ]] || {
+    test_fail 'pre-planted predictable temp symlinks were replaced'
+    return 1
+  }
+  if compgen -G "$root/backups/.openflare-backup.*" >/dev/null; then
+    test_fail 'backup staging directory was left behind after a successful copy'
+    return 1
+  fi
 
   expect_failure_with 'E_BACKUP_FAILED' bash -c '
     INSTALLER_ROOT=$1
@@ -7948,12 +8189,20 @@ test_ofctl_backup_delegates_to_plane() {
       esac
     }
     installer_controlled_docker() {
-      if [[ $1 == cp ]]; then cp "$ROOT/wrong-src" "$3"; return 0; fi
+      if [[ $1 == exec && $3 == cat ]]; then cat "$ROOT/wrong-src"; return 0; fi
       return 0
     }
     OFCTL_POLL_INTERVAL=0
     ofctl_cmd_backup --output "$ROOT/backups-wrong" --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
   ' _ "$INSTALLER_ROOT" "$root" "$artifact" || return 1
+  [[ ! -e "$root/backups-wrong/$artifact" ]] || {
+    test_fail 'digest-mismatch backup published an artifact'
+    return 1
+  }
+  if compgen -G "$root/backups-wrong/.openflare-backup.*" >/dev/null; then
+    test_fail 'backup staging directory was left behind after a digest mismatch'
+    return 1
+  fi
 
   # --dry-run never talks to the plane.
   out=$(
@@ -8185,6 +8434,76 @@ EOF
     done
     ofctl_cmd_restore --prepare "$2/backup.tar.gz.age" --sha256 "$3" --plan-out "$2/plan.json" --config-root "$2/newconfig"
   ' _ "$INSTALLER_ROOT" "$aged" "$(sha256_hex "$aged/backup.tar.gz.age")" || return 1
+}
+
+test_ofctl_restore_script_trust_boundary() {
+  test_begin 'ofctl restore never selects a restore script from the current directory'
+  # Earlier tests leave OPENFLARE_ENV_FILE exported in this shell; restore
+  # refuses an env-file override, so shadow it for this test and its children.
+  local OPENFLARE_ENV_FILE=''
+  local root="$TEST_TMP/ofctl-restore-script-trust"
+  mkdir -p "$root"
+  local sha plan="$root/plan.json"
+  sha=$(write_restore_fixture_archive "$root")
+  ofctl_cmd_restore --prepare "$root/backup.tar.gz" --sha256 "$sha" \
+    --plan-out "$plan" --config-root "$root/newconfig" >/dev/null 2>&1 || {
+    test_fail 'failed to prepare the restore fixture plan'
+    return 1
+  }
+
+  local planted="$root/planted-cwd"
+  local install_dir="$root/release-checkout"
+  local planted_marker="$root/planted-ran"
+  local trusted_marker="$root/trusted-ran"
+  mkdir -p "$planted/scripts" "$install_dir/scripts"
+  cat >"$planted/scripts/restore.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'planted\n' >"$PLANTED_RESTORE_MARK"
+EOF
+  chmod 755 "$planted/scripts/restore.sh"
+
+  # A fresh recovery host has no release checkout yet. The operator's working
+  # directory must not become a root code-execution search path.
+  expect_failure_with 'E_RESTORE_SCRIPT' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow restorearchive cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    unset OPENFLARE_ENV_FILE OPENFLARE_RESTORE_SCRIPT
+    export OPENFLARE_INSTALL_DIR=$4
+    export PLANTED_RESTORE_MARK=$5
+    cd "$3"
+    ofctl_cmd_restore --confirm --plan "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" "$planted" "$install_dir" "$planted_marker" || return 1
+  [[ ! -e $planted_marker ]] || {
+    test_fail 'restore executed a planted scripts/restore.sh from the working directory'
+    return 1
+  }
+
+  # With a release checkout configured, that trusted copy wins even while the
+  # working directory contains a planted script.
+  cat >"$install_dir/scripts/restore.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'trusted\n' >"$TRUSTED_RESTORE_MARK"
+EOF
+  chmod 755 "$install_dir/scripts/restore.sh"
+  (
+    unset OPENFLARE_ENV_FILE OPENFLARE_RESTORE_SCRIPT
+    export OPENFLARE_INSTALL_DIR=$install_dir
+    export PLANTED_RESTORE_MARK=$planted_marker
+    export TRUSTED_RESTORE_MARK=$trusted_marker
+    cd "$planted"
+    ofctl_cmd_restore --confirm --plan "$plan" --config-root "$root/newconfig"
+  ) >/dev/null 2>&1 || {
+    test_fail 'restore did not use the configured release checkout script'
+    return 1
+  }
+  assert_eq 'trusted' "$(cat "$trusted_marker" 2>/dev/null)" \
+    'restore applies through the configured release checkout' || return 1
+  [[ ! -e $planted_marker ]] || {
+    test_fail 'restore executed a planted scripts/restore.sh from the working directory'
+    return 1
+  }
 }
 
 test_ofctl_purge_guard_and_confirmation() {
@@ -8712,6 +9031,7 @@ main() {
   test_postgres_volume_recovery_guard
   test_release_image_digest_enforcement
   test_sigstore_verification
+  test_sigstore_override_env_safety
   test_ofctl_version_and_shim_dispatch
   test_ofctl_config_file_replay
   test_ofctl_compose_resolution
@@ -8726,6 +9046,7 @@ main() {
   test_ofctl_config_get_and_set
   test_ofctl_backup_delegates_to_plane
   test_ofctl_restore_prepare_and_confirm
+  test_ofctl_restore_script_trust_boundary
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_config_root_default_without_env

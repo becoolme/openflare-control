@@ -1,4 +1,5 @@
 import { compareReleaseVersions, parseReleaseVersion } from './semver.mjs'
+import { readBoundedResponseText } from './httpResponse.mjs'
 
 const RELEASE_NOTES_REPOSITORY = 'becoolme/openflare-control'
 const CHANGELOG_MAX_CHARS = 512 * 1024
@@ -100,14 +101,15 @@ export async function releaseNotesForUpdate({ currentVersion, targetVersion, fet
     if (!response.ok) {
       throw new Error(`changelog fetch for ${targetVersion}: HTTP ${response.status}`)
     }
-    const contentLength = Number(response.headers?.get?.('content-length') ?? 0)
-    if (Number.isFinite(contentLength) && contentLength > CHANGELOG_MAX_CHARS) {
-      throw new Error(`changelog fetch for ${targetVersion}: response too large`)
-    }
-    const markdown = await response.text()
-    if (markdown.length > CHANGELOG_MAX_CHARS) {
-      throw new Error(`changelog fetch for ${targetVersion}: response too large`)
-    }
+    // Bounded streaming read: the Content-Length precheck inside the helper
+    // is only a courtesy — a chunked or understated body is capped mid-stream
+    // before it can buffer unboundedly, matching every other downloader in
+    // this unit. Bytes cap characters conservatively (UTF-8 only inflates).
+    const markdown = await readBoundedResponseText(
+      response,
+      CHANGELOG_MAX_CHARS,
+      `changelog fetch for ${targetVersion}`
+    )
     const versions = changelogVersionsInRange(markdown, { currentVersion, targetVersion })
     if (!versions.some((release) => release.version === targetVersion)) {
       throw new Error(`changelog for ${targetVersion} does not document the target version`)

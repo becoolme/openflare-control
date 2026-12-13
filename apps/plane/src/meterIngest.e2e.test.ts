@@ -282,33 +282,50 @@ maybe('meter ingest e2e', () => {
       )
     )
     const pod = fixture.pods[0]
-    const cpuReport = {
-      schemaVersion: 1,
-      cellId: cell,
-      sampledAtMs: start,
-      windowMs: 30000,
-      pods: [
-        {
-          ...pod,
-          tenants: [
-            { ...pod.tenants[0], tenantId: team, cpuSeconds: 0.3 },
-            { ...pod.tenants[0], tenantId: other, cpuSeconds: 19 },
+    const cpuAt = Date.now()
+    // CPU rides the same report as the Worker it belongs to: `cell` now hosts
+    // `other:app`, while `team:app` moved to `otherCell` at the month start.
+    // Neither cell may report CPU for a tenant it does not host.
+    const cpuPod = (worker: string, podId: string, tenantId: string, cpuSeconds: number) => ({
+      ...pod,
+      podId,
+      workers: [{ ...pod.workers[0], workerId: worker }],
+      tenants: [{ ...pod.tenants[0], tenantId, cpuSeconds, doStorage: [] }],
+    })
+    const cpuReports = [
+      {
+        cellId: otherCell,
+        report: {
+          schemaVersion: 1,
+          cellId: otherCell,
+          sampledAtMs: cpuAt,
+          windowMs: 30000,
+          pods: [
+            cpuPod(team + ':app', 'pod-1', team, 0.3),
+            cpuPod(team + ':app', 'pod-2', team, 0.201),
           ],
         },
-        {
-          ...pod,
-          podId: 'pod-2',
-          tenants: [{ ...pod.tenants[0], tenantId: team, cpuSeconds: 0.201 }],
+      },
+      {
+        cellId: cell,
+        report: {
+          schemaVersion: 1,
+          cellId: cell,
+          sampledAtMs: cpuAt,
+          windowMs: 30000,
+          pods: [cpuPod(other + ':app', 'pod-1', other, 19)],
         },
-      ],
-    }
+      },
+    ]
     const pushCpu = async () => {
-      const r = await app.request(`/api/internal/clusters/${cell}/of/metrics`, {
-        method: 'POST',
-        headers: json,
-        body: JSON.stringify(cpuReport),
-      })
-      expect(r.status).toBe(200)
+      for (const { cellId, report } of cpuReports) {
+        const r = await app.request(`/api/internal/clusters/${cellId}/of/metrics`, {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify(report),
+        })
+        expect(r.status).toBe(200)
+      }
     }
     await pushCpu()
     const current = (await read()).data

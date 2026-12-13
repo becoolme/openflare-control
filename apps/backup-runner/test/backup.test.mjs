@@ -5,21 +5,25 @@
 // are not covered here.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod } from 'node:fs/promises'
+import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod, stat } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
   ARTIFACT_FILE,
   ARTIFACT_JOB_ID,
+  JOB_KINDS,
   artifactName,
   archiveSources,
   backupSources,
   checkAgeRecipients,
   checksumSidecarContent,
   checksumSidecarName,
+  executeBackup,
+  isExecutableJob,
   packEncrypted,
+  packPlaintext,
   sweepRetention,
   sweepStale,
   tarSourceArgs,
@@ -119,6 +123,131 @@ test('artifact names are sortable, flat, and carry kind+job id', () => {
   assert.ok(!name.includes('/'), 'flat in the backup dir')
   // the retention->row linkage regex the server uses must match
   assert.match(name, /-(?:manual|scheduled|pre-upgrade)-([0-9a-f]{26})\.tar\.gz$/)
+})
+
+test('a claimed job is executable only in the plane contract shape', () => {
+  const id = 'ab12cd34ef56ab78cd90ef1234'
+  for (const kind of JOB_KINDS) assert.equal(isExecutableJob({ id, kind }), true)
+  for (const jobId of [
+    undefined,
+    null,
+    '',
+    'job1',
+    id.toUpperCase(),
+    id.slice(1),
+    `${id}0`,
+    '../../etc/passwd',
+  ]) {
+    assert.equal(isExecutableJob({ id: jobId, kind: 'manual' }), false)
+  }
+  for (const kind of [undefined, null, '', 'MANUAL', 'restore', 'manual/../../x']) {
+    assert.equal(isExecutableJob({ id, kind }), false)
+  }
+})
+
+test('executeBackup refuses a hostile id or kind before touching the filesystem', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-job-shape-'))
+  try {
+    const backupDir = join(dir, 'backups')
+    await mkdir(backupDir)
+    const config = {
+      backupDir,
+      stateDir: join(dir, 'state'),
+      pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+      ageRecipients: [],
+      ageBin: 'age',
+    }
+
+    for (const jobId of [
+      '../../escape',
+      '../escape',
+      'job1',
+      'a'.repeat(25),
+      'a'.repeat(27),
+      'A'.repeat(26),
+      '',
+      null,
+      undefined,
+    ]) {
+      await assert.rejects(
+        executeBackup({ config, kind: 'manual', jobId }),
+        /refusing backup job: id/
+      )
+    }
+    for (const kind of ['manual/../../escape', 'unknown', '', 'MANUAL', null, undefined]) {
+      await assert.rejects(
+        executeBackup({ config, kind, jobId: 'a'.repeat(26) }),
+        /refusing backup job: kind/
+      )
+    }
+
+    // Nothing was removed, created or overwritten outside the backup dir, and
+    // the refused jobs left no staging debris inside it.
+    assert.deepEqual(await readdir(dir), ['backups'])
+    assert.deepEqual(await readdir(backupDir), [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('executeBackup stages in a locally named work dir, never one derived from the id', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-job-work-'))
+  const prevPath = process.env.PATH
+  const prevRecord = process.env.BR_RECORD
+  try {
+    const backupDir = join(dir, 'backups')
+    const bin = join(dir, 'bin')
+    const record = join(dir, 'pgdump-file')
+    await mkdir(backupDir)
+    await mkdir(bin)
+    // A stand-in for pg_dump that records the dump path it was given and then
+    // fails, so the run stops before tar without needing postgres.
+    await writeFile(
+      join(bin, 'pg_dump'),
+      `#!/bin/sh
+for a in "$@"; do
+  case "$a" in
+    --file=*) printf '%s' "\${a#--file=}" > "$BR_RECORD" ;;
+  esac
+done
+exit 1
+`
+    )
+    await chmod(join(bin, 'pg_dump'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+    process.env.BR_RECORD = record
+    const jobId = 'ab12cd34ef56ab78cd90ef1234'
+    const config = {
+      backupDir,
+      stateDir: join(dir, 'state'),
+      pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+      ageRecipients: [],
+      ageBin: 'age',
+    }
+
+    await assert.rejects(
+      executeBackup({ config, kind: 'manual', jobId, logger: { log() {} } }),
+      /Command failed: pg_dump/
+    )
+
+    const staged = await readFile(record, 'utf8')
+    const work = dirname(staged)
+    assert.equal(dirname(work), backupDir)
+    assert.equal(basename(staged), 'plane.pgdump')
+    assert.match(
+      basename(work),
+      /^\.work-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+    )
+    assert.equal(work.includes(jobId), false, 'the peer id must not select the work dir')
+    // The failed run removed its staging dir.
+    assert.deepEqual(await readdir(backupDir), [])
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    if (prevRecord === undefined) delete process.env.BR_RECORD
+    else process.env.BR_RECORD = prevRecord
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('retention keeps the newest N artifacts and sweeps work debris', async () => {
@@ -269,6 +398,32 @@ fi
   await chmod(bin, 0o755)
   return bin
 }
+
+test('packing creates the artifact mode 0600 even under a permissive umask', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-private-'))
+  try {
+    // The plaintext tar path: same-name sources need no --transform, so any
+    // tar implementation exercises the real production invocation.
+    const src = join(dir, 'state')
+    await mkdir(src, { recursive: true })
+    await writeFile(join(src, '.env'), 'PLANE_SECRETS_KEY=topsecret\n')
+    const plain = join(dir, 'plain.tar.gz')
+    await packPlaintext({ sources: [{ parent: dir, base: 'state', name: 'state' }], output: plain })
+    assert.equal((await stat(plain)).mode & 0o777, 0o600)
+    const listing = execFileSync('tar', ['-tzf', plain], { encoding: 'utf8' })
+    assert.match(listing, /state\/\.env/)
+
+    // The age-sealed path: the fake age creates the output itself, exactly
+    // like the real binary — under the default umask that file would be
+    // world-readable for its whole write window without the wrapper.
+    const ageBin = await fakeAge(dir)
+    const sealedOut = join(dir, 'sealed.tar.gz.age')
+    await packEncrypted({ dir: src, output: sealedOut, recipients: [AGE_A], ageBin })
+    assert.equal((await stat(sealedOut)).mode & 0o777, 0o600)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('packEncrypted pipes tar straight into age with every recipient', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pack-age-'))

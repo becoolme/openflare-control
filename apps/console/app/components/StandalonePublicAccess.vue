@@ -58,6 +58,15 @@ const canReveal = computed(
 const shownConnection = computed(() =>
   revealed.value ? revealed.value.connection : connection.value
 )
+// The template's public URI points at one exposed port. That row copies the
+// whole URI (credentials, database, sslmode), since IP:port alone is not
+// enough to connect; the Connection card then drops its own Public line.
+function publicUrlFor(p: ContainerPublicPort): string | null {
+  const endpoint = publicEndpoint(p)
+  const url = shownConnection.value?.public
+  return endpoint && url && url.includes(`@${endpoint}/`) ? url : null
+}
+const publicUrlInTable = computed(() => exposed.value.some((p) => publicUrlFor(p) !== null))
 watch(
   () => props.container,
   () => {
@@ -204,7 +213,7 @@ function listenerLabel(p: ContainerPublicPort): string {
           ></span
         >
       </div>
-      <div v-if="shownConnection.public" data-connection="public">
+      <div v-if="shownConnection.public && !publicUrlInTable" data-connection="public">
         <span class="muted">Public</span>
         <span class="spa-val"
           ><span class="mono">{{ shownConnection.public }}</span
@@ -263,8 +272,10 @@ function listenerLabel(p: ContainerPublicPort): string {
               variant="secondary"
               size="sm"
               style="margin-left: 8px"
-              @click="copy(publicEndpoint(p)!)"
-              >Copy</UiButton
+              data-test="copy-public"
+              :title="publicUrlFor(p) ?? undefined"
+              @click="copy(publicUrlFor(p) ?? publicEndpoint(p)!)"
+              >{{ publicUrlFor(p) ? 'Copy URL' : 'Copy' }}</UiButton
             >
           </td>
           <td class="sm">

@@ -16,12 +16,14 @@ import {
   classifyPeerCert,
   classifyResolutionFailure,
   classifyTransportError,
+  filterProbeAddresses,
   parseCertTime,
   probeHostnameTls,
   summarizeAttemptFailures,
   type AttemptOutcome,
   type TlsProbeConfig,
 } from './tlsProbe.js'
+import { privateNetworkOrPublicIp } from './outboundUrl.js'
 
 describe('parseCertTime', () => {
   it('parses the OpenSSL certificate time format', () => {
@@ -241,6 +243,41 @@ describe('classifyTransportError', () => {
   })
 })
 
+describe('filterProbeAddresses', () => {
+  const mixed = [
+    '1.1.1.1',
+    '2606:4700:4700::1111',
+    '127.0.0.1',
+    '::1',
+    '10.0.0.5',
+    '172.31.42.250',
+    '192.168.1.10',
+    '100.100.100.200',
+    '169.254.169.254',
+    'fd00::1',
+    'fe80::1',
+  ]
+
+  it('keeps only globally routable addresses by default', () => {
+    expect(filterProbeAddresses(mixed)).toEqual(['1.1.1.1', '2606:4700:4700::1111'])
+  })
+
+  it('widens to private-network addresses under the operator opt-out guard, still blocking loopback, link-local and metadata', () => {
+    expect(filterProbeAddresses(mixed, privateNetworkOrPublicIp)).toEqual([
+      '1.1.1.1',
+      '2606:4700:4700::1111',
+      '10.0.0.5',
+      '172.31.42.250',
+      '192.168.1.10',
+      'fd00::1',
+    ])
+  })
+
+  it('keeps every address under a permissive test guard', () => {
+    expect(filterProbeAddresses(mixed, () => true)).toEqual(mixed)
+  })
+})
+
 describe('summarizeAttemptFailures', () => {
   const attempt = (kind: AttemptOutcome['kind'], inconclusive = false): AttemptOutcome => ({
     ok: false,
@@ -310,7 +347,10 @@ integration('probeHostnameTls integration', () => {
     })
   }
   function config(port: number, extra: Partial<TlsProbeConfig> = {}): TlsProbeConfig {
-    return { timeoutMs: 3000, port, ...extra }
+    // The integration servers listen on loopback, which the default
+    // globally-routable guard correctly refuses — these hermetic tests inject
+    // the permissive guard explicitly through the test-only seam.
+    return { timeoutMs: 3000, port, addressGuard: () => true, ...extra }
   }
 
   beforeAll(() => {
@@ -429,6 +469,35 @@ integration('probeHostnameTls integration', () => {
     if (result.ok) {
       expect(result.certExpiresAt.getTime()).toBeGreaterThan(Date.now())
     }
+  })
+
+  it('refuses to dial a hostname that resolves only to non-public addresses, without connecting at all', async () => {
+    // Regression pairing: the same loopback server must see no connection
+    // under the default guard, and a handshake once the hermetic lane opts
+    // out through the injected guard.
+    let connections = 0
+    const server = tls.createServer({ cert: serverPem, key: serverKey }, (socket) => socket.end())
+    // Count at the TCP layer: a refused probe must not even dial, and the
+    // raw connection event cannot race the client's secureConnect.
+    server.on('connection', () => {
+      connections += 1
+    })
+    servers.push(server)
+    const port = await listenPort(server)
+
+    const blocked = await probeHostnameTls('localhost', { timeoutMs: 3000, port, ca: caPem })
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) {
+      expect(blocked.kind).toBe('blocked')
+      expect(blocked.error).toContain('non-public')
+      expect(blocked.certExpiresAt).toBeNull()
+      expect(blocked.inconclusive).toBeUndefined()
+    }
+    expect(connections).toBe(0)
+
+    const allowed = await probeHostnameTls('localhost', config(port, { ca: caPem }))
+    expect(allowed.ok).toBe(true)
+    expect(connections).toBeGreaterThan(0)
   })
 
   it('reports cert-untrusted when the CA is not in the trust set', async () => {

@@ -19,6 +19,7 @@ import {
   OF_MAX_CONTAINER_REPLICAS,
   OF_MAX_CONTAINER_VOLUMES,
   OfControlError,
+  validContainerHealthCheckPath,
   validContainerImageDigestRef,
   validContainerInstanceSize,
   validContainerMountPath,
@@ -224,6 +225,10 @@ const healthCheck = z
       .string()
       .max(1024)
       .regex(/^\/[\x21-\x7e]*$/)
+      // Exactly one leading `/`: `//host`, `/\host` and encoded forms such
+      // as `/%2fhost` are network-path references and must never reach the
+      // cell-side HTTP prober, or it can be aimed at another host.
+      .refine((v) => validContainerHealthCheckPath(v), 'invalid health check path')
       .optional(),
     intervalSecs: z.number().int().min(1).max(300).optional(),
     timeoutSecs: z.number().int().min(1).max(60).optional(),
@@ -363,6 +368,12 @@ export function assertContainerSpec(spec: SpecDraft, secretNames: Iterable<strin
       invalid('healthCheck.portName must name an http port for http checks')
     if (spec.healthCheck.kind === 'tcp' && spec.healthCheck.path !== undefined)
       invalid('healthCheck.path is only valid for http checks')
+    if (
+      spec.healthCheck.kind === 'http' &&
+      spec.healthCheck.path !== undefined &&
+      !validContainerHealthCheckPath(spec.healthCheck.path)
+    )
+      invalid('healthCheck.path must have exactly one leading slash')
   }
   const env = new Set<string>()
   for (const e of spec.env) {
