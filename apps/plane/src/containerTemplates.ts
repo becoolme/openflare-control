@@ -403,11 +403,15 @@ export function templateConnection(
   const render = (template: string) =>
     template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
   const internal = render(t.outputs.url.internal ?? '')
-  const publicUrl = publicEndpoint ? render(t.outputs.url.public ?? '') : null
+  // A template may deliberately omit the public form when the public endpoint
+  // cannot present a certificate the client can verify (MongoDB, for example:
+  // the official image listens without TLS). Returning null keeps credentials
+  // and client hints on the internal form instead of rendering an empty string.
+  const publicUrl = publicEndpoint && t.outputs.url.public ? render(t.outputs.url.public) : null
   vars.internalUrl = internal
   if (publicUrl) vars.publicUrl = publicUrl
   const cli = render(
-    (publicEndpoint ? t.outputs.cli.public : t.outputs.cli.internal) ?? t.outputs.cli.internal ?? ''
+    publicUrl && t.outputs.cli.public ? t.outputs.cli.public : (t.outputs.cli.internal ?? '')
   )
   return { internal, public: publicUrl, cli }
 }

@@ -1860,6 +1860,25 @@ maybe('standalone containers e2e', () => {
       { name: 'data', mountPath: '/data/db', sizeGb: 10 },
     ])
 
+    // MongoDB listens without TLS, so an exposed public TCP port must not
+    // render a public URL or CLI that hands out the root password (#995).
+    const mongoExposed = await call('POST', `${base}/tpl-mongo/public-ports`, {
+      portName: 'mongo',
+      allowCidrs: ['198.51.100.0/24'],
+    })
+    expect(mongoExposed.status).toBe(201)
+    const mongoPublic = (await call('GET', `${base}/tpl-mongo`)).body.data.container
+    expect(mongoPublic.template.connection).toEqual({
+      internal:
+        'mongodb://root:***@tpl-mongo.internal:27017/app?authSource=admin&directConnection=true',
+      public: null,
+      cli:
+        'mongosh "mongodb://root:***@tpl-mongo.internal:27017/app' +
+        '?authSource=admin&directConnection=true"',
+    })
+    expect(JSON.stringify(mongoPublic.template.connection)).not.toContain('203.0.113.10')
+    expect(JSON.stringify(mongoPublic.template.connection)).not.toContain(mongoPw)
+
     // Invalid template requests fail validation before any write.
     for (const bad of [
       { name: 'x1', template: { id: 'postgres', major: '17' } },

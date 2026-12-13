@@ -513,13 +513,11 @@ export const GENERATED_CONTAINER_TEMPLATES = [
       },
       "url": {
         "kind": "url",
-        "internal": "mongodb://root:${password}@${host}:${port}/${database}?authSource=admin&directConnection=true",
-        "public": "mongodb://root:${password}@${publicHost}:${publicPort}/${database}?authSource=admin&directConnection=true"
+        "internal": "mongodb://root:${password}@${host}:${port}/${database}?authSource=admin&directConnection=true"
       },
       "cli": {
         "kind": "command",
-        "internal": "mongosh \"${internalUrl}\"",
-        "public": "mongosh \"${publicUrl}\""
+        "internal": "mongosh \"${internalUrl}\""
       },
       "environment": {
         "DATABASE_URL": "url"

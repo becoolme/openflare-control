@@ -176,6 +176,31 @@ describe('container templates', () => {
     })
   })
 
+  it('does not publish MongoDB root credentials for an exposed public port', () => {
+    const { body } = expand({
+      name: 'mongo',
+      template: { id: 'mongodb', major: '8' },
+      templateInput: { database: 'shop' },
+    })
+    const connection = templateConnection(
+      'mongodb',
+      'mongo',
+      { env: body.env!, ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+      { address: '203.0.113.10', hostPort: 20002 },
+      'secret-password'
+    )
+    expect(connection).toEqual({
+      internal:
+        'mongodb://root:secret-password@mongo.internal:27017/shop?authSource=admin&directConnection=true',
+      public: null,
+      cli:
+        'mongosh "mongodb://root:secret-password@mongo.internal:27017/shop' +
+        '?authSource=admin&directConnection=true"',
+    })
+    expect(JSON.stringify(connection)).not.toContain('203.0.113.10')
+    expect(templateCatalogEntry(containerTemplate('mongodb')!).outputs.url.public).toBeUndefined()
+  })
+
   it('accepts exact tags inside the major only', () => {
     expect(
       expand({ name: 'db', template: { id: 'postgres', major: '18', tag: '18.7-bookworm' } }).body

@@ -29,6 +29,12 @@ and image references that stay on the declared upstream repository.
   container env vars. Outputs such as `host`, `port`, `user`, `password`, the
   connection URL and `cli` are mapped to bindable environment variables under
   `outputs.environment`.
+- `outputs.url.public` and `outputs.cli.public` are optional. Omit both when
+  the public endpoint cannot present a certificate the client can verify; the
+  API then reports `public: null` and keeps the client hint on the internal
+  form. MongoDB omits them because its server listens without TLS, so public
+  TCP is a raw host-port splice and a generated public string would carry the
+  root password in cleartext.
 - `smoke`: commands used by the weekly multi-architecture install check. They
   run inside the container, so `$PASSWORD` variables are expanded by the
   container shell.
