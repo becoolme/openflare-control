@@ -139,23 +139,37 @@ describe('build context packer .dockerignore semantics', () => {
     expect(createDockerignoreMatcher('[!a]').ignores('b')).toBe(false)
   })
 
-  it('rejects dockerignore input beyond the matcher safety bounds instead of hanging', () => {
-    // The matcher compiles every `**` into an optional `(.*\/)?` regex
-    // group, so a pattern with many of them partitions long non-matching
-    // paths in exponential time — a frozen operator tab. Beyond the caps
-    // the file is invalid input, and the packer surfaces that instead.
-    const bomb = Array.from({ length: 12 }, (_, index) => `**/x${index}`).join('/')
-    expect(() => createDockerignoreMatcher(bomb)).toThrowError(/safety|\*\*/)
+  it('matches wildcard-heavy patterns against long paths without backtracking', () => {
+    // An attacker-controlled archive must not freeze the operator's tab: as
+    // backtracking regexes, many `**` groups cost exponential time and many
+    // `*` runs a high power of the path length on a non-matching path.
+    const doubleStars = createDockerignoreMatcher(
+      Array.from({ length: 12 }, (_, index) => `**/x${index}`).join('/')
+    )
+    const stars = createDockerignoreMatcher(`${'*a'.repeat(40)}*b`)
+    const longPath = Array.from({ length: 200 }, () => 'x1').join('/')
+    const longSegment = 'a'.repeat(4000)
+    const started = performance.now()
+    expect(doubleStars.ignores(longPath)).toBe(false)
+    expect(stars.ignores(longSegment)).toBe(false)
+    expect(stars.ignores(`${longSegment}b`)).toBe(true)
+    expect(stars.ignores(`${longSegment}/b`)).toBe(false)
+    expect(performance.now() - started).toBeLessThan(2000)
+    // More than two `**` segments are legitimate and keep Docker semantics.
+    const nested = createDockerignoreMatcher('**/a/**/b/**\n')
+    expect(nested.ignores('x/a/y/z/b/c')).toBe(true)
+    expect(nested.ignores('a/b/c')).toBe(true)
+    expect(nested.ignores('x/a/y/c')).toBe(false)
+  })
+
+  it('rejects dockerignore input beyond the size safety bounds', () => {
     expect(() =>
       createDockerignoreMatcher(`${'a'.repeat(600)}
 `)
     ).toThrowError(/safety bound/)
     expect(() => createDockerignoreMatcher('x\n'.repeat(600))).toThrowError(/rules/)
     expect(() => createDockerignoreMatcher('x\n'.repeat(40 * 1024))).toThrowError(/byte/)
-    // At and under the caps the same constructs compile and match fine.
-    const legal = createDockerignoreMatcher('**/x1/**/x2\n')
-    expect(legal.ignores('a/x1/b/x2')).toBe(true)
-    expect(legal.ignores('a/x1/b/c')).toBe(false)
+    expect(() => createDockerignoreMatcher('a[b\n')).toThrowError(/character class/)
   })
 
   it('keeps Dockerfile and .dockerignore available to the builder even when ignored', () => {
