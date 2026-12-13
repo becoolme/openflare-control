@@ -1064,6 +1064,10 @@ create table if not exists plane_cell_ops (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
+-- D1 transfer artifact uploads count their attempts on the op row so a cell
+-- cannot turn unlimited retries into unbounded artifact writes; the budget
+-- is enforced by the transfer artifact upload route.
+alter table plane_cell_ops add column if not exists upload_attempts integer not null default 0;
 
 -- Browser Run quick-action output bytes live outside result jsonb. Metadata
 -- is op-scoped and cascades with the op row; the byte object lifecycle is the

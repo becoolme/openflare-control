@@ -309,6 +309,111 @@ maybe('d1 transfer management+internal API', () => {
     expect((await app.request(expired)).status).toBe(401)
   })
 
+  it('replay stores no duplicate object, conflicts delete fresh bytes, and attempts are budgeted', async () => {
+    // #1001: before the pre-check, every replay streamed a fresh copy into
+    // the shared volume (up to 256 MiB each) while the row kept pointing at
+    // the first artifact id — unbounded orphaned objects per request.
+    const sizeBefore = (await artifactStore.list()).length
+    const replayDb = `rp${suffix}rrrrrrrrrrrrrrrr`.slice(0, 26).padEnd(26, 'r')
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4) on conflict do nothing`,
+      [replayDb, team, cell, 'replaydb']
+    )
+    const created = await call('POST', `${base}/d1/databases/${replayDb}/export`, { mode: 'full' })
+    expect(created.status).toBe(202)
+    const { rows: opRows } = await pool.query(
+      `select id from plane_cell_ops where cell_id=$1 and kind='EXPORT' and status='PENDING'
+         order by seq desc limit 1`,
+      [cell]
+    )
+    const opId = opRows[0]!.id as string
+    const upload = (bytes: Uint8Array, digest: string) =>
+      callBytes('PUT', `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`, bytes, {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: digest,
+        [D1_TRANSFER_BYTES_HEADER]: String(bytes.byteLength),
+      })
+    const script = new TextEncoder().encode('CREATE TABLE r(id);\n')
+    const digest = sha256(script)
+
+    const first = await upload(script, digest)
+    expect(first.status).toBe(200)
+    const firstId = (await first.json()).data.artifactId
+    expect((await artifactStore.list()).length).toBe(sizeBefore + 1)
+
+    // Replay with the same digest: same artifact id, and crucially no
+    // second object lands in the store.
+    const replay = await upload(script, digest)
+    expect(replay.status).toBe(200)
+    const replayed = await replay.json()
+    expect(replayed.data.artifactId).toBe(firstId)
+    expect((await artifactStore.list()).length).toBe(sizeBefore + 1)
+
+    // A conflicting digest refuses before anything is stored.
+    const other = new TextEncoder().encode('CREATE TABLE other(id);\n')
+    const conflict = await upload(other, sha256(other))
+    expect(conflict.status).toBe(409)
+    expect((await artifactStore.list()).length).toBe(sizeBefore + 1)
+
+    // Replays never touch the attempt budget: fifteen of them (past the
+    // budget) still answer 200 from the committed row.
+    for (let i = 0; i < 15; i++) {
+      const again = await upload(script, digest)
+      expect(again.status, `replay ${i + 1}`).toBe(200)
+    }
+    expect((await artifactStore.list()).length).toBe(sizeBefore + 1)
+
+    // Export ops are single-flight per database: retire the first op before
+    // enqueueing the budget probe's op (the ack chain itself is covered by
+    // the upload test above).
+    await pool.query(`update plane_cell_ops set status='DONE' where id=$1`, [opId])
+
+    // Attempt budget: junk uploads (digest mismatch, deleted inline) count
+    // against the op; the eleventh streaming attempt is refused before any
+    // byte is read.
+    const created2 = await call('POST', `${base}/d1/databases/${replayDb}/export`, {
+      mode: 'full',
+    })
+    expect(created2.status).toBe(202)
+    const { rows: op2Rows } = await pool.query(
+      `select id from plane_cell_ops where cell_id=$1 and kind='EXPORT' and status='PENDING'
+         order by seq desc limit 1`,
+      [cell]
+    )
+    const op2 = op2Rows[0]!.id as string
+    const junk = new TextEncoder().encode('junk')
+    for (let i = 0; i < 10; i++) {
+      const res = await callBytes(
+        'PUT',
+        `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${op2}`,
+        junk,
+        {
+          ...cellAuth,
+          'content-type': 'application/octet-stream',
+          [D1_TRANSFER_SHA256_HEADER]: sha256(new TextEncoder().encode('not-junk')),
+          [D1_TRANSFER_BYTES_HEADER]: String(junk.byteLength),
+        }
+      )
+      expect(res.status, `junk attempt ${i + 1}`).toBe(400)
+    }
+    const overBudget = await callBytes(
+      'PUT',
+      `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${op2}`,
+      script,
+      {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: digest,
+        [D1_TRANSFER_BYTES_HEADER]: String(script.byteLength),
+      }
+    )
+    expect(overBudget.status).toBe(409)
+    // Junk deletes inline: the store still holds exactly the one committed object.
+    expect((await artifactStore.list()).length).toBe(sizeBefore + 1)
+  })
+
   function cellJson() {
     return { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   }
