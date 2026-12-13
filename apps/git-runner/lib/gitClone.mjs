@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises'
+import { isIP } from 'node:net'
 import { join } from 'node:path'
-import { resolvesUnderPrivateNetworkPolicy, systemDnsLookup } from './egressGuard.mjs'
+import {
+  resolvePrivateNetworkAddress,
+  systemDnsLookup,
+  unbracketIpLiteral,
+} from './egressGuard.mjs'
 import {
   conciseText,
   RunnerError,
@@ -168,6 +173,62 @@ function gitConfigEntries(env) {
 }
 
 /**
+ * Write a counted `GIT_CONFIG_*` list into a copy of `env`, keeping the
+ * non-config variables untouched.
+ *
+ * @param {Record<string, string>} env
+ * @param {[string, string][]} entries
+ */
+function writeGitConfigEntries(env, entries) {
+  /** @type {Record<string, string>} */
+  const merged = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (!/^GIT_CONFIG_(COUNT|KEY_[0-9]+|VALUE_[0-9]+)$/.test(key)) merged[key] = value
+  }
+  merged.GIT_CONFIG_COUNT = String(entries.length)
+  entries.forEach(([key, value], index) => {
+    merged[`GIT_CONFIG_KEY_${index}`] = key
+    merged[`GIT_CONFIG_VALUE_${index}`] = value
+  })
+  return merged
+}
+
+/**
+ * Whether a config key selects the libcurl address pin. The same option can be
+ * written globally or with a URL scope, so both spellings must be replaced by
+ * the runner's vetted entry.
+ *
+ * @param {string} key
+ */
+function isResolveConfigKey(key) {
+  const lower = key.toLowerCase()
+  return lower === 'http.curloptresolve' || /^http\..*\.curloptresolve$/.test(lower)
+}
+
+/**
+ * Append counted `GIT_CONFIG_*` entries after the existing ones, re-indexing
+ * the whole list. An entry for a key that already exists is replaced, so a
+ * provider-supplied value cannot race a value the runner must control.
+ *
+ * @param {Record<string, string>} env
+ * @param {[string, string][]} additions
+ * @returns {Record<string, string> | null}
+ */
+function appendGitConfigEntries(env, additions) {
+  const existing = gitConfigEntries(env)
+  if (!existing) return null
+  const addedKeys = new Set(additions.map(([key]) => key.toLowerCase()))
+  const replacesResolve = addedKeys.has('http.curloptresolve')
+  const entries = [
+    ...existing.filter(
+      ([key]) => !addedKeys.has(key.toLowerCase()) && !(replacesResolve && isResolveConfigKey(key))
+    ),
+    ...additions,
+  ]
+  return writeGitConfigEntries(env, entries)
+}
+
+/**
  * Combine the base no-redirect config with the provider's auth config without
  * letting same-numbered `GIT_CONFIG_*` variables overwrite each other. Auth
  * stays at index zero where providers already put it; the base entries follow.
@@ -180,18 +241,27 @@ function mergeGitConfigEnvironment(baseEnv, authEnv) {
   const baseEntries = gitConfigEntries(baseEnv)
   const authEntries = gitConfigEntries(authEnv)
   if (!baseEntries || !authEntries) return null
-  /** @type {Record<string, string>} */
-  const merged = {}
-  for (const [key, value] of Object.entries(baseEnv)) {
-    if (!/^GIT_CONFIG_(COUNT|KEY_[0-9]+|VALUE_[0-9]+)$/.test(key)) merged[key] = value
-  }
-  const entries = [...authEntries, ...baseEntries]
-  merged.GIT_CONFIG_COUNT = String(entries.length)
-  entries.forEach(([key, value], index) => {
-    merged[`GIT_CONFIG_KEY_${index}`] = key
-    merged[`GIT_CONFIG_VALUE_${index}`] = value
-  })
-  return merged
+  return writeGitConfigEntries(baseEnv, [...authEntries, ...baseEntries])
+}
+
+/**
+ * Build the `http.curloptResolve` entry that forces libcurl to connect to the
+ * address the egress policy already vetted. Curl still sends the URL hostname
+ * as SNI and verifies the certificate against it, so pinning does not weaken
+ * TLS. An IP-literal remote needs no pin because the URL already addresses the
+ * connection endpoint directly. `http.curloptResolve` requires git 2.31 or
+ * newer; the runner image installs a newer distro git.
+ *
+ * @param {URL} url credential-free https remote
+ * @param {import('./egressGuard.mjs').DnsLookupAddress} pinned
+ * @returns {string | null}
+ */
+export function pinnedGitResolveEntry(url, pinned) {
+  const hostname = unbracketIpLiteral(url.hostname)
+  if (isIP(hostname)) return null
+  const port = url.port || '443'
+  const address = unbracketIpLiteral(pinned.address)
+  return `${url.hostname}:${port}:${isIP(address) === 6 ? `[${address}]` : address}`
 }
 
 /**
@@ -322,18 +392,27 @@ export class GitCloner {
     for (const secret of [input.installationToken, ...source.secrets]) this.redactor?.add(secret)
     const remote = source.remote
     const baseEnv = gitBaseEnvironment(input.homeDir, input.hostEnv)
-    const authEnv = mergeGitConfigEnvironment(baseEnv, source.authEnv)
-    if (!authEnv) throw invalid()
     const step = 'clone'
-    // Git cannot be pinned to a vetted answer, so resolution here is only a
-    // pre-check. Disabling redirects above keeps a passing remote from
-    // bouncing the initial smart-HTTP request somewhere unchecked.
-    if (!(await resolvesUnderPrivateNetworkPolicy(new URL(remote).hostname, this.dnsLookup))) {
+    const remoteUrl = new URL(remote)
+    // Resolve the host exactly once. The vetted address is pinned into the
+    // fetch environment below, so libcurl uses it at connect time instead of
+    // resolving the tenant-controlled host a second time. Disabling redirects
+    // above keeps a passing remote from bouncing the initial smart-HTTP
+    // request somewhere unchecked.
+    const pinned = await resolvePrivateNetworkAddress(remoteUrl.hostname, this.dnsLookup)
+    if (!pinned) {
       throw new RunnerError(
         'GIT_CLONE_HOST_BLOCKED',
         'git remote host is blocked or does not resolve under the private-network egress policy',
         { step }
       )
+    }
+    let fetchEnv = mergeGitConfigEnvironment(baseEnv, source.authEnv)
+    if (!fetchEnv) throw invalid()
+    const resolveEntry = pinnedGitResolveEntry(remoteUrl, pinned)
+    if (resolveEntry !== null) {
+      fetchEnv = appendGitConfigEntries(fetchEnv, [['http.curloptResolve', resolveEntry]])
+      if (!fetchEnv) throw invalid()
     }
 
     await this.runGit(
@@ -363,7 +442,7 @@ export class GitCloner {
         'origin',
         input.fetchRef ?? input.commitSha,
       ],
-      authEnv,
+      fetchEnv,
       step,
       input.signal,
       input.recordOutput
