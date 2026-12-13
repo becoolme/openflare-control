@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg'
 import { createHash } from 'node:crypto'
 import { OfControlError } from 'openflare-control'
 import type { CellReport, CellReportResources } from './cellReport.js'
+import { scopeCellReport, type CellReportDrops } from './cellReportScope.js'
 import { DO_USAGE_FIELDS, ingestCellReport } from './metrics/ingest.js'
 import type { MetricsStore } from './metrics/store.js'
 
@@ -140,17 +141,25 @@ async function storeD1QueryShapes(
   }
 }
 
+export interface StoredCellReport {
+  stored: boolean
+  dropped: CellReportDrops
+}
+
 /** Metrics go to the store; Postgres keeps only billing CPU and the latest
  * resource snapshot. Both writes are idempotent and run even for a deduped
- * report, so a retry after a failed Postgres write still lands them. */
+ * report, so a retry after a failed Postgres write still lands them. Ownership
+ * scoping is part of this boundary, before any write, so callers cannot persist
+ * identities the reporting cell does not own. */
 export async function storeCellReport(
   pool: Pool,
   store: MetricsStore,
   report: CellReport,
   sampledAt: Date
-) {
-  const { deduped } = ingestCellReport(store, report)
-  const { resources } = report
+): Promise<StoredCellReport> {
+  const scoped = await scopeCellReport(pool, report.cellId, report)
+  const { deduped } = ingestCellReport(store, scoped.report)
+  const { resources } = scoped.report
   const connection = await pool.connect()
   try {
     await connection.query('begin')
@@ -158,7 +167,7 @@ export async function storeCellReport(
       `insert into plane_team_cpu_usage(team_id,sampled_at,cell_id,cpu_ms)
       select t.team_id,$2,$3,s.cpu_ms from plane_usage_report_cpu($1::jsonb) s
       join plane_teams t on t.team_id=s.team_id and $2>=t.created_at on conflict do nothing`,
-      [{ pods: report.pods }, sampledAt, report.cellId]
+      [{ pods: scoped.report.pods }, sampledAt, report.cellId]
     )
     if (resources) {
       const resourceAt = new Date(resources.sampledAtMs)
@@ -173,7 +182,7 @@ export async function storeCellReport(
       }
     }
     await connection.query('commit')
-    return !deduped
+    return { stored: !deduped, dropped: scoped.dropped }
   } catch (error) {
     await connection.query('rollback')
     throw error

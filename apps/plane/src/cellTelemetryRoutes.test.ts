@@ -336,6 +336,37 @@ describe('cell telemetry metrics report validation', () => {
     expect(shape?.values[1]).toBe(OWNED_D1)
   })
 
+  it('derives an owned container team instead of trusting the report label', async () => {
+    const sampledAtMs = Date.now()
+    const report = scopingReport(sampledAtMs)
+    report.containers[0]!.teamId = 'team-victim'
+    const res = await post(
+      report,
+      harness({
+        ownedWorkers: ['team-a:api'],
+        ownedTeams: ['team-a'],
+        ownedDatabases: [OWNED_D1],
+        ownedContainers: [{ container_id: 'ctr-owned', team_id: 'team-a' }],
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.dropped.containers).toBe(1)
+    expect(
+      res.metrics.latestTs('container', {
+        cell: CELL,
+        container_id: 'ctr-owned',
+        team_id: 'team-victim',
+      })
+    ).toBeNull()
+    expect(
+      res.metrics.latestTs('container', {
+        cell: CELL,
+        container_id: 'ctr-owned',
+        team_id: 'team-a',
+      })
+    ).toBe(sampledAtMs)
+  })
+
   it('refuses a report sampled in the future before any lookup or write', async () => {
     const res = await post({
       ...scopingReport(Date.now() + MAX_REPORT_FUTURE_SKEW_MS + 1_000),
