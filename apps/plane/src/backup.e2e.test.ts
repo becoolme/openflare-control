@@ -136,6 +136,63 @@ maybe('backup module e2e', () => {
     expect(gone.body.data.backups.some((b: any) => b.id === jobId)).toBe(false)
   })
 
+  it('serves recorded upload keys to retention and includes disabled destinations on demand', async () => {
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const artifactFile = 'openflare-backup-2026-01-01T00-00-00Z-rec.tar.gz'
+    const uploads = [
+      { destinationId: 'dest-a', name: 'primary', status: 'done', key: `old-pfx/${artifactFile}` },
+      { destinationId: 'dest-b', name: 'replica', status: 'failed', error: 'boom' },
+    ]
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      {
+        outcome: 'done',
+        artifact: { file: artifactFile, bytes: 3, sha256: 'b'.repeat(64) },
+        uploads,
+      },
+      runner
+    )
+    expect(done.status).toBe(200)
+
+    // The runner reads back exactly what it reported — the keys retention
+    // deletion must target.
+    const read = await call('GET', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+    expect(read.status).toBe(200)
+    expect(read.body.data.job.uploads).toEqual(uploads)
+    const missing = await call('GET', '/api/internal/backup/jobs/no-such-job', undefined, runner)
+    expect(missing.status).toBe(404)
+
+    // Destinations: enabled-only by default, disabled rows included with
+    // ?all=1 so retention can still reach their stored credentials.
+    const ids: string[] = []
+    const mk = async (name: string, enabled: boolean) => {
+      const res = await call('POST', '/api/v1/backup-destinations', {
+        name,
+        endpoint: 'https://s3.example.com',
+        bucket: 'bk',
+        accessKey: 'AKID',
+        secretKey: 'secret',
+        enabled,
+      })
+      expect(res.status).toBe(201)
+      ids.push(res.body.data.destination.id as string)
+    }
+    await mk('en-one', true)
+    await mk('dis-one', false)
+    const enabledOnly = await call('GET', '/api/internal/backup/destinations', undefined, runner)
+    expect(enabledOnly.body.data.destinations.map((d: any) => d.name)).toEqual(['en-one'])
+    const all = await call('GET', '/api/internal/backup/destinations?all=1', undefined, runner)
+    expect(all.body.data.destinations.map((d: any) => d.name).sort()).toEqual(['dis-one', 'en-one'])
+
+    await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+    // Files share one database: leave no destinations behind for suites that
+    // assume an empty list.
+    for (const id of ids) await call('DELETE', `/api/v1/backup-destinations/${id}`)
+  })
+
   it('accepts age-sealed artifacts, flags them encrypted and serves them opaque', async () => {
     const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
     const jobId = created.body.data.id as string

@@ -7,7 +7,8 @@ import {
   sweepRetention,
   sweepStale,
 } from './lib/backup.mjs'
-import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
+import { scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
+import { pruneOffsiteRecorded } from './lib/offsiteRetention.mjs'
 import { mkdir } from 'node:fs/promises'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
 import { createPlaneApi } from './lib/planeApi.mjs'
@@ -140,7 +141,8 @@ async function executeOne(job) {
 async function sweepAfterAttempt() {
   // Retention follows every attempt: artifact files pruned here, rows dropped
   // plane-side through the internal API (job ids ride in the filenames), and
-  // the offsite copies deleted from every current destination.
+  // the offsite copies deleted by the object key recorded for each upload —
+  // recomputation cannot reach copies written under a since-changed prefix.
   try {
     const settings = await loadSettings()
     const pruned = await sweepRetention({
@@ -148,7 +150,20 @@ async function sweepAfterAttempt() {
       retentionCount: settings.retentionCount,
       retentionDays: settings.retentionDays,
     })
-    if (pruned.length > 0) await pruneOffsite(pruned)
+    if (pruned.length > 0) {
+      await pruneOffsiteRecorded({
+        names: pruned,
+        jobIdOf: (name) => ARTIFACT_JOB_ID.exec(name)?.[1] ?? null,
+        fetchJobUploads: async (jobId) => {
+          const data = await api('GET', `/api/internal/backup/jobs/${jobId}`)
+          return data?.job?.uploads ?? null
+        },
+        fetchDestinations: async () =>
+          (await api('GET', '/api/internal/backup/destinations?all=1'))?.destinations ?? [],
+        errorLog: (message) => console.error(message),
+        scrubUrlCredentials,
+      })
+    }
     for (const name of pruned) {
       const m = ARTIFACT_JOB_ID.exec(name)
       if (m) {
@@ -170,48 +185,6 @@ async function loadSettings() {
       console.error(`[backup-runner] settings fetch failed, using env: ${error.message}`)
     }
     return effectiveSettings(config, null)
-  }
-}
-
-/**
- * Delete pruned artifacts (and their checksum sidecars) from every current
- * destination. Best effort: a failed delete is logged and the object stays —
- * deleting too little is recoverable by hand, deleting too much is not.
- */
-async function pruneOffsite(names) {
-  let destinations = []
-  try {
-    destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
-  } catch (error) {
-    console.error(
-      `[backup-runner] retention: destination fetch failed: ${scrubUrlCredentials(error.message)}`
-    )
-    return
-  }
-  for (const dest of destinations) {
-    const s3Target = {
-      endpoint: dest.endpoint,
-      bucket: dest.bucket,
-      accessKey: dest.accessKey,
-      secretKey: dest.secretKey,
-      region: dest.region,
-      prefix: dest.prefix,
-    }
-    for (const name of names) {
-      for (const object of [name, checksumSidecarName(name)]) {
-        try {
-          await deleteFromS3(s3Target, object)
-        } catch (error) {
-          console.error(
-            `[backup-runner] retention: delete of ${object} from '${dest.name}' failed: ` +
-              scrubUrlCredentials(error instanceof Error ? error.message : String(error)).slice(
-                0,
-                300
-              )
-          )
-        }
-      }
-    }
   }
 }
 

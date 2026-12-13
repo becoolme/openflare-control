@@ -172,8 +172,13 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
   // domain as database access itself, and the scoped backup token already
   // reads the entire control plane over pg_dump.
   app.get('/api/internal/backup/destinations', async (c) => {
+    // Uploads must only ever target enabled rows; the retention sweep asks
+    // for ?all=1 because a disabled destination still holds copies it is
+    // lifecycle-bound to delete, and its credentials are still stored here.
+    const includeDisabled = c.req.query('all') === '1'
     const list = await deps.pool.query(
-      'select * from plane_backup_destinations where enabled = true order by created_at asc limit 50'
+      `select * from plane_backup_destinations ${includeDisabled ? '' : 'where enabled = true'}
+       order by created_at asc limit 50`
     )
     return c.json({
       data: {
@@ -277,6 +282,18 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
   // Retention pruning: the runner unlinks artifact files itself (it owns
   // the directory write access) and drops the matching rows here — backup
   // history is exactly the extant restore-point set plus unpruned failures.
+  // Recorded per-destination upload keys for one job. Retention deletes by
+  // these keys — never by recomputation — because a re-pointed prefix or
+  // renamed bucket means only the recorded key names where the copy is.
+  app.get('/api/internal/backup/jobs/:id', async (c) => {
+    const { rows } = await deps.pool.query(
+      'select id, uploads from plane_backup_jobs where id=$1',
+      [c.req.param('id')]
+    )
+    if (!rows[0]) throw new OfControlError(404, 'Backup job not found', 'OF_BACKUP_JOB_NOT_FOUND')
+    return c.json({ data: { job: { id: rows[0].id, uploads: rows[0].uploads } } })
+  })
+
   app.delete('/api/internal/backup/jobs/:id', async (c) => {
     const deleted = await deps.pool.query(
       "delete from plane_backup_jobs where id=$1 and status in ('done','failed')",

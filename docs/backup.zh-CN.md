@@ -40,6 +40,8 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 
 两条规则任一命中即删除，删除同时作用于本地文件与各异地目的地上的副本（含 `.sha256` 旁文件）；**最新一份成功备份永远不删**。
 
+异地删除按**上传时记录的对象键**执行，而不是按目的地当前配置重算——重命名前缀或端点后，旧副本仍能被正确删除。目的地**禁用**不退出保留管理（凭据仍在 plane，副本仍可删）。但目的地被**删除**、或其 bucket/endpoint 被改指后，旧 bucket 中的副本立即脱离一切生命周期管理：runner 在保留扫描遇到这些副本时会日志告警（`will NOT be pruned`），operator 必须手动清空该 bucket——这些归档在未配置 age 加密时是明文，包含全部控制面凭据。
+
 ## 异地副本（可选，数据库动态配置）
 
 目的地不是环境变量——它们是 plane 数据库里的行，通过 console Backups 页或 `POST /api/v1/backup-destinations` 管理：
