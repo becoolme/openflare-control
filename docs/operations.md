@@ -700,7 +700,9 @@ plus the lease-release request completes before SIGKILL.
 - `BUILD_CACHE_TTL_HOURS` (default `168`) and `BUILD_CACHE_TARGET_PERCENT`
   (default `90`): expire idle state after this age and evict down to this share
   of the cap. `BUILD_CACHE_PER_OWNER_MAX_BYTES` (default `0`) adds an optional
-  per-owner ceiling.
+  per-owner byte ceiling. `BUILD_CACHE_PER_OWNER_MAX_ENTRIES` (default `64`)
+  bounds how many cache identities one owner may retain; `0` disables the
+  count ceiling. Both ceilings evict least-recently-used state first.
 - `BUILD_CACHE_EVICTION_INTERVAL_MS` (default `900000`): single-flight periodic
   eviction interval. A pass also runs after every build. Eviction deletes only
   whole owner state directories, never host images, volumes, networks or

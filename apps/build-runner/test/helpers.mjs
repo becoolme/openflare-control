@@ -33,6 +33,7 @@ export function config(overrides = {}) {
       ttlMs: 168 * 3_600_000,
       targetPercent: 90,
       perOwnerMaxBytes: 0,
+      perOwnerMaxEntries: 64,
       evictionIntervalMs: 900_000,
       workerIdleMs: 600_000,
       filesystemTotalBytes: 100 * 1024 ** 3,
