@@ -128,20 +128,35 @@ revision fence.
 ## Probe ingress, storage class and test-only manifests (#65)
 
 - **Kubelet probes and NetworkPolicy (M4/L12).** The cell policy must admit
-  kubelet probes to `of-host:9090` and `of-sql:8082`. The base rules use a
-  bare `ports:` entry because probes originate from the node, not a pod
-  label. Whether the CNI enforces NetworkPolicy on host/pod traffic varies
-  (Calico does, several others do not). To scope the rules, patch `from:`
-  with an `ipBlock` for the node/pod CIDR:
+  kubelet probes, and probes originate from the node rather than from a pod
+  label — a selector cannot express them. They still must not be admitted
+  from every source.
+  - `of-host:9090` (cell-controller health/readiness) is scoped in
+    `deploy/k8s/base/networkpolicy.yaml` to single-address `ipBlock` peers:
+    the node IPs and the per-node CNI gateway addresses. The base ships two
+    `REPLACE_ME…/32` placeholders; every deployable overlay replaces them,
+    and `scripts/of-k8s-check.mjs` rejects a bare rule, a broad CIDR, a
+    pod/namespace selector, or a placeholder that survives a deployable
+    render. A single node IP is not enough on a multi-node cluster: the pod
+    is single-replica with a RWO PVC and can be rescheduled onto any node,
+    and same-node probe traffic leaves through the node's CNI gateway
+    (`ip route get <podIP>` names the source — for flannel that is the
+    per-node `cni0`, `10.42.x.1`). List one entry per node, for both the
+    node IP and the gateway:
 
-  ```yaml
-  - from:
-      - ipBlock: { cidr: 10.42.0.0/16 } # k3s default pod CIDR
-    ports: [{ port: 8082, protocol: TCP }]
-  ```
+    ```yaml
+    - from:
+        - ipBlock: { cidr: 192.0.2.10/32 } # node IP
+        - ipBlock: { cidr: 10.42.1.1/32 } # that node's CNI gateway
+      ports: [{ port: 9090, protocol: TCP }]
+    ```
 
-  Keep added blocks inside private ranges; `scripts/of-k8s-check.mjs` renders
-  and validates the policy.
+    Whether the CNI enforces NetworkPolicy on host/pod traffic varies (Calico
+    does, several others do not), so this rule is the portable floor, not a
+    guarantee: the health listener itself stays unauthenticated.
+
+  - `of-sql:8082` still has the unscoped form in the base policy; it is
+    tracked separately in #979.
 
 - **of-host startup observability (M7).** The metrics listener
   (`host-metrics`, :9494) binds _before_ the initial-snapshot wait, so
