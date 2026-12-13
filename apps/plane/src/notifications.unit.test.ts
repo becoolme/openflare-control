@@ -629,6 +629,19 @@ describe('mattermost rendering', () => {
     expect(text).not.toContain('[click](https://evil.example)')
     expect(text).toContain('\\[click\\]\\(https://evil.example\\)')
     expect(text).not.toContain('*important*')
+    // Mentions after whitespace or opening punctuation mid-text are broken too,
+    // not only the one at the very start of the string.
+    const mid = renderMattermostMessage(
+      buildPayload({
+        type: 'alert.firing',
+        teamId: 'acme',
+        title: 'deploy @channel now',
+        summary: 'ping (@all) and "@here"',
+      })
+    ).text
+    expect(mid).not.toContain('@channel')
+    expect(mid).not.toContain('@all')
+    expect(mid).not.toContain('@here')
     // Mid-token `@` in addresses never formed a mention and stays intact.
     expect(text).toContain('ops@example.com')
     // The channel structure itself must survive: escaping applies to tenant

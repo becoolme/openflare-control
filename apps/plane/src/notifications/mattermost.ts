@@ -42,7 +42,7 @@ export function escapeMattermostMarkdown(value: string): string {
   return value
     .replace(/\\/g, '\\\\')
     .replace(/([*_`|[\]()<>])/g, '\\$1')
-    .replace(/(^|[\s([{'"«„“”‘’„]])@(?=\w)/gm, '$1@\u200B')
+    .replace(/(^|[\s([{'"«„“”‘’])@(?=\w)/gm, '$1@\u200B')
 }
 
 export function renderMattermostMessage(payload: NotificationPayload): MattermostMessage {
