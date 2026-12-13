@@ -788,7 +788,12 @@ secret_minimum_length() {
 # their historical minimum length.
 installer_secret_minimum_for_key() {
   local key=$1
-  if installer_secret_key_is_declared "$key"; then
+  # Built-in secrets keep their historical minimum even when a manifest
+  # declares them — both loaders permit declaring a built-in key, and the
+  # declaration must not silently downgrade PLANE_ADMIN_TOKEN or
+  # POSTGRES_PASSWORD from 32/16 characters to a brute-forceable 1. Only
+  # declared non-built-in keys get the add-only non-emptiness contract.
+  if ! installer_secret_key_is_builtin "$key" && installer_secret_key_is_declared "$key"; then
     printf '1'
   else
     secret_minimum_length "$key"

@@ -2142,6 +2142,26 @@ test_release_generated_secrets_fail_closed() {
   chmod 600 "$OPENFLARE_ENV_FILE"
   expect_failure_with 'OF_FEATURE_TOKEN is empty' collect_or_generate_secrets || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OF_FEATURE_TOKEN=' || return 1
+
+  # A manifest may declare a built-in key, but the declaration must not
+  # downgrade the built-in minimum to non-emptiness: a short pre-existing
+  # PLANE_ADMIN_TOKEN is rejected, never silently preserved — while a
+  # compliant value passes, and the add-only downgrade still applies to
+  # non-built-in keys exactly as before.
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"PLANE_ADMIN_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'PLANE_ADMIN_TOKEN=short\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  expect_failure_with 'PLANE_ADMIN_TOKEN must be at least 32 characters' collect_or_generate_secrets || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_ADMIN_TOKEN=short' || return 1
+
+  printf 'PLANE_ADMIN_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_CUSTOM_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'OF_CUSTOM_TOKEN=x\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets || return 1
 }
 
 test_reconfigure_fallback_and_precedence() {
