@@ -1046,6 +1046,53 @@ maybe('MCP OAuth and meta-tools', () => {
     expect(((await wrongTarget.json()) as any).error).toBe('invalid_target')
   })
 
+  it('revokes the minted grant when a consumed code is replayed after expiry', async () => {
+    const grant = await completeOAuthFlow(ADMIN_TOKEN)
+    const refreshed = await postForm('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: grant.client.client_id,
+      refresh_token: grant.token.refresh_token,
+    })
+    expect(refreshed.status).toBe(200)
+    const rotated = (await refreshed.json()) as any
+    expect((await mcp(rotated.access_token, 'ping')).status).toBe(200)
+
+    const codeHash = createHash('sha256').update(grant.code).digest('hex')
+    await pool.query(
+      "update plane_oauth_authorization_codes set expires_at=now()-interval '1 second' where code_hash=$1",
+      [codeHash]
+    )
+    const replay = await postForm('/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: grant.client.client_id,
+      code: grant.code,
+      redirect_uri: grant.redirectUri,
+      code_verifier: grant.verifier,
+    })
+    expect(replay.status).toBe(400)
+    expect(((await replay.json()) as any).error).toBe('invalid_grant')
+
+    expect((await mcp(rotated.access_token, 'ping')).status).toBe(401)
+    const rotatedRefresh = await postForm('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: grant.client.client_id,
+      refresh_token: rotated.refresh_token,
+    })
+    expect(rotatedRefresh.status).toBe(400)
+    expect(((await rotatedRefresh.json()) as any).error).toBe('invalid_grant')
+
+    const {
+      rows: [state],
+    } = await pool.query(
+      `select count(*)::int as total,
+              count(*) filter (where revoked_at is not null)::int as revoked,
+              count(*) filter (where principal_credential is null)::int as without_credential
+       from plane_oauth_tokens where authorization_code_hash=$1`,
+      [codeHash]
+    )
+    expect(state).toEqual({ total: 2, revoked: 2, without_credential: 2 })
+  })
+
   it('rejects unsafe client metadata and duplicated OAuth parameters', async () => {
     for (const redirectUri of [
       'javascript:alert(1)',

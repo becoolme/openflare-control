@@ -1352,9 +1352,6 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       // Validate before consuming. PKCE exists precisely so that someone who
       // only knows the code cannot mint tokens or cause a denial of service;
       // consuming or revoking on an invalid verifier would defeat that design.
-      if (new Date(row.expires_at).getTime() <= Date.now()) {
-        return oauthJsonError(c, 400, 'invalid_grant', 'authorization code is invalid or expired')
-      }
       if (row.client_id !== client.clientId || row.redirect_uri !== redirectUri) {
         return oauthJsonError(
           c,
@@ -1393,6 +1390,9 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           'invalid_grant',
           'authorization code was already used; the issued grant was revoked'
         )
+      }
+      if (new Date(row.expires_at).getTime() <= Date.now()) {
+        return oauthJsonError(c, 400, 'invalid_grant', 'authorization code is invalid or expired')
       }
       const token = await consumeAuthorizationCode(deps, config, {
         codeHash,
