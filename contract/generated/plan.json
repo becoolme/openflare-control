@@ -1421,6 +1421,45 @@
     },
     {
       "schemaVersion": 1,
+      "id": "cli-auth-pending-revoke",
+      "version": 1,
+      "owner": "cli-auth",
+      "operations": [
+        {
+          "id": "cli-auth.pending.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/cli-auth/pending",
+          "source": "admin/cliAuth.ts#registerCliAuth",
+          "input": [],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/cliAuth.e2e.test.ts"
+          ],
+          "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "cli-auth.pending.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/cli-auth/pending",
+          "fields": [
+            "revoked"
+          ],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/cliAuth.e2e.test.ts asserts the revoked count returned by the master revoke-all call."
+        }
+      ],
+      "file": "cli-auth-pending-revoke.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "compose-import-typed",
       "version": 1,
       "owner": "containers",
@@ -9825,6 +9864,21 @@
         "kind": "status-quo"
       },
       "owner": "teams"
+    },
+    {
+      "id": "cli-auth.pending.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/cli-auth/pending",
+      "source": "admin/cliAuth.ts#registerCliAuth",
+      "input": [],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/cliAuth.e2e.test.ts"
+      ],
+      "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
     },
     {
       "id": "d1.import-assets.csv",
@@ -348017,6 +348071,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "44995a9146da9881450b8b8379f0a2a00ddb6d8ab63f1bb3bacdf19d69de6332",
-  "planDigest": "5feeb9e2f4af9ff73c39e2faf9a382ccfeae0377a15e0bb870c6811e124df006"
+  "definitionsDigest": "67d3e72a76d1417dc32e548973cf71a7f42533db4076a58a8634aabf4a40b5eb",
+  "planDigest": "4813ea44570252b088f451b50275117edcdc909feac648c78466fa245539b77f"
 }

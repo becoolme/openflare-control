@@ -957,6 +957,11 @@
       "owner": "cli-auth",
       "api": [
         {
+          "key": "DELETE /api/v1/cli-auth/pending",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "POST /api/v1/cli-auth/approve",
           "schema": null,
           "typed": false
@@ -973,7 +978,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "cli-auth-pending-revoke",
+          "source": "contract/definitions/cli-auth-pending-revoke.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": []
     },
