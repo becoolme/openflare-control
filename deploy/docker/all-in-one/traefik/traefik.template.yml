@@ -79,6 +79,10 @@ entryPoints:
   web:
     address: ':80'
     http:
+      # Same pin as websecure: the ACME httpChallenge is served on this
+      # entrypoint, so encoded traversal must never reach it on a future
+      # Traefik default change either.
+      sanitizePath: true
       redirections:
         entryPoint:
           to: websecure
