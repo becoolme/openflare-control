@@ -655,23 +655,50 @@ export async function pruneVolumeBackups(
       order by b.created_at limit 200`,
     [now]
   )
+  // The victim's current rank inside its volume, recomputed against the
+  // live table: newer DONE rows (protected ones included — they occupy
+  // retention slots) that order ahead of it, plus one.
+  const rankAhead = `select count(*) from plane_volume_backups newer
+    where newer.volume_id=victim.volume_id and newer.status='DONE' and newer.deleted_at is null
+      and (newer.created_at > victim.created_at
+           or (newer.created_at = victim.created_at and newer.id > victim.id))`
   let pruned = 0
   for (const row of rows as Row[]) {
+    // Claim the victim atomically before touching the object store. The
+    // snapshot above is stale by now: the operator may have protected the
+    // backup, relaxed or removed the policy, or newer rows may have been
+    // deleted — each of which makes the victim ineligible. Protection
+    // updates in turn require deleted_at is null, so whichever update
+    // commits first decides the race and the loser no-matches; a backup
+    // can never end up both protected and pruned.
+    const claimed = await deps.pool.query(
+      `update plane_volume_backups victim
+          set deleted_at=now()
+         from plane_volume_backup_policies p
+        where victim.id=$1 and victim.deleted_at is null and not victim.protected
+          and p.volume_id=victim.volume_id
+          and (${rankAhead}) + 1 > 1
+          and ((${rankAhead}) + 1 > p.retention_count
+               or (p.retention_days > 0
+                   and victim.created_at < $2::timestamptz - make_interval(days => p.retention_days)))`,
+      [row.id, now]
+    )
+    if (!claimed.rowCount) continue
     if (row.object_key && row.destination_id) {
       const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
       if (target) {
         try {
           await deleteObject(target.dest, String(row.object_key))
         } catch {
-          continue // keep the row so the next sweep retries the delete
+          // Undo the claim: the object is still stored, so the row must
+          // stay visible for the next sweep to retry the delete.
+          await deps.pool.query('update plane_volume_backups set deleted_at=null where id=$1', [
+            row.id,
+          ])
+          continue
         }
       }
     }
-    const res = await deps.pool.query(
-      'update plane_volume_backups set deleted_at=now() where id=$1 and deleted_at is null',
-      [row.id]
-    )
-    if (!res.rowCount) continue
     pruned++
     await insertAuditEvent(deps.pool, {
       actorKind: 'system',
