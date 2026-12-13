@@ -394,6 +394,14 @@ export function registerCellOpsAckRoutes(
                       where database_id=$1 and team_id=$2 and cluster_id=$3`,
                       [done.resource_key, p.tenantId, cellId]
                     )
+                    // Retire transfer artifacts with the database: signed
+                    // download URLs must stop resolving at deletion, not at
+                    // ops retention. Byte objects lose their last referencing
+                    // row here and are collected by the next prune sweep —
+                    // the same cascade path ops retention already relies on.
+                    await tx.query(`delete from plane_d1_transfer_artifacts where database_id=$1`, [
+                      done.resource_key,
+                    ])
                   } else {
                     await tx.query(
                       `delete from plane_queues

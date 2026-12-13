@@ -502,4 +502,100 @@ maybe('d1 transfer management+internal API', () => {
     )
     expect(rows.length).toBe(0)
   })
+  it('signed download stops resolving when the database or team is deleted', async () => {
+    // Seed a DONE export op + artifact row + stored bytes directly so the
+    // test exercises exactly the revocation chain, then drive the two
+    // deletion paths.
+    const seedDatabase = async (dbId: string, seedTeam: string, name: string) => {
+      await pool.query(
+        `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+         values ($1,$2,$3,$4)`,
+        [dbId, seedTeam, cell, name]
+      )
+      const opId = crypto.randomUUID()
+      await pool.query(
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, status)
+         values ($1,$2,'',$3,'EXPORT','{}','DONE')`,
+        [opId, cell, dbId]
+      )
+      const artifactId = `a${Math.random().toString(36).slice(2, 12)}aaaaaaaaaaaaaaa`.slice(0, 26)
+      const bytes = new TextEncoder().encode('select 1;\n')
+      await pool.query(
+        `insert into plane_d1_transfer_artifacts
+           (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+         values ($1,$2,$3,$4,'export',$5,$6,$7)`,
+        [artifactId, cell, seedTeam, dbId, opId, sha256(bytes), bytes.byteLength]
+      )
+      await artifactStore.putStream(cell, artifactId, Readable.from([bytes]), bytes.byteLength)
+      return { opId, artifactId }
+    }
+
+    // Path 1: database deletion (what the DROP ack leaves behind).
+    const dbA = `da${suffix}aaaaaaaaaaaaaaaa`.slice(0, 26).padEnd(26, 'a')
+    const a = await seedDatabase(dbA, team, 'revokedb')
+    const mint = await call(
+      'POST',
+      `${base}/d1/databases/${dbA}/exports/${a.opId}/download-url`,
+      {}
+    )
+    expect(mint.status).toBe(200)
+    expect((await app.request(mint.body.data.path)).status).toBe(200)
+    await pool.query('delete from plane_d1_databases where database_id=$1', [dbA])
+    expect((await app.request(mint.body.data.path)).status).toBe(404)
+    expect(
+      (await call('POST', `${base}/d1/databases/${dbA}/exports/${a.opId}/download-url`, {})).status
+    ).toBe(404)
+
+    // Path 2: the real DROP ack retires the artifact rows with the catalog
+    // row, so even a raced mint finds nothing.
+    const dbB = `db${suffix}bbbbbbbbbbbbbbbb`.slice(0, 26).padEnd(26, 'b')
+    const b = await seedDatabase(dbB, team, 'dropdb')
+    const dropOp = crypto.randomUUID()
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, status)
+       values ($1,$2,'',$3,'DROP',$4,'PENDING')`,
+      [dropOp, cell, dbB, JSON.stringify({ kind: 'd1', tenantId: team })]
+    )
+    const { rows: dropSeqRows } = await pool.query('select seq from plane_cell_ops where id=$1', [
+      dropOp,
+    ])
+    const ack = await call(
+      'POST',
+      `/api/internal/clusters/${cell}/of/cell-ops/ack`,
+      { acks: [{ seq: Number(dropSeqRows[0]!.seq), status: 'DONE', result: { success: true } }] },
+      cellJson()
+    )
+    expect(ack.body.data.acked).toBe(1)
+    const { rows: leftovers } = await pool.query(
+      'select count(*)::int as n from plane_d1_transfer_artifacts where database_id=$1',
+      [dbB]
+    )
+    expect(leftovers[0]!.n).toBe(0)
+    void b
+
+    // Path 3: team deletion removes ops and artifact rows alike, including
+    // unbound import assets that have no op to cascade through.
+    const victimTeam = `victim-${suffix}`
+    const dbC = `dc${suffix}dddddddddddddddd`.slice(0, 26).padEnd(26, 'd')
+    expect((await call('POST', '/api/v1/teams', { teamId: victimTeam, name: 'V' })).status).toBe(
+      201
+    )
+    const c = await seedDatabase(dbC, victimTeam, 'teamdb')
+    const unboundId = `u${Math.random().toString(36).slice(2, 12)}uuuuuuuuuuuuuuu`.slice(0, 26)
+    await pool.query(
+      `insert into plane_d1_transfer_artifacts
+         (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+       values ($1,$2,$3,$4,'import',null,$5,$6)`,
+      [unboundId, cell, victimTeam, dbC, '0'.repeat(64), 16]
+    )
+    expect((await call('DELETE', `/api/v1/teams/${victimTeam}`)).status).toBeLessThan(300)
+    const { rows: victimLeft } = await pool.query(
+      `select
+         (select count(*) from plane_d1_transfer_artifacts where team_id=$1) as artifacts,
+         (select count(*) from plane_cell_ops where resource_key=$2) as ops`,
+      [victimTeam, dbC]
+    )
+    expect(victimLeft[0]).toEqual({ artifacts: '0', ops: '0' })
+    void c
+  })
 })

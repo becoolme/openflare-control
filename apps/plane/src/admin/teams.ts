@@ -283,9 +283,15 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
                    union all select queue_id from plane_queues where team_id=$1
                    union all select hyperdrive_id from plane_hyperdrives where team_id=$1
                    union all select stream_id from plane_k2_streams where team_id=$1
+                   union all select database_id from plane_d1_databases where team_id=$1
                  ))`,
         [id]
       )
+      // Transfer artifacts key on the team directly: EXPORT/IMPORT op
+      // deletion cascades the bound rows, but unbound import assets have no
+      // op at all. Bytes lose their last referencing row here and ride the
+      // next prune sweep.
+      await client.query('delete from plane_d1_transfer_artifacts where team_id=$1', [id])
       await client.query('delete from plane_flagship_apps where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
