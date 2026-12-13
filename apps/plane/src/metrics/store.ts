@@ -196,7 +196,12 @@ export class MetricsStore {
         let labels = canonical(point.labels)
         let found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
         if (!found && b.seriesCount + created >= b.opts.maxSeries) {
-          labels = canonical({ ...point.labels, [b.opts.overflowLabel]: OVERFLOW })
+          // The overflow fold must collapse the whole identity, not just the
+          // overflow label: labels that keep co-varying (cell, team, instance)
+          // would otherwise mint a fresh series per combination and the cap
+          // would bound nothing (#984). Past the cap there is exactly one
+          // overflow series per metric in this bucket.
+          labels = canonical({ [b.opts.overflowLabel]: OVERFLOW })
           found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
           overflowed++
         }

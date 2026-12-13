@@ -484,6 +484,45 @@ describe('MetricsStore', () => {
     expect(logs.filter((m) => m.includes('overflow'))).toHaveLength(1)
   })
 
+  it('overflow stays bounded when the surviving labels co-vary', () => {
+    // #984: folding only the overflow label while cell/team/instance keep
+    // varying used to mint one series per combination, so maxSeries bounded
+    // nothing. At the cap there must be exactly one overflow series per
+    // metric no matter how the other labels vary.
+    store.close()
+    store = new MetricsStore(dir, { now: () => NOW, log: (msg) => logs.push(msg) })
+    store.registerBucket('tenant', opts({ maxSeries: 1, overflowLabel: 'container_id' }))
+    const ts = NOW - MIN
+    const points = []
+    for (let i = 0; i < 50; i++) {
+      points.push(
+        counter(
+          { container_id: `c${i}`, team_id: `t${i}`, instance: `i${i}`, cell: 'cell-1' },
+          ts,
+          1
+        )
+      )
+    }
+    const r = store.write('tenant', points)
+    expect(r.overflowed).toBe(49)
+    // One pre-cap series plus exactly one overflow series — not 50.
+    const { n } = store
+      .bucketHandle('tenant')
+      .db.prepare('select count(*) as n from series')
+      .get() as { n: number }
+    expect(n).toBe(2)
+    // The overflow series carries no per-container labels at all.
+    const grouped = store.query('tenant', {
+      metric: 'requests',
+      from: ts,
+      to: NOW,
+      groupBy: ['container_id'],
+    })
+    const overflow = grouped.find((s) => s.labels.container_id === '_overflow')
+    expect(overflow?.points[0]?.v).toBe(49)
+    expect(grouped).toHaveLength(2)
+  })
+
   it('latestTs returns the newest sample of matching series', () => {
     expect(store.latestTs('worker', { worker_id: 'a' })).toBeNull()
     store.write('worker', [
