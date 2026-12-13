@@ -359,6 +359,9 @@ jobs:
       OF_CACHE_PURGE_TOKEN: aio-e2e-purge-token-0123456789abcdef
       OF_TRAFFIC_ANALYTICS_TOKEN: aio-e2e-traffic-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: aio-e2e-backup-token-0123456789abcdef00
+      # The backup drill runs without an age identity, so this lane explicitly
+      # opts in to plaintext artifacts instead of relying on an insecure default.
+      OPENFLARE_BACKUP_ALLOW_PLAINTEXT: '1'
       OF_R2_ACCESS_KEY: aio-e2e-r2-access-key
       OF_R2_SECRET_KEY: aio-e2e-r2-secret-key-01234567
       OF_R2_BINDING_ACCESS_KEY: aio-e2e-r2-binding-access

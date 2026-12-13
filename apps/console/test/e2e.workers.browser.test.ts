@@ -66,6 +66,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
     browser = await chromium.launch()
     for (const c of [cell, jsonCell, depCell, capCell, cronCell])
       await ok('POST', '/api/v1/cells', { cellId: c })
+    // Every cell but capCell models one whose controller has acked with its
+    // inventory: null capabilities fail closed (#911), so cron and resource
+    // bindings need reported bits. capCell stays unreported on purpose.
+    await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id = any($2)', [
+      JSON.stringify({ cron: true, assets: true, kv: true, d1: true, r2: true, queue: true }),
+      [cell, jsonCell, depCell, cronCell],
+    ])
     fakeCell = await startFakeCell(h, cronCell)
     await ok('POST', '/api/v1/teams', { teamId: team, name: 'Workers E2E' })
     await createWorker(main)
@@ -198,7 +205,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     ).toEqual(['none', 'none', 'none'])
     await menu.getByRole('menuitem', { name: 'Copy URL' }).click()
     await expect.poll(() => clipboard(page)).toBe(`https://${main}.workers.example.com`)
-    await page.getByText(`copied https://${main}.workers.example.com`).waitFor()
+    await page.getByText('copied', { exact: true }).waitFor()
     expect(await menu.count()).toBe(0)
 
     // the menu also opens on right-click; Open details navigates
@@ -838,7 +845,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     })
     const workerId = `${team}:${name}`
     let seq = 0
-    const t0 = Date.parse('2026-12-01T00:00:00.000Z')
+    const t0 = Date.now() - 3_600_000
     async function seedRun(at: number, outcome: string) {
       h.seedLogs(cell, [
         {

@@ -13,10 +13,19 @@ const { t } = useI18n()
 const { cells, cellId, refresh } = useCellSelection()
 const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
 const auth = useConsoleAuth()
+const toasts = useToasts()
 const signingOut = ref(false)
 async function signOut() {
   signingOut.value = true
-  await auth.signOut()
+  try {
+    if (!(await auth.signOut())) {
+      toasts.err(
+        'Sign-out failed: the session is still active. Check the connection and try again.'
+      )
+    }
+  } finally {
+    signingOut.value = false
+  }
 }
 onMounted(() => {
   refresh()

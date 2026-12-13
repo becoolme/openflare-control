@@ -160,6 +160,35 @@ test('build container always runs as an explicit unprivileged uid:gid with no pr
   assert.throws(() => dockerRunArguments(regressed), /explicit numeric uid:gid/)
 })
 
+test('build spec rejects memory beyond the 16g ceiling at the container boundary', () => {
+  for (const memory of ['17g', '16385m', '16777217k', '999999999999999g']) {
+    assert.throws(
+      () =>
+        createDockerBuildSpec(
+          {
+            image: 'openflare-git-builder:test',
+            resources: { ...resources, memory },
+          },
+          {
+            job: testJob(),
+            repoDir: '/tmp/ofgit-job/repo',
+            artifactDir: '/tmp/ofgit-job/artifact',
+          }
+        ),
+      /resource constraints are invalid/,
+      `memory ${memory} must be rejected`
+    )
+  }
+  // Boundary values at or under the ceiling still construct the spec.
+  for (const memory of ['16g', '16384m', '16777216k', '512m']) {
+    const spec = createDockerBuildSpec(
+      { image: 'openflare-git-builder:test', resources: { ...resources, memory } },
+      { job: testJob(), repoDir: '/tmp/ofgit-job/repo', artifactDir: '/tmp/ofgit-job/artifact' }
+    )
+    assert.ok(dockerRunArguments(spec).includes(`--memory=${memory}`))
+  }
+})
+
 test('untrusted job values reach docker only as discrete argv entries, never as flags', () => {
   const hostile = testJob({
     installCommand: '--privileged --user=0 $(id) ; `id`',

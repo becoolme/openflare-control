@@ -15,8 +15,9 @@
 # forbids (runAsNonRoot=false, extra caps) — so this component also
 # lowers the namespace `enforce` to `baseline`. audit/warn stay
 # `restricted`. Trade-off documented in doc/platform/workers-runtime-deploy.md;
-# scripts/of-k8s-check.mjs pins the exact container shape and the
-# namespace labels whenever of-data-perms is rendered.
+# scripts/of-k8s-check.mjs pins the exact container shape and requires
+# the openflare-system namespace enforce/audit/warn labels to stay
+# restricted (enforce=baseline only while of-data-perms is rendered).
 #
 # Enable from an overlay:  components: [../../components/local-path-perms]
 # Do NOT use with fsGroup-capable storage (Longhorn, EBS, ...).

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import {
   EFFECTIVE_WORKER_CONFIG_FILE,
@@ -9,7 +10,7 @@ import {
  * Saving redeploys the full module set as a new activated version. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'files' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'files' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -288,12 +289,13 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
             <span v-else-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
             <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
             <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">unsaved changes</span>
-            <!-- A generated file is never editable, so its pane offers no save
+            <!-- A read-only file is never editable, so its pane offers no save
                  unless another module already carries unsaved edits. -->
             <UiButton
-              v-if="!selected?.generated || anyDirty"
+              v-if="!selected?.readOnly || anyDirty"
               variant="primary"
               size="sm"
+              data-test="save-deploy"
               :disabled="action.pending.value || deployPhase === 'converging' || (!dirty && !anyDirty)"
               @click="save"
             >{{ saveButtonLabel }}</UiButton>

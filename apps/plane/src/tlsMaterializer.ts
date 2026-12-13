@@ -87,7 +87,15 @@ function secretEnv(name: string): string {
 function routerDocument(hostname: string): string {
   // Hostnames are control-plane-normalized ASCII lowercase, so they are safe
   // inside a YAML single-quoted scalar without escaping.
-  const name = 'custom-tls-' + hostname.replace(/[^a-z0-9]+/g, '-')
+  // The router key is a digest of the full hostname rather than a sanitized
+  // spelling: sanitization collapses distinct hostnames onto one key
+  // ('foo-bar.example.com' and 'foo.bar.example.com' both became
+  // 'custom-tls-foo-bar-example-com'), and Traefik's file provider merges
+  // routers by name, so one tenant's exact-host route silently shadowed
+  // another's. 16 hex digits of SHA-256 is collision-proof at any plausible
+  // per-cell hostname count; the owning hostname stays greppable through
+  // the file name, which already carries it in full.
+  const name = 'custom-tls-' + createHash('sha256').update(hostname).digest('hex').slice(0, 16)
   return `${MARKER}
 http:
   routers:

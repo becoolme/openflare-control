@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import {
   encodeObject,
   decodeObject,
@@ -6,11 +7,14 @@ import {
   parseCustomMetadata,
   previewText,
   publicR2ObjectUrl,
+  r2ActiveMarkupType,
   r2PrefixCrumbs,
   r2PrefixFromRoute,
   r2PrefixLocation,
   r2Previewable,
   r2RelativeName,
+  r2SafeDownloadContentType,
+  r2VerifiedInlineImageType,
 } from '~/utils/r2Object'
 import { relativeAge } from '~/utils/hostnames'
 import type { OpInfo, R2BucketInfo } from '~/composables/useConsoleApi'
@@ -24,7 +28,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'r2', to: '/r2' },
-    { label: decodeURIComponent(String(r.params.bucket ?? '')) },
+    { label: paramText(r.params.bucket) },
   ],
 })
 const route = useRoute()
@@ -504,9 +508,14 @@ async function fetchBody(
   }
   const bytes = decodeObject(result.bodyBase64)
   const meta = { ...(viewing.value?.meta ?? {}), ...(result.object ?? {}), key }
-  const type = rowType(meta) ?? 'application/octet-stream'
-  const blob = new Blob([bytes], { type })
-  if (type.startsWith('image/')) {
+  /* The stored content type is attacker-controlled: only a verified raster
+   * image (allowlisted type *and* matching magic bytes) may become a
+   * same-origin preview blob. Everything else — SVG/HTML included, however
+   * it is labelled — is held only as an octet-stream download blob, so its
+   * blob URL can never be parsed as a document in this origin. */
+  const inlineImageType = r2VerifiedInlineImageType(rowType(meta), bytes)
+  const blob = new Blob([bytes], { type: inlineImageType ?? r2SafeDownloadContentType })
+  if (inlineImageType) {
     patchViewing(seq, {
       state: 'ready',
       meta,
@@ -516,12 +525,19 @@ async function fetchBody(
     })
     return blob
   }
-  const decoded = previewText(bytes)
+  const activeMarkup = r2ActiveMarkupType(rowType(meta))
+  const decoded = activeMarkup ? null : previewText(bytes)
   patchViewing(seq, {
     state: 'ready',
     meta,
     blob,
-    preview: viewing.value?.preview === 'skipped' ? 'skipped' : decoded ? 'text' : 'binary',
+    imageUrl: null,
+    preview:
+      activeMarkup || viewing.value?.preview === 'skipped'
+        ? 'skipped'
+        : decoded
+          ? 'text'
+          : 'binary',
     text: decoded?.text,
     truncated: decoded?.truncated,
   })
@@ -529,7 +545,11 @@ async function fetchBody(
 }
 function saveBlob(blob: Blob, key: string) {
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(blob)
+  /* Re-wrap as octet-stream: never hand the browser a same-origin blob URL
+   * typed with the object's stored content type. The `download` attribute
+   * then saves the bytes, and even a browser that navigates to the URL
+   * instead gets a download, not an HTML/SVG document in this origin. */
+  link.href = URL.createObjectURL(new Blob([blob], { type: r2SafeDownloadContentType }))
   link.download = key.split('/').pop() || 'object'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
@@ -560,9 +580,7 @@ async function downloadKey(row: R2ObjectRow) {
     toasts.err(`${row.key} no longer exists`)
   else
     saveBlob(
-      new Blob([decodeObject(result.bodyBase64)], {
-        type: rowType(result.object ?? row) ?? 'application/octet-stream',
-      }),
+      new Blob([decodeObject(result.bodyBase64)], { type: r2SafeDownloadContentType }),
       row.key
     )
 }

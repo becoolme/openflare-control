@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import { workerPath } from '~/utils/workerPath'
 import {
   errorMessage,
@@ -17,7 +18,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'storage', to: '/storage' },
     { label: 'durable objects', to: '/durable-objects' },
-    { label: decodeURIComponent(String(r.params.class ?? '')) },
+    { label: paramText(r.params.class) },
   ],
 })
 
@@ -32,7 +33,7 @@ type ClassMeta = {
 
 const route = useRoute()
 const { activeCell } = useCellSelection()
-const className = computed(() => decodeURIComponent(String(route.params.class ?? '')))
+const className = computed(() => paramText(route.params.class))
 const queryOwner = computed(() =>
   typeof route.query.workerId === 'string' ? route.query.workerId : ''
 )
