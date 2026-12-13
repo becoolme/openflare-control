@@ -227,6 +227,37 @@ maybe('d1 transfer management+internal API', () => {
     const artifactId = uploaded.data.artifactId
     expect(D1_TRANSFER_ARTIFACT_ID_SHAPE.test(artifactId)).toBe(true)
 
+    // Replay and conflict must be decided before a byte lands: neither may
+    // store a new object. The artifact ids are random per attempt, so an
+    // unreferenced copy is never reusable — it is pure volume exhaustion.
+    const objectsBefore = (await artifactStore.list()).filter((o) => o.cellId === cell).length
+    const replay = await callBytes(
+      'PUT',
+      `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
+      script,
+      {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: digest,
+        [D1_TRANSFER_BYTES_HEADER]: String(script.byteLength),
+      }
+    )
+    expect(replay.status).toBe(200)
+    expect((await replay.json()).data.artifactId).toBe(artifactId)
+    const conflict = await callBytes(
+      'PUT',
+      `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
+      script,
+      {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: 'e'.repeat(64),
+        [D1_TRANSFER_BYTES_HEADER]: String(script.byteLength),
+      }
+    )
+    expect(conflict.status).toBe(409)
+    expect((await artifactStore.list()).filter((o) => o.cellId === cell).length).toBe(objectsBefore)
+
     // A DONE ack whose digest does not match the stored metadata is malformed.
     const { rows: seqRows } = await pool.query('select seq from plane_cell_ops where id=$1', [opId])
     const seq = Number(seqRows[0]!.seq)
