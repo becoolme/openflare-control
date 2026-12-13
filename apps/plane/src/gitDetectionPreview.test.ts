@@ -6,6 +6,7 @@ import { OfControlError } from 'openflare-control'
 import type { Pool } from 'pg'
 import { registerGitDetectionPreview } from './admin/gitDetectionPreview.js'
 import type { AdminDeps } from './admin/context.js'
+import { GIT_ROOT_DIRECTORY_MAX_DEPTH } from './gitDeploymentModel.js'
 import {
   previewGitAppBuild,
   type GitDetectionPreviewDeps,
@@ -125,6 +126,12 @@ const input: GitDetectionPreviewInput = {
   branch: 'main',
   rootDirectory: '.',
 }
+
+/** A root directory one segment deeper than the accepted bound. */
+const overDeepRoot = Array.from(
+  { length: GIT_ROOT_DIRECTORY_MAX_DEPTH + 1 },
+  (_, index) => `d${index}`
+).join('/')
 
 describe('previewGitAppBuild', () => {
   it('reads only allowlisted files and never clones the repository', async () => {
@@ -255,6 +262,26 @@ describe('previewGitAppBuild', () => {
     if (!result.plan.ok) throw new Error('detection failed')
     expect(result.plan.plan.detection?.framework).toBe('nuxt')
     expect(calls.some((call) => call.url.includes('/contents/apps/web/package.json'))).toBe(true)
+  })
+
+  it('refuses an over-deep root directory before calling GitHub', async () => {
+    const calls: Call[] = []
+    const { pool } = fakePool({
+      installation: {
+        app_id: '123',
+        status: 'ACTIVE',
+        private_key_secret_ref: 'file:/run/secrets/github-app.pem',
+      },
+    })
+    await expect(
+      previewGitAppBuild(
+        pool,
+        'team-a',
+        { ...input, rootDirectory: overDeepRoot },
+        fakeDeps({}, {}, calls)
+      )
+    ).rejects.toMatchObject({ status: 400, errorCode: 'OF_GIT_ROOT_DIRECTORY_TOO_DEEP' })
+    expect(calls).toEqual([])
   })
 
   it('refuses an installation the team does not use', async () => {
@@ -431,6 +458,25 @@ describe('detection preview route', () => {
     const app = appFor({}, fakeDeps({}, {}, []))
     const res = await app.request(path.replace('rootDirectory=.', 'rootDirectory=..%2Fsrc'))
     expect(res.status).toBe(400)
+  })
+
+  it('rejects an over-deep root directory before any lookup', async () => {
+    const calls: Call[] = []
+    const app = appFor(
+      {
+        installation: {
+          app_id: '123',
+          status: 'ACTIVE',
+          private_key_secret_ref: 'file:/run/secrets/github-app.pem',
+        },
+      },
+      fakeDeps({}, {}, calls)
+    )
+    const res = await app.request(
+      path.replace('rootDirectory=.', `rootDirectory=${encodeURIComponent(overDeepRoot)}`)
+    )
+    expect(res.status).toBe(400)
+    expect(calls).toEqual([])
   })
 })
 

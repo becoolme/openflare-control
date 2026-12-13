@@ -10,6 +10,7 @@
  */
 import { OfControlError } from 'openflare-control'
 import { normalizeAppFiles } from 'openflare-app-build'
+import { GIT_ROOT_DIRECTORY_MAX_DEPTH } from '../gitDeploymentModel.js'
 import {
   fetchGitHubInstallationToken,
   requestJsonWithStatus,
@@ -166,6 +167,17 @@ export async function openGitHubSource(
   input: GitHubSourceInput,
   options: CompareHttpOptions = {}
 ): Promise<GitHubSource> {
+  const rootSegments = input.rootDirectory === '.' ? [] : input.rootDirectory.split('/')
+  // Reject an over-deep root before minting a token or reading a tree: the walk
+  // spends one Git Trees API call per segment, and a root deeper than the
+  // detector's file bound can never produce a detection result.
+  if (rootSegments.length > GIT_ROOT_DIRECTORY_MAX_DEPTH) {
+    throw new OfControlError(
+      400,
+      `rootDirectory must be at most ${GIT_ROOT_DIRECTORY_MAX_DEPTH} directories deep`,
+      'OF_GIT_ROOT_DIRECTORY_TOO_DEEP'
+    )
+  }
   const token = await fetchGitHubInstallationToken(input, options)
   if (!token) {
     throw new OfControlError(
@@ -190,7 +202,7 @@ export async function openGitHubSource(
     throw new OfControlError(502, 'GitHub API returned an invalid branch', 'OF_GITHUB_API_INVALID')
   }
 
-  for (const segment of input.rootDirectory === '.' ? [] : input.rootDirectory.split('/')) {
+  for (const segment of rootSegments) {
     const entries = await tree(input, token, treeSha, false, options)
     const next = entries.find((entry) => entry.type === 'tree' && entry.path === segment)
     if (!next) {

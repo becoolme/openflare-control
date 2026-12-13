@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   GIT_DEPLOYMENT_STATUSES,
+  GIT_ROOT_DIRECTORY_MAX_DEPTH,
   GIT_TARGET_TYPES,
   assertJsonMetadata,
   canTransitionGitDeployment,
@@ -177,6 +178,15 @@ describe('git deployment model validation', () => {
     expect(isValidRootDirectory('apps//worker')).toBe(false)
     expect(isValidRootDirectory('apps\\worker')).toBe(false)
     expect(() => normalizeRootDirectory('../worker')).toThrow(/relative POSIX directory/)
+  })
+
+  it('bounds the root directory depth so a preview cannot walk unbounded', () => {
+    const atCap = Array.from({ length: GIT_ROOT_DIRECTORY_MAX_DEPTH }, (_, i) => `d${i}`)
+    const overCap = [...atCap, 'one-too-many']
+    expect(GIT_ROOT_DIRECTORY_MAX_DEPTH).toBe(12)
+    expect(isValidRootDirectory(atCap.join('/'))).toBe(true)
+    expect(isValidRootDirectory(overCap.join('/'))).toBe(false)
+    expect(() => normalizeRootDirectory(overCap.join('/'))).toThrow(/relative POSIX directory/)
   })
 
   it('bounds stored metadata', () => {

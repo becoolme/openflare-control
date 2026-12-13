@@ -15,10 +15,10 @@ deploy every service.
 Both fields live on the Worker's git binding, next to `branch` and the build
 commands:
 
-| Field           | Shape                               | Meaning                                                                 |
-| --------------- | ----------------------------------- | ----------------------------------------------------------------------- |
-| `rootDirectory` | repository-relative POSIX directory | The service root. `.` means the repository root and always deploys.     |
-| `watchPaths`    | up to 20 repository-relative globs  | Extra paths outside the root that also require this service to rebuild. |
+| Field           | Shape                               | Meaning                                                                                       |
+| --------------- | ----------------------------------- | --------------------------------------------------------------------------------------------- |
+| `rootDirectory` | repository-relative POSIX directory | The service root. `.` means the repository root and always deploys. At most 12 path segments. |
+| `watchPaths`    | up to 20 repository-relative globs  | Extra paths outside the root that also require this service to rebuild.                       |
 
 `watchPaths` are repository-relative, not service-relative, so a service can
 watch a shared package it does not own:
