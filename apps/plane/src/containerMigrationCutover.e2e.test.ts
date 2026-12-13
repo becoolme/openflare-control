@@ -30,6 +30,7 @@ import { createContainerMigrationTargetExecutors } from './containerMigrationTar
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { reconcileContainerMigrationsOnce } from './containerMigrationReconciler.js'
 import { publishCell } from './publish.js'
+import { scopeCellReport } from './cellReportScope.js'
 import { pruneDeploymentHistory } from './containerDeploymentHistory.js'
 import {
   createRouteIndexCache,
@@ -247,6 +248,24 @@ maybe('container migration cutover/rollback e2e', () => {
     )
     expect(rows).toHaveLength(1)
     return rows[0] as any
+  }
+
+  async function scopedSourceContainer(containerId: string) {
+    return scopeCellReport(pool, source, {
+      schemaVersion: 1,
+      cellId: source,
+      sampledAtMs: Date.now(),
+      windowMs: 30_000,
+      pods: [],
+      containers: [
+        {
+          containerId,
+          teamId: team,
+          instance: `${containerId}-0`,
+          sampledAtMs: Date.now(),
+        },
+      ],
+    })
   }
 
   function containerEntry(publication: any, containerId: string) {
@@ -487,6 +506,9 @@ maybe('container migration cutover/rollback e2e', () => {
       },
     ])
     expect(retainedReport.data).toMatchObject({ accepted: 1, ignored: 0 })
+    const retainedScope = await scopedSourceContainer(fixture.containerId)
+    expect(retainedScope.report.containers).toHaveLength(1)
+    expect(retainedScope.dropped.containers).toBe(0)
 
     // Render inputs for the retained source shadow come from the sealed
     // frozen snapshot, not mutable post-migration secret rows.
@@ -577,6 +599,9 @@ maybe('container migration cutover/rollback e2e', () => {
       },
     ])
     expect(expiredReport.data).toMatchObject({ accepted: 0, ignored: 1 })
+    const expiredScope = await scopedSourceContainer(fixture.containerId)
+    expect(expiredScope.report.containers).toHaveLength(0)
+    expect(expiredScope.dropped.containers).toBe(1)
     const cleanup = await pool.query(
       'select source_cleanup_state from plane_container_migrations where migration_id=$1',
       [fixture.migrationId]
@@ -653,6 +678,26 @@ maybe('container migration cutover/rollback e2e', () => {
     // The next drive is the real cutover executor, not a duplicate
     // confirmation step.
     expect(await drive(fixture.migrationId)).toMatchObject({ kind: 'pending', stepKey: 'cutover' })
+  })
+
+  it('fails closed when an automatic migration has no creation-time confirmation digest', async () => {
+    const fixture = await createFixture(`autodigest${suffix}`, { cutoverMode: 'automatic' })
+    await pool.query(
+      'update plane_container_migrations set confirmation_digest=null where migration_id=$1',
+      [fixture.migrationId]
+    )
+    await advanceTo(fixture.migrationId, 'awaiting-cutover')
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'conflict',
+      stepKey: 'awaiting-cutover',
+      code: 'MIGRATION_CUTOVER_UNCONFIRMED',
+    })
+    const migration = await pool.query(
+      'select state from plane_container_migrations where migration_id=$1',
+      [fixture.migrationId]
+    )
+    expect(migration.rows[0].state).toBe('awaiting-cutover')
   })
 
   it('refuses cutover placement while the target public TCP pool is exhausted', async () => {

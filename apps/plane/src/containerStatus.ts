@@ -126,7 +126,7 @@ export async function storeContainerStatus(
                      and (
                        (mig.target_cell_id=$1 and mig.state = any($3::text[]))
                        or (
-                         mig.source_cell_id=$1 and mig.state = any($4::text[])
+                         mig.source_cell_id=$1 and c.cluster_id <> $1 and mig.state = any($4::text[])
                          and mig.source_cleanup_state='retained'
                          and mig.source_retain_until is not null
                          and mig.source_retain_until > now()
