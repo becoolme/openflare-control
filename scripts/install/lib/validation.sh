@@ -318,6 +318,21 @@ validate_https_url_or_die() {
     die_input 'E_URL' "$name contains characters that are unsafe in the env file"
 }
 
+validate_sigstore_cosign_url_or_die() {
+  local url=$1
+  case $url in
+    https://*)
+      validate_https_url_or_die OPENFLARE_COSIGN_URL "$url"
+      ;;
+    file://*)
+      validate_absolute_env_path_or_die OPENFLARE_COSIGN_URL "${url#file://}"
+      ;;
+    *) die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must use https:// (or file:// for drills)' ;;
+  esac
+  [[ $url =~ ^[A-Za-z0-9._~:/?@+=,%-]+$ ]] || \
+    die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL contains characters that are unsafe in the env file'
+}
+
 validate_secret_material_or_die() {
   local name=$1
   local value=$2
@@ -817,22 +832,16 @@ normalize_backup_age_recipients_or_die() {
 validate_sigstore_inputs_or_die() {
   validate_bool_or_die OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS "${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0}"
   if [[ -n ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-} ]]; then
-    [[ $OPENFLARE_SIGSTORE_TRUSTED_ROOT == /* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_SIGSTORE_TRUSTED_ROOT must be an absolute path'
-    [[ $OPENFLARE_SIGSTORE_TRUSTED_ROOT != *[[:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_SIGSTORE_TRUSTED_ROOT must not contain control characters'
+    validate_absolute_env_path_or_die OPENFLARE_SIGSTORE_TRUSTED_ROOT "$OPENFLARE_SIGSTORE_TRUSTED_ROOT"
     if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
       [[ -f $OPENFLARE_SIGSTORE_TRUSTED_ROOT && ! -L $OPENFLARE_SIGSTORE_TRUSTED_ROOT ]] ||         die_input 'E_SIGSTORE_INPUT' "OPENFLARE_SIGSTORE_TRUSTED_ROOT is not a regular file: $OPENFLARE_SIGSTORE_TRUSTED_ROOT"
     fi
   fi
   if [[ -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
-    [[ $OPENFLARE_COSIGN_BIN == /* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_BIN must be an absolute path'
-    [[ $OPENFLARE_COSIGN_BIN != *[[:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_BIN must not contain control characters'
+    validate_absolute_env_path_or_die OPENFLARE_COSIGN_BIN "$OPENFLARE_COSIGN_BIN"
   fi
   if [[ -n ${OPENFLARE_COSIGN_URL:-} ]]; then
-    case $OPENFLARE_COSIGN_URL in
-      https://*|file://*) ;;
-      *) die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must use https:// (or file:// for drills)' ;;
-    esac
-    [[ $OPENFLARE_COSIGN_URL != *[[:space:][:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must not contain whitespace or control characters'
+    validate_sigstore_cosign_url_or_die "$OPENFLARE_COSIGN_URL"
   fi
   if [[ -n ${OPENFLARE_COSIGN_SHA256:-} ]]; then
     [[ $OPENFLARE_COSIGN_SHA256 =~ ^[0-9a-f]{64}$ ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters'

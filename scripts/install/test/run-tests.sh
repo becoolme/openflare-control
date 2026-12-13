@@ -219,6 +219,11 @@ set_valid_inputs() {
   OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
   PLANE_RESERVED_WORKER_LABELS=console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks
   OPENFLARE_BACKUP_AGE_RECIPIENTS=''
+  OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=0
+  OPENFLARE_SIGSTORE_TRUSTED_ROOT=''
+  OPENFLARE_COSIGN_BIN=''
+  OPENFLARE_COSIGN_URL=''
+  OPENFLARE_COSIGN_SHA256=''
   INSTALLER_TMPDIR="$TEST_TMP/installer-work"
   mkdir -p "$INSTALLER_TMPDIR"
 }
@@ -402,6 +407,140 @@ test_validation_and_normalization() {
   expect_failure_with 'E_PLANE_API_BASE' validate_input_configuration || return 1
   set_valid_inputs
   INSTALLER_PLANE_API_BASE='http://localhost:9999'
+  validate_input_configuration
+}
+
+test_sigstore_input_validation() {
+  test_begin 'sigstore overrides reject env-unsafe values and render as quoted data'
+  local unsafe_path unsafe_url persisted_case persisted_key persisted_value
+  local content rendered_line source_file sourced
+  local -a unsafe_paths=(
+    '/tmp/$(id>/tmp/pwn)'
+    '/tmp/x;touch${IFS}/tmp/pwn'
+    '/tmp/x`id`'
+    '/tmp/x|sh'
+    '/tmp/x&sh'
+    "/tmp/x'y"
+    '/tmp/x"y'
+    '/tmp/x y'
+  )
+  local -a unsafe_urls=(
+    'https://mirror.example.com/$(id>/tmp/pwn)'
+    'https://mirror.example.com/x;touch${IFS}/tmp/pwn'
+    'https://mirror.example.com/x`id`'
+    'https://mirror.example.com/x|sh'
+    'https://mirror.example.com/x&sh'
+    "https://mirror.example.com/x'y"
+    'https://mirror.example.com/x"y'
+    'https://mirror.example.com/$HOME/cosign'
+    'file:///tmp/$(id>/tmp/pwn)'
+    'file:///tmp/x;touch${IFS}/tmp/pwn'
+    'file:///tmp/x`id`'
+    'file:///tmp/x|sh'
+    'file:///tmp/x&sh'
+    "file:///tmp/x'y"
+    'file:///tmp/x"y'
+    'file:///tmp/x y'
+  )
+
+  set_valid_inputs
+  OPENFLARE_SIGSTORE_TRUSTED_ROOT=/var/lib/openflare/sigstore/trusted-root.json
+  OPENFLARE_COSIGN_BIN=/var/lib/openflare/bin/cosign
+  validate_input_configuration
+
+  for unsafe_path in "${unsafe_paths[@]}"; do
+    set_valid_inputs
+    OPENFLARE_SIGSTORE_TRUSTED_ROOT=$unsafe_path
+    expect_failure_with 'OPENFLARE_SIGSTORE_TRUSTED_ROOT contains characters that are unsafe in the env file' \
+      validate_input_configuration || return 1
+
+    set_valid_inputs
+    OPENFLARE_COSIGN_BIN=$unsafe_path
+    expect_failure_with 'OPENFLARE_COSIGN_BIN contains characters that are unsafe in the env file' \
+      validate_input_configuration || return 1
+  done
+
+  set_valid_inputs
+  OPENFLARE_COSIGN_URL=https://mirror.example.com/artifacts/cosign-linux-amd64
+  validate_input_configuration
+
+  set_valid_inputs
+  OPENFLARE_COSIGN_URL='https://mirror.example.com/cosign?arch=amd64'
+  validate_input_configuration
+
+  set_valid_inputs
+  OPENFLARE_COSIGN_URL=file:///var/lib/openflare/bin/cosign
+  validate_input_configuration
+
+  for unsafe_url in "${unsafe_urls[@]}"; do
+    set_valid_inputs
+    OPENFLARE_COSIGN_URL=$unsafe_url
+    expect_failure_with 'contains characters that are unsafe in the env file' \
+      validate_input_configuration || return 1
+  done
+
+  set_valid_inputs
+  OPENFLARE_COSIGN_URL='https://mirror.example.com/x y'
+  expect_failure_with 'OPENFLARE_COSIGN_URL must be an HTTPS URL' validate_input_configuration || return 1
+
+  local -a persisted_cases=(
+    'OPENFLARE_SIGSTORE_TRUSTED_ROOT=/tmp/$(id>/tmp/pwn)'
+    'OPENFLARE_COSIGN_BIN=/tmp/x;touch${IFS}/tmp/pwn'
+    'OPENFLARE_COSIGN_URL=https://mirror.example.com/$(id>/tmp/pwn)'
+    'OPENFLARE_COSIGN_URL=file:///tmp/x;touch${IFS}/tmp/pwn'
+  )
+  for persisted_case in "${persisted_cases[@]}"; do
+    persisted_key=${persisted_case%%=*}
+    persisted_value=${persisted_case#*=}
+    set_valid_inputs
+    INSTALLER_RECONFIGURE=1
+    mkdir -p "$OPENFLARE_CONFIG_ROOT"
+    printf '%s\n' "$persisted_case" >"$OPENFLARE_ENV_FILE"
+    reconfigure_load_existing_nonsecrets
+    assert_eq "$persisted_value" "${!persisted_key}" 'persisted sigstore input loaded as data' || return 1
+    expect_failure_with 'contains characters that are unsafe in the env file' \
+      validate_input_configuration || return 1
+  done
+
+  set_valid_inputs
+  OPENFLARE_COSIGN_URL=file://localhost/var/lib/openflare/bin/cosign
+  expect_failure_with 'OPENFLARE_COSIGN_URL must be absolute' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_COSIGN_URL=https://mirror.example.com/cosign
+  OPENFLARE_COSIGN_BIN=/var/lib/openflare/bin/cosign
+  expect_failure_with 'mutually exclusive' validate_input_configuration || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-render-bin
+  OPENFLARE_COSIGN_BIN=/var/lib/openflare/bin/cosign
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_COSIGN_BIN='/var/lib/openflare/bin/cosign'" || return 1
+  rendered_line=$(printf '%s\n' "$content" | grep '^OPENFLARE_COSIGN_BIN=')
+  source_file="$TEST_TMP/sigstore-rendered-line.env"
+  printf '%s\n' "$rendered_line" >"$source_file"
+  sourced=$(. "$source_file"; printf '%s' "$OPENFLARE_COSIGN_BIN")
+  assert_eq /var/lib/openflare/bin/cosign "$sourced" 'quoted cosign binary survives bash sourcing' || return 1
+  dotenv_get "$source_file" OPENFLARE_COSIGN_BIN
+  assert_eq /var/lib/openflare/bin/cosign "$DOTENV_VALUE" 'dotenv reader strips the protective quotes' || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths sigstore-render-file
+  OPENFLARE_SIGSTORE_TRUSTED_ROOT=/var/lib/openflare/sigstore/trusted-root.json
+  OPENFLARE_COSIGN_URL=file:///var/lib/openflare/bin/cosign
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_SIGSTORE_TRUSTED_ROOT='/var/lib/openflare/sigstore/trusted-root.json'" || return 1
+  assert_content_line "$content" "OPENFLARE_COSIGN_URL='file:///var/lib/openflare/bin/cosign'" || return 1
+
+  set_valid_inputs
   validate_input_configuration
 }
 
@@ -8621,6 +8760,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
 main() {
   test_cli_precedence
   test_validation_and_normalization
+  test_sigstore_input_validation
   test_gitdeploy_input_validation
   test_env_rendering
   test_backup_age_recipients

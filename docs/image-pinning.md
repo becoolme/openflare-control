@@ -405,6 +405,10 @@ Air-gap and mirror operators can stage verification offline:
   it must live under the config root so the updater container sees it at the
   same absolute path.
 
+Because these values are persisted in the installer-owned env file, path and
+URL characters must remain inert when that file is parsed or sourced;
+whitespace and shell metacharacters are rejected during input validation.
+
 ### Test and fixture posture
 
 `scripts/test/multiarch-release.test.mjs` covers the per-platform evidence
