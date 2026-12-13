@@ -958,6 +958,58 @@ maybe('version-scoped fields', () => {
     const legacy = await deploy(legacyName)
     expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
   })
+  it('refuses binding-carrying versions and templates on a cell with null capabilities (#911)', async () => {
+    const target = 'nullcaps-' + suffix
+    const owner = target
+    const root = '/api/v1/cells/' + target
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: owner, name: 'NullCaps' })
+    await provisionCellToken(target)
+    // No recordCellCapabilities: the cell's inventory is unknown, which must
+    // fail closed rather than skip the gate.
+
+    // Template creation refuses up front — the kv-d1 template ships KV and D1
+    // bindings a never-reported cell cannot prove.
+    const templated = await call('POST', root + '/workers', {
+      teamId: owner,
+      name: 'templated',
+      creationKey: randomUUID(),
+      template: 'kv-d1',
+    })
+    expect(templated.status).toBe(409)
+    expect(templated.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+
+    // A version carrying a cron trigger is refused at creation the same way.
+    expect((await call('POST', root + '/workers', { teamId: owner, name: 'crony' })).status).toBe(
+      201
+    )
+    const bundle = new TextEncoder().encode(`export default { fetch: () => new Response('ok') }`)
+    const digest = sha256(bundle)
+    const put = await app.request(`${root}/bundles/${digest}`, {
+      method: 'PUT',
+      headers: auth,
+      body: bundle,
+    })
+    expect(put.status).toBe(201)
+    const cronned = await call('POST', `${root}/teams/${owner}/workers/crony/versions`, {
+      versionId: 'v-cron',
+      bundleSha256: digest,
+      bundleBytes: bundle.byteLength,
+      crons: [{ scheduleId: 's1', expression: '*/5 * * * *' }],
+    })
+    expect(cronned.status).toBe(409)
+    expect(cronned.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+
+    // A version needing nothing still passes: the closure is precise, not a
+    // blanket refusal of null-inventory cells.
+    const plain = await call('POST', `${root}/teams/${owner}/workers/crony/versions`, {
+      versionId: 'v-plain',
+      bundleSha256: digest,
+      bundleBytes: bundle.byteLength,
+    })
+    expect(plain.status).toBe(201)
+  })
+
   it('resumes exactly one template publication and rolls back resource collisions', async () => {
     const target = 'tpl-' + suffix
     const owner = target
@@ -965,6 +1017,10 @@ maybe('version-scoped fields', () => {
     const path = root + '/teams/' + owner + '/workers/'
     await call('POST', '/api/v1/cells', { cellId: target })
     await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates' })
+    // Templates whose versions carry bindings need the cell capabilities for
+    // them; null capabilities fail closed since #911, so this lifecycle suite
+    // records the inventory its templates require.
+    await store.recordCellCapabilities(target, { kv: true, d1: true, cron: true, assets: true })
     const creation = { teamId: owner, name: 'shop', creationKey: randomUUID(), template: 'kv-d1' }
     const create = (overrides: Record<string, unknown> = {}) =>
       call('POST', root + '/workers', { ...creation, ...overrides })

@@ -504,7 +504,7 @@ export async function createVersionInTransaction(
   if (body.versionMetadata && Buffer.byteLength(body.tag ?? '', 'utf8') > OF_MAX_IDENTIFIER_LEN)
     throw new OfControlError(400, 'Version metadata tag exceeds 128 UTF-8 bytes')
   const capabilities = await store.cellCapabilities(owner.cluster_id, client)
-  if (capabilities !== null) {
+  {
     const required = requiredCapabilities({
       cronCount: body.crons.length,
       bindingTypes: body.bindings
@@ -531,6 +531,9 @@ export async function createVersionInTransaction(
       ...containerCapabilityNeeds(body.containers),
       versionMetadata: body.versionMetadata != null,
     })
+    // Null capabilities fail closed here: a cell that has never reported its
+    // inventory is missing everything, not everything-exempt — otherwise the
+    // whole gate evaporates for exactly the cells least able to prove support.
     const missing = missingCapabilities(required, capabilities)
     if (missing.length > 0) {
       throw new OfControlError(

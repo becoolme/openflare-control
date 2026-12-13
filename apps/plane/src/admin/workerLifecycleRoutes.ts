@@ -132,8 +132,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       // Refuse before any row exists: deploying the template would fail the
       // same check later and leave an empty Worker behind.
       const caps = await deps.store.cellCapabilities(cell)
-      const missing =
-        caps === null ? [] : missingCapabilities(templateRequiredCapabilities(template), caps)
+      const missing = missingCapabilities(templateRequiredCapabilities(template), caps)
       if (missing.length > 0)
         throw new OfControlError(
           409,

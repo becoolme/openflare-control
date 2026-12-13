@@ -389,6 +389,12 @@ maybe('worker lifecycle e2e', () => {
       const source = `race-${kind}-source-${suffix}`
       const targetId = `${team}:${target}`
       const sourceId = `${team}:${source}`
+      // The source version carries a tail consumer for the tail kind; with
+      // null capabilities failing closed (#911) the cell claims the bit.
+      await pool.query(
+        `update plane_cells set capabilities = coalesce(capabilities,'{}'::jsonb) || '{"tailConsumers":true,"streamingTailConsumers":true}'::jsonb where cell_id=$1`,
+        [cell]
+      )
       for (const name of [target, source]) {
         expect((await call('POST', `${base}/workers`, { teamId: team, name })).status).toBe(201)
       }
