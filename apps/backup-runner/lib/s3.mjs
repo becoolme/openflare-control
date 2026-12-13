@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { fetchWithTimeout } from './fetchWithTimeout.mjs'
 import { readResponseTextPrefix } from './httpResponse.mjs'
+import { createPinnedFetch } from './pinnedFetch.mjs'
 
 /**
  * Minimal S3 SigV4 single-shot PUT. Zero-dependency on purpose: the runner
@@ -78,7 +79,7 @@ async function signedRequest(
     body,
     query = {},
     timeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
-    fetchImpl = fetch,
+    fetchImpl = pinnedS3Fetch,
   } = {}
 ) {
   const endpoint = new URL(s3.endpoint)
@@ -146,6 +147,15 @@ async function signedRequest(
 /** Object key of an artifact under the destination prefix (the exact shape
  * uploads have always used, so retention finds older copies too). */
 export const s3ObjectKey = (s3, name) => `${s3.prefix}/${name}`
+
+// Production transport: every signed request dials through a connect-time
+// pinned lookup that validates DNS answers against the backup egress policy
+// (#1010). Operator endpoints may live on private networks, but a DNS answer
+// of 127.0.0.1 or 169.254.169.254 at connect time means the signed artifact
+// upload lands on a loopback or cloud-metadata endpoint the registration
+// check meant to exclude. Tests keep injecting fetchImpl, which bypasses
+// pinning deliberately — the seam is the whole transport.
+const pinnedS3Fetch = createPinnedFetch({ label: 's3 backup' })
 
 const s3Failure = async (res, label) => {
   const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
