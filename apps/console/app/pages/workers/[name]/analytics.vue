@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Per-hostname traffic analytics. Counting happens in the cell runtime; this
  * page reads the plane's rolled-up view for the worker's routed hostnames. */
+import { paramText } from '~/utils/routeParam'
 import type { TrafficAnalytics } from '~/types/generated/plane-openapi.v1'
 import { DEFAULT_METRIC_RANGE, METRIC_RANGES, type MetricRange } from '~/utils/metricRanges'
 import { formatBytes, formatCount, exactBytes, exactCount } from '~/utils/format'
@@ -10,7 +11,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'workers', to: '/workers' },
     {
-      label: decodeURIComponent(String(r.params.name ?? '')),
+      label: paramText(r.params.name),
       to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'analytics' },

@@ -89,6 +89,11 @@ export interface AdminDeps {
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
   d1TransferArtifactStore?: import('../d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  /** Per-team aggregate byte ceiling across live transfer artifacts plus
+   * in-flight upload reservations (PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES). */
+  d1TransferTeamQuotaBytes?: number
+  /** Per-team live transfer artifact count ceiling. */
+  d1TransferTeamMaxArtifacts?: number
   /** Short-lived compressed build-context object bytes. */
   containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
   /** Image-build feature flag and upload-intake limits. Disabled when absent. */

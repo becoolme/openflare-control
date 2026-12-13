@@ -41,9 +41,12 @@ maybe('cron run (manual trigger) API e2e', () => {
       secrets: createSecretsCipher('test-secrets-cipher-key-0001'),
       signing: resolvePlaneSigningKey('e2e-signing-secret-0123456789abcdef'),
     })
+    // The cell has acked with its inventory: null capabilities fail closed
+    // (#911), so a cron-carrying deploy needs the reported `cron` bit.
     await pool.query(
-      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
-      [cell]
+      `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)
+         on conflict (cell_id) do nothing`,
+      [cell, { cron: true, assets: true }]
     )
     await pool.query(
       `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)

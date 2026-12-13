@@ -389,8 +389,10 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 - 未知 hostname 落到 fallback cell 由 of-host 自己回答「未知/过期 worker」——
   edge 不发明答案；worker 存在但 cell 无 endpoint 时 router 直接答 503（unwired），
   与「查无此人」严格区分。
-- WebSocket 隧道不做空闲超时（hibernation 安全：休眠是合法状态）；HTTP 有空闲
-  超时（默认 120s）。
+- WebSocket 隧道不做空闲超时（hibernation 安全：休眠是合法状态），但并发隧道
+  数有上限（`EDGE_MAX_TUNNELS`，默认 4096；超限直接 503），避免未认证客户端
+  通过 fallback cell 无限堆积隧道耗尽 edge 的文件描述符；HTTP 有空闲超时
+  （默认 120s）。
 - XFF 只追加不替换；hop-by-hop 头（含 Connection 提名头）不过代理。
 - 单节点拓扑 = 多节点拓扑（本地 cell 就是 fallback cell），无特例。
 

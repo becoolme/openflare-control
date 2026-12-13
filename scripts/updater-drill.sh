@@ -561,6 +561,9 @@ OPENFLARE_UPDATER_TOKEN=$(openssl rand -hex 32)
 COMPOSE_PROFILES=update,tls
 DRILL_UPDATE_CONFIG=preserve-this-nonsecret-value
 UNRELATED_OPERATOR_KEY=preserve-me
+# The drill has no backup identity but waits for backup-runner to become
+# healthy, so it explicitly accepts plaintext artifacts.
+OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1
 EOF
 chmod 600 "$DRILL_ENV_FILE"
 printf 'rendered drill config — must survive upgrades\n' > "$DRILL_CONFIG_ROOT/generated/drill-config.yml"

@@ -318,6 +318,25 @@ validate_https_url_or_die() {
     die_input 'E_URL' "$name contains characters that are unsafe in the env file"
 }
 
+# OPENFLARE_COSIGN_URL is persisted into the rendered env file, which
+# documented disaster-recovery flows source with bash. Restrict it to the two
+# schemes the installer supports (https for downloads, file for drills) and
+# to a charset that cannot start a shell expansion, break dotenv quoting or
+# carry a second line. This is deliberately stricter than
+# validate_https_url_or_die, which allows '$' for general URL shapes.
+validate_sigstore_cosign_url_or_die() {
+  local url=$1
+  case $url in
+    https://*) validate_https_url_or_die OPENFLARE_COSIGN_URL "$url" ;;
+    file:///*) ;;
+    *) die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must use https:// (or file:// for drills)' ;;
+  esac
+  [[ $url != *[[:space:][:cntrl:]]* ]] || \
+    die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must not contain whitespace or control characters'
+  [[ $url =~ ^[A-Za-z0-9._~:/?@+=,%-]+$ ]] || \
+    die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL contains characters that are unsafe in the env file'
+}
+
 validate_secret_material_or_die() {
   local name=$1
   local value=$2
@@ -622,15 +641,33 @@ validate_modes_or_die() {
 }
 
 # Mirrors of_config::valid_digest_image_reference (and init-cell's
-# containers-config.mjs): one '@', sha256 + 64 lowercase hex, no scheme, no
-# whitespace/control/quote/backslash, at most 512 bytes.
+# containers-config.mjs), restricted to env-file-safe Docker reference
+# grammar: lowercase registry/repository components separated by '.', '_',
+# '-' or '/', an optional ':port' on the first component, an optional
+# ':tag' on the last component, one '@sha256:<64 lowercase hex>' suffix, at
+# most 512 bytes. Shell
+# metacharacters ('$', ';', '>', '`', '|', quotes, backslash, whitespace,
+# control) can never match, so a tampered persisted env value cannot
+# smuggle command substitution into a shell that later sources the
+# rendered .env file.
 validate_digest_image_reference() {
   local value=$1
-  local digest_re='^[^@]+@sha256:[0-9a-f]{64}$'
+  local digest_re='^[a-z0-9]+([._-]*[a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-]*[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$'
+  local repo=${value%@*}
+  local hostport port
   ((${#value} > 0 && ${#value} <= 512)) || return 1
-  [[ $value != *://* ]] || return 1
-  [[ $value != *[[:space:][:cntrl:]\\\"]* ]] || return 1
-  [[ $value =~ $digest_re ]]
+  # Bash's '$' anchor also matches before a trailing newline, so reject
+  # whitespace/control explicitly instead of trusting the regex alone.
+  [[ $value != *[[:space:][:cntrl:]]* ]] || return 1
+  [[ $value =~ $digest_re ]] || return 1
+  # A ':port' exists only on the first of several components; a lone
+  # component's ':suffix' is a tag ('nginx:1.2@sha256:...').
+  [[ $repo == */* ]] || return 0
+  hostport=${repo%%/*}
+  if [[ $hostport == *:* ]]; then
+    port=${hostport##*:}
+    ((10#$port >= 1 && 10#$port <= 65535)) || return 1
+  fi
 }
 
 # Public TCP for Standalone containers (containers-public-tcp-design). Off
@@ -814,29 +851,33 @@ normalize_backup_age_recipients_or_die() {
 # every other boolean so a typo fails input validation instead of silently
 # behaving like 0. The path/url overrides exist for air-gap/mirror operators
 # and drills; they are operator-trust inputs but still shape-checked early.
+# They are also persisted and re-rendered from the env file on reconfigure,
+# so a value that reached that file must pass the same grammar every run:
+# plain absolute paths and a plain URL, never shell or dotenv syntax.
 validate_sigstore_inputs_or_die() {
   validate_bool_or_die OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS "${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0}"
   if [[ -n ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-} ]]; then
-    [[ $OPENFLARE_SIGSTORE_TRUSTED_ROOT == /* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_SIGSTORE_TRUSTED_ROOT must be an absolute path'
-    [[ $OPENFLARE_SIGSTORE_TRUSTED_ROOT != *[[:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_SIGSTORE_TRUSTED_ROOT must not contain control characters'
+    [[ $OPENFLARE_SIGSTORE_TRUSTED_ROOT != *[[:cntrl:]]* ]] || \
+      die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_SIGSTORE_TRUSTED_ROOT must not contain control characters'
+    validate_absolute_env_path_or_die OPENFLARE_SIGSTORE_TRUSTED_ROOT "$OPENFLARE_SIGSTORE_TRUSTED_ROOT"
     if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
-      [[ -f $OPENFLARE_SIGSTORE_TRUSTED_ROOT && ! -L $OPENFLARE_SIGSTORE_TRUSTED_ROOT ]] ||         die_input 'E_SIGSTORE_INPUT' "OPENFLARE_SIGSTORE_TRUSTED_ROOT is not a regular file: $OPENFLARE_SIGSTORE_TRUSTED_ROOT"
+      [[ -f $OPENFLARE_SIGSTORE_TRUSTED_ROOT && ! -L $OPENFLARE_SIGSTORE_TRUSTED_ROOT ]] || \
+        die_input 'E_SIGSTORE_INPUT' "OPENFLARE_SIGSTORE_TRUSTED_ROOT is not a regular file: $OPENFLARE_SIGSTORE_TRUSTED_ROOT"
     fi
   fi
   if [[ -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
-    [[ $OPENFLARE_COSIGN_BIN == /* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_BIN must be an absolute path'
-    [[ $OPENFLARE_COSIGN_BIN != *[[:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_BIN must not contain control characters'
+    [[ $OPENFLARE_COSIGN_BIN != *[[:cntrl:]]* ]] || \
+      die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_BIN must not contain control characters'
+    validate_absolute_env_path_or_die OPENFLARE_COSIGN_BIN "$OPENFLARE_COSIGN_BIN"
   fi
   if [[ -n ${OPENFLARE_COSIGN_URL:-} ]]; then
-    case $OPENFLARE_COSIGN_URL in
-      https://*|file://*) ;;
-      *) die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must use https:// (or file:// for drills)' ;;
-    esac
-    [[ $OPENFLARE_COSIGN_URL != *[[:space:][:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must not contain whitespace or control characters'
+    validate_sigstore_cosign_url_or_die "$OPENFLARE_COSIGN_URL"
   fi
   if [[ -n ${OPENFLARE_COSIGN_SHA256:-} ]]; then
-    [[ $OPENFLARE_COSIGN_SHA256 =~ ^[0-9a-f]{64}$ ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters'
-    [[ -n ${OPENFLARE_COSIGN_URL:-} || -n ${OPENFLARE_COSIGN_BIN:-} ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_SHA256 only makes sense together with OPENFLARE_COSIGN_URL or OPENFLARE_COSIGN_BIN'
+    [[ $OPENFLARE_COSIGN_SHA256 =~ ^[0-9a-f]{64}$ ]] || \
+      die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters'
+    [[ -n ${OPENFLARE_COSIGN_URL:-} || -n ${OPENFLARE_COSIGN_BIN:-} ]] || \
+      die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_SHA256 only makes sense together with OPENFLARE_COSIGN_URL or OPENFLARE_COSIGN_BIN'
   fi
   if [[ -n ${OPENFLARE_COSIGN_URL:-} && -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
     die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL and OPENFLARE_COSIGN_BIN are mutually exclusive'
@@ -989,6 +1030,17 @@ validate_input_configuration() {
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_CPUS must be no greater than 16'
     [[ $OPENFLARE_GIT_BUILDER_MEMORY =~ ^[1-9][0-9]*[bkmgBKMG]$ ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_MEMORY must be a Docker byte limit such as 512m or 1g'
+    # Mirror the runner-side ceiling (16 GiB) so a planted or mistyped value
+    # can never hand one build container effectively unbounded host memory.
+    # awk doubles represent integers exactly far beyond the ceiling, so the
+    # comparison is exact at the boundary and safe for absurd magnitudes.
+    git_builder_memory_value=${OPENFLARE_GIT_BUILDER_MEMORY%[bkmgBKMG]}
+    git_builder_memory_suffix=${OPENFLARE_GIT_BUILDER_MEMORY: -1}
+    awk -v n="$git_builder_memory_value" -v s="$git_builder_memory_suffix" 'BEGIN {
+      mult = (s == "b" || s == "B") ? 1 : (s == "k" || s == "K") ? 1024 : (s == "m" || s == "M") ? 1048576 : 1073741824
+      exit !(n * mult <= 17179869184)
+    }' || die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_MEMORY must be no greater than 16g'
+    unset git_builder_memory_value git_builder_memory_suffix
     [[ $OPENFLARE_GIT_BUILDER_PIDS_LIMIT =~ ^[0-9]+$ && $OPENFLARE_GIT_BUILDER_PIDS_LIMIT -ge 32 && $OPENFLARE_GIT_BUILDER_PIDS_LIMIT -le 4096 ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_PIDS_LIMIT must be an integer between 32 and 4096'
     [[ $OPENFLARE_GIT_BUILDER_TIMEOUT_MS =~ ^[0-9]+$ && $OPENFLARE_GIT_BUILDER_TIMEOUT_MS -ge 1000 && $OPENFLARE_GIT_BUILDER_TIMEOUT_MS -le 3600000 ]] || \

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paramText } from '~/utils/routeParam'
 import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"
 import { useI18n } from '~/composables/useI18n'
@@ -8,7 +9,7 @@ import { useI18n } from '~/composables/useI18n'
  *  drawing fake data. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name) }],
 })
 const route = useRoute()
 const { t } = useI18n()

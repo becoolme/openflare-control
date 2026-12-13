@@ -12,8 +12,9 @@
 // WORKERS_DOMAIN or WORKERS_DNS_PORT in .env.
 
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { platform } from 'node:os'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { platform, tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const argValue = (flag, dflt) => {
   const i = process.argv.indexOf(flag)
@@ -41,13 +42,21 @@ if (portNum === 5353) {
 const body = `# written by all-in-one-local-dns.mjs — worker hostnames for the\n# local openflare all-in-one stack resolve through the compose worker-dns.\nnameserver 127.0.0.1\nport ${portNum}\n`
 
 if (platform() === 'darwin') {
-  const tmp = `/tmp/openflare-resolver-${domain}`
-  writeFileSync(tmp, body)
+  // Stage the resolver file inside a private mkdtemp directory: the previous
+  // fixed /tmp path was predictable, so a local user could pre-plant a
+  // symlink there and the write would truncate its target as the operator.
+  const staging = mkdtempSync(join(tmpdir(), 'openflare-resolver-'))
+  const tmp = join(staging, domain)
+  writeFileSync(tmp, body, { mode: 0o600 })
   try {
     execFileSync('sudo', ['mkdir', '-p', '/etc/resolver'], { stdio: 'inherit' })
     execFileSync('sudo', ['cp', tmp, `/etc/resolver/${domain}`], { stdio: 'inherit' })
     console.log(`installed /etc/resolver/${domain}`)
+    rmSync(staging, { recursive: true, force: true })
   } catch {
+    // The staging directory deliberately survives this failure path: the
+    // manual instructions below copy out of it. It is private (0700) and
+    // unpredictable, so leaving it behind is safe, and the OS reaps /tmp.
     console.error('sudo failed — rerun and enter your password, or install by hand:')
     console.error(`  sudo mkdir -p /etc/resolver && sudo cp ${tmp} /etc/resolver/${domain}`)
     process.exit(1)

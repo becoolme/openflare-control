@@ -313,6 +313,74 @@ maybe('asset retention', () => {
     ).toBe(1)
   })
 
+  it('re-stores manifest bytes inside the claim lock when retention deletes them mid-upload', async () => {
+    // The audit scenario: a same-digest manifest row has expired, retention
+    // wins the team lock in the gap between the upload's pre-lock putManifest
+    // and the claim, and deletes row and bytes. The claim must not leave a
+    // live row pointing at missing bytes.
+    const objectBytes = new TextEncoder().encode(`race2-object-${suffix}`)
+    const objectDigest = createHash('sha256').update(objectBytes).digest('hex')
+    const manifestBytes = new TextEncoder().encode(
+      JSON.stringify({
+        schemaVersion: 1,
+        files: [
+          {
+            path: '/race2.txt',
+            sha256: objectDigest,
+            size: objectBytes.byteLength,
+            mime: 'text/plain',
+          },
+        ],
+      })
+    )
+    const manifestDigest = createHash('sha256').update(manifestBytes).digest('hex')
+    const store = new MemoryAssetStore()
+    await store.putObject(team, objectDigest, objectBytes)
+    // The expired prior generation of the same-digest manifest.
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects, created_at, last_referenced_at)
+       values ($1,$2,1,'[]',now() - interval '30 days',now() - interval '30 days')`,
+      [team, manifestDigest]
+    )
+    await store.putManifest(team, manifestDigest, manifestBytes)
+    await pool.query(
+      `insert into plane_asset_objects (team_id, digest, bytes, created_at, last_referenced_at)
+       values ($1,$2,$3,now(),now()) on conflict (team_id, digest) do nothing`,
+      [team, objectDigest, objectBytes.byteLength]
+    )
+    const deps = {
+      pool,
+      store: createPlaneStore(pool),
+      assetStore: store,
+    } as unknown as Parameters<typeof uploadPlaneAssetManifest>[0]
+    // Retention interleaves in the gap: when the claim fires, the sweep has
+    // already deleted the expired row and the manifest bytes.
+    const realClaim = deps.store.claimAssetsManifest.bind(deps.store)
+    deps.store.claimAssetsManifest = async (input: never) => {
+      await pruneAssets(pool, store, 7)
+      expect(await store.hasManifest(team, manifestDigest)).toBe(false)
+      return realClaim(input)
+    }
+
+    const uploaded = await uploadPlaneAssetManifest(
+      deps,
+      team,
+      `${team}:manifest-race`,
+      manifestDigest,
+      manifestBytes
+    )
+    expect(uploaded.files).toBe(1)
+    expect(
+      (
+        await pool.query('select 1 from plane_asset_manifests where team_id=$1 and digest=$2', [
+          team,
+          manifestDigest,
+        ])
+      ).rowCount
+    ).toBe(1)
+    expect(await store.getManifest(team, manifestDigest)).not.toBeNull()
+  })
+
   it('keeps manifests recorded in the publication asset index until the publication is gone', async () => {
     const indexedManifest = sha(`indexed-${suffix}`)
     await pool.query(
