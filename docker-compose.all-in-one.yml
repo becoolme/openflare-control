@@ -62,6 +62,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      PLANE_UNVERIFIED_PUBLIC_HINTS: '${PLANE_UNVERIFIED_PUBLIC_HINTS:-}'
       # WORKERS_DOMAIN is the single compose-level source for the worker
       # base domain (plane default worker domain, worker-dns zone). The
       # one-click installer derives it from OPENFLARE_WORKER_BASE_DOMAIN

@@ -11,7 +11,7 @@ process.env.OPENFLARE_APP_CATALOG_FILE =
 
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import {
   signAndRecordCellPublication,
@@ -1797,9 +1797,19 @@ maybe('standalone containers e2e', () => {
       allowCidrs: ['198.51.100.0/24'],
     })
     expect(exposed.status).toBe(201)
-    expect(
-      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection.public
-    ).toBe('postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer')
+    vi.stubEnv('PLANE_UNVERIFIED_PUBLIC_HINTS', '')
+    try {
+      const connection = async () =>
+        (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection
+      expect((await connection()).public).toBeNull()
+      vi.stubEnv('PLANE_UNVERIFIED_PUBLIC_HINTS', 'mysql')
+      expect((await connection()).public).toBeNull()
+      vi.stubEnv('PLANE_UNVERIFIED_PUBLIC_HINTS', 'mysql, postgres')
+      const publicUrl = 'postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer'
+      expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
+    } finally {
+      vi.unstubAllEnvs()
+    }
 
     const redis = await call('POST', base, {
       name: 'tpl-cache',

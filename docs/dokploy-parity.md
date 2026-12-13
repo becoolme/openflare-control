@@ -432,10 +432,9 @@ Implemented since the first draft of this analysis:
   (`assertTemplateImage` in `apps/plane/src/containerTemplates.ts`).
 - Internal connection-string rendering for every database template, with
   password masking and client command hints; public connection hints are
-  rendered only for templates that define a public form. MySQL deliberately
-  omits both the public URL and public CLI because the public TCP path has no
-  verified TLS identity, so the generated hint would carry the root password
-  over a downgradable channel (`templateConnection` in
+  rendered only for templates that define a public form. MySQL and PostgreSQL
+  require explicit opt-in via `PLANE_UNVERIFIED_PUBLIC_HINTS` for unverified
+  public connections (`templateConnection` in
   `apps/plane/src/containerTemplates.ts`).
 - Raw TCP ports in the strict spec and per-cell capability gating
   (`packages/control/src/standaloneDesired.ts`,

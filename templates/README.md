@@ -29,12 +29,15 @@ and image references that stay on the declared upstream repository.
   container env vars. Outputs such as `host`, `port`, `user`, `password`, the
   connection URL and `cli` are mapped to bindable environment variables under
   `outputs.environment`.
-- `outputs.url.public` and `outputs.cli.public` are optional. Omit both when
-  the public endpoint cannot present a certificate the client can verify; the
-  API then reports `public: null` and keeps the client hint on the internal
-  form. MySQL omits them because public TCP is a raw host-port splice without
-  TLS termination, so a generated public string would carry the root password
-  over a downgradable channel.
+- PostgreSQL and MySQL use `unverifiedPublic` for both URL and CLI.
+  By default an active public port still returns `public: null` and the internal CLI.
+  To allow hints for all teams on this plane, set
+  `PLANE_UNVERIFIED_PUBLIC_HINTS=postgres,mysql` in the Compose environment
+  and recreate the plane service. List only the template IDs you need.
+  Clear the list and recreate the service to disable them. This does not open
+  ports, provision certificates or enforce TLS. Traffic may be unencrypted.
+  MySQL prompts for the password. Other templates with ordinary `public`
+  outputs are unaffected.
 - `smoke`: commands used by the weekly multi-architecture install check. They
   run inside the container, so `$PASSWORD` variables are expanded by the
   container shell.

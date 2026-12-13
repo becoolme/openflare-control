@@ -662,7 +662,8 @@ function templateConnectionOf(
     name,
     spec,
     exposed ? { address: exposed.address!, hostPort: exposed.hostPort } : null,
-    password
+    password,
+    process.env.PLANE_UNVERIFIED_PUBLIC_HINTS?.split(',').some((id) => id.trim() === templateId)
   )
 }
 

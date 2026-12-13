@@ -48,6 +48,7 @@ export interface TemplateOutput {
   readonly env?: string
   readonly internal?: string
   readonly public?: string
+  readonly unverifiedPublic?: string
 }
 
 export interface TemplateOutputs {
@@ -377,7 +378,8 @@ export function templateConnection(
   name: string,
   spec: Pick<ContainerSpec, 'env' | 'ports'>,
   publicEndpoint: { address: string; hostPort: number } | null,
-  password = '***'
+  password = '***',
+  allowUnverified = false
 ): TemplateConnection | null {
   const t = containerTemplate(templateId)
   if (!t) return null
@@ -397,22 +399,20 @@ export function templateConnection(
     database: database ?? '',
   }
   if (publicEndpoint) {
+    vars.publicAddress = publicEndpoint.address
     vars.publicHost = hostOf(publicEndpoint.address)
     vars.publicPort = String(publicEndpoint.hostPort)
   }
   const render = (template: string) =>
     template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
   const internal = render(t.outputs.url.internal ?? '')
-  // A template may deliberately omit the public form when the public
-  // endpoint cannot present a certificate the client can verify (MySQL, for
-  // example). Returning null keeps credentials and client hints on the
-  // internal form instead of rendering an empty string.
-  const publicUrl = publicEndpoint && t.outputs.url.public ? render(t.outputs.url.public) : null
+  const { url, cli: command } = t.outputs
+  const form = url.public ? 'public' : allowUnverified ? 'unverifiedPublic' : null
+  const pattern = form && url[form]
+  const publicUrl = publicEndpoint && pattern ? render(pattern) : null
   vars.internalUrl = internal
   if (publicUrl) vars.publicUrl = publicUrl
-  const cliTemplate =
-    publicUrl && t.outputs.cli.public ? t.outputs.cli.public : (t.outputs.cli.internal ?? '')
-  const cli = render(cliTemplate)
+  const cli = render((publicUrl && form ? command[form] : undefined) ?? command.internal ?? '')
   return { internal, public: publicUrl, cli }
 }
 

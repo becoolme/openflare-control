@@ -31,6 +31,7 @@ services:
     # Cells in this compose stack use the internal network; expose off-host
     # (PLANE_BIND=0.0.0.0) only behind TLS on a trusted network.
     environment:
+      PLANE_UNVERIFIED_PUBLIC_HINTS: '${PLANE_UNVERIFIED_PUBLIC_HINTS:-}'
       # Derived from the same required POSTGRES_PASSWORD the postgres service
       # consumes; this compose has no file-secret wiring, so the URL stays an
       # env value for the smoke-test shape only.
