@@ -4,10 +4,13 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
 import { readJson, readJsonOrEmpty } from './admin/context.js'
+import { createHash } from 'node:crypto'
 import {
   S3RequestError,
   completeMultipartUpload,
   createMultipartUpload,
+  deleteObject,
+  headObject,
   presignUploadPart,
 } from './s3Client.js'
 import {
@@ -127,6 +130,28 @@ async function audit(
   })
 }
 
+/** The multipart completion ETag S3 derives from the uploaded parts:
+ * md5 of the concatenated binary part md5s, suffixed with the part count.
+ * Because completion already validated every part ETag against the bytes
+ * actually uploaded, a matching composite proves the finished object is
+ * exactly the concatenation of those parts — no trailing or missing data. */
+export function expectedMultipartEtag(parts: readonly { n: number; etag: string }[]): string {
+  const concatenated = Buffer.concat(
+    parts.map((part) => {
+      const hex = part.etag.replace(/^"|"$/g, '')
+      if (!/^[0-9a-f]{32}$/i.test(hex)) {
+        throw new OfControlError(
+          400,
+          'part etags must be unchecksummed multipart md5s',
+          'OF_VOLUME_BACKUP_ETAG'
+        )
+      }
+      return Buffer.from(hex, 'hex')
+    })
+  )
+  return `"${createHash('md5').update(concatenated).digest('hex')}-${parts.length}"`
+}
+
 export function registerCellVolumeBackupRoutes(
   app: Hono,
   deps: VolumeBackupDeps,
@@ -176,11 +201,12 @@ export function registerCellVolumeBackupRoutes(
       const res = await deps.pool.query(
         `update plane_volume_backups
             set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
-                upload_completed_at=null, started_at=coalesce(started_at, now())
+                upload_completed_at=null, started_at=coalesce(started_at, now()),
+                declared_bytes=$5, declared_sha256=$6, declared_parts=$7
           where id=$1 and upload_id is not distinct from $4
             and status in ('PENDING','RUNNING','UPLOADING')
           returning id`,
-        [row.id, key, uploadId, row.upload_id ?? null]
+        [row.id, key, uploadId, row.upload_id ?? null, body.bytes, body.sha256, body.parts]
       )
       if (!res.rowCount) {
         // A concurrent start (or the op ending) won: give our upload back.
@@ -297,6 +323,22 @@ export function registerCellVolumeBackupRoutes(
           'OF_VOLUME_BACKUP_NO_DESTINATION'
         )
       }
+      // The completion must agree with what the cell declared when it opened
+      // the upload: the declaration is the value the op payload budgeted, and
+      // drifting from it means the cell is not uploading what it announced.
+      if (
+        row.declared_bytes !== null &&
+        row.declared_bytes !== undefined &&
+        (Number(row.declared_bytes) !== body.bytes ||
+          row.declared_sha256 !== body.sha256 ||
+          Number(row.declared_parts) !== body.parts.length)
+      ) {
+        throw new OfControlError(
+          409,
+          'complete must match the bytes/sha256/parts declared at start',
+          'OF_VOLUME_BACKUP_DECLARATION'
+        )
+      }
       try {
         await completeMultipartUpload(
           target.dest,
@@ -306,6 +348,33 @@ export function registerCellVolumeBackupRoutes(
         )
       } catch (error) {
         throw s3Failure(error)
+      }
+      // Independent measurement before anything is recorded: the object must
+      // exist with exactly the declared size, and its ETag must be the
+      // composite of the part ETags completion validated — otherwise the DONE
+      // ack would certify an object that is empty, truncated, oversized or
+      // not what the cell uploaded. A failed verification deletes the object
+      // so a retry starts clean instead of completing over bad bytes.
+      try {
+        const head = await headObject(target.dest, String(row.object_key))
+        const composite = expectedMultipartEtag(body.parts)
+        if (head.contentLength !== body.bytes) {
+          throw new OfControlError(
+            502,
+            `completed object size ${head.contentLength} does not match the declared ${body.bytes}`,
+            'OF_VOLUME_BACKUP_SIZE'
+          )
+        }
+        if (head.etag !== null && head.etag !== composite) {
+          throw new OfControlError(
+            502,
+            'completed object etag does not match the uploaded parts',
+            'OF_VOLUME_BACKUP_ETAG_MISMATCH'
+          )
+        }
+      } catch (error) {
+        await deleteObject(target.dest, String(row.object_key)).catch(() => undefined)
+        throw error
       }
       await deps.pool.query(
         `update plane_volume_backups set bytes=$2, sha256=$3, upload_completed_at=now()

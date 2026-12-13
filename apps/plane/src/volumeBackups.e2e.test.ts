@@ -185,7 +185,29 @@ maybe('container volume backups e2e', () => {
 
   const containerPath = (name = 'ctr-pg') => `/api/v1/cells/${CELL}/teams/vbteam/containers/${name}`
 
-  /** The cell side of a volume backup: start, complete one part, ack DONE. */
+  /** Upload real part bytes through the presigned URL flow, exactly as the
+   * cell does, and return the ETags the mock validated. */
+  async function uploadParts(
+    op: { id: string },
+    parts: readonly Buffer[]
+  ): Promise<{ n: number; etag: string }[]> {
+    const etags: { n: number; etag: string }[] = []
+    for (let index = 0; index < parts.length; index++) {
+      const n = index + 1
+      const presign = await call('POST', cellPath(op.id, `parts/${n}`), {}, cellHeaders)
+      expect(presign.status).toBe(200)
+      const put = await fetch(presign.body.data.url, {
+        method: 'PUT',
+        body: new Uint8Array(parts[index]!),
+      })
+      expect(put.status).toBe(200)
+      etags.push({ n, etag: put.headers.get('etag') ?? '' })
+    }
+    return etags
+  }
+
+  /** The cell side of a volume backup: start, upload one real part, complete
+   * it, ack DONE. */
   async function finishBackup(
     op: { id: string; seq: string },
     bytes = 10,
@@ -196,12 +218,13 @@ maybe('container volume backups e2e', () => {
       (await call('POST', cellPath(op.id, 'start'), { bytes, sha256: sha, parts: 1 }, cellHeaders))
         .status
     ).toBe(200)
+    const etags = await uploadParts(op, [Buffer.alloc(bytes, 0x61)])
     expect(
       (
         await call(
           'POST',
           cellPath(op.id, 'complete'),
-          { parts: [{ n: 1, etag: '"a"' }], bytes, sha256: sha },
+          { parts: etags, bytes, sha256: sha },
           cellHeaders
         )
       ).status
@@ -215,28 +238,129 @@ maybe('container volume backups e2e', () => {
     expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
   }
 
+  // Realistic in-memory S3 subset: multipart uploads store real part bytes,
+  // completion validates every part ETag against the uploaded bytes exactly
+  // like S3 does, assembles the object and derives its composite ETag, and
+  // HEAD/GET/DELETE then serve the assembled object. The verification chain
+  // in the plane is exercised for real — a completion the bytes cannot back
+  // produces an object whose size/etag genuinely disagree with the claims.
+  const s3Objects = new Map<string, { bytes: Buffer; etag: string }>()
+  const s3Uploads = new Map<string, { key: string; parts: Map<number, Buffer> }>()
+
   beforeAll(async () => {
     s3 = createServer((req, res) => {
       const u = new URL(req.url ?? '/', 'http://x')
       const call: S3Call = { method: req.method ?? '', path: u.pathname, query: u.search, body: '' }
       s3Calls.push(call)
-      req.setEncoding('utf8')
-      req.on('data', (chunk: string) => (call.body += chunk))
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => {
+        chunks.push(chunk)
+        call.body += chunk.toString('utf8')
+      })
       req.on('end', () => {
         if (s3Fail) {
           res.writeHead(500)
           res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
           return
         }
+        const body = Buffer.concat(chunks)
+        const key = u.pathname.replace(/^\/[^/]+/, '') // strip the bucket segment
         if (req.method === 'POST' && u.searchParams.has('uploads')) {
+          const uploadId = `up-${randomBytes(4).toString('hex')}`
+          s3Uploads.set(uploadId, { key, parts: new Map() })
           res.writeHead(200, { 'content-type': 'application/xml' })
           res.end(
-            `<InitiateMultipartUploadResult><UploadId>up-${randomBytes(4).toString('hex')}</UploadId></InitiateMultipartUploadResult>`
+            `<InitiateMultipartUploadResult><UploadId>${uploadId}</UploadId></InitiateMultipartUploadResult>`
           )
           return
         }
-        res.writeHead(req.method === 'DELETE' ? 204 : 200)
-        res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
+        if (req.method === 'PUT' && u.searchParams.has('partNumber')) {
+          const upload = s3Uploads.get(u.searchParams.get('uploadId') ?? '')
+          if (!upload) {
+            res.writeHead(404)
+            res.end('<Error><Code>NoSuchUpload</Code></Error>')
+            return
+          }
+          upload.parts.set(Number(u.searchParams.get('partNumber')), body)
+          res.writeHead(200, { etag: `"${createHash('md5').update(body).digest('hex')}"` })
+          res.end()
+          return
+        }
+        if (req.method === 'POST' && u.searchParams.has('uploadId')) {
+          const upload = s3Uploads.get(u.searchParams.get('uploadId') ?? '')
+          if (!upload) {
+            res.writeHead(404)
+            res.end('<Error><Code>NoSuchUpload</Code></Error>')
+            return
+          }
+          const requested = [
+            ...body
+              .toString('utf8')
+              .matchAll(/<PartNumber>(\d+)<\/PartNumber><ETag>"?([0-9a-f]+)"?<\/ETag>/g),
+          ]
+          const parts: Buffer[] = []
+          let valid = requested.length > 0
+          for (const [, n, etag] of requested) {
+            const part = upload.parts.get(Number(n))
+            if (!part || createHash('md5').update(part).digest('hex') !== etag) valid = false
+            else parts.push(part)
+          }
+          if (!valid) {
+            res.writeHead(400)
+            res.end('<Error><Code>InvalidPart</Code></Error>')
+            return
+          }
+          const assembled = Buffer.concat(parts)
+          const composite = `"${createHash('md5')
+            .update(Buffer.concat(parts.map((p) => createHash('md5').update(p).digest())))
+            .digest('hex')}-${parts.length}"`
+          s3Objects.set(key, { bytes: assembled, etag: composite })
+          s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
+          res.writeHead(200, { 'content-type': 'application/xml' })
+          res.end(
+            `<CompleteMultipartUploadResult><ETag>${composite}</ETag></CompleteMultipartUploadResult>`
+          )
+          return
+        }
+        if (req.method === 'HEAD') {
+          const object = s3Objects.get(key)
+          if (!object) {
+            res.writeHead(404)
+            res.end()
+            return
+          }
+          res.writeHead(200, {
+            'content-length': String(object.bytes.byteLength),
+            etag: object.etag,
+          })
+          res.end()
+          return
+        }
+        if (req.method === 'GET' && !u.searchParams.has('uploadId')) {
+          const object = s3Objects.get(key)
+          if (!object) {
+            res.writeHead(404)
+            res.end()
+            return
+          }
+          res.writeHead(200, { 'content-length': String(object.bytes.byteLength) })
+          res.end(object.bytes)
+          return
+        }
+        if (req.method === 'DELETE' && u.searchParams.has('uploadId')) {
+          s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
+          res.writeHead(204)
+          res.end()
+          return
+        }
+        if (req.method === 'DELETE') {
+          s3Objects.delete(key)
+          res.writeHead(204)
+          res.end()
+          return
+        }
+        res.writeHead(200)
+        res.end()
       })
     })
     await new Promise<void>((resolve) => s3.listen(0, '127.0.0.1', resolve))
@@ -610,13 +734,14 @@ maybe('container volume backups e2e', () => {
     expect(partUrl.searchParams.get('partNumber')).toBe('1')
     expect(partUrl.searchParams.get('X-Amz-Expires')).toBe('900')
 
+    const uploaded = await uploadParts(op, [Buffer.alloc(10, 0x61)])
     const unordered = await call(
       'POST',
       cellPath(op.id, 'complete'),
       {
         parts: [
-          { n: 2, etag: '"b"' },
-          { n: 1, etag: '"a"' },
+          { n: 2, etag: uploaded[0]!.etag },
+          { n: 1, etag: uploaded[0]!.etag },
         ],
         bytes: 10,
         sha256: SHA,
@@ -627,21 +752,21 @@ maybe('container volume backups e2e', () => {
     const complete = await call(
       'POST',
       cellPath(op.id, 'complete'),
-      { parts: [{ n: 1, etag: '"a"' }], bytes: 10, sha256: SHA },
+      { parts: uploaded, bytes: 10, sha256: SHA },
       cellHeaders
     )
     expect(complete.status).toBe(200)
     const repeat = await call(
       'POST',
       cellPath(op.id, 'complete'),
-      { parts: [{ n: 1, etag: '"a"' }], bytes: 10, sha256: SHA },
+      { parts: uploaded, bytes: 10, sha256: SHA },
       cellHeaders
     )
     expect(repeat.status).toBe(200)
     const conflict = await call(
       'POST',
       cellPath(op.id, 'complete'),
-      { parts: [{ n: 1, etag: '"a"' }], bytes: 11, sha256: SHA },
+      { parts: uploaded, bytes: 11, sha256: SHA },
       cellHeaders
     )
     expect(conflict.status).toBe(409)
@@ -696,6 +821,96 @@ maybe('container volume backups e2e', () => {
     expect(reads.length).toBeGreaterThan(0)
   })
 
+  it('rejects completions that drift from the start declaration or the real object', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    const op = await pendingOp('vol_pg')
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+    const uploaded = await uploadParts(op, [Buffer.alloc(10, 0x61)])
+
+    // Drifting bytes/sha256/part-count from the start declaration: refused
+    // before anything is recorded.
+    for (const drift of [
+      { parts: uploaded, bytes: 11, sha256: SHA },
+      { parts: uploaded, bytes: 10, sha256: SHA.replace(/^./, SHA[0] === 'a' ? 'b' : 'a') },
+      {
+        parts: [...uploaded, { n: 2, etag: uploaded[0]!.etag }],
+        bytes: 10,
+        sha256: SHA,
+      },
+    ]) {
+      const res = await call('POST', cellPath(op.id, 'complete'), drift, cellHeaders)
+      expect(res.status).toBe(409)
+      expect(res.body.error.code).toBe('OF_VOLUME_BACKUP_DECLARATION')
+    }
+
+    // The honest completion still lands afterwards — the refusals are
+    // pre-flight and leave the upload alive.
+    expect(
+      (
+        await call(
+          'POST',
+          cellPath(op.id, 'complete'),
+          { parts: uploaded, bytes: 10, sha256: SHA },
+          cellHeaders
+        )
+      ).status
+    ).toBe(200)
+    const done = await ack(op.seq, 'DONE', {
+      bytes: 10,
+      sha256: SHA,
+      stoppedContainer: false,
+      durationMs: 5,
+    })
+    expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
+  })
+
+  it('measures the completed object independently and deletes it on mismatch', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    const op = await pendingOp('vol_pg')
+    // The cell declares 10 bytes but uploads only 3: a compromised cell
+    // marking a short/corrupt object DONE. The completion chain itself is
+    // consistent — everything S3 validated agrees — yet the object does not
+    // measure up to the declaration.
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(200)
+    const short = await uploadParts(op, [Buffer.alloc(3, 0x61)])
+    // completion itself must still be structurally consistent, so the size
+    // lie is only visible to the independent measurement. Use the declared
+    // values in the completion body.
+    const objectKey = (
+      await pool.query(`select object_key from plane_volume_backups where op_id=$1`, [op.id])
+    ).rows[0].object_key
+    expect(objectKey).toBeTruthy()
+    // lie through a doctored part set: claim the short upload is the whole.
+    // The mock assembles exactly 3 bytes, so HEAD reports 3 != 10.
+    const res = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: short, bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(res.status).toBe(502)
+    expect(res.body.error.code).toBe('OF_VOLUME_BACKUP_SIZE')
+    // Nothing was recorded, and the bad object is gone rather than awaiting
+    // a retry that completes over it.
+    const { rows } = await pool.query(
+      `select upload_completed_at, bytes from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(rows[0].upload_completed_at).toBeNull()
+    expect(rows[0].bytes).toBeNull()
+    // The mock assembled exactly the short bytes; after the plane's cleanup
+    // delete the object is gone entirely.
+    expect(s3Objects.has('/' + objectKey)).toBe(false)
+    // The op cannot be acked DONE either — nothing completable exists.
+    const done = await ack(op.seq, 'DONE', {
+      bytes: 10,
+      sha256: SHA,
+      stoppedContainer: false,
+      durationMs: 5,
+    })
+    expect(done.body.data).toEqual({ acked: 0, malformed: 1 })
+  })
+
   it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {
     const startBody = await wireFixture('volume-backup-start-body.json')
     const completeBody = await wireFixture('volume-backup-complete-body.json')
@@ -713,18 +928,30 @@ maybe('container volume backups e2e', () => {
     const start = await call('POST', cellPath(op.id, 'start'), startBody, cellHeaders)
     expect(start.status).toBe(200)
     expect(start.body.data.partSizeBytes).toBe(WIRE_PART_BYTES)
-    for (let n = 1; n <= startBody.parts; n++) {
-      expect((await call('POST', cellPath(op.id, `parts/${n}`), {}, cellHeaders)).status).toBe(200)
+    // Upload real bytes through the presigned flow, then swap the validated
+    // ETags into the fixture-shaped completion body: the wire shape under
+    // test is the fixture's, while the object the plane verifies is real.
+    const realParts = await uploadParts(op, [
+      Buffer.alloc(WIRE_PART_BYTES, 0x61),
+      Buffer.alloc(WIRE_PART_BYTES, 0x62),
+      Buffer.alloc(WIRE_PART_BYTES, 0x63),
+    ])
+    const completedBody = {
+      ...completeBody,
+      parts: completeBody.parts.map((p: any, index: number) => ({
+        ...p,
+        etag: realParts[index]!.etag,
+      })),
     }
 
     s3Calls.length = 0
-    const complete = await call('POST', cellPath(op.id, 'complete'), completeBody, cellHeaders)
+    const complete = await call('POST', cellPath(op.id, 'complete'), completedBody, cellHeaders)
     expect(complete.status).toBe(200)
     // ETags reach S3 exactly as the runtime echoed them, quotes included.
     const [completeCall] = s3Calls.filter(
       (c) => c.method === 'POST' && c.query.includes('uploadId')
     )
-    for (const p of completeBody.parts) {
+    for (const p of completedBody.parts) {
       expect(completeCall!.body).toContain(
         `<Part><PartNumber>${p.n}</PartNumber><ETag>${p.etag}</ETag></Part>`
       )

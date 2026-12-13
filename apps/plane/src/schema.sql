@@ -4062,6 +4062,14 @@ create table if not exists plane_volume_backups (
 -- Protected restore points (issue #363): retention never deletes a protected
 -- backup, and protecting/unprotecting is audited. `protected_by` is the
 -- audit actor string captured at the time of the change.
+-- The cell declares bytes/sha256/part-count when it OPENS the multipart
+-- upload; complete and the op ack must agree with the declaration, and the
+-- completed object is independently measured (HeadObject) before the backup
+-- may finish. Without the persisted declaration the cell controlled every
+-- value the plane recorded.
+alter table plane_volume_backups add column if not exists declared_bytes bigint;
+alter table plane_volume_backups add column if not exists declared_sha256 text;
+alter table plane_volume_backups add column if not exists declared_parts integer;
 alter table plane_volume_backups
   add column if not exists protected boolean not null default false;
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
