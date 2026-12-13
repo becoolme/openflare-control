@@ -56,11 +56,16 @@ import {
 
 // Mirrors the plane's CLI_AUTH_EXCHANGE_PATH (apps/plane/src/admin/cliAuth.ts).
 const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
-// Mirrors the plane's step-up header and the updater proxy hook bound to the
-// `installation.update.start` action (apps/plane/src/admin/installationUpdate.ts).
+// Mirrors the plane's step-up header and the updater proxy hooks bound to the
+// installation.* actions (apps/plane/src/admin/installationUpdate.ts).
 const STEP_UP_HEADER = 'x-openflare-step-up'
 const STEP_UP_TOKEN = /^ofsu_[0-9a-f]{64}$/
-const UPDATE_START_STEP_UP_PATH = '/api/v1/system/update/start'
+const UPDATE_STEP_UP_PATHS = Object.freeze({
+  '/v1/update': '/api/v1/system/update/start',
+  '/v1/update-channel': '/api/v1/system/update/channel',
+  '/v1/edge-mode': '/api/v1/system/update/edge-mode',
+  '/v1/scale-zero': '/api/v1/system/update/scale-zero',
+})
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
@@ -175,8 +180,9 @@ const proxy = createProxy({
   planeUrl,
   adminToken,
   extraHeaders: { [LEGACY_BASIC_HEADER]: 'admin' },
+  trustProxy,
 })
-const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true })
+const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true, trustProxy })
 
 // Basic-auth browsers resend credentials cross-site. A custom header is not
 // something a simple cross-site form can add, so every ambient-privileged
@@ -248,15 +254,15 @@ const runPreUpgradeBackup = async () => {
 }
 
 /**
- * Ask the plane to enforce the `installation.update.start` step-up policy
- * before the pre-upgrade backup or the updater runs. The console proxy is not
- * a plane route, so the plane exposes a hook bound to that action; it answers
- * 403 `OF_STEP_UP_REQUIRED` (relayed unchanged so the console UI can confirm
- * and retry) unless the session proved a second factor within the grace
- * window or carries a single-use token bound to this session, action and
- * hook path. Returns false when the update must not proceed.
+ * Ask the plane to enforce the step-up policy of an updater mutation before
+ * the pre-upgrade backup or the updater runs. The console proxy is not a
+ * plane route, so the plane exposes one hook per action; it answers 403
+ * `OF_STEP_UP_REQUIRED` (relayed unchanged so the console UI can confirm and
+ * retry) unless the session proved a second factor within the grace window or
+ * carries a single-use token bound to this session, action and hook path.
+ * Returns false when the mutation must not proceed.
  */
-async function authorizeUpdateStart(req, res, sessionToken) {
+async function authorizeUpdateStepUp(req, res, sessionToken, stepUpPath) {
   if (!sessionToken) {
     // Deprecated Basic mode: the plane refuses such a login as soon as the
     // admin holds a second factor, and a factor is what a step-up proves.
@@ -265,7 +271,7 @@ async function authorizeUpdateStart(req, res, sessionToken) {
   const stepUp = req.headers[STEP_UP_HEADER]
   let upstream
   try {
-    upstream = await fetch(planeUrl + UPDATE_START_STEP_UP_PATH, {
+    upstream = await fetch(planeUrl + stepUpPath, {
       method: 'POST',
       headers: {
         authorization: `Session ${sessionToken}`,
@@ -323,11 +329,14 @@ async function serveUpdate(req, res, update, sessionToken) {
     )
     return
   }
-  if (update.upstream === '/v1/update') {
-    // A whole-installation upgrade or rollback is the `installation.update.start`
-    // step-up action. Check it before any backup work or updater call.
-    if (!(await authorizeUpdateStart(req, res, sessionToken))) return
+  const stepUpPath = UPDATE_STEP_UP_PATHS[update.upstream]
+  if (stepUpPath) {
+    // A channel, edge-mode, scale-zero or whole-installation update mutation
+    // is a step-up action. Check it before any backup work or updater call.
+    if (!(await authorizeUpdateStepUp(req, res, sessionToken, stepUpPath))) return
     delete req.headers[STEP_UP_HEADER]
+  }
+  if (update.upstream === '/v1/update') {
     const backup = await runPreUpgradeBackup()
     if (!backup.ok) {
       res.writeHead(409, { 'content-type': 'application/json' }).end(

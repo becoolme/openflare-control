@@ -484,6 +484,44 @@ cloudflare_validate_and_verify() {
   fi
 }
 
+# A zone name_server becomes the '@server' argument of the authoritative dig
+# probe, and dig interprets forms such as 'host#port'. Accept only a strict
+# IPv4 literal or a multi-label hostname (labels of letters/digits/hyphens),
+# rejecting '#', ':', whitespace/control, a leading '-', empty labels, and an
+# all-numeric final label (alternate IP spellings such as '999.1.1.1'), so a
+# hostile or corrupted Cloudflare response cannot steer dig to an
+# attacker-chosen host:port or option.
+cloudflare_name_server_syntax_valid() {
+  local value=$1
+  local host label last_label=''
+  local -a labels=()
+
+  [[ -n $value ]] || return 1
+  [[ $value != *[[:space:][:cntrl:]]* ]] || return 1
+  [[ $value != -* ]] || return 1
+  if ipv4_syntax_valid "$value"; then
+    return 0
+  fi
+
+  host=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
+  # One trailing dot is the FQDN root marker; a second one still leaves an
+  # empty final label below and is rejected.
+  [[ $host == *. ]] && host=${host%.}
+  ((${#host} >= 1 && ${#host} <= 253)) || return 1
+  [[ $host =~ ^[a-z0-9.-]+$ ]] || return 1
+  [[ $host != .* && $host != *. && $host != *..* ]] || return 1
+
+  IFS='.' read -r -a labels <<<"$host"
+  ((${#labels[@]} >= 2)) || return 1
+  for label in "${labels[@]}"; do
+    ((${#label} >= 1 && ${#label} <= 63)) || return 1
+    [[ $label =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || return 1
+    last_label=$label
+  done
+  [[ $last_label =~ ^[0-9]+$ ]] && return 1
+  return 0
+}
+
 cloudflare_lookup_zone_or_die() {
   local domain=$1
   local encoded encoded_domain body flat count zone_name zone_id status type paused name_server_count index name_server
@@ -528,9 +566,13 @@ cloudflare_lookup_zone_or_die() {
   CF_LOOKUP_ZONE_NAME=$domain
   CF_LOOKUP_ZONE_NAME_SERVERS=''
   name_server_count=$(json_array_count "$flat" '/result/0/name_servers')
+  ((name_server_count > 0)) || \
+    die_unavailable 'E_CLOUDFLARE_ZONE' "Cloudflare returned no name servers for $domain"
   for ((index = 0; index < name_server_count; index++)); do
     name_server=$(json_path_value "$flat" "/result/0/name_servers/$index" 2>/dev/null || true)
-    [[ -n $name_server ]] && CF_LOOKUP_ZONE_NAME_SERVERS+="$name_server"$'\n'
+    cloudflare_name_server_syntax_valid "$name_server" || \
+      die_unavailable 'E_CLOUDFLARE_ZONE' "Cloudflare returned an invalid name server for $domain"
+    CF_LOOKUP_ZONE_NAME_SERVERS+="$name_server"$'\n'
   done
 }
 
@@ -1581,6 +1623,9 @@ cloudflare_dig_authoritative_probe() {
   command_exists dig || return 1
   while IFS= read -r ns; do
     [[ -n $ns ]] || continue
+    # Defense in depth: zone lookup already validates every entry, but never
+    # hand dig a server value that is not a plain hostname or IPv4 literal.
+    cloudflare_name_server_syntax_valid "$ns" || continue
     output=$(dig @"$ns" +time=3 +tries=1 +noall +answer "$name" A 2>/dev/null) || continue
     [[ -n $output ]] || continue
     found=1

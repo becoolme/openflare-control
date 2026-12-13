@@ -39,8 +39,8 @@ const LFS_POINTER_PREFIX = Buffer.from('version https://git-lfs.github.com/spec/
 /**
  * @typedef {object} BuildContextLimits
  * @property {number} maxCompressedBytes compressed tar.gz byte cap
- * @property {number} maxExtractedBytes extracted (uncompressed file) byte cap
- * @property {number} maxEntries tar entry cap
+ * @property {number} maxExtractedBytes uncompressed file and metadata payload byte cap
+ * @property {number} maxEntries tar entry cap, including metadata headers
  */
 
 /**
@@ -281,7 +281,20 @@ async function* fileChunks(entry) {
 export async function packRepositoryContext(repoDir, sink, options = {}) {
   const limits = normalizeLimits(options)
   const root = resolve(repoDir)
-  const state = { entries: 0, extractedBytes: 0 }
+  const state = { entries: 0, budgetedObjects: 0, extractedBytes: 0, payloadBytes: 0 }
+  const chargeObject = () => {
+    state.budgetedObjects += 1
+    if (state.budgetedObjects > limits.maxEntries) {
+      throw tooLarge(`build context exceeds the ${limits.maxEntries}-entry cap`)
+    }
+  }
+  /** @param {number} bytes */
+  const chargePayload = (bytes) => {
+    state.payloadBytes += bytes
+    if (state.payloadBytes > limits.maxExtractedBytes) {
+      throw tooLarge(`build context exceeds the ${limits.maxExtractedBytes}-byte extracted cap`)
+    }
+  }
 
   /** @returns {AsyncGenerator<Buffer>} */
   async function* tarStream() {
@@ -292,14 +305,6 @@ export async function packRepositoryContext(repoDir, sink, options = {}) {
           step: 'pack',
         })
       }
-      state.entries += 1
-      if (state.entries > limits.maxEntries) {
-        throw tooLarge(`build context exceeds the ${limits.maxEntries}-entry cap`)
-      }
-      state.extractedBytes += entry.size
-      if (state.extractedBytes > limits.maxExtractedBytes) {
-        throw tooLarge(`build context exceeds the ${limits.maxExtractedBytes}-byte extracted cap`)
-      }
       const path = entry.path + (entry.kind === 'directory' ? '/' : '')
       const pax = []
       if (needsPax(path)) pax.push(paxRecord('path', path))
@@ -307,6 +312,8 @@ export async function packRepositoryContext(repoDir, sink, options = {}) {
         pax.push(paxRecord('linkpath', entry.linkname))
       if (pax.length > 0) {
         const data = Buffer.concat(pax)
+        chargeObject()
+        chargePayload(data.byteLength)
         yield tarHeader({
           name: `PaxHeaders/${index}`,
           kind: 'pax',
@@ -317,6 +324,10 @@ export async function packRepositoryContext(repoDir, sink, options = {}) {
         const dataPadding = paddingLength(data.byteLength)
         if (dataPadding) yield Buffer.alloc(dataPadding)
       }
+      state.entries += 1
+      chargeObject()
+      state.extractedBytes += entry.size
+      chargePayload(entry.size)
       yield tarHeader({
         name: needsPax(path) ? fallbackTarName(path) : path,
         kind: entry.kind,

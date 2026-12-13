@@ -238,9 +238,26 @@ describe('framework detection', () => {
     })
     expect(detection.framework).toBe('go')
     expect(detection.runtimeVersion).toBe('1.23')
-    expect(detection.build).toContain('./cmd/server')
+    expect(detection.build).toBe(`go build -trimpath -ldflags="-s -w" -o /out/app './cmd/server'`)
     expect(detection.evidence).toContain('cmd/server/main.go is the Go entry point')
   })
+
+  it.each(['server$(id)', 'server;id', 'server&&id', 'has space'])(
+    'does not use unsafe Go command directory name %s as shell input',
+    async (segment) => {
+      const detection = await detectApp({
+        files: [`cmd/${segment}/main.go`, 'go.mod'],
+        read: async () => 'module example.com/app\n\ngo 1.23\n',
+      })
+      expect(detection.framework).toBe('go')
+      expect(detection.confidence).toBe('low')
+      expect(detection.build).toBe(`go build -trimpath -ldflags="-s -w" -o /out/app '.'`)
+      expect(detection.build).not.toContain(segment)
+      expect(detection.evidence).toContain(
+        'unsafe Go command directory name; building the module root'
+      )
+    }
+  )
 
   it('detects a plain static site', async () => {
     const detection = await detectApp({

@@ -28,7 +28,7 @@ const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 const TOKEN = 'migration-replay-admin-token'
 
 function connectionFor(database: string) {
-  const u = new URL(databaseUrl!)
+  const u = new URL(databaseUrl ?? 'postgresql://skipped/')
   u.pathname = `/${database}`
   return u.toString()
 }

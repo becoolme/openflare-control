@@ -1022,6 +1022,50 @@ maybe('container volume backups e2e', () => {
     expect(rows[0].upload_completed_at).toBeNull()
   })
 
+  it('refuses start, parts and complete the moment the destination is disabled (#925)', async () => {
+    const run = await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    expect(run.status).toBe(202)
+    const op = await pendingOp('vol_pg')
+
+    // The mint-time gate passed: the destination was enabled when the op was
+    // created, and start succeeds while it still is.
+    const start = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(start.status).toBe(200)
+
+    // The operator disables the destination mid-flight.
+    await pool.query(`update plane_backup_destinations set enabled=false where id='dest1'`)
+
+    // Every further channel operation fails closed — no fresh part URLs are
+    // minted against a destination the operator withdrew.
+    const part = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(part.status).toBe(409)
+    expect(part.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+    const restart = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(restart.status).toBe(409)
+    expect(restart.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+    const complete = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      {
+        parts: [{ n: 1, etag: 'tag' }],
+        bytes: 10,
+        sha256: '0'.repeat(64),
+      },
+      cellHeaders
+    )
+    expect(complete.status).toBe(409)
+    expect(complete.body.error.code).toBe('OF_VOLUME_BACKUP_DESTINATION_DISABLED')
+
+    // Re-enabling resumes the channel for the same upload.
+    await pool.query(`update plane_backup_destinations set enabled=true where id='dest1'`)
+    expect((await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)).status).toBe(200)
+
+    // Suites in this file share one database: drop the unfinished backup so
+    // later tests counting host-change backups see their volumes alone.
+    await pool.query(`delete from plane_volume_backups where op_id=$1`, [op.id])
+    await pool.query(`delete from plane_cell_ops where id=$1`, [op.id])
+  })
+
   it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {
     const startBody = await wireFixture('volume-backup-start-body.json')
     const completeBody = await wireFixture('volume-backup-complete-body.json')

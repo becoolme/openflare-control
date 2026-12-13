@@ -74,11 +74,20 @@ export async function claimNextGitDeployment(
       `select d.*
          from plane_git_deployments d
          left join plane_git_connections gc on gc.connection_id=d.connection_id
+         left join plane_git_repositories b on b.binding_id=d.binding_id
+         left join plane_github_installations i on i.installation_id=b.installation_id
         where d.status='QUEUED' and (d.build_environment is null or $1::boolean)
           and (
             (d.provider='github' and d.connection_id is null)
             or (d.provider = any($2::text[]) and gc.status='ACTIVE' and gc.provider=d.provider)
           )
+          -- Stale-authorization fence: enqueue required an ACTIVE binding and
+          -- an ACTIVE installation/connection, and revocation after queueing
+          -- must not silently re-authorize the queued commit at claim time.
+          -- A deleted binding nulls binding_id (on delete set null), so the
+          -- join misses and the row stays queued exactly like a paused source.
+          and b.status='ACTIVE'
+          and coalesce(i.status, gc.status)='ACTIVE'
           and not exists (
             select 1
               from plane_git_deployments active

@@ -390,8 +390,8 @@ Every build gets explicit limits; the runner refuses to start without them.
 | Log output          | 2 MiB per stage | Runner capture cap and plane column bound  |
 | Image size          | 5 GiB           | Registry manifest/config check after push  |
 | Context, compressed | 100 MiB         | Upload API and streaming reader            |
-| Context, extracted  | 1 GiB           | Runner extraction cap                      |
-| Context entries     | 100,000         | Runner extraction cap                      |
+| Context, extracted  | 1 GiB           | Runner file and metadata payload cap       |
+| Context entries     | 100,000         | Runner archive-object cap                  |
 
 All limits are configurable by the operator, with hard upper bounds in code.
 A limit breach is a terminal `BUILD_LIMIT_EXCEEDED` or `BUILD_TIMEOUT` failure
@@ -477,8 +477,10 @@ BuildKit:
   outside the extraction root; never follow a symlink while writing a later
   entry.
 - Do not restore setuid, setgid or sticky bits. Apply a fixed owner and mode.
-- Cap total extracted bytes, entry count and path length before and during
-  extraction.
+- Cap total decompressed tar bytes, file and metadata payload bytes, archive
+  objects (including metadata headers and implicitly created ancestor
+  directories) and path length before and during extraction. Global PAX records
+  are additionally limited to 256 keys and 64 KiB in aggregate.
 - Remove the extraction directory after the build, on success or failure.
 
 ## 6. Build secrets

@@ -209,7 +209,8 @@
         "value": { "type": "string" },
         "env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
         "internal": { "type": "string" },
-        "public": { "type": "string" }
+        "public": { "type": "string" },
+        "unverifiedPublic": { "type": "string" }
       }
     }
   }

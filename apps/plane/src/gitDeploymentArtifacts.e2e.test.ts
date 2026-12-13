@@ -472,6 +472,68 @@ maybe('trusted-runner artifact deployment API', () => {
     expect(complete.body.data.job.status).toBe('SUCCEEDED')
   })
 
+  it('refuses activation when the binding is disabled after the claim', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`revoked-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    // Operator revokes the source mid-build, before activation.
+    await pool.query("update plane_git_repositories set status='DISABLED' where binding_id=$1", [
+      fixture.bindingId,
+    ])
+    const res = await deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('OF_GIT_DEPLOYMENT_SOURCE_REVOKED')
+    const [worker] = (
+      await pool.query('select active_version_id from plane_workers where id=$1', [
+        fixture.workerId,
+      ])
+    ).rows
+    expect(worker.active_version_id).toBeNull()
+    const [job] = (
+      await pool.query(
+        'select status, version_id from plane_git_deployments where deployment_id=$1',
+        [fixture.jobId]
+      )
+    ).rows
+    expect(job.version_id).toBeNull()
+  })
+
+  it('refuses activation when the GitHub installation is suspended after the claim', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`suspended-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    await pool.query(
+      "update plane_github_installations set status='SUSPENDED' where installation_id=$1",
+      [fixture.installationId]
+    )
+    const res = await deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('OF_GIT_DEPLOYMENT_SOURCE_REVOKED')
+    const [worker] = (
+      await pool.query('select active_version_id from plane_workers where id=$1', [
+        fixture.workerId,
+      ])
+    ).rows
+    expect(worker.active_version_id).toBeNull()
+  })
+
+  it('still activates a job whose source stayed active, and pauses rather than blocks uploads', async () => {
+    // Positive control: the revocation fence does not fire for an active
+    // source, mirroring the main activation test's deploy step.
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`active-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    const res = await deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    expect(res.status).toBe(201)
+    expect(res.body.data.activated).toBe(true)
+  })
+
   it('fails closed when a manual activation overtakes the in-flight deployment baseline', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')
@@ -760,6 +822,41 @@ maybe('trusted-runner artifact deployment API', () => {
     const dateUpload = await raw('PUT', datePath, impossibleDate.bytes)
     expect(dateUpload.status).toBe(400)
     expect(dateUpload.body.error.code).toBe('OF_GIT_ARTIFACT_BUNDLE_INVALID')
+  })
+
+  it('rejects oversized valid-digest bundles before the verification rebuild', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    // One module one byte over the 64 MiB per-module cap, with an otherwise
+    // fully valid digest: verification would accept this document, so the
+    // rejection can only come from the byte caps. The specific cap message
+    // proves the cheap pre-flight fired — the post-rebuild semantic pass
+    // reports oversized modules only with the generic message.
+    const oversized = buildRuntimeBundle({
+      mainModule: 'main.js',
+      modules: [{ name: 'main.js', type: 'esModule', text: 'a'.repeat(64 * 1024 * 1024 + 1) }],
+      compatibilityDate: '2024-01-01',
+    })
+    const modulePath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${oversized.digest}`
+    const moduleUpload = await raw('PUT', modulePath, oversized.bytes)
+    expect(moduleUpload.status).toBe(400)
+    expect(moduleUpload.body.error.code).toBe('OF_GIT_ARTIFACT_BUNDLE_INVALID')
+    expect(moduleUpload.body.error.message).toContain('per-module limit')
+
+    // Two modules each under the per-module cap but over the 64 MiB total.
+    const half = 'b'.repeat(33 * 1024 * 1024)
+    const totalOversized = buildRuntimeBundle({
+      mainModule: 'main.js',
+      modules: [
+        { name: 'main.js', type: 'esModule', text: half },
+        { name: 'second.js', type: 'esModule', text: half },
+      ],
+      compatibilityDate: '2024-01-01',
+    })
+    const totalPath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${totalOversized.digest}`
+    const totalUpload = await raw('PUT', totalPath, totalOversized.bytes)
+    expect(totalUpload.status).toBe(400)
+    expect(totalUpload.body.error.message).toContain('total limit')
   })
 
   it('requires exact activation input instead of management-API defaults', async () => {
