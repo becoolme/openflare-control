@@ -1157,6 +1157,14 @@ async function insertContainerForBuild(
   name: string,
   create: CreateContainerWithBuild
 ): Promise<void> {
+  // Callers hold the per-team project lock, which the team deletion also
+  // takes before recounting and removing the team — so under the lock the
+  // team either still exists or never will again. Re-prove it here: the
+  // route-level requireTeam ran before this transaction began, and without
+  // the recheck a creation whose critical section starts after a committed
+  // deletion would orphan the container into the reusable team id.
+  const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
+  if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
   await assertTcpPortsSupported(client, cell, create.spec)
   const [worker] = await rows(
     client,
@@ -1907,6 +1915,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           beforeCellLock: containerLock(team, cell, body.name),
         },
         async (client) => {
+          // Same team-deletion race proof as insertContainerForBuild: this
+          // runs under the per-team project lock the deletion holds while
+          // recounting, so a committed deletion must surface here instead of
+          // leaving an orphaned container behind.
+          const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
+          if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
           await assertCapability(client, cell)
           await assertTcpPortsSupported(client, cell, spec)
           const [worker] = await rows(
