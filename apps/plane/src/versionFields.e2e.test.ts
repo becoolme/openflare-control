@@ -414,6 +414,15 @@ maybe('version-scoped fields', () => {
     ).toBe(400)
     expect((await create(`collision-${suffix}`, { versionMetadata: 'GREETING' })).status).toBe(400)
     expect((await create(`long-tag-${suffix}`, { tag: 'x'.repeat(129) })).status).toBe(400)
+    // Each exported class drives one plane_do_classes insert inside the deploy
+    // transaction, so the alias array is capped like durableObjectClasses.
+    expect(
+      (
+        await create(`too-many-classes-${suffix}`, {
+          exportedClassNames: Array.from({ length: 65 }, (_, index) => `Class${index}`),
+        })
+      ).status
+    ).toBe(400)
     expect((await create(`bad-base-${suffix}`, { assetsBasePath: '/blog' })).status).toBe(400)
     expect((await create(`escaped-base-${suffix}`, { assetsBasePath: '/%62log/' })).status).toBe(
       400
