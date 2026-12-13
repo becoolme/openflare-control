@@ -27,6 +27,41 @@ dataset = "${EXAMPLE_DATASET}"
 
 // worker
 env.AE.writeDataPoint({ indexes: ['key'], blobs: ['path'], doubles: [1] })`
+interface DeclaredDataset {
+  dataset: string
+  workers: string[]
+}
+// Datasets declared by the team's Worker bindings (active versions). A
+// declared dataset may still be empty; free-form names stay allowed.
+const { data: declaredData, pending: declaredPending } = useLazyAsyncData(
+  () => `ae-datasets:${activeCell.value}:${activeTeam.value}`,
+  async (): Promise<DeclaredDataset[]> => {
+    if (!activeCell.value || !activeTeam.value || !enabled.value) return []
+    const cell = encodeURIComponent(activeCell.value)
+    const team = encodeURIComponent(activeTeam.value)
+    const res = await consoleApi<{ datasets: DeclaredDataset[] }>(
+      `/api/v1/cells/${cell}/analytics/datasets?teamId=${team}`
+    )
+    return res.datasets
+  },
+  { watch: [activeCell, activeTeam] }
+)
+const declared = computed(() => declaredData.value ?? [])
+function escapeRegExp(v: string) {
+  return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+function pickDataset(name: string) {
+  const previous = dataset.value
+  dataset.value = name
+  if (previous && previous !== name)
+    sql.value = sql.value.replace(new RegExp(`\\b${escapeRegExp(previous)}\\b`, 'g'), name)
+}
+// Swap the placeholder for the first declared dataset until the user edits.
+watch(declared, (list) => {
+  const untouched =
+    dataset.value === EXAMPLE_DATASET && sql.value === `SELECT blob1, double1\nFROM ${EXAMPLE_DATASET}\nLIMIT 100`
+  if (untouched && list[0]) pickDataset(list[0].dataset)
+})
 interface Op {
   status: string
   result?: { rows_json?: string; rows?: number; truncated?: boolean } | null
@@ -73,9 +108,15 @@ async function run() {
     <section v-if="!enabled" class="card" style="padding:18px"><strong>Analytics Engine is not enabled on the active cell.</strong><p class="muted">The page requires the cell capability <span class="mono">analyticsEngine=true</span>.</p></section>
     <template v-else>
       <section class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
-        <label style="display:flex;gap:8px;align-items:center">Dataset <input v-model="dataset" class="mono" style="max-width:260px"></label>
+        <label style="display:flex;gap:8px;align-items:center">Dataset <input v-model="dataset" class="mono" list="ae-declared-datasets" style="max-width:260px"></label>
+        <datalist id="ae-declared-datasets"><option v-for="d in declared" :key="d.dataset" :value="d.dataset" /></datalist>
+        <div v-if="declared.length" data-testid="ae-declared" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px">
+          <span class="muted">Declared by your Workers:</span>
+          <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="`Bound by ${d.workers.join(', ')}`" style="padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--fg)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
+        </div>
+        <div v-else-if="!declaredPending && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
         <textarea v-model="sql" class="mono" rows="8" style="width:100%;resize:vertical" spellcheck="false" />
-        <div><UiButton :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>
+        <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>
         <div v-if="error" role="alert" style="color:var(--err)">{{ error }}</div>
       </section>
       <section class="card" style="padding:0;overflow:auto">

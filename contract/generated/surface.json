@@ -284,6 +284,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/analytics/datasets"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/analytics/ops"
     },
     {

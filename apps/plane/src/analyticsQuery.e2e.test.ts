@@ -142,4 +142,42 @@ maybe('analytics query e2e', () => {
     expect(single.body.data.op.status).toBe('DONE')
     expect(single.body.data.op.result.rows).toBe(1)
   })
+
+  it("lists datasets declared by the team's active worker versions", async () => {
+    const other = `ot-${suffix}`.slice(0, 63)
+    expect((await call('POST', '/api/v1/teams', { teamId: other, name: 'Other' })).status).toBe(201)
+    const worker = async (t: string, name: string, bindings: unknown[], active = true) => {
+      const id = `${t}/${cell}/${name}`
+      const version = `${name}-v-${suffix}`
+      await pool.query(
+        'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+        [id, t, cell, name]
+      )
+      await pool.query(
+        `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+         values ($1,$2,$3,$4,$5)`,
+        [version, id, 'a'.repeat(64), version, { bindings }]
+      )
+      if (active)
+        await pool.query('update plane_workers set active_version_id=$1 where id=$2', [version, id])
+    }
+    const ae = (name: string, dataset: string) => ({
+      name,
+      type: 'ANALYTICS_ENGINE',
+      resourceId: dataset,
+    })
+    await worker(team, 'api', [ae('AE', 'requests'), { name: 'KV', type: 'KV', resourceId: 'kv1' }])
+    await worker(team, 'cron', [ae('AE', 'requests'), ae('JOBS', 'jobs')])
+    await worker(team, 'draft', [ae('AE', 'not_active')], false)
+    await worker(other, 'api', [ae('AE', 'other_team')])
+
+    const res = await call('GET', `${base}/analytics/datasets?teamId=${team}`)
+    expect(res.status).toBe(200)
+    expect(res.body.data.datasets).toEqual([
+      { dataset: 'jobs', workers: ['cron'] },
+      { dataset: 'requests', workers: ['api', 'cron'] },
+    ])
+    expect((await call('GET', `${base}/analytics/datasets?teamId=no-such-team`)).status).toBe(404)
+    expect((await call('GET', `${base}/analytics/datasets`)).status).toBe(400)
+  })
 })
