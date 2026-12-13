@@ -479,22 +479,45 @@ installer_prepare_tls_ca_bundle_or_die() {
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_PREFLIGHT_DEPENDENCY' "unable to read system CA bundle: $system_bundle"
   fi
-  for pem in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
-    [[ -f $pem && -r $pem && ! -L $pem ]] || \
-      die_input 'E_ACME_INPUT' "staged ACME CA certificate is unavailable: $pem"
-    if ! { printf '\n'; cat "$pem"; printf '\n'; } >>"$tmp" 2>/dev/null; then
-      rm -f -- "$tmp" 2>/dev/null || true
-      die_unavailable 'E_CONFIG_WRITE' "unable to append staged ACME CA certificate to TLS bundle: $pem"
-    fi
-  done
   chmod 600 "$tmp" 2>/dev/null || \
     die_unavailable 'E_CONFIG_WRITE' "unable to chmod TLS CA bundle: $tmp"
   mv -f -- "$tmp" "$bundle" 2>/dev/null || \
     die_unavailable 'E_CONFIG_WRITE' "unable to publish TLS CA bundle: $bundle"
 
+  # The general-purpose bundle is system roots only. Staged ACME CA
+  # certificates join a separate ACME-scoped bundle: trusting them for
+  # arbitrary downloads (Docker repository keys, sigstore, release assets)
+  # would let whoever planted the CA interpose on those hosts (#1026).
   INSTALLER_TLS_CA_BUNDLE=$bundle
   INSTALLER_CURL_CA_ARGS=(--cacert "$bundle")
   INSTALLER_OPENSSL_CA_ARGS=(-CAfile "$bundle")
+
+  local acme_bundle="$INSTALLER_TMPDIR/installer-acme-ca-bundle.pem"
+  if ((${#INSTALLER_ACME_CA_HOST_CERTIFICATES[@]} > 0)); then
+    tmp="$acme_bundle.tmp.$$"
+    if ! cat "$bundle" >"$tmp" 2>/dev/null; then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_PREFLIGHT_DEPENDENCY' "unable to read system CA bundle copy: $bundle"
+    fi
+    for pem in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
+      [[ -f $pem && -r $pem && ! -L $pem ]] || \
+        die_input 'E_ACME_INPUT' "staged ACME CA certificate is unavailable: $pem"
+      if ! { printf '\n'; cat "$pem"; printf '\n'; } >>"$tmp" 2>/dev/null; then
+        rm -f -- "$tmp" 2>/dev/null || true
+        die_unavailable 'E_CONFIG_WRITE' "unable to append staged ACME CA certificate to TLS bundle: $pem"
+      fi
+    done
+    chmod 600 "$tmp" 2>/dev/null || \
+      die_unavailable 'E_CONFIG_WRITE' "unable to chmod ACME TLS CA bundle: $tmp"
+    mv -f -- "$tmp" "$acme_bundle" 2>/dev/null || \
+      die_unavailable 'E_CONFIG_WRITE' "unable to publish ACME TLS CA bundle: $acme_bundle"
+  else
+    acme_bundle=$bundle
+  fi
+
+  INSTALLER_ACME_TLS_CA_BUNDLE=$acme_bundle
+  INSTALLER_ACME_CURL_CA_ARGS=(--cacert "$acme_bundle")
+  INSTALLER_ACME_OPENSSL_CA_ARGS=(-CAfile "$acme_bundle")
 }
 
 # Resolve Traefik/lego caServerName semantics for a curl probe: connect to the

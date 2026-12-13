@@ -111,6 +111,9 @@ preflight_http_connectivity() {
   installer_prepare_tls_ca_bundle_or_die
   curl_args=("${INSTALLER_CURL_CA_ARGS[@]}")
   if [[ -n $server_name ]]; then
+    # The ACME probe is the one download allowed to trust staged ACME CA
+    # certificates; everything else verifies against system roots only.
+    curl_args=("${INSTALLER_ACME_CURL_CA_ARGS[@]}")
     installer_acme_ca_curl_target_or_die "$url" "$server_name"
     url=$INSTALLER_ACME_CURL_URL
     if [[ -n $INSTALLER_ACME_CURL_CONNECT_TO ]]; then

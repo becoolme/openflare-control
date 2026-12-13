@@ -1301,7 +1301,7 @@ edge_certificate_inspect() {
   installer_prepare_tls_ca_bundle_or_die
   if ! edge_openssl s_client \
       -connect 127.0.0.1:443 -servername "$host" -verify_return_error \
-      -verify_hostname "$host" "${INSTALLER_OPENSSL_CA_ARGS[@]}" \
+      -verify_hostname "$host" "${INSTALLER_ACME_OPENSSL_CA_ARGS[@]}" \
       </dev/null >"$scan" 2>"$err"; then
     EDGE_CERT_OUTPUT="$(cat "$out" "$err" "$xerr" 2>/dev/null || true)"
     return 1

@@ -2802,17 +2802,29 @@ test_acme_ca_pem_copy_pipeline() {
   installer_prepare_tls_ca_bundle_or_die
   local staged_cert_marker
   staged_cert_marker=$(sed -n '2p' "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}")
-  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
-    test_fail 'installer TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
+  # Scope separation (#1026): the general download bundle is system roots
+  # only — the staged ACME CA bytes live exclusively in the ACME-scoped
+  # bundle used by the ACME probe and the origin-certificate verification.
+  if grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE"; then
+    test_fail 'staged ACME CA bytes leaked into the general download bundle'; return 1; fi
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_ACME_TLS_CA_BUNDLE" || {
+    test_fail 'ACME-scoped TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
   assert_eq 600 "$(file_mode "$INSTALLER_TLS_CA_BUNDLE")" 'installer TLS bundle mode' || return 1
+  assert_eq 600 "$(file_mode "$INSTALLER_ACME_TLS_CA_BUNDLE")" 'ACME TLS bundle mode' || return 1
+  [[ ${INSTALLER_CURL_CA_ARGS[1]} == "$INSTALLER_TLS_CA_BUNDLE" ]] || {
+    test_fail 'general curl args do not point at the system-only bundle'; return 1; }
+  [[ ${INSTALLER_ACME_CURL_CA_ARGS[1]} == "$INSTALLER_ACME_TLS_CA_BUNDLE" ]] || {
+    test_fail 'ACME curl args do not point at the augmented bundle'; return 1; }
+  [[ ${INSTALLER_ACME_OPENSSL_CA_ARGS[1]} == "$INSTALLER_ACME_TLS_CA_BUNDLE" ]] || {
+    test_fail 'ACME openssl args do not point at the augmented bundle'; return 1; }
 
   # The operator path is validation/input only. Mutating or deleting it after
   # validation must not change the bytes later published into the config root.
   printf 'mutated after validation\n' >"$pem_one"
   rm -f -- "$pem_two"
   installer_prepare_tls_ca_bundle_or_die
-  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
-    test_fail 'TLS bundle changed after operator PEM mutation/deletion'; return 1; }
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_ACME_TLS_CA_BUNDLE" || {
+    test_fail 'ACME TLS bundle changed after operator PEM mutation/deletion'; return 1; }
   prepare_config_layout
   write_env_configuration
 
@@ -6397,6 +6409,8 @@ doctor_test_run() {
     installer_prepare_tls_ca_bundle_or_die() {
       INSTALLER_CURL_CA_ARGS=()
       INSTALLER_OPENSSL_CA_ARGS=()
+      INSTALLER_ACME_CURL_CA_ARGS=()
+      INSTALLER_ACME_OPENSSL_CA_ARGS=()
     }
     installer_controlled_docker() {
       local IFS=' '
