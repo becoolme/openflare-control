@@ -22,6 +22,7 @@ import {
 } from 'openflare-control'
 import type { VersionBody } from './workerVersionSchemas.js'
 import { type AdminDeps, sha256 } from './context.js'
+import { assertContainerCredentialScopes } from './registryCredentials.js'
 import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVersionLocks.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
 
@@ -540,6 +541,13 @@ export async function createVersionInTransaction(
       )
     }
   }
+
+  // Credential-carrying images must stay inside the credential's
+  // registry/repository scope at admission, not just when a standalone
+  // container resolves them — otherwise the plane signs a pull the team
+  // credential was never granted for. Runs after the capability gate so a
+  // cell without containerRegistryCredentials keeps its coarser 409.
+  await assertContainerCredentialScopes(deps, client, owner.team_id, containers)
 
   const envNames = new Set<string>()
   const claimEnvName = (name: string, source: string): void => {

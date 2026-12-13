@@ -197,6 +197,102 @@ maybe('containers API e2e', () => {
     ).toBe(0)
   })
 
+  it('refuses container images outside their registry credential scope (#912)', async () => {
+    await createWorker(cell, team, 'scoped')
+    const path = versionsPath(cell, team, 'scoped')
+    const created = await call('POST', `/api/v1/teams/${team}/registry-credentials`, {
+      name: 'hub',
+      registry: 'registry.example.com',
+      username: 'bot',
+      password: 'pat-1',
+      repositoryPrefix: 'team/',
+    })
+    expect(created.status).toBe(201)
+    const ref = created.body.data.credentialRef as string
+
+    // Out-of-prefix image naming the credential: refused at admission.
+    const escaped = await call(
+      'POST',
+      path,
+      containerVersion(`sc-escape-${suffix}`, [
+        {
+          className: 'Sandbox',
+          schedulingPolicy: 'default',
+          imageName: `registry.example.com/other/app@sha256:${'a'.repeat(64)}`,
+          imageCredentialRef: ref,
+        },
+      ])
+    )
+    expect(escaped.status).toBe(422)
+    expect(escaped.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // Unknown refs are refused rather than silently carried unsigned.
+    const unknown = await call(
+      'POST',
+      path,
+      containerVersion(`sc-unknown-${suffix}`, [
+        {
+          className: 'Sandbox',
+          schedulingPolicy: 'default',
+          imageName: IMAGE,
+          imageCredentialRef: 'rc_000000000000000000000000',
+        },
+      ])
+    )
+    expect(unknown.status).toBe(422)
+    expect(unknown.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_NOT_FOUND')
+
+    // namedImages on the durable_object policy go through the same gate.
+    const named = await call(
+      'POST',
+      path,
+      containerVersion(`sc-named-${suffix}`, [
+        {
+          className: 'Sandbox',
+          schedulingPolicy: 'durable_object',
+          namedImages: [
+            {
+              name: 'sidecar',
+              image: `registry.example.com/other/sidecar@sha256:${'b'.repeat(64)}`,
+              credentialRef: ref,
+            },
+          ],
+        },
+      ])
+    )
+    expect(named.status).toBe(422)
+    expect(named.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+
+    // In-scope images pass admission with the credential attached.
+    const admitted = await call(
+      'POST',
+      path,
+      containerVersion(`sc-ok-${suffix}`, [
+        {
+          className: 'Sandbox',
+          schedulingPolicy: 'default',
+          imageName: IMAGE,
+          imageCredentialRef: ref,
+        },
+      ])
+    )
+    expect(admitted.status).toBe(201)
+
+    // Activation revalidates: narrow the credential scope after admission and
+    // the stored version can no longer activate.
+    await pool.query(
+      `update plane_registry_credentials set repository_prefix='team/sub/' where credential_ref=$1`,
+      [ref]
+    )
+    const activate = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/scoped/versions/sc-ok-${suffix}/activate`,
+      {}
+    )
+    expect(activate.status).toBe(422)
+    expect(activate.body.error.code).toBe('OF_REGISTRY_CREDENTIAL_SCOPE')
+  })
+
   it('stores, publishes and lists an active version’s containers', async () => {
     await createWorker(cell, team, 'sandbox')
     await createWorker(otherCell, team, 'elsewhere')
@@ -307,11 +403,23 @@ maybe('containers API e2e', () => {
   it('gates deploy and activation on the cell’s container capabilities', async () => {
     await createWorker(cell, team, 'gated')
     const path = versionsPath(cell, team, 'gated')
+    // Credential-carrying images must now resolve against a real team
+    // credential (#912): mint one scoped to the IMAGE fixture's repository.
+    const cred = await call('POST', `/api/v1/teams/${team}/registry-credentials`, {
+      name: 'gate-fixture',
+      registry: 'registry.example.com',
+      username: 'bot',
+      password: 'pat-fixture',
+      repositoryPrefix: 'team/',
+    })
+    expect(cred.status).toBe(201)
     const durableObjectImages = [
       {
         className: 'Sandbox',
         schedulingPolicy: 'durable_object',
-        namedImages: [{ name: 'runner', image: IMAGE, credentialRef: 'ghcr-pull' }],
+        namedImages: [
+          { name: 'runner', image: IMAGE, credentialRef: cred.body.data.credentialRef },
+        ],
       },
     ]
     try {
@@ -418,9 +526,9 @@ maybe('containers API e2e', () => {
       image: null,
       namedImages: [{ name: 'runner', image: IMAGE, registryCredential: true }],
     })
-    expect(JSON.stringify(gated.body)).not.toContain('ghcr-pull')
+    expect(JSON.stringify(gated.body)).not.toMatch(/rc_[0-9a-f]{24}/)
     const listed = await call('GET', detailPath)
-    expect(JSON.stringify(listed.body)).not.toContain('ghcr-pull')
+    expect(JSON.stringify(listed.body)).not.toMatch(/rc_[0-9a-f]{24}/)
   })
 
   it('deploys the container template on a cell with the containers capability', async () => {
