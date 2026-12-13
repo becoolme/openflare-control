@@ -160,6 +160,8 @@ test('executeBackup refuses a hostile id or kind before touching the filesystem'
       stateDir: join(dir, 'state'),
       pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
       ageRecipients: [],
+      // Explicit plaintext opt-in, so this test exercises only its own rule.
+      allowPlaintext: true,
       ageBin: 'age',
     }
 
@@ -227,6 +229,8 @@ exit 1
       stateDir: join(dir, 'state'),
       pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
       ageRecipients: [],
+      // Explicit plaintext opt-in, so this test exercises only its own rule.
+      allowPlaintext: true,
       ageBin: 'age',
     }
 
