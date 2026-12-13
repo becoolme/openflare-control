@@ -56,6 +56,11 @@ import {
 
 // Mirrors the plane's CLI_AUTH_EXCHANGE_PATH (apps/plane/src/admin/cliAuth.ts).
 const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
+// Mirrors the plane's step-up header and the updater proxy hook bound to the
+// `installation.update.start` action (apps/plane/src/admin/installationUpdate.ts).
+const STEP_UP_HEADER = 'x-openflare-step-up'
+const STEP_UP_TOKEN = /^ofsu_[0-9a-f]{64}$/
+const UPDATE_START_STEP_UP_PATH = '/api/v1/system/update/start'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
@@ -242,7 +247,64 @@ const runPreUpgradeBackup = async () => {
   return { ok: false, error: 'pre-upgrade backup timed out after 8 minutes' }
 }
 
-async function serveUpdate(req, res, update) {
+/**
+ * Ask the plane to enforce the `installation.update.start` step-up policy
+ * before the pre-upgrade backup or the updater runs. The console proxy is not
+ * a plane route, so the plane exposes a hook bound to that action; it answers
+ * 403 `OF_STEP_UP_REQUIRED` (relayed unchanged so the console UI can confirm
+ * and retry) unless the session proved a second factor within the grace
+ * window or carries a single-use token bound to this session, action and
+ * hook path. Returns false when the update must not proceed.
+ */
+async function authorizeUpdateStart(req, res, sessionToken) {
+  if (!sessionToken) {
+    // Deprecated Basic mode: the plane refuses such a login as soon as the
+    // admin holds a second factor, and a factor is what a step-up proves.
+    return true
+  }
+  const stepUp = req.headers[STEP_UP_HEADER]
+  let upstream
+  try {
+    upstream = await fetch(planeUrl + UPDATE_START_STEP_UP_PATH, {
+      method: 'POST',
+      headers: {
+        authorization: `Session ${sessionToken}`,
+        'x-openflare-console-request': '1',
+        ...(typeof stepUp === 'string' && STEP_UP_TOKEN.test(stepUp)
+          ? { [STEP_UP_HEADER]: stepUp }
+          : {}),
+      },
+      redirect: 'manual',
+    })
+  } catch {
+    sendJson(res, 503, {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+    return false
+  }
+  if (upstream.ok) {
+    await upstream.body?.cancel()
+    return true
+  }
+  const result = await readBoundedResponseJson(upstream, 64 * 1024, 'step-up response').catch(
+    () => null
+  )
+  if (!result) {
+    sendJson(res, 502, {
+      data: null,
+      error: {
+        code: 'PLANE_UNAVAILABLE',
+        message: 'the control plane returned an invalid response',
+      },
+    })
+    return false
+  }
+  sendJson(res, upstream.status, result)
+  return false
+}
+
+async function serveUpdate(req, res, update, sessionToken) {
   // The update target itself still requires exact release confirmation
   // server-side; the custom header keeps the proxied mutation non-ambient.
   if (update.mutation && !hasConsoleRequestHeader(req)) {
@@ -262,6 +324,10 @@ async function serveUpdate(req, res, update) {
     return
   }
   if (update.upstream === '/v1/update') {
+    // A whole-installation upgrade or rollback is the `installation.update.start`
+    // step-up action. Check it before any backup work or updater call.
+    if (!(await authorizeUpdateStart(req, res, sessionToken))) return
+    delete req.headers[STEP_UP_HEADER]
     const backup = await runPreUpgradeBackup()
     if (!backup.ok) {
       res.writeHead(409, { 'content-type': 'application/json' }).end(
@@ -586,7 +652,7 @@ async function handleSessionRequest(req, res, url) {
         })
       }
       if (who.pending) return sendSecondFactorRequired(res)
-      return serveUpdate(req, res, update)
+      return serveUpdate(req, res, update, token)
     }
     req.headers.authorization = `Session ${token}`
     return scopedProxy(req, res, target)

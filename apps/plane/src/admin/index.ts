@@ -73,6 +73,7 @@ import { registerAudit } from './audit.js'
 import { registerStepUp } from './stepUp.js'
 import { stepUpMiddleware } from '../stepUp/enforce.js'
 import { registerSystemAdvisories } from './systemAdvisories.js'
+import { registerInstallationUpdate } from './installationUpdate.js'
 import {
   OPENAPI_PATH,
   buildOpenApiDocument,
@@ -243,6 +244,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)
   registerSystemAdvisories(app, normalizedDeps)
+  registerInstallationUpdate(app)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member
   // credential may read it). Built lazily from the final route table.

@@ -562,6 +562,11 @@ maybe('console backend e2e (real plane + real console server)', () => {
       await pool.query("update plane_mfa_totp set last_step=null where principal_kind='admin'")
       return hotp(base32Decode(secret), totpStep(Date.now())) as string
     }
+    // Dummy privileged updater behind a second console. Nothing may reach it
+    // before the installation.update.start step-up is satisfied.
+    let updater: ReturnType<typeof createServer> | undefined
+    let updaterHits: string[] = []
+    let updaterConsolePort = 0
     try {
       const owner = await signIn(consolePort)
       // Enrolling asks for the password again.
@@ -680,11 +685,61 @@ maybe('console backend e2e (real plane + real console server)', () => {
         expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
       }
 
+      // The in-panel updater: `POST /api/update/start` is the
+      // installation.update.start step-up action and must be refused before
+      // the pre-upgrade backup or the privileged updater is touched.
+      const updaterHitsLocal: string[] = []
+      updaterHits = updaterHitsLocal
+      updater = createServer((req, res) => {
+        updaterHitsLocal.push(`${req.method} ${req.url}`)
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{}}')
+      })
+      await new Promise<void>((r) => updater!.listen(0, '127.0.0.1', r))
+      const updaterPort = (updater.address() as { port: number }).port
+      const withUpdater = await startConsole({
+        OPENFLARE_UPDATER_URL: `http://127.0.0.1:${updaterPort}`,
+        OPENFLARE_UPDATER_TOKEN: 'console-e2e-updater-token',
+      })
+      extraConsoles.push(withUpdater.proc)
+      updaterConsolePort = withUpdater.port
+      const updateStart = (headers: Record<string, string> = {}) =>
+        fetch(`http://127.0.0.1:${updaterConsolePort}/api/update/start`, {
+          method: 'POST',
+          headers: { ...json, ...csrf, cookie: rotated, ...headers },
+          body: JSON.stringify({ targetVersion: '9.9.9', confirmTarget: '9.9.9' }),
+        })
+
+      // A pending backup makes an accidental bypass fail fast instead of
+      // waiting for a runner; the request must not replace or add to it.
+      const pendingBackup = `ce2e-pending-${suffix}`
+      await pool.query(
+        `insert into plane_backup_jobs (id, kind, status) values ($1, 'manual', 'pending')`,
+        [pendingBackup]
+      )
+      // Sign-in verification opened the grace window; start it expired.
+      await pool.query('update plane_console_sessions set step_up_at=null where id_hash=$1', [
+        createHash('sha256').update(rotated.slice('of_session='.length)).digest('hex'),
+      ])
+      const updateRefused = await updateStart()
+      expect(updateRefused.status).toBe(403)
+      expect((await updateRefused.json()).error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'installation.update.start',
+        mode: 'grace',
+        resource: '/api/v1/system/update/start',
+      })
+      expect(updaterHitsLocal).toEqual([])
+      expect(
+        (await pool.query('select id, status from plane_backup_jobs order by requested_at')).rows
+      ).toEqual([{ id: pendingBackup, status: 'pending' }])
+      await pool.query('delete from plane_backup_jobs where id=$1', [pendingBackup])
+
       // Step-up through the console: the confirmation keeps the session
       // cookie as it is and hands back the single-use token for an
       // `always` action, which the proxy forwards with the retried request.
       await pool.query(
-        `insert into plane_step_up_policy (id, actions) values (1, '{"audit.read":"always"}')
+        `insert into plane_step_up_policy (id, actions)
+         values (1, '{"audit.read":"always","installation.update.start":"always"}')
          on conflict (id) do update set actions = excluded.actions`
       )
       const refused = await nav('/api/v1/audit-events', { cookie: rotated })
@@ -717,6 +772,49 @@ maybe('console backend e2e (real plane + real console server)', () => {
       // The session itself is unchanged.
       expect((await nav('/api/v1/cells', { cookie: rotated })).status).toBe(200)
 
+      // `always` still asks after a fresh grace proof. A single-use token
+      // bound to the hook passes the plane; forwarded through the console it
+      // lets the update start reach the pre-upgrade backup, still before the
+      // updater.
+      const updateAsked = await updateStart()
+      expect(updateAsked.status).toBe(403)
+      expect((await updateAsked.json()).error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'installation.update.start',
+        mode: 'always',
+        resource: '/api/v1/system/update/start',
+      })
+      expect(updaterHits).toEqual([])
+      let recoveryIndex = 1
+      const mintUpdate = async () => {
+        const res = await post('/api/v1/auth/verify', rotated, {
+          purpose: 'step_up',
+          method: 'recovery',
+          code: confirmedBody.recoveryCodes[recoveryIndex++],
+          action: 'installation.update.start',
+          resource: '/api/v1/system/update/start',
+        })
+        expect(res.status).toBe(200)
+        return (await res.json()).data.stepUpToken as string
+      }
+      const updateToken = await mintUpdate()
+      const hookPass = (token: string) =>
+        post('/api/v1/system/update/start', rotated, {}, { ...csrf, 'x-openflare-step-up': token })
+      const hookResponse = await hookPass(updateToken)
+      expect(hookResponse.status, await hookResponse.text()).toBe(200)
+      // Single use.
+      expect((await hookPass(updateToken)).status).toBe(403)
+      const pendingAgain = `ce2e-pending2-${suffix}`
+      await pool.query(
+        `insert into plane_backup_jobs (id, kind, status) values ($1, 'manual', 'pending')`,
+        [pendingAgain]
+      )
+      const forwarded = await updateStart({ 'x-openflare-step-up': await mintUpdate() })
+      expect(forwarded.status).toBe(409)
+      expect((await forwarded.json()).error.code).toBe('PRE_UPGRADE_BACKUP_FAILED')
+      expect(updaterHits).toEqual([])
+      await pool.query('delete from plane_backup_jobs where id=$1', [pendingAgain])
+
       // Legacy Basic cannot carry the second factor: refused for pages,
       // the updater and the proxied API alike.
       const legacy = await startConsole({ CONSOLE_LEGACY_BASIC_AUTH: 'true' })
@@ -730,6 +828,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
       expect((await viaBasic('/workers')).status).toBe(401)
       expect((await viaBasic('/api/update/status')).status).toBe(401)
     } finally {
+      updater?.close()
+      await pool.query("delete from plane_backup_jobs where id like 'ce2e-pending%'")
       await pool.query('delete from plane_step_up_policy')
       await pool.query("delete from plane_mfa_recovery_codes where principal_kind='admin'")
       await pool.query("delete from plane_mfa_totp where principal_kind='admin'")
