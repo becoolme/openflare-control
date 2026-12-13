@@ -251,6 +251,49 @@ for (const [label, entry, pattern] of [
   })
 }
 
+test('archive member count beyond the bound is rejected before extraction', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    // The honest fixture carries ten members; a bound below that must refuse
+    // the archive before a single byte is written, and nothing may extract.
+    const result = f.run([f.archive, '--sha256', sha], { RESTORE_ARCHIVE_MAX_MEMBERS: '5' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /exceeds the member count bound of 5/)
+    assert.match(result.stderr, /not a valid or safe backup archive/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('archive inflation beyond the uncompressed size bound is rejected before extraction', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    // The fixture payload inflates well past 100 uncompressed bytes while
+    // its gzip stream stays small — the compression ratio is the attack.
+    const result = f.run([f.archive, '--sha256', sha], { RESTORE_ARCHIVE_MAX_BYTES: '100' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /inflates beyond the uncompressed size bound of 100 bytes/)
+    assert.match(result.stderr, /not a valid or safe backup archive/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('honest archives pass the default extraction bounds', () => {
+  const f = fixture()
+  try {
+    const sha = f.writeArchive()
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.equal(result.status, 0, result.stderr)
+  } finally {
+    f.cleanup()
+  }
+})
+
 function checksumPairFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-restore-checksum-'))
   const archive = join(dir, 'backup.tar.gz')
