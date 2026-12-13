@@ -141,6 +141,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
     secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/link':
     secretUnavailable,
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link':
+    secretUnavailable,
 
   // Team authorization settings (member container-deploy permission) and the
   // audit log. The audit list endpoint also serves the full CSV/NDJSON export

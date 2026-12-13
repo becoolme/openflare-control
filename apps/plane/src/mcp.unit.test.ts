@@ -284,6 +284,22 @@ describe('MCP operation access policy', () => {
     }
   })
 
+  it('refuses the container preview link that decrypts the access token', () => {
+    // Regression: the Worker sibling preview-link was denied while the
+    // container twin stayed dispatchable, handing the agent the decrypted
+    // preview bearer token inside accessUrl.
+    const concrete = resolveManagementRoute(
+      policy.routes,
+      'POST',
+      '/api/v1/cells/cell-1/teams/team-1/containers/app-1/git-deploy/previews/prev-1/link'
+    )
+    expect(concrete).toEqual({
+      method: 'POST',
+      path: '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link',
+    })
+    expect(isMcpOperationDenied(policy, concrete!.method, concrete!.path)).toBe(true)
+  })
+
   it('fails closed for excluded operations without x-mcp: true and for undocumented routes', () => {
     const synthetic = mcpAccessPolicyFromOpenApi(app, {
       openapi: '3.1.0',

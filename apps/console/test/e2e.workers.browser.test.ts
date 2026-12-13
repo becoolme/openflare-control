@@ -838,7 +838,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     })
     const workerId = `${team}:${name}`
     let seq = 0
-    const t0 = Date.parse('2026-12-01T00:00:00.000Z')
+    const t0 = Date.now() - 3_600_000
     async function seedRun(at: number, outcome: string) {
       h.seedLogs(cell, [
         {
