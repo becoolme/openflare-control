@@ -46,3 +46,73 @@ describe('runtime bundle format', () => {
     ).toThrow()
   })
 })
+describe('runtime bundle resource ceilings', () => {
+  const mod = (name: string, text: string) => ({ type: 'text' as const, name, text })
+
+  it('bounds canonicalJson nesting depth instead of recursing without limit (#890)', () => {
+    let nested: unknown = 'x'
+    for (let i = 0; i < 200; i += 1) nested = [nested]
+    expect(() => canonicalJson(nested)).toThrow(/unsupported canonical JSON value/)
+
+    let shallow: unknown = 'x'
+    for (let i = 0; i < 100; i += 1) shallow = [shallow]
+    expect(() => canonicalJson(shallow)).not.toThrow()
+  })
+
+  it('rejects module lists above the protocol count before hashing (#862)', () => {
+    const modules = Array.from({ length: 1025 }, (_, i) => mod(`m${i}.js`, 'x'))
+    expect(() =>
+      buildRuntimeBundle({
+        mainModule: 'm0.js',
+        modules,
+        compatibilityDate: '2025-01-01',
+      })
+    ).toThrow(/1024/)
+  })
+
+  it('rejects module content above the per-module and total decoded budgets (#862)', () => {
+    expect(() =>
+      buildRuntimeBundle({
+        mainModule: 'big.js',
+        modules: [mod('big.js', 'x'.repeat(64 * 1024 * 1024 + 1))],
+        compatibilityDate: '2025-01-01',
+      })
+    ).toThrow(/exceeds/)
+
+    expect(() =>
+      buildRuntimeBundle({
+        mainModule: 'a.js',
+        modules: [
+          mod('a.js', 'x'.repeat(40 * 1024 * 1024)),
+          mod('b.js', 'y'.repeat(40 * 1024 * 1024)),
+        ],
+        compatibilityDate: '2025-01-01',
+      })
+    ).toThrow(/exceeds/)
+  })
+
+  it('rejects oversized stored documents and module floods before parsing in verify (#862)', () => {
+    // A valid digest-shaped input whose document is far above any legitimate
+    // bundle is refused before JSON.parse.
+    const huge = new Uint8Array(96 * 1024 * 1024 + 1)
+    expect(verifyRuntimeBundle('f'.repeat(64), huge)).toBe(false)
+
+    const flood = {
+      schemaVersion: 1,
+      digest: 'f'.repeat(64),
+      mainModule: 'm0.js',
+      compatibilityDate: '2025-01-01',
+      modules: Array.from({ length: 1025 }, (_, i) => mod(`m${i}.js`, 'x')),
+    }
+    expect(verifyRuntimeBundle('f'.repeat(64), Buffer.from(JSON.stringify(flood)))).toBe(false)
+  })
+
+  it('still accepts bundles within the ceilings', () => {
+    const built = buildRuntimeBundle({
+      mainModule: 'main.js',
+      modules: [mod('main.js', 'export default {}'), mod('dep.js', 'export const x = 1')],
+      compatibilityDate: '2025-01-01',
+    })
+    expect(verifyRuntimeBundle(built.digest, built.bytes)).toBe(true)
+  })
+})
