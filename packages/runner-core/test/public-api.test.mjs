@@ -251,6 +251,44 @@ test('bounded process execution captures output without a shell and enforces out
   assert.equal(Buffer.byteLength(noisy.stdout) + Buffer.byteLength(noisy.stderr) <= 64, true)
 })
 
+test('timeout kills the whole process group instead of orphaning pipe-holding descendants', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('process-group signalling is POSIX-only')
+    return
+  }
+  // #983: the background subshell inherits the stdout pipe. Killing only the
+  // direct child leaves the descendant alive, the pipe pinned open and the
+  // close event — and therefore the runner — hanging forever. The marker file
+  // proves the descendant never survived long enough to write it.
+  const dir = await mkdtemp(join(tmpdir(), 'procgroup-test-'))
+  const marker = join(dir, 'grandchild-survived')
+  const runner = new SpawnProcessRunner()
+  const outcome = await Promise.race([
+    runner.run('sh', ['-c', `( sleep 3 ; touch '${marker}' ) & wait`], { timeoutMs: 300 }),
+    new Promise((resolve) => setTimeout(() => resolve('hung'), 8000)),
+  ])
+  try {
+    assert.notEqual(
+      outcome,
+      'hung',
+      'run() must settle even when a descendant pins the stdio pipes open'
+    )
+    if (outcome === 'hung') return
+    assert.equal(outcome.timedOut, true)
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    assert.equal(
+      await stat(marker).then(
+        () => true,
+        () => false
+      ),
+      false,
+      'the descendant must die with the process group instead of completing orphaned work'
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('stage captures redact registered and build-secret material before storage', () => {
   const runnerSecret = 'runner-secret-0123456789abcdef'
   const buildSecret = 'build-secret-0123456789abcdef'
