@@ -1,10 +1,15 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { applyClientIpMode } from './logstore/clientIp.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
-import { LogStore, dayForTs } from './logstore/store.js'
+import {
+  LogStore,
+  MAX_LOG_DAYS_PER_BATCH,
+  MAX_OPEN_LOG_DB_HANDLES,
+  dayForTs,
+} from './logstore/store.js'
 import { parsePushRecords } from './logstore/push.js'
 import { remaskRequestBody, sanitizeRequestBody } from './logstore/requestBody.js'
 import { TailHub, tailMatches } from './logstore/tail.js'
@@ -165,15 +170,196 @@ describe('LogStore', () => {
     }
   })
 
+  it('does not leak another team\u2019s outcome into an invocation summary', () => {
+    const f = fixture()
+    try {
+      const tsMs = now + 20
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({
+          seq: 1,
+          teamId: 'team-a',
+          workerId: 'team-a:api',
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          tsMs,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url: 'https://team-a.example/request-a',
+            cpuMs: 2,
+            wallMs: 20,
+            scriptVersion: 'v-a',
+            clientIp: '203.0.113.10',
+            geo: { country: 'DE', asn: 64500 },
+          },
+        }),
+      ])
+      // Written second, so this row has the higher id at the same millisecond
+      // and must not be picked up for team-a's group.
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({
+          seq: 2,
+          teamId: 'team-b',
+          workerId: 'team-b:api',
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'error',
+          status: 502,
+          tsMs,
+          meta: {
+            trigger: 'scheduled',
+            method: 'POST',
+            url: 'https://team-b.example/request-b',
+            cpuMs: 9,
+            wallMs: 99,
+            scriptVersion: 'v-b',
+            clientIp: '203.0.113.99',
+            geo: { country: 'FR', asn: 64599 },
+          },
+        }),
+      ])
+
+      const teamA = f.store.invocationPage({ teamIds: ['team-a'], limit: 10 })
+      expect(teamA.invocations).toHaveLength(1)
+      expect(teamA.invocations[0]).toMatchObject({
+        invocationId: 'inv-shared',
+        teamId: 'team-a',
+        workerId: 'team-a:api',
+        cellId: 'cell-a',
+        trigger: 'http',
+        method: 'GET',
+        url: 'https://team-a.example/request-a',
+        status: 200,
+        outcome: 'ok',
+        cpuMs: 2,
+        wallMs: 20,
+        scriptVersion: 'v-a',
+        clientIp: '203.0.113.10',
+        country: 'DE',
+        asn: 64500,
+      })
+      expect(teamA.invocations[0]!.url).not.toContain('team-b')
+      expect(teamA.invocations[0]!.clientIp).not.toBe('203.0.113.99')
+
+      const teamB = f.store.invocationPage({ teamIds: ['team-b'], limit: 10 })
+      expect(teamB.invocations).toHaveLength(1)
+      expect(teamB.invocations[0]).toMatchObject({
+        teamId: 'team-b',
+        url: 'https://team-b.example/request-b',
+        status: 502,
+        outcome: 'error',
+        clientIp: '203.0.113.99',
+        country: 'FR',
+      })
+
+      // Without a team filter the two groups are still separate, and each
+      // group must carry its own outcome fields.
+      const all = f.store.invocationPage({ limit: 10 }).invocations
+      expect(all).toHaveLength(2)
+      expect(all.find((row) => row.teamId === 'team-a')?.url).toBe(
+        'https://team-a.example/request-a'
+      )
+      expect(all.find((row) => row.teamId === 'team-b')?.url).toBe(
+        'https://team-b.example/request-b'
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('scopes the outcome lookup to the invocation group worker and cell', () => {
+    const f = fixture()
+    try {
+      const tsMs = now + 20
+      const outcomeRecord = (overrides: Partial<LogWriteRecord>, url: string): LogWriteRecord =>
+        record({
+          invocationId: 'inv-shared',
+          kind: 'outcome',
+          outcome: 'ok',
+          status: 200,
+          tsMs,
+          ...overrides,
+          meta: {
+            trigger: 'http',
+            method: 'GET',
+            url,
+            clientIp: url.includes('first') ? '203.0.113.10' : '203.0.113.99',
+          },
+        })
+      f.store.writeBatch('cell-a', 'boot-1', [
+        outcomeRecord({ seq: 1 }, 'https://first.example/request'),
+      ])
+      // Same team, same invocation id and millisecond, but a different
+      // worker (written later, so it has the higher id). It must not supply
+      // the outcome fields for the first worker's group either.
+      f.store.writeBatch('cell-a', 'boot-1', [
+        outcomeRecord({ seq: 2, workerId: 'team-a:other' }, 'https://second.example/request'),
+      ])
+
+      // A worker-scoped query (as a worker token makes) must get its own
+      // worker's outcome, not the later row from the other worker.
+      const workerPage = f.store.invocationPage({
+        teamIds: ['team-a'],
+        workerIds: ['team-a:api'],
+        limit: 10,
+      })
+      expect(workerPage.invocations).toHaveLength(1)
+      expect(workerPage.invocations[0]).toMatchObject({
+        workerId: 'team-a:api',
+        cellId: 'cell-a',
+        url: 'https://first.example/request',
+        clientIp: '203.0.113.10',
+      })
+
+      // Same worker as the first row, but on a different cell.
+      f.store.writeBatch('cell-b', 'boot-1', [
+        outcomeRecord({ seq: 3 }, 'https://third.example/request'),
+      ])
+
+      const cellAPage = f.store.invocationPage({
+        teamIds: ['team-a'],
+        workerIds: ['team-a:api'],
+        cellId: 'cell-a',
+        limit: 10,
+      })
+      expect(cellAPage.invocations).toHaveLength(1)
+      expect(cellAPage.invocations[0]).toMatchObject({
+        cellId: 'cell-a',
+        url: 'https://first.example/request',
+        clientIp: '203.0.113.10',
+      })
+
+      const cellBPage = f.store.invocationPage({
+        teamIds: ['team-a'],
+        workerIds: ['team-a:api'],
+        cellId: 'cell-b',
+        limit: 10,
+      })
+      expect(cellBPage.invocations).toHaveLength(1)
+      expect(cellBPage.invocations[0]).toMatchObject({
+        cellId: 'cell-b',
+        url: 'https://third.example/request',
+      })
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('deletes expired and over-cap UTC day files', () => {
-    const f = fixture({ retentionDays: 7, maxBytes: 0 })
+    // Write with retention disabled, then maintain with a 7-day window: the
+    // ingest bound now refuses records that are already expired, so the
+    // expired file has to be seeded the way a pre-existing deployment would
+    // have produced it.
+    const f = fixture({ retentionDays: 0, maxBytes: 0 })
     try {
       f.store.writeBatch('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 9 * DAY }),
         record({ seq: 2, tsMs: now - 2 * DAY }),
         record({ seq: 3, tsMs: now }),
       ])
-      const report = f.store.maintain()
+      const report = f.store.maintain({ retentionDays: 7 })
       expect(report.deletedFiles).toBeGreaterThanOrEqual(1)
       expect(dayForTs(now - 9 * DAY) < dayForTs(now - 7 * DAY)).toBe(true)
       const remaining = f.store
@@ -270,9 +456,128 @@ describe('LogStore', () => {
       f.cleanup()
     }
   })
+
+  it('refuses a push batch that would create hundreds of past day files', () => {
+    const f = fixture({ retentionDays: 7 })
+    try {
+      // The attacker path from the issue: a cell token posts 500 records
+      // whose tsMs values name 500 distinct past days. Parsing must refuse
+      // every one before the store allocates a day file or handle for it.
+      const attackerRecords = Array.from({ length: 500 }, (_, i) => ({
+        workerId: 'team-a:api',
+        seq: i + 1,
+        tsMs: now - (i + 30) * DAY,
+        message: 'backdated',
+      }))
+      const parsed = parsePushRecords(attackerRecords, () => 'team-a', {
+        now: () => now,
+        retentionDays: 7,
+      })
+      expect(parsed.records).toEqual([])
+      expect(parsed.malformed).toHaveLength(500)
+      expect(parsed.malformed[0]!.reason).toMatch(/retention/)
+      const written = f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      expect(written).toEqual([])
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('drops out-of-retention and far-future records at write time', () => {
+    const f = fixture({ retentionDays: 7 })
+    try {
+      const written = f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: now - 30 * DAY }),
+        record({ seq: 2, tsMs: now + 30 * DAY }),
+        record({ seq: 3, tsMs: now }),
+      ])
+      expect(written.map((row) => row.seq)).toEqual([3])
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toEqual([
+        `${dayForTs(now)}.db`,
+      ])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('caps the distinct days opened by one batch to the newest days', () => {
+    const f = fixture({ retentionDays: 365 })
+    try {
+      const batch = Array.from({ length: 20 }, (_, i) =>
+        record({ seq: i + 1, tsMs: now - i * DAY })
+      )
+      const written = f.store.writeBatch('cell-a', 'boot-1', batch)
+      expect(written).toHaveLength(MAX_LOG_DAYS_PER_BATCH)
+      expect(new Set(written.map((row) => row.day)).size).toBe(MAX_LOG_DAYS_PER_BATCH)
+      expect(written.map((row) => row.seq).sort((a, b) => a - b)).toEqual(
+        Array.from({ length: MAX_LOG_DAYS_PER_BATCH }, (_, i) => i + 1)
+      )
+      expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toHaveLength(
+        MAX_LOG_DAYS_PER_BATCH
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('evicts least-recently-used day handles beyond the open cap', () => {
+    const f = fixture({ retentionDays: 365 })
+    try {
+      const openHandles = () => (f.store as unknown as { dbs: Map<string, unknown> }).dbs.size
+      const daysToTouch = MAX_OPEN_LOG_DB_HANDLES + 4
+      for (let i = 0; i < daysToTouch; i++) {
+        f.store.writeBatch('cell-a', 'boot-1', [
+          record({ seq: i + 1, tsMs: now - i * DAY, message: `day-${i}` }),
+        ])
+        expect(openHandles()).toBeLessThanOrEqual(MAX_OPEN_LOG_DB_HANDLES)
+      }
+      // Eviction closes the handle, not the file: the oldest day touched
+      // still reads back (reopening on demand) and stays within the cap.
+      const oldest = now - (daysToTouch - 1) * DAY
+      const page = f.store.query({
+        teamIds: ['team-a'],
+        since: oldest,
+        until: oldest + DAY - 1,
+        limit: 10,
+      })
+      expect(page.logs.map((row) => row.message)).toEqual([`day-${daysToTouch - 1}`])
+      expect(openHandles()).toBeLessThanOrEqual(MAX_OPEN_LOG_DB_HANDLES)
+    } finally {
+      f.cleanup()
+    }
+  })
 })
 
 describe('push parsing and tail hub', () => {
+  it('rejects tsMs older than the retention window and accepts its first day', () => {
+    // now is 2026-01-10T12:00Z with a 7-day retention, so maintenance keeps
+    // the 2026-01-03 day file; records before that day start are refused.
+    const cutoffDayStart = Date.parse('2026-01-03T00:00:00Z')
+    const parsed = parsePushRecords(
+      [
+        { workerId: 'team-a:api', seq: 1, tsMs: cutoffDayStart - 1, message: 'too old' },
+        { workerId: 'team-a:api', seq: 2, tsMs: cutoffDayStart, message: 'boundary' },
+        { workerId: 'team-a:api', seq: 3, tsMs: now - 30 * DAY, message: 'backdated' },
+      ],
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
+    )
+    expect(parsed.records.map((row) => row.seq)).toEqual([2])
+    expect(parsed.malformed).toEqual([
+      { index: 0, reason: 'tsMs is older than the log retention window' },
+      { index: 2, reason: 'tsMs is older than the log retention window' },
+    ])
+    // Retention 0 means keep forever, so the lower bound is disabled there.
+    const forever = parsePushRecords(
+      [{ workerId: 'team-a:api', seq: 1, tsMs: now - 30 * DAY, message: 'old but kept' }],
+      () => 'team-a',
+      { now: () => now, retentionDays: 0 }
+    )
+    expect(forever.malformed).toEqual([])
+    expect(forever.records.map((row) => row.seq)).toEqual([1])
+  })
+
   it('redacts URL query values and drops non-allowlisted headers', () => {
     const parsed = parsePushRecords(
       [
@@ -287,7 +592,8 @@ describe('push parsing and tail hub', () => {
           },
         },
       ],
-      () => 'team-a'
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
     expect(parsed.records[0]!.meta?.url).not.toContain('secret')
@@ -363,7 +669,8 @@ describe('push parsing and tail hub', () => {
           },
         },
       ],
-      () => 'team-a'
+      () => 'team-a',
+      { now: () => now, retentionDays: 7 }
     )
     expect(parsed.malformed).toEqual([])
     const stored = parsed.records[0]!.meta!.requestBody as {
@@ -512,7 +819,7 @@ describe('push parsing and tail hub', () => {
         },
       ],
       () => 'team-a',
-      { requestBodyMode: 'off' }
+      { requestBodyMode: 'off', now: () => now, retentionDays: 7 }
     )
     expect((parsed.records[0]!.meta!.requestBody as { reason?: string }).reason).toBe('disabled')
   })

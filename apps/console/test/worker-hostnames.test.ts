@@ -381,6 +381,7 @@ describe('tlsStateView', () => {
       ['cert-expired', 'renewal'],
       ['cert-mismatch', 'does not point at this edge'],
       ['cert-untrusted', 'not point at this edge'],
+      ['blocked', 'non-public'],
     ]
     for (const [kind, needle] of cases) {
       const view = tlsStateView(

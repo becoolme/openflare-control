@@ -414,6 +414,15 @@ maybe('version-scoped fields', () => {
     ).toBe(400)
     expect((await create(`collision-${suffix}`, { versionMetadata: 'GREETING' })).status).toBe(400)
     expect((await create(`long-tag-${suffix}`, { tag: 'x'.repeat(129) })).status).toBe(400)
+    // Each exported class drives one plane_do_classes insert inside the deploy
+    // transaction, so the alias array is capped like durableObjectClasses.
+    expect(
+      (
+        await create(`too-many-classes-${suffix}`, {
+          exportedClassNames: Array.from({ length: 65 }, (_, index) => `Class${index}`),
+        })
+      ).status
+    ).toBe(400)
     expect((await create(`bad-base-${suffix}`, { assetsBasePath: '/blog' })).status).toBe(400)
     expect((await create(`escaped-base-${suffix}`, { assetsBasePath: '/%62log/' })).status).toBe(
       400
@@ -948,6 +957,47 @@ maybe('version-scoped fields', () => {
     )
     const legacy = await deploy(legacyName)
     expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
+  })
+  it('refuses R2 bindings on a cell without the r2 capability', async () => {
+    // #991: a version carrying an R2 binding must not be admitted onto a
+    // cell that reports no R2 backend — the unbacked binding would render
+    // into the signed snapshot and fail the shared cell's config load.
+    const target = 'r2cap-' + suffix
+    const root = '/api/v1/cells/' + target
+    const workerPath = root + '/teams/' + target + '/workers/app'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    const bucket = (
+      await call('POST', root + '/r2/buckets', { teamId: target, bucketName: target })
+    ).body.data.bucket
+    const deploy = () =>
+      call('POST', workerPath + '/deploy-source', {
+        bindings: [{ name: 'BUCKET', type: 'R2', resourceId: target }],
+        modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+      })
+    await store.recordCellCapabilities(target, { cron: true, assets: true })
+    const refused = await deploy()
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refused.body.error.message).toContain('r2')
+    // A same-name bucket lookup id still refuses: the gate is on the
+    // binding type, not on how the resourceId was written.
+    const byId = await call('POST', workerPath + '/deploy-source', {
+      bindings: [{ name: 'BUCKET', type: 'R2', resourceId: bucket.bucket_id }],
+      modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+    })
+    expect(byId.status).toBe(409)
+    // Non-R2 deploys are unaffected, and claiming the bit admits the version.
+    expect(
+      (
+        await call('POST', workerPath + '/deploy-source', {
+          modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+        })
+      ).status
+    ).toBe(201)
+    await store.recordCellCapabilities(target, { cron: true, assets: true, r2: true })
+    expect((await deploy()).status).toBe(201)
   })
   it('resumes exactly one template publication and rolls back resource collisions', async () => {
     const target = 'tpl-' + suffix

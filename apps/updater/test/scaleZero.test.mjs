@@ -93,17 +93,28 @@ test('performScaleZeroSwitch persists intent, reconciles and recreates the cell 
 
 test('scale-to-zero failure redacts env-file secret values from the log and stored error', async () => {
   const secret = 'scale-zero-secret-value-0123456789'
+  const lowercaseSecret = 'lowercase-commented-secret-value'
+  const shortSecret = 'sz9k2'
   const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
   const envFile = join(dir, '.env')
   await writeFile(
     envFile,
-    `OPENFLARE_SCALE_TO_ZERO=1\nOPENFLARE_API_TOKEN=${secret}\nCOMPOSE_PROFILES=tls,update\n`
+    'OPENFLARE_SCALE_TO_ZERO=1\n' +
+      `OPENFLARE_API_TOKEN=${secret}\n` +
+      // Non-canonical entries an operator may write by hand: a lowercase key
+      // with an inline comment, and a short password. The values are still
+      // credentials and must never reach the persisted job record.
+      `openflare_backup_token = ${lowercaseSecret} # rotate quarterly\n` +
+      `OF_DB_PASSWORD=${shortSecret}\n` +
+      'COMPOSE_PROFILES=tls,update\n'
   )
   const fx = fixtures()
   const baseExec = fx.execTextImpl
   fx.execTextImpl = async (cmd, args, opts) => {
     if (cmd === 'node' && args.some((a) => a.endsWith('all-in-one-reconcile.mjs'))) {
-      throw new Error(`reconcile exited 1: interpolation failed for ${secret}`)
+      throw new Error(
+        `reconcile exited 1: interpolation failed for ${secret} and ${lowercaseSecret} and ${shortSecret}`
+      )
     }
     return baseExec(cmd, args, opts)
   }
@@ -119,10 +130,12 @@ test('scale-to-zero failure redacts env-file secret values from the log and stor
 
   assert.equal(fx.job.status, 'FAILED')
   assert.equal(fx.job.step, 'reconcile')
-  assert.equal(fx.job.error.includes(secret), false)
+  for (const value of [secret, lowercaseSecret, shortSecret]) {
+    assert.equal(fx.job.error.includes(value), false)
+    assert.ok(fx.job.log.every((line) => !line.includes(value)))
+  }
   assert.match(fx.job.error ?? '', /\[redacted\]/)
   assert.ok(fx.job.log.some((line) => /error: .*\[redacted\]/.test(line)))
-  assert.ok(fx.job.log.every((line) => !line.includes(secret)))
 })
 
 test('performScaleZeroSwitch is a no-op when the effective state already matches', async () => {

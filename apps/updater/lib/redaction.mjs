@@ -5,32 +5,104 @@
 
 import { readFileSync } from 'node:fs'
 
-const SECRET_KEY_PATTERN = /TOKEN|SECRET|PASSWORD|PRIVATE_KEY/
+// Keys use the dotenv shape and secret detection is case-insensitive: env
+// files edited by hand rarely keep the installer's exact uppercase style,
+// and a lowercase `openflare_api_token` holds the same credential.
+const KEY_LINE = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(.*)$/
+const SECRET_KEY_PATTERN = /TOKEN|SECRET|PASSWORD|PRIVATE_KEY/i
 
 /**
- * Collect the exact values of secret-shaped keys from the deployment env file.
- * Values shorter than eight characters are ignored so a normal log line is
- * never rewritten. An unreadable env file simply yields no needles.
+ * Read the content of a double-quoted value the way Compose does: the value
+ * ends at the first unescaped closing quote, `\n` `\r` `\t` `\"` `\\` and
+ * `\$` expand to their characters, and unknown escapes stay verbatim. An
+ * unterminated quote fails closed toward redacting more — everything after
+ * the opening quote is the candidate value.
+ *
+ * @param {string} value value text starting at the opening quote
+ * @returns {string}
+ */
+function parseDoubleQuoted(value) {
+  let out = ''
+  for (let index = 1; index < value.length; index++) {
+    const char = value[index]
+    if (char === '\\' && index + 1 < value.length) {
+      const next = value[++index]
+      if (next === 'n') out += '\n'
+      else if (next === 'r') out += '\r'
+      else if (next === 't') out += '\t'
+      else if (next === '"' || next === '\\' || next === '$') out += next
+      else out += `\\${next}`
+    } else if (char === '"') {
+      return out
+    } else {
+      out += char
+    }
+  }
+  return out
+}
+
+/**
+ * Read the content of a single-quoted value. Single quotes are literal in
+ * dotenv files: no escapes are expanded and the value ends at the next quote.
+ *
+ * @param {string} value value text starting at the opening quote
+ * @returns {string}
+ */
+function parseSingleQuoted(value) {
+  const end = value.indexOf("'", 1)
+  return end === -1 ? value.slice(1) : value.slice(1, end)
+}
+
+/**
+ * Parse one env-file value the way `docker compose` reads it, because compose
+ * is what expands these entries into container environments — and therefore
+ * what a failing command can echo back. Quotes make their content literal;
+ * for unquoted values an inline comment starts at the first `#` preceded by
+ * whitespace, a `#` without preceding whitespace is part of the value, and
+ * outer whitespace is never part of the value.
+ *
+ * @param {string} raw everything after the `=` of one assignment line
+ * @returns {string}
+ */
+function parseEnvValue(raw) {
+  const value = raw.trim()
+  if (value.startsWith('"')) return parseDoubleQuoted(value)
+  if (value.startsWith("'")) return parseSingleQuoted(value)
+  const comment = /[ \t]+#/.exec(value)
+  return (comment === null ? value : value.slice(0, comment.index)).trimEnd()
+}
+
+/**
+ * Collect the exact values of secret-shaped keys from the deployment env
+ * file. Only empty values are skipped: a short operator-chosen password is
+ * still secret material, and this redactor runs per job rather than over
+ * every runner log line, so the cost of rewriting a short needle is bounded
+ * to one job's error text. An unreadable env file simply yields no needles.
+ * Needles are deduplicated and ordered longest-first so an overlapping short
+ * value can never shadow the longer secret it is a prefix of.
  *
  * @param {string} envFile
  * @returns {string[]}
  */
 export function envSecretValues(envFile) {
-  /** @type {string[]} */
-  const values = []
+  /** @type {Set<string>} */
+  const values = new Set()
   try {
     const text = readFileSync(envFile, 'utf8')
-    for (const line of text.split('\n')) {
-      const match = /^(?:export[ \t]+)?([A-Z0-9_]+)[ \t]*=(.*)$/.exec(line)
+    for (const rawLine of text.split('\n')) {
+      // `.` in KEY_LINE never matches a carriage return, so a CRLF file
+      // would otherwise hide every assignment on it.
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+      const match = KEY_LINE.exec(line)
       if (!match) continue
       if (!SECRET_KEY_PATTERN.test(match[1])) continue
-      const value = match[2].trim().replace(/^['"]|['"]$/g, '')
-      if (value.length >= 8) values.push(value)
+      const value = parseEnvValue(match[2])
+      if (value.length > 0) values.add(value)
     }
   } catch {
     // unreadable env file: redaction simply has no needles
   }
-  return values
+  return [...values].sort((a, b) => b.length - a.length)
 }
 
 /**

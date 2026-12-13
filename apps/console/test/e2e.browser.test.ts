@@ -897,6 +897,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
   it('keeps visible logs on a failed poll and drains the backlog on reconnect', async () => {
     const worker = 'reconnect-' + suffix
     const workerId = team + ':' + worker
+    // Recent timestamps: the log store drops records outside its retention
+    // window at write time, so epoch-relative values would never land.
+    const t0 = Date.now() - 60_000
     await api(harness.consolePort, 'POST', '/api/v1/cells/' + cell + '/workers', {
       teamId: team,
       name: worker,
@@ -907,7 +910,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         Array.from({ length: end - start + 1 }, (_, i) => ({
           workerId,
           seq: start + i,
-          tsMs: start + i,
+          tsMs: t0 + start + i,
           message: 'reconnect-' + (start + i),
         }))
       )
@@ -1163,7 +1166,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
         [teamId + ':' + worker, worker, teamId, cell]
       )
       harness.seedLogs(cell, [
-        { workerId: teamId + ':' + worker, seq: 1, tsMs: 1, message: 'activity for ' + teamId },
+        {
+          workerId: teamId + ':' + worker,
+          seq: 1,
+          tsMs: Date.now(),
+          message: 'activity for ' + teamId,
+        },
       ])
     }
     const admin = await openPage('/settings')
@@ -1360,8 +1368,13 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect((await request(base + '/deployment-state')).status).toBe(200)
       const logs = cellPath + '/logs?workerId=' + encodeURIComponent(team + ':' + worker)
       harness.seedLogs(cell, [
-        { workerId: team + ':' + worker, seq: 1, tsMs: 1, message: 'release ready' },
-        { workerId: team + ':' + workerName, seq: 1, tsMs: 1, message: 'another worker' },
+        { workerId: team + ':' + worker, seq: 1, tsMs: Date.now(), message: 'release ready' },
+        {
+          workerId: team + ':' + workerName,
+          seq: 1,
+          tsMs: Date.now(),
+          message: 'another worker',
+        },
       ])
       const logged = await request(logs)
       expect(logged.status).toBe(200)

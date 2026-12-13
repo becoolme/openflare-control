@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   createPrivateNetworkPinnedLookup,
   privateNetworkOrPublicIp,
+  resolvePrivateNetworkAddress,
   resolvesUnderPrivateNetworkPolicy,
 } from '../lib/egressGuard.mjs'
 
@@ -72,6 +73,42 @@ test('private-network resolution requires every DNS answer to pass the policy', 
     ),
     false
   )
+})
+
+test('one vetted address is selected for connect-time pinning', async () => {
+  assert.deepEqual(
+    await resolvePrivateNetworkAddress(
+      'git.example.test',
+      dnsAnswers(['2001:db8::5', '10.0.0.8', '93.184.216.34'])
+    ),
+    null,
+    'any blocked answer rejects the whole name'
+  )
+  assert.deepEqual(
+    await resolvePrivateNetworkAddress(
+      'git.example.test',
+      dnsAnswers(['2606:4700:4700::1111', '10.0.0.8', 'fd12::5'])
+    ),
+    { address: '10.0.0.8', family: 4 },
+    'IPv4 is preferred when the policy admits every answer'
+  )
+  assert.deepEqual(
+    await resolvePrivateNetworkAddress('git.example.test', dnsAnswers(['fd12::5'])),
+    { address: 'fd12::5', family: 6 }
+  )
+  assert.deepEqual(await resolvePrivateNetworkAddress('10.0.0.8', dnsAnswers([])), {
+    address: '10.0.0.8',
+    family: 4,
+  })
+  assert.equal(await resolvePrivateNetworkAddress('127.0.0.1', dnsAnswers([])), null)
+  assert.equal(await resolvePrivateNetworkAddress('git.example.test', dnsAnswers([])), null)
+  assert.equal(
+    await resolvePrivateNetworkAddress('git.example.test', async () => {
+      throw new Error('dns failure')
+    }),
+    null
+  )
+  assert.equal(await resolvePrivateNetworkAddress('localhost', dnsAnswers(['93.184.216.34'])), null)
 })
 
 /**

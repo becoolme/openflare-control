@@ -68,6 +68,10 @@ const isoString = (value: unknown): string | null => {
   return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString()
 }
 
+// Client clock drift allowance for the time-travel target: the target is a
+// past commit timestamp, so anything meaningfully ahead of now is nonsense.
+const TIME_TRAVEL_FUTURE_SKEW_MS = 5 * 60 * 1000
+
 export const createD1DatabaseInput = z
   .object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) })
   .strict()
@@ -749,7 +753,22 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const body = parse(
       z
         .object({
-          atMs: z.number().int().min(1).optional(),
+          // Time travel targets a commit in the past: a timestamp outside the
+          // ECMAScript Date range would crash every console rendering the op
+          // history (`new Date(ms).toISOString()` throws), and one far in the
+          // future is meaningless. The static cap keeps the payload renderable
+          // even if the skew rule is ever loosened; the skew rule tolerates
+          // client clock drift while rejecting poisoned far-future targets
+          // before they are stored verbatim in the op payload.
+          atMs: z
+            .number()
+            .int()
+            .min(1)
+            .max(8640000000000000)
+            .refine((ms) => ms <= Date.now() + TIME_TRAVEL_FUTURE_SKEW_MS, {
+              message: 'atMs must not be in the future',
+            })
+            .optional(),
           bookmark: z.string().min(1).max(512).optional(),
           dryRun: z.boolean().optional(),
           expiresAt: opExpiresAt,

@@ -3,6 +3,11 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { cellReportSchema } from '../cellReport.js'
+import {
+  MAX_REPORT_AGE_MS,
+  MAX_REPORT_FUTURE_SKEW_MS,
+  scopeCellReport,
+} from '../cellReportScope.js'
 import { containerStatusPushSchema, storeContainerStatus } from '../containerStatus.js'
 import { trafficReportSchema } from '../traffic/schema.js'
 import { ingestTraffic } from '../traffic/store.js'
@@ -126,8 +131,10 @@ export function registerCellTelemetryRoutes(
             for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
           }
         }
+        const settings = deps.logstore.observabilitySettings()
         const parsed = parsePushRecords(records, (workerId) => teams.get(workerId), {
-          requestBodyMode: deps.logstore.observabilitySettings().requestBody,
+          requestBodyMode: settings.requestBody,
+          retentionDays: settings.logRetentionDays,
         })
         const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
         deps.tailHub?.publish(written)
@@ -231,12 +238,29 @@ export function registerCellTelemetryRoutes(
       if (!Number.isFinite(sampledAt.getTime())) {
         throw new OfControlError(400, 'Invalid cell report: sampledAtMs')
       }
-      const stored = await storeCellReport(deps.pool, deps.metrics, report, sampledAt)
+      // A report is a live window sample. A future or stale timestamp would
+      // let a cell book CPU into a month that is not the current one.
+      const now = Date.now()
+      if (sampledAt.getTime() > now + MAX_REPORT_FUTURE_SKEW_MS) {
+        throw new OfControlError(400, 'Invalid cell report: sampledAtMs is in the future')
+      }
+      if (sampledAt.getTime() < now - MAX_REPORT_AGE_MS) {
+        throw new OfControlError(400, 'Invalid cell report: sampledAtMs is too old')
+      }
+      const scoped = await scopeCellReport(deps.pool, cellId, report)
+      const { dropped } = scoped
+      if (Object.values(dropped).some((count) => count > 0)) {
+        console.warn(
+          `[openflare-plane] cell report from ${cellId} dropped entries it does not own: ${JSON.stringify(dropped)}`
+        )
+      }
+      const stored = await storeCellReport(deps.pool, deps.metrics, scoped.report, sampledAt)
       return c.json({
         data: {
           stored,
           duplicate: !stored,
           pods: report.pods.length,
+          dropped,
         },
       })
     } catch (error) {

@@ -56,6 +56,23 @@ interface DayFile {
 const DAY = /^(\d{4}-\d{2}-\d{2})\.db$/
 const CURSOR = /^(\d{4}-\d{2}-\d{2}):(\d+)$/
 const DAY_MS = 24 * 60 * 60 * 1000
+// Same future allowance as the push parser, so a direct writeBatch caller
+// cannot name day files far in the future either.
+const MAX_FUTURE_SKEW_MS = DAY_MS
+/**
+ * Most distinct UTC day files one write batch may open. A normal cell flush
+ * covers the current day (plus its neighbours around midnight); a batch
+ * naming more days than this keeps only the newest days and drops the rest,
+ * so one request cannot force the creation of hundreds of day databases.
+ */
+export const MAX_LOG_DAYS_PER_BATCH = 8
+/**
+ * Most day databases held open at once. The least-recently-used handle is
+ * closed (its file stays on disk and reopens on next use) when a new day
+ * would exceed the cap, so the open-handle count is bounded no matter how
+ * many distinct days are touched over time.
+ */
+export const MAX_OPEN_LOG_DB_HANDLES = 16
 
 export const LOG_CURSOR_PATTERN = /^\d{4}-\d{2}-\d{2}:\d+$/
 
@@ -319,7 +336,19 @@ export class LogStore {
 
   private open(day: string): DatabaseSync {
     const existing = this.dbs.get(day)
-    if (existing) return existing
+    if (existing) {
+      // Refresh recency so eviction below drops the least-recently-used day.
+      this.dbs.delete(day)
+      this.dbs.set(day, existing)
+      return existing
+    }
+    while (this.dbs.size >= MAX_OPEN_LOG_DB_HANDLES) {
+      const oldest = this.dbs.keys().next().value as string | undefined
+      if (oldest === undefined) break
+      const evicted = this.dbs.get(oldest)!
+      this.dbs.delete(oldest)
+      evicted.close()
+    }
     mkdirSync(this.dir, { recursive: true })
     const db = new DatabaseSync(join(this.dir, `${day}.db`))
     for (const pragma of PRAGMAS) db.exec(pragma)
@@ -342,13 +371,35 @@ export class LogStore {
   ): WrittenLogRecord[] {
     if (!records.length) return []
     const written: WrittenLogRecord[] = []
+    // Defense in depth behind the push parser's retention check: never open
+    // a day file that maintenance would delete as expired (or one far in
+    // the future). Dropped records are simply absent from the result, which
+    // the ingest route reports as `dropped`; failing the whole batch would
+    // make a cell retry a poison batch forever.
+    const nowMs = this.opts.now?.() ?? Date.now()
+    const retentionDays = this.opts.retentionDays ?? 7
+    const earliestMs =
+      retentionDays > 0 ? Math.floor((nowMs - retentionDays * DAY_MS) / DAY_MS) * DAY_MS : null
+    const latestMs = nowMs + MAX_FUTURE_SKEW_MS
     const byDay = new Map<string, LogWriteRecord[]>()
     const clientIpMode = this.opts.clientIpMode ?? 'full'
     for (const record of records) {
+      if (
+        !Number.isSafeInteger(record.tsMs) ||
+        record.tsMs <= 0 ||
+        record.tsMs > latestMs ||
+        (earliestMs !== null && record.tsMs < earliestMs)
+      )
+        continue
       const day = dayForTs(record.tsMs)
       const list = byDay.get(day) ?? []
       list.push(record)
       byDay.set(day, list)
+    }
+    if (byDay.size > MAX_LOG_DAYS_PER_BATCH) {
+      // Keep the newest days; day strings sort chronologically.
+      const keep = new Set([...byDay.keys()].sort().slice(-MAX_LOG_DAYS_PER_BATCH))
+      for (const day of [...byDay.keys()]) if (!keep.has(day)) byDay.delete(day)
     }
     for (const [day, rows] of byDay) {
       const db = this.open(day)
@@ -520,11 +571,18 @@ export class LogStore {
             : ((db
                 .prepare(
                   `select outcome,status,"trigger",method,url,cpu_ms,wall_ms,script_version,client_ip,country,asn
-                     from logs where invocation_id=? and ts_ms=? and outcome is not null
+                     from logs where invocation_id=? and ts_ms=? and team_id=? and worker_id=? and cell_id=?
+                       and outcome is not null and ${filter.sql}
                      order by id desc limit 1`
                 )
-                .get(invocationId, Number(row.outcome_ts)) as
-                Record<string, unknown> | undefined) ?? null)
+                .get(
+                  invocationId,
+                  Number(row.outcome_ts),
+                  String(row.team_id),
+                  String(row.worker_id),
+                  String(row.cell_id),
+                  ...filter.params
+                ) as Record<string, unknown> | undefined) ?? null)
         const current: InvocationSummary = {
           invocationId,
           teamId: String(row.team_id),
