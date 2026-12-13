@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW,
+  CUSTOM_DOMAIN_BIND_WINDOW_MS,
+  CustomDomainBindRateLimiter,
+  MAX_CUSTOM_DOMAINS_PER_CONTAINER,
+  MAX_CUSTOM_DOMAINS_PER_TEAM,
   assertContainerSpec,
+  assertCustomDomainCapacity,
   createContainerInput,
   patchContainerInput,
   publicSpec,
@@ -67,6 +73,71 @@ describe('container stop timeout', () => {
       const spec: ContainerSpec = { ...base, stopTimeoutSecs: bad }
       expect(() => assertContainerSpec(spec, []), String(bad)).toThrow(/stopTimeoutSecs/)
     }
+  })
+})
+
+describe('custom domain budgets', () => {
+  it('keeps the create schema at the per-container cap', () => {
+    const domains = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        hostname: `host-${i}.customer.test`,
+        portName: 'mysql',
+      }))
+    expect(createBody({ domains: domains(MAX_CUSTOM_DOMAINS_PER_CONTAINER) }).domains).toHaveLength(
+      MAX_CUSTOM_DOMAINS_PER_CONTAINER
+    )
+    expect(() => createBody({ domains: domains(MAX_CUSTOM_DOMAINS_PER_CONTAINER + 1) })).toThrow()
+  })
+
+  it('allows allocations up to both caps and refuses the next one', () => {
+    expect(() =>
+      assertCustomDomainCapacity(
+        { perContainer: MAX_CUSTOM_DOMAINS_PER_CONTAINER - 1, perTeam: 10 },
+        1
+      )
+    ).not.toThrow()
+    expect(() =>
+      assertCustomDomainCapacity({ perContainer: MAX_CUSTOM_DOMAINS_PER_CONTAINER, perTeam: 10 }, 1)
+    ).toThrow(
+      expect.objectContaining({
+        status: 409,
+        errorCode: 'OF_CUSTOM_DOMAIN_LIMIT',
+        message: expect.stringContaining(String(MAX_CUSTOM_DOMAINS_PER_CONTAINER)),
+      })
+    )
+    expect(() =>
+      assertCustomDomainCapacity({ perContainer: 0, perTeam: MAX_CUSTOM_DOMAINS_PER_TEAM }, 1)
+    ).toThrow(
+      expect.objectContaining({
+        status: 409,
+        errorCode: 'OF_CUSTOM_DOMAIN_LIMIT',
+        message: expect.stringContaining(String(MAX_CUSTOM_DOMAINS_PER_TEAM)),
+      })
+    )
+  })
+
+  it('counts a multi-domain create batch against the team budget', () => {
+    expect(() =>
+      assertCustomDomainCapacity({ perContainer: 0, perTeam: MAX_CUSTOM_DOMAINS_PER_TEAM - 2 }, 2)
+    ).not.toThrow()
+    expect(() =>
+      assertCustomDomainCapacity({ perContainer: 0, perTeam: MAX_CUSTOM_DOMAINS_PER_TEAM - 2 }, 3)
+    ).toThrow(expect.objectContaining({ errorCode: 'OF_CUSTOM_DOMAIN_LIMIT' }))
+  })
+
+  it('rate-limits bind attempts per team within a fixed window', () => {
+    const limiter = new CustomDomainBindRateLimiter()
+    const now = 1_000_000
+    for (let i = 0; i < CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW; i++) {
+      expect(limiter.take('team-a', now)).toBe(0)
+    }
+    const retryAfter = limiter.take('team-a', now + 1_000)
+    expect(retryAfter).toBeGreaterThan(0)
+    expect(retryAfter).toBeLessThanOrEqual(Math.ceil(CUSTOM_DOMAIN_BIND_WINDOW_MS / 1000))
+    // Another team has its own window, and the first team recovers once its
+    // window expires.
+    expect(limiter.take('team-b', now + 1_000)).toBe(0)
+    expect(limiter.take('team-a', now + CUSTOM_DOMAIN_BIND_WINDOW_MS)).toBe(0)
   })
 })
 

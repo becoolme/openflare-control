@@ -173,7 +173,10 @@ chmod 700 "$WORK"
 # An age file starts with the literal header line; trust the bytes, not the
 # file name — a renamed download must still be recognised.
 AGE_HEADER='age-encryption.org/v1'
-AGE_FALLBACK_IMAGE='alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f'
+# Every throwaway container this script runs uses this digest, never a mutable
+# tag: the archive supplies the data those containers handle, so the image is
+# part of the trust boundary. Matches scripts/restore-volume.sh.
+ALPINE_IMAGE='alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f'
 if [ "$(head -c ${#AGE_HEADER} "$ARCHIVE" 2>/dev/null)" = "$AGE_HEADER" ]; then
   [ -n "$IDENTITY" ] || die "archive is age-encrypted — pass the identity that matches the backup recipient:
   $0 $ARCHIVE --sha256 <artifactSha256> --identity /path/to/key.txt   (or set OPENFLARE_BACKUP_AGE_IDENTITY)"
@@ -194,7 +197,7 @@ if [ "$(head -c ${#AGE_HEADER} "$ARCHIVE" 2>/dev/null)" = "$AGE_HEADER" ]; then
     # Pinned by digest: this container sees the private identity.
     docker run --rm -i --network bridge \
       -v "$IDENTITY_ABS":/identity:ro \
-      "$AGE_FALLBACK_IMAGE" sh -c 'apk add --quiet --no-cache age >/dev/null && age --decrypt --identity /identity' \
+      "$ALPINE_IMAGE" sh -c 'apk add --quiet --no-cache age >/dev/null && age --decrypt --identity /identity' \
       <"$ARCHIVE" >"$PLAIN" \
       || die 'decryption failed — wrong identity, a passphrase-protected identity (install age on the host), or no network for apk'
   fi
@@ -325,7 +328,10 @@ for pair in bundles:plane-bundles assets:plane-assets; do
     # These volumes are written by the plane container (uid/gid 1000 in the
     # pinned image). Ownership and permission bits in the archive are not
     # trusted, so derive the store contract after copying.
-    docker run --rm -v "$vol":/dest -v "$WORK/$src_name":/src:ro "$AGE_FALLBACK_IMAGE" \
+    # The copy sees attacker-controlled archive bytes, so it gets no network
+    # and a read-only root; only the destination volume is writable.
+    docker run --rm --network none --read-only \
+      -v "$vol":/dest -v "$WORK/$src_name":/src:ro "$ALPINE_IMAGE" \
       sh -c 'cp -a /src/. /dest/ && chown -R 1000:1000 /dest && find /dest -type d -exec chmod 755 {} + && find /dest -type f -exec chmod 644 {} +' \
       || die "failed to restore $src_name volume"
     info "  $src_name volume restored"

@@ -25,6 +25,11 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { collectRenderInputs } from './renderInputs.js'
 import { testMetricsStore } from './metrics/testing.js'
+import {
+  CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW,
+  MAX_CUSTOM_DOMAINS_PER_CONTAINER,
+  MAX_CUSTOM_DOMAINS_PER_TEAM,
+} from './containerSpec.js'
 import type { TlsProbeResult } from './tlsProbe.js'
 import { auditContainerTls } from './containerTlsAudit.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
@@ -274,6 +279,37 @@ maybe('standalone containers e2e', () => {
     expect(ctr.routes.map((r: any) => r.hostname)).toEqual(['shop.apps.example.test'])
     const inputs = await collectRenderInputs(pool, cell, cipher)
     expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
+  })
+
+  it('renders container secrets only for containers inside the serving projection', async () => {
+    const res = await call(
+      'POST',
+      base,
+      createBody('secproj', { secrets: [{ name: 'PROJ_KEY', value: 'proj-secret-value' }] })
+    )
+    expect(res.status).toBe(201)
+    const containerId = res.body.data.container.containerId
+    const ref = `ctrsec:${containerId}:PROJ_KEY`
+    const secretsFor = async () =>
+      (await collectRenderInputs(pool, cell, cipher)).tenants[team]?.secrets ?? {}
+
+    // Positive control: ACTIVE container with an ACTIVE deployment renders.
+    expect((await secretsFor())[ref]).toBe('proj-secret-value')
+
+    // A container in ERROR is not served by the cell; its decrypted secret
+    // must not be distributed either.
+    await pool.query(`update plane_containers set status='ERROR' where container_id=$1`, [
+      containerId,
+    ])
+    expect((await secretsFor())[ref]).toBeUndefined()
+
+    // Restored to ACTIVE but with the active deployment broken off, the
+    // container is still outside the projection.
+    await pool.query(
+      `update plane_containers set status='ACTIVE', active_deployment_id=null where container_id=$1`,
+      [containerId]
+    )
+    expect((await secretsFor())[ref]).toBeUndefined()
   })
 
   it('stops and starts a container, keeping volumes and the same deployment', async () => {
@@ -699,6 +735,121 @@ maybe('standalone containers e2e', () => {
         )
       ).status
     ).toBe(404)
+  })
+
+  it('caps custom domains per container on the incremental bind route at the create-time cap', async () => {
+    const name = `cap-${suffix}`
+    const domains = Array.from({ length: MAX_CUSTOM_DOMAINS_PER_CONTAINER }, (_, i) => ({
+      hostname: `cap-${i}-${suffix}.customer.test`,
+      portName: 'http',
+    }))
+    expect((await call('POST', base, createBody(name, { domains }))).status).toBe(201)
+
+    const extra = await call('POST', `${base}/${name}/domains`, {
+      hostname: `cap-extra-${suffix}.customer.test`,
+      portName: 'http',
+    })
+    expect(extra.status).toBe(409)
+    expect(extra.body.error?.code ?? extra.body.code).toBe('OF_CUSTOM_DOMAIN_LIMIT')
+    const listed = await call('GET', `${base}/${name}/domains`)
+    expect(listed.body.data.domains).toHaveLength(MAX_CUSTOM_DOMAINS_PER_CONTAINER)
+
+    // Re-claiming a hostname the container already owns allocates nothing,
+    // so it stays allowed at the cap.
+    const again = await call('POST', `${base}/${name}/domains`, {
+      hostname: domains[0]!.hostname,
+      portName: 'http',
+    })
+    expect(again.status).toBe(201)
+    expect((await call('GET', `${base}/${name}/domains`)).body.data.domains).toHaveLength(
+      MAX_CUSTOM_DOMAINS_PER_CONTAINER
+    )
+  })
+
+  it('caps custom domains per team on both the bind route and container create', async () => {
+    const teamId = `cap-team-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId, name: teamId })).status).toBe(201)
+    const teamBase = `/api/v1/cells/${cell}/teams/${teamId}/containers`
+    const name = `teamcap-${suffix}`
+    expect((await call('POST', teamBase, createBody(name))).status).toBe(201)
+    const [container] = (
+      await pool.query('select container_id from plane_containers where team_id=$1 and name=$2', [
+        teamId,
+        name,
+      ])
+    ).rows
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, container_id, container_port, status, kind, team_id)
+       select 'cap-seed-' || g || '-' || $3,
+              'cap-seed-' || g || '-' || $3 || '.customer.test',
+              $1, 'http', 'PENDING', 'CUSTOM', $2
+         from generate_series(1, $4) as g`,
+      [container.container_id, teamId, suffix, MAX_CUSTOM_DOMAINS_PER_TEAM]
+    )
+
+    const blocked = await call('POST', `${teamBase}/${name}/domains`, {
+      hostname: `teamcap-extra-${suffix}.customer.test`,
+      portName: 'http',
+    })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error?.code ?? blocked.body.code).toBe('OF_CUSTOM_DOMAIN_LIMIT')
+
+    // An empty container of the same team is still refused: the team budget
+    // counts every container's custom domains, not just this one's.
+    const sibling = `teamcapb-${suffix}`
+    expect((await call('POST', teamBase, createBody(sibling))).status).toBe(201)
+    const siblingBlocked = await call('POST', `${teamBase}/${sibling}/domains`, {
+      hostname: `teamcapb-extra-${suffix}.customer.test`,
+      portName: 'http',
+    })
+    expect(siblingBlocked.status).toBe(409)
+    expect(siblingBlocked.body.error?.code ?? siblingBlocked.body.code).toBe(
+      'OF_CUSTOM_DOMAIN_LIMIT'
+    )
+    expect(siblingBlocked.body.error?.message ?? siblingBlocked.body.message).toContain(
+      String(MAX_CUSTOM_DOMAINS_PER_TEAM)
+    )
+    const [stored] = (
+      await pool.query(
+        `select count(*)::int as n from plane_hostnames h
+           join plane_containers c on c.container_id=h.container_id
+          where c.team_id=$1 and h.kind='CUSTOM'`,
+        [teamId]
+      )
+    ).rows
+    expect(stored.n).toBe(MAX_CUSTOM_DOMAINS_PER_TEAM)
+
+    // The create path enforces the same budget and leaves no container behind.
+    const second = `teamcap2-${suffix}`
+    const created = await call(
+      'POST',
+      teamBase,
+      createBody(second, {
+        domains: [{ hostname: `teamcap2-${suffix}.customer.test`, portName: 'http' }],
+      })
+    )
+    expect(created.status).toBe(409)
+    expect(created.body.error?.code ?? created.body.code).toBe('OF_CUSTOM_DOMAIN_LIMIT')
+    expect((await call('GET', `${teamBase}/${second}`)).status).toBe(404)
+  })
+
+  it('rate-limits incremental custom domain binds per team', async () => {
+    const teamId = `rl-team-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId, name: teamId })).status).toBe(201)
+    const teamBase = `/api/v1/cells/${cell}/teams/${teamId}/containers`
+    const name = `rl-${suffix}`
+    expect((await call('POST', teamBase, createBody(name))).status).toBe(201)
+
+    let last: Awaited<ReturnType<typeof call>> | undefined
+    for (let i = 0; i <= CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW; i++) {
+      last = await call('POST', `${teamBase}/${name}/domains`, {
+        hostname: `rl-${i}-${suffix}.customer.test`,
+        portName: 'http',
+      })
+      if (i < CUSTOM_DOMAIN_BIND_MAX_PER_TEAM_PER_WINDOW) expect(last.status).toBe(201)
+    }
+    expect(last!.status).toBe(429)
+    expect(last!.body.error?.code ?? last!.body.code).toBe('OF_CUSTOM_DOMAIN_RATE_LIMITED')
   })
 
   it('completes a deploy when the custom domain TLS check fails and records the audit', async () => {
@@ -1935,6 +2086,30 @@ maybe('standalone containers e2e', () => {
       template: { id: 'redis', major: '8' },
     })
     expect(refused.status).toBeGreaterThanOrEqual(400)
+
+    // Cleartext-TLS database templates never render a public connection:
+    // exposing their TCP port must leave connection.public null and keep the
+    // public address out of every rendered hint (#969, #995, #1009).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20300,20310]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    for (const n of ['tpl-cache', 'tpl-mariadb', 'tpl-mongo']) {
+      const exposed = await call('POST', `${base}/${n}/public-ports`, {
+        portName: n === 'tpl-cache' ? 'redis' : n === 'tpl-mariadb' ? 'mysql' : 'mongo',
+        allowCidrs: ['198.51.100.0/24'],
+      })
+      expect(exposed.status, n).toBe(201)
+      const view = (await call('GET', `${base}/${n}`)).body.data.container
+      expect(view.template.connection.public, n).toBeNull()
+      expect(JSON.stringify(view.template.connection), n).not.toContain('203.0.113.10')
+    }
+    // Restore the capabilities this test inherits in suite order (the
+    // stop-timeout test leaves tcp ports and the 20400-20410 pool enabled).
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true,"standaloneContainersPublicTcp":{"address":"203.0.113.10","portRange":[20400,20410]}}'::jsonb where cell_id=$1`,
+      [cell]
+    )
 
     for (const n of ['tpl-db', 'tpl-cache', 'tpl-mysql', 'tpl-mariadb', 'tpl-mongo'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)

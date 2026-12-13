@@ -48,3 +48,55 @@ export function applyClientIpMode(value: string | null, mode: ClientIpMode): str
   }
   return null
 }
+
+/**
+ * Allowlisted request headers that carry a client address. The same address
+ * is also copied to `meta.clientIp`; both copies need the privacy mode, not
+ * just the dedicated `client_ip` column.
+ */
+const IP_HEADERS = new Set(['cf-connecting-ip', 'x-real-ip', 'x-forwarded-for'])
+
+function privatizeHeader(value: unknown, mode: ClientIpMode): string | null {
+  if (typeof value !== 'string' || !value) return null
+  // `x-forwarded-for` is a comma-separated hop list; the other two headers
+  // hold a single address. Unparsable entries are dropped rather than kept
+  // raw, so a value with a port or an opaque placeholder cannot leak.
+  const kept = value
+    .split(',')
+    .map((part) => applyClientIpMode(part.trim(), mode))
+    .filter((part): part is string => part !== null)
+  return kept.length ? kept.join(', ') : null
+}
+
+/**
+ * Apply the instance client-IP privacy mode to the raw log meta that is
+ * serialized next to the `client_ip` column. Without this pass a raw address
+ * survives in `meta.clientIp` and in the allowlisted `cf-connecting-ip`,
+ * `x-real-ip` and `x-forwarded-for` headers, where log readers can still see
+ * it under `truncate` or `off`.
+ */
+export function applyClientIpModeToMeta(
+  meta: Record<string, unknown> | null,
+  mode: ClientIpMode
+): Record<string, unknown> | null {
+  if (!meta || mode === 'full') return meta
+  const out: Record<string, unknown> = { ...meta }
+  if ('clientIp' in out) {
+    out.clientIp = applyClientIpMode(typeof out.clientIp === 'string' ? out.clientIp : null, mode)
+  }
+  const headers = out.headers
+  if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
+    const next: Record<string, unknown> = {}
+    for (const [name, value] of Object.entries(headers as Record<string, unknown>)) {
+      if (!IP_HEADERS.has(name.toLowerCase())) {
+        next[name] = value
+        continue
+      }
+      if (mode === 'off') continue
+      const privatized = privatizeHeader(value, mode)
+      if (privatized !== null) next[name] = privatized
+    }
+    out.headers = next
+  }
+  return out
+}

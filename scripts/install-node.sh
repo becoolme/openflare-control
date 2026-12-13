@@ -126,6 +126,9 @@ mkdir -p "${CONFIG_ROOT}/run/secrets" "${CONFIG_ROOT}/run/pod-delivery" \
   "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners" \
   "${CONFIG_ROOT}/vectorize-data/store"
 chmod 700 "${CONFIG_ROOT}/vectorize-data/store"
+# The secrets directory itself must never be listable or traversable by
+# other local users, even before the first secret lands in it.
+chmod 700 "${CONFIG_ROOT}/run/secrets"
 
 ENV_FILE="${CONFIG_ROOT}/.env"
 touch "$ENV_FILE"
@@ -179,7 +182,13 @@ write_once_file() { # path content
   local path="$1"
   if [ -s "$path" ]; then return 0; fi
   local tmp="${path}.tmp.$$"
-  printf '%s' "$2" >"$tmp"
+  # Create the temp file under a restrictive umask so the secret content
+  # never sits in a world-readable file between printf and chmod: the
+  # tmp name is predictable (.tmp.<pid>) and a local user polling the
+  # directory could otherwise copy the cell token in that window. The
+  # umask is scoped to the redirection only — a global umask would
+  # silently tighten the data directories the containers rely on.
+  ( umask 077; printf '%s' "$2" >"$tmp" )
   chmod 600 "$tmp"
   chown 10001:10001 "$tmp" 2>/dev/null || true
   mv "$tmp" "$path"

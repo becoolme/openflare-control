@@ -278,6 +278,10 @@ function materializeDeploymentEnv({
   text = setEnvValue(text, 'OF_NET_SUBNET', `172.31.${subnetOctet}.0/24`)
   text = setEnvValue(text, 'OF_TRAEFIK_IP', traefikIp)
   text = setEnvValue(text, 'OF_TRUSTED_CIDR', `${traefikIp}/32`)
+  // The drill does not hold a backup identity and does not exercise backup
+  // artifacts, so the candidate backup-runner explicitly opts in to plaintext
+  // instead of relying on the removed insecure default.
+  text = setEnvValue(text, 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT', '1')
   text = setEnvValue(text, 'OF_PORT', String(INGRESS_PORT))
   text = setEnvValue(text, 'WORKERS_DNS_PORT', String(25353))
   // The updater replaces this exact host file through a dedicated mount after

@@ -406,6 +406,12 @@ export function templateConnection(
   const render = (template: string) =>
     template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
   const internal = render(t.outputs.url.internal ?? '')
+  // Templates that cannot offer a verified-TLS public path (Redis, MongoDB,
+  // MariaDB) omit the public form entirely; rendering it anyway would hand out
+  // credentials over a cleartext endpoint. PostgreSQL and MySQL only carry an
+  // `unverifiedPublic` form, rendered when the port owner opted in. Returning
+  // null keeps credentials and client hints on the internal form instead of
+  // rendering an empty string.
   const { url, cli: command } = t.outputs
   const form = url.public ? 'public' : allowUnverified ? 'unverifiedPublic' : null
   const pattern = form && url[form]

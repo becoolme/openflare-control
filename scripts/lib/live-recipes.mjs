@@ -114,13 +114,32 @@ export function assertRecipe(body, assertions) {
     }
   }
 }
+// Echo payloads in live recipes are small recipe-controlled strings. A peer
+// that floods or balloons messages is misbehaving by definition, so observed
+// traffic is bounded in both count and bytes instead of only by the timer.
+const MAX_WS_OBSERVED_BYTES = 1024 * 1024
+
 export function websocketExchange(url, host, messages) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, { headers: { host }, handshakeTimeout: 10000 })
     const observed = []
+    let observedBytes = 0
     const timer = setTimeout(() => ws.terminate(), 12000)
     ws.on('open', () => ws.send(messages[0]))
     ws.on('message', (v) => {
+      observedBytes += v.length
+      if (observedBytes > MAX_WS_OBSERVED_BYTES) {
+        // Reject before terminating so the close handler cannot mask the
+        // real cause behind an abnormal close-code assertion.
+        reject(new Error(`websocket peer exceeded the ${MAX_WS_OBSERVED_BYTES}-byte budget`))
+        ws.terminate()
+        return
+      }
+      if (observed.length >= messages.length) {
+        reject(new Error('websocket peer sent more messages than the recipe expects'))
+        ws.terminate()
+        return
+      }
       observed.push(v.toString())
       if (observed.length === messages.length) ws.close(1000, 'done')
       else ws.send(messages[observed.length])
