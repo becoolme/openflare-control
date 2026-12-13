@@ -56,6 +56,11 @@ import {
   withAdvisoryLocks,
   workerId,
 } from './context.js'
+import {
+  hostnameSquattableByOthers,
+  issueHostnameChallenge,
+  preemptHostnameClaim,
+} from '../hostnames.js'
 import { mutateCellAndPublish } from '../publish.js'
 import { domainConnectOffer } from '../domainConnect.js'
 import { pruneDeploymentHistory } from '../containerDeploymentHistory.js'
@@ -3718,13 +3723,47 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       // per-container and per-team custom-domain budgets before any row is
       // allocated, so the incremental route cannot outgrow the create cap.
       await assertCanBindCustomDomain(client, team, id, host)
-      const claim = await claimHostname(client, {
-        containerId: id,
-        containerPort: body.portName,
-        hostname: host,
-        kind: 'CUSTOM',
-        status: 'PENDING',
-      })
+      let claim
+      try {
+        claim = await claimHostname(client, {
+          containerId: id,
+          containerPort: body.portName,
+          hostname: host,
+          kind: 'CUSTOM',
+          status: 'PENDING',
+        })
+      } catch (error) {
+        // Same preemption contract as worker hostnames: an unverified custom
+        // pending claim is squatting collateral, not ownership. The caller
+        // receives its own challenge; whoever proves the TXT record first
+        // verifies. Verified or managed occupancy keeps the refusal.
+        const taken = error instanceof OfControlError && error.errorCode === 'OF_HOSTNAME_TAKEN'
+        if (!taken || !(await hostnameSquattableByOthers(client, host))) throw error
+        const challenge = await issueHostnameChallenge(client, {
+          hostname: host,
+          containerId: id,
+          containerPort: body.portName,
+          token: randomBytes(24).toString('base64url'),
+        })
+        await writeAudit(client, c, {
+          teamId: team,
+          action: 'container.domain.bind',
+          targetKind: 'container',
+          targetId: id,
+          detail: { hostname: host, portName: body.portName },
+        })
+        return {
+          status: 'PENDING' as const,
+          verification: {
+            name: `_openflare.${host}`,
+            value: challenge.token,
+            expiresAt:
+              challenge.expiresAt instanceof Date
+                ? challenge.expiresAt.toISOString()
+                : String(challenge.expiresAt),
+          },
+        }
+      }
       const verification =
         claim.status === 'VERIFIED' ? null : await issueChallenge(client, claim.id)
       await writeAudit(client, c, {
@@ -3761,8 +3800,21 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         where container_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
       [row.container_id, host]
     )
-    if (!challenge?.verification_token)
-      throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+    // No claim of our own — a preemption challenge issued while another
+    // claimant squats the pending row proves the same DNS control.
+    let preemptionToken: string | null = null
+    if (!challenge?.verification_token) {
+      const [row2] = await rows(
+        deps,
+        `select token from plane_hostname_challenges
+           where hostname=$1 and container_id=$2 and expires_at > now()`,
+        [host, row.container_id]
+      )
+      preemptionToken = (row2?.token as string | undefined) ?? null
+      if (!preemptionToken)
+        throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
+    }
+    const expectedToken = (challenge?.verification_token as string | undefined) ?? preemptionToken
     let records: string[][]
     try {
       const txtName = `_openflare.${host}`
@@ -3772,9 +3824,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     } catch {
       throw new OfControlError(409, 'TXT record unavailable. Check DNS and retry.')
     }
-    if (!records.some((r) => r.join('') === challenge.verification_token))
+    if (!records.some((r) => r.join('') === expectedToken))
       throw new OfControlError(409, 'TXT record does not match')
     const mutation = await mutateContainer(c, 'CONFIG', async (client, locked) => {
+      if (!challenge) {
+        // A preempting challenger becomes routable here too, so the release
+        // cooldown bites before the squatting claim is replaced.
+        await assertReleaseCooldownClear(client, host, team)
+        const won = await preemptHostnameClaim(client, {
+          hostname: host,
+          containerId: s(locked.container_id),
+        })
+        if (!won) throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
+        return
+      }
       // The claim was PENDING at insert, so it never faced the release
       // cooldown: becoming routable is the moment the window must bite.
       await assertReleaseCooldownClear(client, host, (challenge.team_id as string | null) ?? null)

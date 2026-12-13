@@ -761,6 +761,55 @@ maybe('standalone containers e2e', () => {
     expect(taken.status).toBe(400)
   })
 
+  it('lets a challenger container pre-empt an unverified squatting domain claim', async () => {
+    const host = `ctr-preempt-${suffix}.test`
+    const squatter = await call(
+      'POST',
+      base,
+      createBody('squatter', { domains: [{ hostname: host, portName: 'http' }] })
+    )
+    expect(squatter.status).toBe(201)
+    expect(
+      squatter.body.data.container.hostnames.find((h: any) => h.hostname === host)?.status
+    ).toBe('PENDING')
+
+    // A second team creates a plain container and attaches the squatted
+    // name: not refused — it receives its own proof challenge.
+    const otherTeam = `ctr-pre-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherTeam, name: otherTeam })).status
+    ).toBe(201)
+    const otherBase = `/api/v1/cells/${cell}/teams/${otherTeam}/containers`
+    const challenger = await call('POST', otherBase, createBody('challenger'))
+    expect(challenger.status).toBe(201)
+    const attach = await call('POST', `${otherBase}/challenger/domains`, {
+      hostname: host,
+      portName: 'http',
+    })
+    expect(attach.status).toBe(201)
+    expect(attach.body.data.status).toBe('PENDING')
+    const token = attach.body.data.verification?.value as string
+    expect(typeof token).toBe('string')
+
+    // Proving the TXT record transfers the name to the challenger outright.
+    dnsTxt.set(`_openflare.${host}`, [[token]])
+    const verify = await call('POST', `${otherBase}/challenger/domains/${host}/verify`)
+    expect(verify.status).toBe(200)
+    const rows = await pool.query(
+      'select container_id, status from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(rows.rows).toHaveLength(1)
+    expect(rows.rows[0].container_id).toBe(challenger.body.data.container.containerId)
+    expect(rows.rows[0].status).toBe('VERIFIED')
+    // The squatter's stale claim token verifies nothing any more.
+    expect((await call('POST', `${base}/squatter/domains/${host}/verify`)).status).toBe(409)
+
+    await call('DELETE', `${otherBase}/challenger`)
+    await call('DELETE', `${base}/squatter`)
+    await call('DELETE', `/api/v1/teams/${otherTeam}`)
+  })
+
   it('returns a signed Domain Connect apply URL for a container custom domain', async () => {
     const name = `dc${suffix.replace(/\D/g, '')}`
     expect((await call('POST', base, createBody(name, { autoDomain: true }))).status).toBe(201)
