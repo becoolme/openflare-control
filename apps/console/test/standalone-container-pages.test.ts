@@ -727,7 +727,7 @@ describe('public TCP access card', () => {
       value: 'pw123',
       connection: {
         internal: 'postgres://postgres:pw123@db.internal:5432/app',
-        public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer',
+        public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=require',
         cli: 'psql "postgres://postgres:pw123@db.internal:5432/app"',
       },
     }
@@ -879,7 +879,7 @@ describe('public TCP access card', () => {
             value: 'pw123',
             connection: {
               internal: 'postgres://postgres:pw123@db.internal:5432/app',
-              public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer',
+              public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=require',
               cli: 'psql',
             },
           }
@@ -891,7 +891,7 @@ describe('public TCP access card', () => {
         ...db.template,
         connection: {
           ...db.template.connection,
-          public: 'postgres://postgres:***@203.0.113.10:20100/app?sslmode=prefer',
+          public: 'postgres://postgres:***@203.0.113.10:20100/app?sslmode=require',
         },
       },
       publicPorts: [exposedPg],
@@ -901,14 +901,14 @@ describe('public TCP access card', () => {
     expect(button.text()).toBe('Copy URL')
     await button.trigger('click')
     expect(copy).toHaveBeenLastCalledWith(
-      'postgres://postgres:***@203.0.113.10:20100/app?sslmode=prefer'
+      'postgres://postgres:***@203.0.113.10:20100/app?sslmode=require'
     )
 
     await w.get('[data-test="toggle-password"]').trigger('click')
     await flushPromises()
     await w.get('[data-public-port="pg"] [data-test="copy-public"]').trigger('click')
     expect(copy).toHaveBeenLastCalledWith(
-      'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer'
+      'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=require'
     )
   })
 

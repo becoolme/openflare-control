@@ -437,7 +437,9 @@ Implemented since the first draft of this analysis:
   port has no verified TLS identity, so the hint would hand credentials to a
   cleartext listener. MySQL and PostgreSQL require explicit opt-in on each
   exposed port for unverified public connections (`templateConnection` in
-  `apps/plane/src/containerTemplates.ts`).
+  `apps/plane/src/containerTemplates.ts`); the PostgreSQL URL carries
+  `sslmode=require` so libpq cannot silently fall back to plaintext, while the
+  server certificate remains unverified.
 - Raw TCP ports in the strict spec and per-cell capability gating
   (`packages/control/src/standaloneDesired.ts`,
   `apps/plane/src/store.ts`; becoolme/openflare#321).

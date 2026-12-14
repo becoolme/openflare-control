@@ -83,7 +83,7 @@ export const GENERATED_CONTAINER_TEMPLATES = [
       "url": {
         "kind": "url",
         "internal": "postgres://${user}:${password}@${host}:${port}/${database}",
-        "unverifiedPublic": "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer"
+        "unverifiedPublic": "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=require"
       },
       "cli": {
         "kind": "command",

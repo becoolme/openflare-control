@@ -41,6 +41,9 @@ test('loads and orders the five migrated templates', () => {
     byId(templates, 'postgres').versions.map((version) => version.major),
     ['18', '19']
   )
+  const postgresPublicUrl = byId(templates, 'postgres').outputs.url.unverifiedPublic
+  assert.match(postgresPublicUrl, /[?&]sslmode=require(?:&|$)/)
+  assert.doesNotMatch(postgresPublicUrl, /sslmode=(disable|allow|prefer)(?:&|$)/)
 })
 
 test('generated artifacts are in sync with the template files', () => {
@@ -73,6 +76,76 @@ test('rejects a retirement cycle', () => {
     assert.throws(() => loadTemplates({ templatesDir: root }), /retirement cycle/)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('requires a non-downgrading sslmode in public PostgreSQL connection forms', () => {
+  const base = () => {
+    const template = structuredClone(byId(loadTemplates(), 'postgres'))
+    template.id = 'posslmode'
+    template.order = 99
+    template.outputs.url.unverifiedPublic =
+      'postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=require'
+    template.outputs.cli.unverifiedPublic = 'psql "${publicUrl}"'
+    return template
+  }
+  const writeCase = (template) => {
+    const root = mkdtempSync(join(tmpdir(), 'of-template-test-'))
+    mkdirSync(join(root, template.id))
+    writeFileSync(join(root, template.id, 'template.yaml'), YAML.stringify(template))
+    return root
+  }
+
+  const validRoot = writeCase(base())
+  try {
+    assert.doesNotThrow(() => loadTemplates({ templatesDir: validRoot }))
+  } finally {
+    rmSync(validRoot, { recursive: true, force: true })
+  }
+
+  const cases = [
+    [
+      'an explicit downgradable URL mode',
+      (template) => {
+        template.outputs.url.unverifiedPublic = template.outputs.url.unverifiedPublic.replace(
+          'sslmode=require',
+          'sslmode=prefer'
+        )
+      },
+    ],
+    [
+      'a URL without sslmode',
+      (template) => {
+        template.outputs.url.unverifiedPublic = template.outputs.url.unverifiedPublic.replace(
+          '?sslmode=require',
+          ''
+        )
+      },
+    ],
+    [
+      'a downgradable sslmode in the public CLI',
+      (template) => {
+        template.outputs.cli.unverifiedPublic =
+          'psql "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=allow"'
+      },
+    ],
+    [
+      'a public CLI that relies on the libpq default',
+      (template) => {
+        template.outputs.cli.unverifiedPublic =
+          'psql -h ${publicHost} -p ${publicPort} -U ${user} ${database}'
+      },
+    ],
+  ]
+  for (const [name, mutate] of cases) {
+    const template = base()
+    mutate(template)
+    const root = writeCase(template)
+    try {
+      assert.throws(() => loadTemplates({ templatesDir: root }), /sslmode/, name)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   }
 })
 

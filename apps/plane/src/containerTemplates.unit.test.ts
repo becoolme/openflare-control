@@ -273,7 +273,7 @@ describe('container templates', () => {
       cli: 'mysql -h 2001:db8::1 -P 20003 -u app -p app',
     })
     expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
-      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=prefer'
+      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=require'
     )
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
