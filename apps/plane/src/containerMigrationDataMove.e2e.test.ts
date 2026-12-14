@@ -211,11 +211,14 @@ maybe('container migration data move e2e', () => {
   }
 
   /** Drive quiescing through its real executor up to the moving-data state. */
-  async function advanceToMovingData(fixture: {
-    containerId: string
-    deploymentId: string
-    migrationId: string
-  }) {
+  async function advanceToMovingData(
+    fixture: {
+      containerId: string
+      deploymentId: string
+      migrationId: string
+    },
+    opts: { protectFirstBackupByOperator?: boolean } = {}
+  ) {
     await pool.query(
       `update plane_container_migrations set state='quiescing' where migration_id=$1`,
       [fixture.migrationId]
@@ -239,7 +242,15 @@ maybe('container migration data move e2e', () => {
       kind: 'pending',
       stepKey: 'quiescing',
     })
-    await completeBackups(fixture.migrationId)
+    const completedBackups = await completeBackups(fixture.migrationId)
+    if (opts.protectFirstBackupByOperator === true) {
+      await pool.query(
+        `update plane_volume_backups
+            set protected=true, protected_at=now(), protected_by='operator-member'
+          where id=$1`,
+        [completedBackups[0].id]
+      )
+    }
     expect(await drive(fixture.migrationId)).toMatchObject({
       kind: 'advanced',
       from: 'quiescing',
@@ -528,7 +539,7 @@ maybe('container migration data move e2e', () => {
 
   it('rollback supersedes in-flight restore work and retains completed backups', async () => {
     const fixture = await createFixture(`dmrb${suffix}`)
-    await advanceToMovingData(fixture)
+    await advanceToMovingData(fixture, { protectFirstBackupByOperator: true })
 
     expect(await drive(fixture.migrationId)).toMatchObject({
       kind: 'pending',
@@ -603,6 +614,7 @@ maybe('container migration data move e2e', () => {
     const backups = await migrationBackups(fixture.migrationId)
     expect(backups).toHaveLength(2)
     expect(backups.every((backup) => backup.status === 'DONE')).toBe(true)
+    expect(backups[0]).toMatchObject({ protected: true, protected_by: 'operator-member' })
 
     const [startPublication] = await publicationByCausePrefix(
       source,
@@ -629,16 +641,26 @@ maybe('container migration data move e2e', () => {
     expect(step.rows[0].output.retainedTargetVolumes).toHaveLength(2)
     expect(step.rows[0].output.supersededOperations.backups).toEqual([])
     expect(step.rows[0].output.supersededOperations.restores).toHaveLength(2)
-    expect(step.rows[0].output.releasedBackupProtections).toHaveLength(2)
+    expect(step.rows[0].output.releasedBackupProtections).toHaveLength(1)
+    expect(step.rows[0].output.releasedBackupProtections[0].backupId).toBe(backups[1].id)
     const completedBackups = await migrationBackups(fixture.migrationId)
-    expect(completedBackups.every((backup) => backup.protected === false)).toBe(true)
-    expect(completedBackups.every((backup) => backup.protected_by === null)).toBe(true)
+    expect(completedBackups[0]).toMatchObject({ protected: true, protected_by: 'operator-member' })
+    expect(completedBackups[1]).toMatchObject({ protected: false, protected_by: null })
+    const protectionEvidence = await pool.query(
+      `select backup_protected_by_migration, backup_protection_released_at is not null as released
+         from plane_container_migration_volumes where migration_id=$1 order by volume_id`,
+      [fixture.migrationId]
+    )
+    expect(protectionEvidence.rows).toEqual([
+      { backup_protected_by_migration: false, released: false },
+      { backup_protected_by_migration: true, released: true },
+    ])
     const unprotectAudit = await pool.query(
       `select count(*)::int as n from plane_audit_events
         where action='backup.volume.unprotect' and details->>'migrationId'=$1`,
       [fixture.migrationId]
     )
-    expect(unprotectAudit.rows[0].n).toBe(2)
+    expect(unprotectAudit.rows[0].n).toBe(1)
   })
 
   it('treats an unknown target volume as a conflict and never mints an apply', async () => {

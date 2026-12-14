@@ -1162,11 +1162,13 @@ re-driving after a plane crash resumes instead of duplicating work.
   and staged-restore rows are terminally superseded together with their
   undelivered cell operations, so a late ACK cannot validate work from the
   abandoned migration generation. The rollback step output lists those
-  identities under `supersededOperations`; completed backups/restores
+  identities under `supersededOperations`, and the interrupted origin step
+  attempt is terminally marked `ROLLED_BACK`; completed backups/restores
   remain evidence and target volume data is retained. Once the source is
   proven serving, protection that the migration itself placed on completed
   backups is released (`releasedBackupProtections` in the step output) so
-  normal backup retention owns those history rows again. The target shadow
+  normal backup retention owns those history rows again. Protection an
+  operator requested independently is never cleared. The target shadow
   (once deployed) is removed next: the migration waits for an applied
   target publication that no longer carries the container and for a fresh
   full-cell status report, at that publication revision or newer, with no

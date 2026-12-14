@@ -71,6 +71,7 @@ const spec = (): ContainerSpec => ({
 
 const evidence = (): MigrationShadowEvidence => ({
   migration: migration(),
+  activeDeploymentId: 'dep-1',
   containerName: 'api',
   containerCellId: 'cell-source',
   spec: spec(),

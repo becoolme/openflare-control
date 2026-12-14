@@ -985,6 +985,28 @@ maybe('container migration cutover/rollback e2e', () => {
     expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
       'source-runtime'
     )
+    await pushStatus(source, [
+      {
+        tenantId: team,
+        containerId: fixture.containerId,
+        deploymentId: fixture.deploymentId,
+        desiredReplicas: 2,
+        readyReplicas: 2,
+        instances: [0, 1].map((index) => ({
+          id: `${fixture.containerId}-${index}`,
+          deploymentId: fixture.deploymentId,
+          state: 'ready',
+          restarts: 0,
+        })),
+      },
+    ])
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+      'source-runtime'
+    )
     await pushRuntime(source, fixture.containerId, fixture.deploymentId)
 
     expect(await drive(fixture.migrationId)).toMatchObject({

@@ -841,71 +841,83 @@ async function supersedeMigrationDataOperations(
   migration: ContainerMigrationRecord
 ): Promise<SupersededOperationEvidence> {
   const { backupIds, restoreIds } = await collectMigrationDataOperationIds(deps, migration)
-  if (backupIds.length > 0) {
-    await deps.pool.query(
-      `update plane_volume_backups
-          set status='EXPIRED', error=$2, finished_at=coalesce(finished_at, now())
-        where id=any($1::text[]) and status=any($3::text[])`,
-      [backupIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR, ACTIVE_ROLLBACK_BACKUP_STATUSES]
-    )
-    await deps.pool.query(
-      `update plane_container_migration_volumes
-          set backup_status='EXPIRED', updated_at=now()
-        where migration_id=$1 and backup_id=any($2::text[]) and backup_status=any($3::text[])`,
-      [migration.migrationId, backupIds, ACTIVE_ROLLBACK_BACKUP_STATUSES]
-    )
-  }
-  if (restoreIds.length > 0) {
-    await deps.pool.query(
-      `update plane_volume_restores
-          set status='EXPIRED', error=$2, finished_at=coalesce(finished_at, now())
-        where id=any($1::text[]) and status=any($3::text[])`,
-      [restoreIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR, ACTIVE_ROLLBACK_RESTORE_STATUSES]
-    )
-    await deps.pool.query(
-      `update plane_container_migration_volumes
-          set restore_status='EXPIRED', restore_error=$3, updated_at=now()
-        where migration_id=$1 and restore_id=any($2::text[]) and restore_status=any($4::text[])`,
-      [
-        migration.migrationId,
-        restoreIds,
-        MIGRATION_ROLLBACK_SUPERSEDED_ERROR,
-        ACTIVE_ROLLBACK_RESTORE_STATUSES,
-      ]
-    )
-  }
-
-  const backups = backupIds.length
-    ? await queryRows(
-        deps.pool,
-        `select id, volume_id, op_id from plane_volume_backups
-          where id=any($1::text[]) and status='EXPIRED' and error=$2
-          order by id`,
-        [backupIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+  const client = await deps.pool.connect()
+  let backups: Row[] = []
+  let restores: Row[] = []
+  try {
+    await client.query('begin')
+    if (backupIds.length > 0) {
+      await client.query(
+        `update plane_volume_backups
+            set status='EXPIRED', error=$2, finished_at=coalesce(finished_at, now())
+          where id=any($1::text[]) and status=any($3::text[])`,
+        [backupIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR, ACTIVE_ROLLBACK_BACKUP_STATUSES]
       )
-    : []
-  const restores = restoreIds.length
-    ? await queryRows(
-        deps.pool,
-        `select id, volume_id, prepare_op_id, apply_op_id from plane_volume_restores
-          where id=any($1::text[]) and status='EXPIRED' and error=$2
-          order by id`,
-        [restoreIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+      await client.query(
+        `update plane_container_migration_volumes
+            set backup_status='EXPIRED', updated_at=now()
+          where migration_id=$1 and backup_id=any($2::text[]) and backup_status=any($3::text[])`,
+        [migration.migrationId, backupIds, ACTIVE_ROLLBACK_BACKUP_STATUSES]
       )
-    : []
+    }
+    if (restoreIds.length > 0) {
+      await client.query(
+        `update plane_volume_restores
+            set status='EXPIRED', error=$2, finished_at=coalesce(finished_at, now())
+          where id=any($1::text[]) and status=any($3::text[])`,
+        [restoreIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR, ACTIVE_ROLLBACK_RESTORE_STATUSES]
+      )
+      await client.query(
+        `update plane_container_migration_volumes
+            set restore_status='EXPIRED', restore_error=$3, updated_at=now()
+          where migration_id=$1 and restore_id=any($2::text[]) and restore_status=any($4::text[])`,
+        [
+          migration.migrationId,
+          restoreIds,
+          MIGRATION_ROLLBACK_SUPERSEDED_ERROR,
+          ACTIVE_ROLLBACK_RESTORE_STATUSES,
+        ]
+      )
+    }
 
-  const opIds = [
-    ...backups.map((row) => row.op_id).filter((value) => value != null),
-    ...restores
-      .flatMap((row) => [row.prepare_op_id, row.apply_op_id])
-      .filter((value) => value != null),
-  ].map(String)
-  if (opIds.length > 0) {
-    await deps.pool.query(
-      `update plane_cell_ops set status='EXPIRED', error=$2
-        where id=any($1::text[]) and status='PENDING'`,
-      [opIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
-    )
+    backups = backupIds.length
+      ? await queryRows(
+          client,
+          `select id, volume_id, op_id from plane_volume_backups
+            where id=any($1::text[]) and status='EXPIRED' and error=$2
+            order by id`,
+          [backupIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+        )
+      : []
+    restores = restoreIds.length
+      ? await queryRows(
+          client,
+          `select id, volume_id, prepare_op_id, apply_op_id from plane_volume_restores
+            where id=any($1::text[]) and status='EXPIRED' and error=$2
+            order by id`,
+          [restoreIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+        )
+      : []
+
+    const opIds = [
+      ...backups.map((row) => row.op_id).filter((value) => value != null),
+      ...restores
+        .flatMap((row) => [row.prepare_op_id, row.apply_op_id])
+        .filter((value) => value != null),
+    ].map(String)
+    if (opIds.length > 0) {
+      await client.query(
+        `update plane_cell_ops set status='EXPIRED', error=$2
+          where id=any($1::text[]) and status='PENDING'`,
+        [opIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+      )
+    }
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
   }
 
   return {
@@ -1189,7 +1201,7 @@ async function executeRollback(
     sourceRuntime.error ||
     sourceRuntime.stopped === true ||
     sourceRuntime.deploymentId !== migration.deploymentId ||
-    sourceRuntime.desiredReplicas <= 0 ||
+    sourceRuntime.desiredReplicas !== evidence.spec.replicas ||
     sourceRuntime.readyReplicas !== sourceRuntime.desiredReplicas
   ) {
     return pendingResult(
