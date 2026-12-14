@@ -330,7 +330,7 @@ function operationsSql(
         coalesce(o.team_id, kv.team_id, r2.team_id, queue.team_id, d1.team_id, nullif(o.payload->>'tenantId', '')) as team_id,
         case
           when o.kind in (${KV_KIND_SQL}) then coalesce(kv.namespace_id, o.resource_key)
-          when o.kind in (${R2_KIND_SQL}) then coalesce(r2.bucket_id, o.resource_key)
+          when o.kind in (${R2_KIND_SQL}) then coalesce(r2.bucket_name, o.resource_key)
           when o.kind in (${QUEUE_KIND_SQL}) or (o.kind = 'DROP' and o.payload->>'kind' = 'queue')
             then coalesce(queue.queue_id, o.resource_key)
           else o.resource_key

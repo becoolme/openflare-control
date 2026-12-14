@@ -34,6 +34,10 @@ maybe('management operation observability e2e', () => {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `obops-${suffix}`
   const team = `obteam-${suffix}`
+  const kvTitle = `kv-${suffix}`
+  const r2Name = `b${suffix}`.slice(0, 63).replace(/[^a-z0-9-]/g, '0')
+  const d1Name = `d${suffix}`.slice(0, 62).replace(/[^a-z0-9-]/g, '0')
+  const queueName = `q${suffix}`
   const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
   const base = `/api/v1/cells/${cell}`
   let namespaceId: string
@@ -132,23 +136,23 @@ maybe('management operation observability e2e', () => {
     )
     const kv = await call('POST', `${base}/kv/namespaces`, {
       teamId: team,
-      title: `kv-${suffix}`,
+      title: kvTitle,
     })
     expect(kv.status).toBe(201)
     namespaceId = kv.body.data.namespace.namespace_id
     const r2 = await call('POST', `${base}/r2/buckets`, {
       teamId: team,
-      bucketName: `b${suffix}`.slice(0, 63).replace(/[^a-z0-9-]/g, '0'),
+      bucketName: r2Name,
     })
     expect(r2.status).toBe(201)
     bucketName = r2.body.data.bucket.bucket_name
     const d1 = await call('POST', `${base}/d1/databases`, {
       teamId: team,
-      name: `d${suffix}`.slice(0, 62).replace(/[^a-z0-9-]/g, '0'),
+      name: d1Name,
     })
     expect(d1.status).toBe(201)
     databaseId = d1.body.data.database.database_id
-    const queue = await call('POST', `${base}/queues`, { teamId: team, name: `q${suffix}` })
+    const queue = await call('POST', `${base}/queues`, { teamId: team, name: queueName })
     expect(queue.status).toBe(201)
     queueId = queue.body.data.queue.queue_id
     writerKey = await mintKey('kv writer fixture', ['kv:write'])
@@ -235,10 +239,14 @@ maybe('management operation observability e2e', () => {
     for (const kind of ['KV_PUT', 'R2_PUT', 'QUEUE_SEND', 'EXECUTE']) {
       expect(byKind.has(kind), kind).toBe(true)
     }
-    expect(byKind.get('KV_PUT').resource.type).toBe('kv')
-    expect(byKind.get('R2_PUT').resource.type).toBe('r2')
-    expect(byKind.get('QUEUE_SEND').resource.type).toBe('queue')
-    expect(byKind.get('EXECUTE').resource.type).toBe('d1')
+    expect(byKind.get('KV_PUT').resource).toEqual({ type: 'kv', id: namespaceId, name: kvTitle })
+    expect(byKind.get('R2_PUT').resource).toEqual({ type: 'r2', id: bucketName, name: r2Name })
+    expect(byKind.get('QUEUE_SEND').resource).toEqual({
+      type: 'queue',
+      id: queueId,
+      name: queueName,
+    })
+    expect(byKind.get('EXECUTE').resource).toEqual({ type: 'd1', id: databaseId, name: d1Name })
 
     const put = byKind.get('KV_PUT')
     expect(put.submitter).toMatchObject({
@@ -291,7 +299,12 @@ maybe('management operation observability e2e', () => {
       payload: { key: 'missing' },
     })
     expect(failed.status).toBe(202)
-    await ackCellOp(failed.body.data.opId, 'FAILED', null, 'KV_UNAVAILABLE')
+    await ackCellOp(
+      failed.body.data.opId,
+      'FAILED',
+      null,
+      'local disk failed while reading customer:42'
+    )
 
     const expired = await call('POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
       kind: 'KV_GET',
@@ -303,7 +316,8 @@ maybe('management operation observability e2e', () => {
     const failedData = await operations(`team=${team}&status=FAILED&kind=KV_GET`)
     expect(failedData.operations).toHaveLength(1)
     expect(failedData.operations[0].kind).toBe('KV_GET')
-    expect(failedData.operations[0].error).toBe('KV_UNAVAILABLE')
+    expect(failedData.operations[0].error).toBe('KV operation failed')
+    expect(JSON.stringify(failedData)).not.toContain('customer:42')
 
     const r2Failed = await call('POST', `${base}/r2/buckets/${bucketName}/ops`, {
       kind: 'R2_GET',
@@ -357,6 +371,12 @@ maybe('management operation observability e2e', () => {
       expect(op.status).toBe(202)
     }
 
+    const r2Read = await call('POST', `${base}/r2/buckets/${bucketName}/ops`, {
+      kind: 'R2_GET',
+      payload: { key: 'object-name-needs-r2-read' },
+    })
+    expect(r2Read.status).toBe(202)
+
     const observer = await mintKey('operations observer', ['observability:read'])
     const hidden = await operations(`team=${team}&resource=kv`, observer.auth)
     expect(hidden.operations.length).toBeGreaterThan(0)
@@ -366,12 +386,20 @@ maybe('management operation observability e2e', () => {
       observer.auth
     )
     expect(hiddenQueue.operations[0]?.target).toEqual({ messageCount: 1 })
+    const hiddenR2 = await operations(`team=${team}&resource=r2&kind=R2_GET`, observer.auth)
+    expect(hiddenR2.operations.length).toBeGreaterThan(0)
+    expect(hiddenR2.operations.every((op: any) => op.target === null)).toBe(true)
 
     const reader = await mintKey('operations kv reader', ['observability:read', 'kv:read'])
     const visible = await operations(`team=${team}&resource=kv&kind=KV_GET`, reader.auth)
     expect(visible.operations.length).toBeGreaterThan(0)
     expect(visible.operations.some((op: any) => op.target?.key === 'page-2')).toBe(true)
     expect(JSON.stringify(visible)).not.toContain('secret-kv-value')
+    const r2Reader = await mintKey('operations r2 reader', ['observability:read', 'r2:read'])
+    const visibleR2 = await operations(`team=${team}&resource=r2&kind=R2_GET`, r2Reader.auth)
+    expect(
+      visibleR2.operations.some((op: any) => op.target?.key === 'object-name-needs-r2-read')
+    ).toBe(true)
 
     const first = await operations(`team=${team}&limit=1`)
     expect(first.operations).toHaveLength(1)

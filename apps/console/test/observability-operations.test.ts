@@ -111,6 +111,7 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).toContain('42 ms')
     expect(wrapper.text()).toContain('customer:42')
     expect(wrapper.text()).toContain('deploy key')
+    expect(wrapper.text()).toContain('team-1')
     expect(wrapper.text()).toContain('Payload values and SQL text are never shown')
   })
 
