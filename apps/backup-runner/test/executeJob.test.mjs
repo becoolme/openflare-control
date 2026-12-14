@@ -1,0 +1,100 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { executeBackupJob } from '../lib/executeJob.mjs'
+import { reportBackupDone } from '../lib/completionReport.mjs'
+
+const silent = { log() {}, error() {}, warn() {} }
+const artifact = {
+  file: 'openflare-backup-job.tar.gz.age',
+  bytes: 10,
+  sha256: 'a'.repeat(64),
+}
+
+function job() {
+  return { id: 'aaaaaaaaaaaaaaaaaaaaaaaaaa', kind: 'manual' }
+}
+
+test('a done report failure is retried and never contradicted by a failed report', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return {
+        destinations: [
+          {
+            id: 'd1',
+            name: 'offsite',
+            endpoint: 'https://s3.example',
+            bucket: 'backups',
+            accessKey: 'access-key-value',
+            secretKey: 'secret-key-value',
+            region: 'auto',
+            prefix: 'p',
+          },
+        ],
+      }
+    }
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      if (posts.length < 3) throw new Error('plane timeout')
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let swept = 0
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {
+      swept += 1
+    },
+    executeBackupImpl: async () => artifact,
+    reportDoneImpl: (input) => reportBackupDone({ ...input, sleep: async () => {} }),
+    uploadToS3Impl: async (_target, _path, name) => ({ key: `p/${name}`, bytes: 10 }),
+    destinationStillEnabledImpl: async () => true,
+    throttledDestinationCheckImpl: () => async () => true,
+    logger: silent,
+  })
+
+  assert.equal(swept, 1)
+  assert.equal(posts.length, 3)
+  assert.deepEqual(
+    posts.map((body) => body.outcome),
+    ['done', 'done', 'done']
+  )
+  assert.equal(posts[0].artifact, artifact)
+  assert.deepEqual(posts[0].uploads, [
+    { destinationId: 'd1', name: 'offsite', status: 'done', key: `p/${artifact.file}` },
+  ])
+})
+
+test('an execution failure still reports failed', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let swept = 0
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {
+      swept += 1
+    },
+    executeBackupImpl: async () => {
+      throw new Error('pg_dump failed')
+    },
+    logger: silent,
+  })
+
+  assert.equal(swept, 1)
+  assert.deepEqual(
+    posts.map((body) => body.outcome),
+    ['failed']
+  )
+  assert.match(posts[0].error, /pg_dump failed/)
+})

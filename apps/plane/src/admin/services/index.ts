@@ -32,53 +32,57 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/services', async (c) => {
     const cell = c.req.param('cellId')
     const scope = [cell, c.req.query('teamId') ?? null]
-    const [d1, r2, kv, queues, workflows, hyperdrive, vectorize, k2, pg] = await Promise.all([
-      rows(
-        deps,
-        'select * from plane_d1_databases where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_r2_buckets where cluster_id=$1 and ($2::text is null or team_id=$2) order by bucket_name',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_kv_namespaces where cluster_id=$1 and ($2::text is null or team_id=$2) order by title',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_queues where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_workflows where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_hyperdrives where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_vectorize_indexes where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_k2_streams where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
-        scope
-      ),
-      rows(
-        deps,
-        'select * from plane_pg_tenants where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
-        scope
-      ),
-    ])
+    // Sequential, on the shared pool: nine concurrent catalog queries
+    // would hold almost every pooled connection for one read-only
+    // request and starve unrelated traffic behind the pool timeout.
+    // Each query also selects only the columns the catalog mapping
+    // below reads — credential columns were previously hauled through
+    // `select *` only to be reduced to a boolean.
+    const d1 = await rows(
+      deps,
+      'select database_id, team_id, name from plane_d1_databases where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
+      scope
+    )
+    const r2 = await rows(
+      deps,
+      'select bucket_name, bucket_id, team_id from plane_r2_buckets where cluster_id=$1 and ($2::text is null or team_id=$2) order by bucket_name',
+      scope
+    )
+    const kv = await rows(
+      deps,
+      'select namespace_id, team_id, title from plane_kv_namespaces where cluster_id=$1 and ($2::text is null or team_id=$2) order by title',
+      scope
+    )
+    const queues = await rows(
+      deps,
+      'select queue_id, name, team_id, delivery_delay_seconds from plane_queues where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
+      scope
+    )
+    const workflows = await rows(
+      deps,
+      'select workflow_id, binding, config_etag, limits_steps, service_worker_id, worker_id, name, class_name, team_id, success_retention_ms, error_retention_ms, concurrency_limit from plane_workflows where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
+      scope
+    )
+    const hyperdrive = await rows(
+      deps,
+      "select hyperdrive_id, team_id, name, origin, caching, (credential_user is not null and credential_user <> '') as credential_configured from plane_hyperdrives where cluster_id=$1 and ($2::text is null or team_id=$2) order by name",
+      scope
+    )
+    const vectorize = await rows(
+      deps,
+      'select index_id, team_id, name, dimensions, metric from plane_vectorize_indexes where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
+      scope
+    )
+    const k2 = await rows(
+      deps,
+      'select stream_id, team_id, name from plane_k2_streams where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
+      scope
+    )
+    const pg = await rows(
+      deps,
+      "select pg_id, team_id, name, endpoint, tenant_slug, read_only, (credential_token is not null and credential_token <> '') as credential_configured from plane_pg_tenants where cluster_id=$1 and ($2::text is null or team_id=$2) order by name",
+      scope
+    )
     return c.json({
       data: {
         d1: d1.map((r) => ({
@@ -168,8 +172,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
           // embedded userinfo must not leak through the catalog either.
           origin: maskOrigin(r as { origin: string }).origin,
           caching: r.caching,
-          credentialConfigured:
-            typeof r.credential_user === 'string' && r.credential_user.length > 0,
+          credentialConfigured: r.credential_configured === true,
           binding: {
             type: 'HYPERDRIVE',
             resourceId: `ofdb:${r.hyperdrive_id}`,
@@ -184,8 +187,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
           endpoint: r.endpoint,
           tenantSlug: r.tenant_slug,
           readOnly: r.read_only,
-          credentialConfigured:
-            typeof r.credential_token === 'string' && r.credential_token.length > 0,
+          credentialConfigured: r.credential_configured === true,
           binding: {
             type: 'PG',
             resourceId: `ofpg:${r.pg_id}`,

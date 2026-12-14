@@ -64,6 +64,22 @@ const SCOPE_PAYLOAD_KEYS = [
   'accountId',
 ] as const
 
+/** Sleep, resolving immediately when the request signal aborts. */
+function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal || signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 async function findOp(deps: AdminDeps, cell: string, id: string) {
   const [d1] = await rows(
     deps,
@@ -105,7 +121,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const id = randomUUID()
     await deps.pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-       values ($1,$2,$3,$4,$5,to_timestamp($6::double precision),$7,$8,$9,$10)`,
+       values ($1,$2,$3,$4,$5,coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),$7,$8,$9,$10)`,
       [
         id,
         cell,
@@ -164,7 +180,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const id = randomUUID()
     await deps.pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,$3,$4,$5,$6,to_timestamp($7::double precision))`,
+       values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'))`,
       [
         id,
         cell,
@@ -199,18 +215,27 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('id')
     const waitMs = Math.min(Math.max(Number(c.req.query('waitMs') ?? '0') || 0, 0), 30_000)
     const deadline = Date.now() + waitMs
+    const signal = c.req.raw.signal
     let waited = false
+    // Backoff between polls: a fixed 100ms loop from a waiting fleet is
+    // thousands of queries per second against a degraded cell/DB — exactly
+    // when the pool can least afford it — so the interval doubles from
+    // 100ms to a 500ms cap. A client disconnect (deploy, load-balancer
+    // timeout) aborts the sleep immediately instead of burning queries
+    // until the deadline; the loop exits after at most one more lookup.
+    let delayMs = 100
     for (;;) {
       const found = await findOp(deps, cell, id)
       if (!found) throw new OfControlError(404, 'Op not found')
-      if (found.op.status !== 'PENDING' || Date.now() >= deadline) {
+      if (found.op.status !== 'PENDING' || Date.now() >= deadline || signal?.aborted) {
         // A result learned only after waiting must not reach a credential
         // whose revocation or narrowing landed during the wait.
         if (waited) await reauthorizeApiKeyAfterWait(c, deps)
         return c.json({ data: found })
       }
       waited = true
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await sleepUnlessAborted(delayMs, signal)
+      delayMs = Math.min(delayMs * 2, 500)
     }
   })
 }

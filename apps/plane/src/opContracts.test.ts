@@ -87,6 +87,15 @@ maybe('kv/r2 op payload translation', () => {
     expect(payload.value).toBeUndefined()
     expect(payload.strayField).toBeUndefined()
     expect(payload.tenantId).toBe(team)
+    // No client expiry: the op must still carry a bounded default, or a
+    // PENDING row for an offline cell can never be reaped.
+    const { rows: expiryRows } = await pool.query(
+      "select expires_at from plane_cell_ops where kind='KV_PUT' order by seq desc limit 1"
+    )
+    expect(expiryRows[0].expires_at).not.toBeNull()
+    const ttlMs = new Date(expiryRows[0].expires_at).getTime() - Date.now()
+    expect(ttlMs).toBeGreaterThan(50 * 60_000)
+    expect(ttlMs).toBeLessThanOrEqual(61 * 60_000)
   })
 
   it('KV_PUT rejects a missing value', async () => {
@@ -326,6 +335,56 @@ maybe('kv/r2 op payload translation', () => {
     })
   })
 
+  it('pull/ack do not take the exclusive cell lock; the consumer toggle does', async () => {
+    await createPlaneStore(pool).recordCellCapabilities(cell, {
+      cron: true,
+      assets: true,
+      queueHttpPull: true,
+    })
+    const created = await call('POST', `${base}/queues`, {
+      teamId: team,
+      name: `lock-${suffix}`,
+    })
+    const id = created.body.data.queue.queue_id as string
+    const path = `${base}/queues/${id}`
+    expect((await call('POST', `${path}/consumer/http`, { enabled: true })).status).toBe(202)
+
+    // Hold the deployment (cell row) lock the way a publish would.
+    const holder = await pool.connect()
+    const raced = <T>(promise: Promise<T>, ms: number) =>
+      Promise.race([
+        promise.then((value) => ({ done: true as const, value })),
+        new Promise<{ done: false }>((resolve) => setTimeout(() => resolve({ done: false }), ms)),
+      ])
+    try {
+      await holder.query('begin')
+      await holder.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+
+      // Pull and ack complete behind the held cell lock — they only need
+      // the queue row lock.
+      const pull = await raced(call('POST', `${path}/messages/pull`, {}), 4_000)
+      expect(pull.done).toBe(true)
+      if (pull.done) expect(pull.value.status).toBe(202)
+      const ack = await raced(
+        call('POST', `${path}/messages/ack`, { acks: [{ lease_id: 'l1' }] }),
+        4_000
+      )
+      expect(ack.done).toBe(true)
+      if (ack.done) expect(ack.value.status).toBe(202)
+
+      // The consumer toggle still serializes on the cell lock: it must
+      // not complete while the holder keeps it.
+      const toggle = call('POST', `${path}/consumer/http`, { enabled: false })
+      const blocked = await raced(toggle, 800)
+      expect(blocked.done).toBe(false)
+      await holder.query('rollback')
+      expect((await toggle).status).toBe(202)
+    } finally {
+      await holder.query('rollback').catch(() => undefined)
+      holder.release()
+    }
+  })
+
   it('R2_PUT translates text body and camelCases contentType', async () => {
     const bucket = await call('POST', `${base}/r2/buckets`, {
       teamId: team,
@@ -343,6 +402,10 @@ maybe('kv/r2 op payload translation', () => {
     expect(payload.body).toBeUndefined()
     expect(payload.junk).toBeUndefined()
     expect(payload.bucketId).toEqual(expect.any(String))
+    const { rows: expiryRows } = await pool.query(
+      "select expires_at from plane_cell_ops where kind='R2_PUT' order by seq desc limit 1"
+    )
+    expect(expiryRows[0].expires_at).not.toBeNull()
   })
 
   it('R2_DELETE accepts a singular key and emits the keys array the cell expects', async () => {

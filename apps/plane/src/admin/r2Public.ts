@@ -279,19 +279,35 @@ export async function sweepLegacyR2PublicDomainClaims(
  * claims, publication — commits or rolls back as one. Idempotent: re-running
  * with unchanged desired state is a no-op apart from the publication.
  */
+export interface SyncR2PublicAccessOptions {
+  /**
+   * Desired-state change (the public-access toggle, an automatic-domain
+   * insert, a domain-row delete) to commit atomically with the sync.
+   * Runs as the first step of the sync transaction, before the desired
+   * state is read back inside the same transaction — so a sync failure
+   * rolls the desired state back with it instead of leaving recorded
+   * state the serving snapshot disagrees with and a retry cannot reach
+   * (a deleted domain row 404s before the retry ever re-syncs).
+   */
+  applyDesiredState?: (client: PoolClient) => Promise<void>
+}
+
 export async function syncR2PublicAccess(
   deps: AdminDeps,
   cell: string,
-  bucket: BucketRow
+  bucket: BucketRow,
+  options: SyncR2PublicAccessOptions = {}
 ): Promise<void> {
   const name = r2PublicWorkerName(bucket.bucket_id)
   const workerId = bucket.team_id + ':' + name
-  const domains = await domainRows(deps, bucket.bucket_name)
-  if (!bucket.public_access && domains.length === 0) {
-    // Nothing desired at all: the system worker, if one lingers, keeps its
-    // hostname claims but serves nothing. That state only arises after a
-    // disable followed by removing every domain, so it is already correct.
-    return
+  if (!options.applyDesiredState) {
+    const domains = await domainRows(deps, bucket.bucket_name)
+    if (!bucket.public_access && domains.length === 0) {
+      // Nothing desired at all: the system worker, if one lingers, keeps its
+      // hostname claims but serves nothing. That state only arises after a
+      // disable followed by removing every domain, so it is already correct.
+      return
+    }
   }
   await mutateCellAndPublish(
     deps,
@@ -299,8 +315,34 @@ export async function syncR2PublicAccess(
       cellId: cell,
       cause: 'R2_PUBLIC_ACCESS',
       target: { workerId, requestTeamId: bucket.team_id },
+      // Take the bucket advisory lock BEFORE the cell lock: bucket
+      // create/delete take it in that same order, and inverting it here
+      // (cell lock held, waiting on the advisory) could deadlock against
+      // a concurrent bucket delete.
+      beforeCellLock: async (client) => {
+        await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+          'r2:' + bucket.bucket_name,
+        ])
+      },
     },
     async (client, tx) => {
+      if (options.applyDesiredState) await options.applyDesiredState(client)
+      // Desired state is read back inside the transaction, after the
+      // caller's change landed — never from a pre-transaction snapshot.
+      const {
+        rows: [freshBucket],
+      } = await client.query(
+        'select public_access from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
+        [bucket.bucket_name, cell]
+      )
+      if (!freshBucket) throw new OfControlError(404, 'R2 bucket not found')
+      const publicAccess = freshBucket.public_access === true
+      const { rows: domainTableRows } = await client.query(
+        'select hostname from plane_r2_bucket_domains where bucket_name=$1 order by hostname',
+        [bucket.bucket_name]
+      )
+      const domains = domainTableRows.map((r) => r.hostname as string)
+      if (!publicAccess && domains.length === 0) return
       const {
         rows: [worker],
       } = await client.query(
@@ -319,7 +361,7 @@ export async function syncR2PublicAccess(
           [workerId, bucket.team_id, cell, name, COMPATIBILITY_DATE]
         )
       }
-      if (bucket.public_access) {
+      if (publicAccess) {
         if (!worker?.active_version_id) {
           const bundle = buildRuntimeBundle({
             mainModule: 'main.js',
@@ -440,38 +482,33 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
             deps.reservedWorkerLabels
           ).hostname
         : null
-    const client = await deps.pool.connect()
-    let bucket: BucketRow | undefined
-    try {
-      await client.query('begin')
-      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2:' + name])
-      const {
-        rows: [row],
-      } = await client.query(
-        'select bucket_name,bucket_id,team_id,cluster_id,public_access from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for update',
-        [name, cell]
-      )
-      if (!row) throw new OfControlError(404, 'R2 bucket not found')
-      await client.query('update plane_r2_buckets set public_access=$2 where bucket_name=$1', [
-        name,
-        body.enabled,
-      ])
-      bucket = { ...(row as BucketRow), public_access: body.enabled }
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback').catch(() => {})
-      throw error
-    } finally {
-      client.release()
-    }
-    // Enabling with no domain rows yet auto-assigns the managed hostname.
-    if (autoHostname && (await domainRows(deps, name)).length === 0) {
-      await deps.pool.query(
-        'insert into plane_r2_bucket_domains(bucket_name,hostname) values($1,$2) on conflict do nothing',
-        [name, autoHostname]
-      )
-    }
-    await syncR2PublicAccess(deps, cell, bucket!)
+    const bucket = await loadBucket(deps, cell, name)
+    if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
+    // The toggle (and the automatic-domain insert when enabling with no
+    // domains yet) commits inside the sync transaction: a failed sync
+    // rolls the recorded state back instead of leaving public_access
+    // claiming a serving state nothing serves.
+    await syncR2PublicAccess(
+      deps,
+      cell,
+      { ...bucket, public_access: body.enabled },
+      {
+        applyDesiredState: async (client) => {
+          await client.query('update plane_r2_buckets set public_access=$2 where bucket_name=$1', [
+            name,
+            body.enabled,
+          ])
+          if (autoHostname) {
+            await client.query(
+              `insert into plane_r2_bucket_domains(bucket_name,hostname)
+             select $1,$2 where not exists (select 1 from plane_r2_bucket_domains where bucket_name=$1)
+             on conflict do nothing`,
+              [name, autoHostname]
+            )
+          }
+        },
+      }
+    )
     return c.json({ data: { enabled: body.enabled } })
   })
 
@@ -627,12 +664,19 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
     const hostname = normalizeHostname(c.req.param('hostname'))
     const bucket = await loadBucket(deps, cell, name)
     if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
-    const deleted = await deps.pool.query(
-      'delete from plane_r2_bucket_domains where bucket_name=$1 and hostname=$2',
-      [name, hostname]
-    )
-    if ((deleted.rowCount ?? 0) === 0) throw new OfControlError(404, 'Domain not found')
-    await syncR2PublicAccess(deps, cell, bucket)
+    // The domain-row delete commits inside the sync transaction: if the
+    // sync fails, the row survives and the DELETE can simply be retried.
+    // (Deleting first left the VERIFIED claim routable with no API path
+    // back to the sync — the retry 404s on the missing row.)
+    await syncR2PublicAccess(deps, cell, bucket, {
+      applyDesiredState: async (client) => {
+        const deleted = await client.query(
+          'delete from plane_r2_bucket_domains where bucket_name=$1 and hostname=$2',
+          [name, hostname]
+        )
+        if ((deleted.rowCount ?? 0) === 0) throw new OfControlError(404, 'Domain not found')
+      },
+    })
     return c.json({ data: { deleted: true } })
   })
 }

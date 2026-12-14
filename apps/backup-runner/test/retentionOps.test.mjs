@@ -155,7 +155,8 @@ test('#872 offsite deletion follows recorded keys and flags orphaned copies', as
         d.object !== 'old-prefix/backup-2026-01-10-job1.tar.age'
     )
   )
-  // Legacy fallback still applies the current prefix for rows without records.
+  // The bare-name fallback still applies the current prefix for legacy rows
+  // and uncertain copies whose upload outcome never reached the runner.
   assert.ok(
     deleted.some(
       (d) =>
@@ -167,4 +168,47 @@ test('#872 offsite deletion follows recorded keys and flags orphaned copies', as
   // The orphan on the removed destination is flagged, not silently dropped.
   assert.equal(result.orphans, 1)
   assert.ok(logs.some((m) => m.includes('d-gone')))
+})
+
+test('#1609 offsite delete failures are reported as failed so retention can retry', async () => {
+  const destinations = [
+    {
+      id: 'd1',
+      name: 'primary',
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      accessKey: 'a',
+      secretKey: 'b',
+      region: 'auto',
+      prefix: 'p',
+    },
+  ]
+  const api = fakeApi([['GET', '/api/internal/backup/destinations', { destinations }]])
+  const attempted = []
+  const result = await pruneOffsite({
+    api,
+    names: ['backup-1.tar.age'],
+    deleteImpl: async (_target, object) => {
+      attempted.push(object)
+      if (!object.endsWith('.sha256')) throw new Error('s3 503')
+    },
+    log: () => {},
+  })
+  assert.equal(result.failed, true)
+  assert.deepEqual(attempted, ['backup-1.tar.age', 'backup-1.tar.age.sha256'])
+})
+
+test('#1609 a destination-list failure attempts nothing and is failed', async () => {
+  const api = fakeApi([['GET', '/api/internal/backup/destinations', new Error('plane timeout')]])
+  let attempted = false
+  const result = await pruneOffsite({
+    api,
+    names: ['backup-1.tar.age'],
+    deleteImpl: async () => {
+      attempted = true
+    },
+    log: () => {},
+  })
+  assert.equal(result.failed, true)
+  assert.equal(attempted, false)
 })

@@ -48,6 +48,10 @@ maybe('analytics query e2e', () => {
       secrets: TEST_SECRETS_CIPHER,
     })
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cell,
+      JSON.stringify({ cron: true, assets: true, analyticsEngine: true }),
+    ])
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
     await pool.query(
       `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
@@ -78,8 +82,17 @@ maybe('analytics query e2e', () => {
     expect(res.status).toBe(202)
     const opId = res.body.data.opId as string
     const [row] = (
-      await pool.query('select kind, resource_key, payload from plane_cell_ops where id=$1', [opId])
+      await pool.query(
+        'select kind, resource_key, payload, expires_at from plane_cell_ops where id=$1',
+        [opId]
+      )
     ).rows
+    // No client expiry: a bounded default must be stamped, or the op can
+    // sit PENDING forever and retention can never reap it.
+    expect(row.expires_at).not.toBeNull()
+    const ttlMs = new Date(row.expires_at).getTime() - Date.now()
+    expect(ttlMs).toBeGreaterThan(50 * 60_000)
+    expect(ttlMs).toBeLessThanOrEqual(61 * 60_000)
     expect(row.kind).toBe('AE_QUERY')
     expect(row.resource_key).toBe(`ae/${team}/weather`)
     expect(row.payload).toEqual({
@@ -113,6 +126,22 @@ maybe('analytics query e2e', () => {
         })
       ).status
     ).toBe(404)
+  })
+
+  it('rejects unknown and unsupported cells instead of enqueueing unreapable ops', async () => {
+    const body = { teamId: team, dataset: 'weather', sql: 'SELECT 1' }
+    const unknownCell = `nope-${suffix}`.slice(0, 63)
+    expect((await call('POST', `/api/v1/cells/${unknownCell}/analytics/query`, body)).status).toBe(
+      409
+    )
+    const bareCell = `bare-${suffix}`.slice(0, 63)
+    expect((await call('POST', '/api/v1/cells', { cellId: bareCell })).status).toBe(201)
+    expect((await call('POST', `/api/v1/cells/${bareCell}/analytics/query`, body)).status).toBe(409)
+    const ops = await pool.query(
+      "select count(*)::int as n from plane_cell_ops where kind='AE_QUERY' and cell_id in ($1,$2)",
+      [unknownCell, bareCell]
+    )
+    expect(ops.rows[0].n).toBe(0)
   })
 
   it('terminal ack carries the inline result', async () => {
