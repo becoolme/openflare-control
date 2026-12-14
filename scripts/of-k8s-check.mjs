@@ -272,11 +272,11 @@ function labelSelectorMatches(selector, labels) {
   return true
 }
 
-function selectedPodPortNames(np, docs) {
-  const ports = new Map()
+function selectedPodPortResolution(np, docs) {
+  const resolution = { ports: new Map(), selectsWorkload: false }
   const add = (name, port) => {
-    if (!ports.has(name)) ports.set(name, new Set())
-    ports.get(name).add(port)
+    if (!resolution.ports.has(name)) resolution.ports.set(name, new Set())
+    resolution.ports.get(name).add(port)
   }
   const namespace = String(np.metadata?.namespace ?? 'default')
   for (const d of docs) {
@@ -309,6 +309,7 @@ function selectedPodPortNames(np, docs) {
     }
     if (!labelSelectorMatches(np.spec?.podSelector ?? {}, template?.metadata?.labels ?? {}))
       continue
+    resolution.selectsWorkload = true
     const spec = template?.spec ?? {}
     for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
       for (const p of c?.ports ?? []) {
@@ -318,28 +319,42 @@ function selectedPodPortNames(np, docs) {
       }
     }
   }
-  return ports
+  return resolution
 }
 
-function networkPolicyPortCovers(spec, target, namedPorts) {
+function networkPolicyPortCoverage(spec, target, portResolution) {
   const raw = spec?.port
-  if (raw === undefined || raw === null) return true
+  if (raw === undefined || raw === null) return 'yes'
   if (typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw.trim()))) {
     const start = Number(raw)
     const end = spec?.endPort === undefined || spec?.endPort === null ? start : Number(spec.endPort)
     return Number.isFinite(start) && Number.isFinite(end) && start <= target && target <= end
+      ? 'yes'
+      : 'no'
   }
-  if (typeof raw !== 'string') return false
-  return (
-    namedPorts.get(raw)?.has(target) === true ||
-    (target === 8082 && raw === 'data') ||
-    (target === 9090 && raw === 'health')
-  )
+  if (typeof raw !== 'string') return 'no'
+  const resolved = portResolution.ports.get(raw)
+  if (resolved) return resolved.has(target) ? 'yes' : 'no'
+  return portResolution.selectsWorkload ? 'no' : 'unknown'
 }
 
-function networkPolicyRuleCoversPort(rule, target, namedPorts) {
-  if (!Array.isArray(rule?.ports) || rule.ports.length === 0) return true
-  return rule.ports.some((p) => networkPolicyPortCovers(p, target, namedPorts))
+function networkPolicyRulePortCoverage(rule, target, portResolution) {
+  if (!Array.isArray(rule?.ports) || rule.ports.length === 0) return 'yes'
+  let unknown = false
+  for (const p of rule.ports) {
+    const coverage = networkPolicyPortCoverage(p, target, portResolution)
+    if (coverage === 'yes') return 'yes'
+    if (coverage === 'unknown') unknown = true
+  }
+  return unknown ? 'unknown' : 'no'
+}
+
+function networkPolicyRuleMayCoverPort(rule, target, portResolution) {
+  return networkPolicyRulePortCoverage(rule, target, portResolution) !== 'no'
+}
+
+function networkPolicyRuleCertainlyCoversPort(rule, target, portResolution) {
+  return networkPolicyRulePortCoverage(rule, target, portResolution) === 'yes'
 }
 
 /// True only for a structurally empty podSelector — the one form that
@@ -1845,8 +1860,8 @@ export function probeIngressNetpolFailures(rendered, { template = false } = {}) 
   // exactly like the numeric form. `endPort` ranges (9xxx) also reach 9090
   // even when the range starts elsewhere — a rule is scoped or it is not,
   // whatever shape identifies it.
-  const namedPorts = selectedPodPortNames(np, docs)
-  const coversProbe = (p) => networkPolicyPortCovers(p, 9090, namedPorts)
+  const portResolution = selectedPodPortResolution(np, docs)
+  const coversProbe = (p) => networkPolicyPortCoverage(p, 9090, portResolution) !== 'no'
   const covering = (np.spec?.ingress ?? []).filter(
     (r) => !Array.isArray(r?.ports) || !r.ports.length || r.ports.some(coversProbe)
   )
@@ -2355,20 +2370,23 @@ export function dataPlaneProbeIngressNetpolFailures(rendered, { template = false
   for (const np of docs.filter((d) => d.kind === 'NetworkPolicy')) {
     const name = np.metadata?.name
     const tag = `NetworkPolicy ${name}`
-    const namedPorts = selectedPodPortNames(np, docs)
+    const portResolution = selectedPodPortResolution(np, docs)
     for (const r of np.spec?.ingress ?? []) {
       const coversProbePort = [8082, 9090].some((target) =>
-        networkPolicyRuleCoversPort(r, target, namedPorts)
+        networkPolicyRuleMayCoverPort(r, target, portResolution)
       )
       if (!coversProbePort) continue
-      if (name === 'of-host' && networkPolicyRuleCoversPort(r, 9090, namedPorts)) continue
+      if (name === 'of-host' && networkPolicyRuleMayCoverPort(r, 9090, portResolution)) continue
       if (!Array.isArray(r.from) || !r.from.length) {
         const rulePorts = Array.isArray(r?.ports) ? r.ports : []
         const portText = rulePorts.length
           ? rulePorts
-              .map((p) =>
-                p?.endPort === undefined ? String(p?.port) : `${String(p?.port)}-${p.endPort}`
-              )
+              .map((p) => {
+                if (p?.port === undefined || p?.port === null) return 'all'
+                return p?.endPort === undefined || p?.endPort === null
+                  ? String(p.port)
+                  : `${String(p.port)}-${p.endPort}`
+              })
               .join(',')
           : 'all'
         out.push(
@@ -2437,12 +2455,13 @@ export function ofSqlDataPlaneNetpolFailures(rendered) {
     const types = np.spec?.policyTypes ?? ['Ingress', 'Egress']
     if (!types.includes('Ingress')) continue
     const tag = `NetworkPolicy ${np.metadata?.name ?? '?'}`
-    const namedPorts = selectedPodPortNames(np, docs)
+    const portResolution = selectedPodPortResolution(np, docs)
     for (const r of np.spec?.ingress ?? []) {
       // An omitted or empty `ports:` matches every port, including the
       // data plane — never let it bypass the check.
-      const coversData = networkPolicyRuleCoversPort(r, 8082, namedPorts)
+      const coversData = networkPolicyRuleMayCoverPort(r, 8082, portResolution)
       if (!coversData) continue
+      const certainlyCoversData = networkPolicyRuleCertainlyCoversPort(r, 8082, portResolution)
       if (!Array.isArray(r.from) || !r.from.length) {
         out.push(
           `${tag} admits :8082 without a \`from:\` — every pod in the cluster can reach the shared D1 data plane; keep :8082 of-host-only or use single-address node ipBlocks`
@@ -2450,9 +2469,11 @@ export function ofSqlDataPlaneNetpolFailures(rendered) {
         continue
       }
       for (const peer of r.from) {
-        if (ofHostPeer(peer, np)) admitsHost = true
-        else if (singleAddressPeer(peer)) admitsNodeProbe = true
-        else {
+        if (ofHostPeer(peer, np)) {
+          if (certainlyCoversData) admitsHost = true
+        } else if (singleAddressPeer(peer)) {
+          if (certainlyCoversData) admitsNodeProbe = true
+        } else {
           out.push(
             `${tag} :8082 ingress peer ${JSON.stringify(peer)} is neither an of-host pod nor a single-address ipBlock — an arbitrary pod could reach the shared D1 data plane`
           )

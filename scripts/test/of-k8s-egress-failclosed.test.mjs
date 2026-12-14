@@ -200,6 +200,32 @@ spec:
   )
 })
 
+test('a named port resolving away from the probe ports is not a probe rule', () => {
+  const rendered = `${workloadDoc('of-sql', [['sql-data', 8081]])}
+---
+${policyDoc({
+  name: 'ordinary-named-port',
+  selector: 'of-sql',
+  ingress: ['ports:\n        - { port: sql-data, protocol: TCP }'],
+})}`
+  assert.deepEqual(dataPlaneProbeIngressNetpolFailures(rendered), [])
+})
+
+test('an unresolved named port is treated as probe coverage fail closed', () => {
+  const rendered = `${HOST_DEPLOYMENT}
+---
+${policyDoc({
+  name: 'probe-unresolved-name',
+  selector: 'unrendered-workload',
+  ingress: ['ports:\n        - { port: unresolved-probe, protocol: TCP }'],
+})}`
+  const failures = dataPlaneProbeIngressNetpolFailures(rendered)
+  assert.ok(
+    failures.some((f) => /probe ingress rule.*no `from:`/.test(f)),
+    `expected a bare probe finding, got: ${JSON.stringify(failures)}`
+  )
+})
+
 test('a bare of-host :9090 rule is reported once, by the of-host probe check', () => {
   for (const port of ['9090', 'health', '9000, endPort: 9100']) {
     const rendered = `${HOST_DEPLOYMENT}

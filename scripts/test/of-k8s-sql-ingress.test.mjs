@@ -132,6 +132,15 @@ test('of-host access through the named data port or a covering range is recogniz
   }
 })
 
+test('an unresolved named port is not proof of of-host access', () => {
+  const out = ofSqlDataPlaneNetpolFailures(
+    rendered(
+      sqlPolicy([{ from: [hostPeer], ports: [{ port: 'unresolved-data', protocol: 'TCP' }] }])
+    )
+  ).join('\n')
+  assert.match(out, /of-sql :8082 has no ingress rule allowing of-host pods/)
+})
+
 test('a node probe rule through the named data port or a covering range is recognized', () => {
   for (const port of [
     { port: 'data', protocol: 'TCP' },
