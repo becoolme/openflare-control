@@ -89,6 +89,7 @@ async function readFloorRecord(file, revision) {
   if (
     !parsed ||
     typeof parsed !== 'object' ||
+    parsed.schemaVersion !== 1 ||
     parsed.revision !== revision ||
     !FLOOR_DIGEST.test(parsed.payloadDigest)
   ) {
@@ -173,7 +174,7 @@ export class AdvisoryFeedStore {
       if (error?.code === 'ENOENT') return null
       throw advisoryStateError('ADVISORY_STATE_UNREADABLE', 'unreadable', error)
     }
-    let highest = null
+    let highestRevision = null
     for (const name of names) {
       if (name.endsWith('.tmp')) continue
       const match = FLOOR_RECORD_NAME.exec(name)
@@ -181,10 +182,10 @@ export class AdvisoryFeedStore {
       if (!match || String(revision) !== match[1] || !Number.isSafeInteger(revision)) {
         throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt')
       }
-      const record = await readFloorRecord(this.floorFile(revision), revision)
-      if (!highest || record.revision > highest.revision) highest = record
+      if (highestRevision === null || revision > highestRevision) highestRevision = revision
     }
-    return highest
+    if (highestRevision === null) return null
+    return readFloorRecord(this.floorFile(highestRevision), highestRevision)
   }
 
   async readCurrentState() {

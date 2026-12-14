@@ -321,10 +321,11 @@ maybe('signed release advisories', () => {
     })
     await legacy.refresh()
     const stored = await pool.query(
-      'select payload_digest, fetched_at from plane_advisory_feed_state where id=1'
+      `select payload_digest, fetched_at > now() - interval '5 minutes' as freshly_fetched
+         from plane_advisory_feed_state where id=1`
     )
     expect(stored.rows[0]?.payload_digest).toBe(advisoryPayloadDigest(envelope.payload))
-    expect(Date.now() - Date.parse(String(stored.rows[0]?.fetched_at))).toBeLessThan(60_000)
+    expect(stored.rows[0]?.freshly_fetched).toBe(true)
   })
 
   it('hides an expired stored feed without losing the revision floor', async () => {

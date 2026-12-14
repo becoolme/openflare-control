@@ -261,6 +261,73 @@ test('keeps the first payload when equal revisions with different digests race',
   assert.equal(state.advisories[0].severity, 'critical')
 })
 
+test('does not serve a lower cache pointer when a higher floor record exists', async () => {
+  const stateFile = join(dir, 'floor-lower-pointer.json')
+  const higherEnvelope = signed(feed({ revision: 7 }))
+  const initial = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: responseFor(higherEnvelope),
+    now: () => NOW,
+  })
+  await initial.refresh()
+  await writeFile(
+    stateFile,
+    JSON.stringify({
+      revision: 6,
+      envelope: signed(feed({ revision: 6 })),
+      fetchedAt: new Date(NOW).toISOString(),
+    })
+  )
+  const suppressed = await initial.current({ version: '0.10.4' })
+  assert.equal(suppressed.status, 'unavailable')
+  assert.equal(suppressed.feed, null)
+  const repair = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: responseFor(higherEnvelope),
+    now: () => NOW,
+  })
+  await repair.refresh()
+  const restored = await repair.current({ version: '0.10.4' })
+  assert.equal(restored.status, 'ok')
+  assert.equal(restored.feed.revision, 7)
+})
+
+test('does not serve a same-revision cache pointer with the wrong digest', async () => {
+  const stateFile = join(dir, 'floor-digest-pointer.json')
+  const acceptedEnvelope = signed(feed({ revision: 6 }))
+  const initial = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: responseFor(acceptedEnvelope),
+    now: () => NOW,
+  })
+  await initial.refresh()
+  const replacementEnvelope = signed(
+    feed({ revision: 6, advisories: [advisory({ severity: 'low' })] })
+  )
+  await writeFile(
+    stateFile,
+    JSON.stringify({
+      revision: 6,
+      envelope: replacementEnvelope,
+      fetchedAt: new Date(NOW).toISOString(),
+    })
+  )
+  const suppressed = await initial.current({ version: '0.10.4' })
+  assert.equal(suppressed.status, 'unavailable')
+  assert.equal(suppressed.feed, null)
+  const replacement = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: responseFor(replacementEnvelope),
+    now: () => NOW,
+  })
+  await assert.rejects(replacement.refresh(), (error) => error.code === 'ADVISORY_FEED_ROLLBACK')
+  const repair = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: responseFor(acceptedEnvelope),
+    now: () => NOW,
+  })
+  await repair.refresh()
+  const restored = await repair.current({ version: '0.10.4' })
+  assert.equal(restored.status, 'ok')
+  assert.equal(restored.feed.revision, 6)
+  assert.equal(restored.advisories[0].severity, 'high')
+})
+
 test('corrupt state fails closed and is not replaced by a correctly signed feed', async () => {
   const stateFile = join(dir, 'corrupt.json')
   await writeFile(stateFile, '{not json')
