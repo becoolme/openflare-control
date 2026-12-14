@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -163,6 +163,31 @@ describe('renderPrometheus', () => {
     const out = renderPrometheus(store, { now: NOW, maxSeries: 1 })
     expect(out).toContain('openflare_metrics_truncated 1')
     expect(out.match(/openflare_worker_requests_window_sum\{/g)).toHaveLength(1)
+  })
+
+  it('bounds metric input selection by the remaining scrape series budget', () => {
+    store.write('worker', [
+      {
+        metric: 'requests',
+        kind: 'counter',
+        labels: { worker: 'a' },
+        ts: NOW - 30_000,
+        value: 1,
+      },
+      {
+        metric: 'inflight',
+        kind: 'gauge',
+        labels: { worker: 'a' },
+        ts: NOW - 30_000,
+        value: 1,
+      },
+    ])
+    const spy = vi.spyOn(store, 'queryDetailed')
+    renderPrometheus(store, { now: NOW, maxSeries: 3 })
+    expect(spy).toHaveBeenCalled()
+    for (const call of spy.mock.calls) {
+      expect(call[1].seriesLimit).toBeLessThanOrEqual(4)
+    }
   })
 
   it('serves the endpoint only with the configured bearer token', async () => {

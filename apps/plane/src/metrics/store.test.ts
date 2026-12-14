@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { percentile } from '../cellReport.js'
 import { bucketDefaults } from './config.js'
 import { maintainStore } from './maintain.js'
-import { MAX_SLOTS, MetricsStore } from './store.js'
+import { MAX_SLOTS, MetricsQueryAbortedError, MetricsStore } from './store.js'
 import type { BucketOptions, Point } from './types.js'
 
 const MIN = 60_000
@@ -650,6 +650,93 @@ describe('MetricsStore', () => {
     } finally {
       db.close()
     }
+  })
+
+  it('bounds the input series selection before sample accumulation', () => {
+    const ts = NOW - MIN
+    store.write('worker', [
+      counter({ worker_id: 'a' }, ts, 1),
+      counter({ worker_id: 'b' }, ts, 2),
+      counter({ worker_id: 'c' }, ts, 3),
+    ])
+    const limited = store.queryDetailed('worker', {
+      metric: 'requests',
+      from: ts,
+      to: NOW,
+      groupBy: ['worker_id'],
+      seriesLimit: 2,
+    })
+    expect(limited.inputTruncated).toBe(true)
+    expect(limited.inputSeries).toHaveLength(2)
+    expect(limited.series.length).toBeLessThanOrEqual(2)
+    const complete = store.queryDetailed('worker', {
+      metric: 'requests',
+      from: ts,
+      to: NOW,
+      groupBy: ['worker_id'],
+    })
+    expect(complete.inputTruncated).toBe(false)
+    expect(complete.inputSeries).toHaveLength(3)
+  })
+
+  it('interrupts synchronous row accumulation when the caller budget expires', () => {
+    const ts = NOW - MIN
+    store.write('worker', [counter({ worker_id: 'a' }, ts, 1)])
+    expect(() =>
+      store.queryDetailed(
+        'worker',
+        { metric: 'requests', from: ts, to: NOW },
+        { shouldStop: () => true }
+      )
+    ).toThrow(MetricsQueryAbortedError)
+  })
+
+  it('updates a warm series cache incrementally when a write creates a series', () => {
+    const ts = NOW - MIN
+    store.write('worker', [counter({ worker_id: 'a' }, ts, 1)])
+    store.query('worker', { metric: 'requests', from: ts, to: NOW })
+    const bucket = (
+      store as unknown as {
+        buckets: Map<string, { seriesByMetric: Map<string, unknown[]> | null }>
+      }
+    ).buckets.get('worker')!
+    const cached = bucket.seriesByMetric?.get('requests')
+    expect(cached).toHaveLength(1)
+    store.write('worker', [counter({ worker_id: 'b' }, ts, 2)])
+    expect(bucket.seriesByMetric?.get('requests')).toBe(cached)
+    expect(bucket.seriesByMetric?.get('requests')).toHaveLength(2)
+  })
+
+  it('caches folded overflow labels rather than the rejected original labels', () => {
+    store.close()
+    store = new MetricsStore(dir, { now: () => NOW, log: (msg) => logs.push(msg) })
+    store.registerBucket(
+      'worker',
+      opts({ maxSeries: 1, overflowLabel: 'worker_id', overflowKeepLabels: ['cell'] })
+    )
+    const ts = NOW - MIN
+    store.write('worker', [counter({ worker_id: 'a' }, ts, 1)])
+    store.query('worker', { metric: 'requests', from: ts, to: NOW })
+    store.write('worker', [counter({ worker_id: 'b', cell: 'cell-1' }, ts, 2)])
+    const bucket = (
+      store as unknown as {
+        buckets: Map<
+          string,
+          { seriesByMetric: Map<string, Array<{ labels: Record<string, string> }>> | null }
+        >
+      }
+    ).buckets.get('worker')!
+    const cached = bucket.seriesByMetric?.get('requests')
+    expect(cached).toHaveLength(2)
+    expect(cached?.[1]?.labels).toEqual({ cell: 'cell-1', worker_id: '_overflow' })
+    expect(
+      store.query('worker', {
+        metric: 'requests',
+        match: { worker_id: 'b' },
+        from: ts,
+        to: NOW,
+      })
+    ).toEqual([])
   })
 
   it('rejects unregistered buckets and unsafe label keys', () => {

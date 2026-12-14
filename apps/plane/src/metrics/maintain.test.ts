@@ -317,6 +317,42 @@ describe('maintainStore', () => {
     expect(select<{ key: string }>('select key from ingested')).toEqual([{ key: 'k-new' }])
   })
 
+  it('series cleanup scans orphan candidates in bounded batches', async () => {
+    for (let i = 0; i < 7; i++) {
+      store.write('worker', [counter(START - MIN, 1, { worker_id: `orphan-${i}` })])
+    }
+    exec('delete from samples_raw')
+    let done = false
+    let ticks = 0
+    const tick = () => {
+      if (done) return
+      ticks++
+      setImmediate(tick)
+    }
+    setImmediate(tick)
+    const round = maintainStore(store, { batch: 3, seriesCleanup: true }).then((reports) => {
+      done = true
+      return reports
+    })
+    const [report] = await round
+    expect(report!.seriesDeleted).toBe(7)
+    expect(count('series')).toBe(0)
+    expect(ticks).toBeGreaterThanOrEqual(2)
+  })
+
+  it('bounds incremental vacuum work per maintenance round', async () => {
+    const db = store.bucketHandle('worker').db
+    const original = db.exec.bind(db)
+    const statements: string[] = []
+    db.exec = ((sql: string) => {
+      statements.push(sql)
+      return original(sql)
+    }) as typeof db.exec
+    await maintainStore(store)
+    expect(statements).toContain('pragma incremental_vacuum(256)')
+    expect(statements).not.toContain('pragma incremental_vacuum')
+  })
+
   it('maxBytes trims oldest raw first', async () => {
     const points: Point[] = []
     for (let i = 0; i < 20_000; i++) {

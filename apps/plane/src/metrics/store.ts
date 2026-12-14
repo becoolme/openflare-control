@@ -7,10 +7,11 @@ import type {
   Agg,
   BucketName,
   BucketOptions,
-  Kind,
+  MatchedSeries,
   Point,
   QuantileInput,
   QueryInput,
+  QueryResult,
   Retention,
   Series,
   SeriesPoint,
@@ -36,15 +37,29 @@ export interface BucketHandle {
   opts: BucketOptions
   now: () => number
   log: (msg: string, extra?: object) => void
-  /** Keep the cached series count in step after maintenance deletes series. */
-  seriesDeleted: (n: number) => void
+  /** Keep the cached series count and rows in step after maintenance deletes series. */
+  seriesDeleted: (rows: Array<{ id: number; metric: string }>) => void
 }
 
-interface SeriesRow {
-  id: number
-  metric: string
-  kind: Kind
-  labels: Record<string, string>
+type SeriesRow = MatchedSeries
+
+interface SeriesSelection {
+  rows: SeriesRow[]
+  truncated: boolean
+}
+
+/** Optional cancellation for a synchronous query. The check runs between row
+ * chunks (and periodically inside one), so a caller can enforce a round clock
+ * without waiting for every matching row first. */
+export interface QueryExecution {
+  shouldStop?: () => boolean
+}
+
+export class MetricsQueryAbortedError extends Error {
+  constructor() {
+    super('metrics query stopped before completion')
+    this.name = 'MetricsQueryAbortedError'
+  }
 }
 
 /** One contributing row: a raw sample (count 1) or a rolled window. */
@@ -77,8 +92,9 @@ interface Bucket {
   db: DatabaseSync
   opts: BucketOptions
   seriesCount: number
-  /** Every series by metric, loaded on first read and dropped whenever a
-   * series is created or deleted, so a query never scans the series table. */
+  /** Every series by metric, loaded on first read and then updated
+   * incrementally by write/delete paths, so a query never scans the series
+   * table again after warmup. */
   seriesByMetric: Map<string, SeriesRow[]> | null
   lastWarnMs: number
   stmts: {
@@ -192,6 +208,7 @@ export class MetricsStore {
     let written = 0
     let overflowed = 0
     let created = 0
+    const createdSeries: SeriesRow[] = []
     // Samples older than raw retention can never be re-rolled (their window's
     // raw may be gone), so they do not count as late data.
     const rollable = this.now() - b.opts.retention.rawHours * H
@@ -206,10 +223,12 @@ export class MetricsStore {
         }
       }
       for (const point of points) {
-        let labels = canonical(point.labels)
+        let pointLabels = point.labels
+        let labels = canonical(pointLabels)
         let found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
         if (!found && b.seriesCount + created >= b.opts.maxSeries) {
-          labels = canonical(foldedOverflowLabels(point.labels, b.opts))
+          pointLabels = foldedOverflowLabels(point.labels, b.opts)
+          labels = canonical(pointLabels)
           found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
           overflowed++
         }
@@ -222,6 +241,12 @@ export class MetricsStore {
             stmts.insertSeries.get(point.metric, point.kind, labels, point.ts) as { id: number }
           ).id
           created++
+          createdSeries.push({
+            id,
+            metric: point.metric,
+            kind: point.kind,
+            labels: { ...pointLabels },
+          })
         }
         const insert = point.kind === 'counter' ? stmts.addCounter : stmts.setGauge
         insert.run(id, point.ts, point.value)
@@ -240,7 +265,13 @@ export class MetricsStore {
       throw err
     }
     b.seriesCount += created
-    if (created > 0) b.seriesByMetric = null
+    if (createdSeries.length > 0 && b.seriesByMetric) {
+      for (const row of createdSeries) {
+        const list = b.seriesByMetric.get(row.metric) ?? []
+        list.push(row)
+        b.seriesByMetric.set(row.metric, list)
+      }
+    }
     if (overflowed > 0) {
       const now = this.now()
       if (now - b.lastWarnMs >= MIN) {
@@ -262,14 +293,42 @@ export class MetricsStore {
     return this.plan(this.bucket(bucket), from, to, requested).step
   }
 
-  query(bucket: BucketName, q: QueryInput): Series[] {
+  /** Select matching stored series without reading samples. Bounded readers
+   * use the same ordering and limit as `queryDetailed` to derive grouping
+   * keys before the sample read. */
+  selectSeries(
+    bucket: BucketName,
+    metric: string | string[],
+    match: Record<string, string> = {},
+    seriesLimit?: number
+  ): Pick<QueryResult, 'inputSeries' | 'inputTruncated'> {
+    const metrics = Array.isArray(metric) ? metric : [metric]
+    const selected = this.findSeries(this.bucket(bucket), metrics, match, seriesLimit)
+    return { inputSeries: selected.rows, inputTruncated: selected.truncated }
+  }
+
+  query(bucket: BucketName, q: QueryInput, execution: QueryExecution = {}): Series[] {
+    return this.queryDetailed(bucket, q, execution).series
+  }
+
+  /** `query` plus the bounded input selection. Internal readers that impose a
+   * series cap need both the truncation signal and the limited rows (for
+   * example to derive label keys without scanning the whole series table). */
+  queryDetailed(bucket: BucketName, q: QueryInput, execution: QueryExecution = {}): QueryResult {
     const b = this.bucket(bucket)
     const metrics = Array.isArray(q.metric) ? q.metric : [q.metric]
+    const checkStop = () => {
+      if (execution.shouldStop?.() === true) throw new MetricsQueryAbortedError()
+    }
     // `last` reports the newest sample's own time (`lastTs`), which a rolled
     // row does not keep, so it never reads coarser than the span needs.
     const { step, slots, ranges } = this.plan(b, q.from, q.to, q.step, q.agg !== 'last')
-    const series = this.findSeries(b, metrics, q.match ?? {})
-    if (series.length === 0 || slots.length === 0) return []
+    const selected = this.findSeries(b, metrics, q.match ?? {}, q.seriesLimit, checkStop)
+    const series = selected.rows
+    if (series.length === 0 || slots.length === 0) {
+      return { series: [], inputSeries: series, inputTruncated: selected.truncated }
+    }
+    checkStop()
     const bySeries = new Map<number, SlotAccumulator>()
     const fold = (row: Row) => {
       let acc = bySeries.get(row.series_id)
@@ -277,8 +336,11 @@ export class MetricsStore {
       acc.add(row)
     }
     // A single `last` slot only needs each series' newest row.
-    if (q.agg === 'last' && slots.length === 1) this.eachNewestRow(b, ranges, series, fold)
-    else this.eachRow(b, ranges, series, fold)
+    if (q.agg === 'last' && slots.length === 1) {
+      this.eachNewestRow(b, ranges, series, fold, checkStop)
+    } else {
+      this.eachRow(b, ranges, series, fold, checkStop)
+    }
 
     const groupBy = q.groupBy ?? []
     const groups = new Map<
@@ -286,6 +348,7 @@ export class MetricsStore {
       { metric: string; labels: Record<string, string>; merged: Map<number, Cell> }
     >()
     for (const s of series) {
+      checkStop()
       const labels = s.labels
       const picked: Record<string, string> = {}
       for (const key of groupBy) if (key in labels) picked[key] = labels[key] as string
@@ -304,7 +367,7 @@ export class MetricsStore {
       }
     }
 
-    return [...groups.entries()]
+    const out = [...groups.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([, g]) => ({
         metric: g.metric,
@@ -315,6 +378,7 @@ export class MetricsStore {
           return q.agg === 'last' ? { t, v: cell.v, lastTs: cell.lastTs } : { t, v: cell.v }
         }),
       }))
+    return { series: out, inputSeries: series, inputTruncated: selected.truncated }
   }
 
   histogramQuantiles(bucket: BucketName, q: QuantileInput): Series[] {
@@ -331,8 +395,8 @@ export class MetricsStore {
     const b = this.bucket(bucket)
     const { step, slots, ranges } = this.plan(b, q.from, q.to, q.step, true)
     const match = q.match ?? {}
-    const bucketSeries = this.findSeries(b, [`${q.metric}_bucket`], match)
-    const countSeries = this.findSeries(b, [`${q.metric}_count`], match)
+    const bucketSeries = this.findSeries(b, [`${q.metric}_bucket`], match).rows
+    const countSeries = this.findSeries(b, [`${q.metric}_count`], match).rows
     const all = [...bucketSeries, ...countSeries]
     const countIds = new Set(countSeries.map((s) => s.id))
 
@@ -444,13 +508,16 @@ export class MetricsStore {
     const ids = `select id from series where ${where}`
     b.db.exec('begin immediate')
     try {
+      const deletedRows = this.stmt(b, `select id, metric from series where ${where}`).all(
+        ...params
+      ) as Array<{ id: number; metric: string }>
       for (const table of ['samples_raw', 'samples_5m', 'samples_1h']) {
         this.stmt(b, `delete from ${table} where series_id in (${ids})`).run(...params)
       }
       const { changes } = this.stmt(b, `delete from series where ${where}`).run(...params)
       b.db.exec('commit')
       b.seriesCount -= Number(changes)
-      if (Number(changes) > 0) b.seriesByMetric = null
+      this.removeCachedSeries(b, deletedRows)
       return Number(changes)
     } catch (err) {
       b.db.exec('rollback')
@@ -471,9 +538,9 @@ export class MetricsStore {
       opts: b.opts,
       now: this.now,
       log: this.log,
-      seriesDeleted: (n) => {
-        b.seriesCount -= n
-        if (n > 0) b.seriesByMetric = null
+      seriesDeleted: (rows) => {
+        b.seriesCount -= rows.length
+        this.removeCachedSeries(b, rows)
       },
     }
   }
@@ -487,6 +554,18 @@ export class MetricsStore {
     const b = this.buckets.get(name)
     if (!b) throw new Error(`metrics bucket ${name} is not registered`)
     return b
+  }
+
+  private removeCachedSeries(b: Bucket, rows: Array<{ id: number; metric: string }>): void {
+    if (rows.length === 0 || !b.seriesByMetric) return
+    const ids = new Set(rows.map((row) => row.id))
+    for (const metric of new Set(rows.map((row) => row.metric))) {
+      const list = b.seriesByMetric.get(metric)
+      if (!list) continue
+      const kept = list.filter((row) => !ids.has(row.id))
+      if (kept.length === 0) b.seriesByMetric.delete(metric)
+      else b.seriesByMetric.set(metric, kept)
+    }
   }
 
   private stmt(b: Bucket, sql: string): StatementSync {
@@ -577,7 +656,16 @@ export class MetricsStore {
     ]
   }
 
-  private findSeries(b: Bucket, metrics: string[], match: Record<string, string>): SeriesRow[] {
+  private findSeries(
+    b: Bucket,
+    metrics: string[],
+    match: Record<string, string>,
+    seriesLimit?: number,
+    checkStop: () => void = () => {}
+  ): SeriesSelection {
+    if (seriesLimit !== undefined && (!Number.isSafeInteger(seriesLimit) || seriesLimit <= 0)) {
+      throw new Error('seriesLimit must be a positive integer')
+    }
     const keys = Object.keys(match)
     for (const key of keys) labelPath(key) // validates the key
     if (!b.seriesByMetric) {
@@ -592,13 +680,23 @@ export class MetricsStore {
       }
       b.seriesByMetric = byMetric
     }
-    const out: SeriesRow[] = []
-    for (const metric of new Set(metrics)) {
+    const rows: SeriesRow[] = []
+    let truncated = false
+    // Discovering one match beyond the limit is enough: the caller gets a
+    // precise truncation signal without the query materialising the rest.
+    let scanned = 0
+    outer: for (const metric of new Set(metrics)) {
       for (const s of b.seriesByMetric.get(metric) ?? []) {
-        if (keys.every((k) => s.labels[k] === match[k])) out.push(s)
+        if (scanned++ % 1000 === 0) checkStop()
+        if (!keys.every((k) => s.labels[k] === match[k])) continue
+        if (seriesLimit !== undefined && rows.length >= seriesLimit) {
+          truncated = true
+          break outer
+        }
+        rows.push(s)
       }
     }
-    return out
+    return { rows, truncated }
   }
 
   private watermark(b: Bucket, key: string): number {
@@ -635,7 +733,8 @@ export class MetricsStore {
     b: Bucket,
     ranges: Range[],
     series: SeriesRow[],
-    fn: (row: Row) => void
+    fn: (row: Row) => void,
+    checkStop: () => void = () => {}
   ): void {
     const pending = new Set(series.map((s) => s.id))
     for (const { table, lo, hi } of [...ranges].reverse()) {
@@ -650,6 +749,7 @@ export class MetricsStore {
           where series_id = ? and ts >= ? and ts < ? order by ts desc limit 1`
       )
       for (const id of [...pending]) {
+        checkStop()
         const row = stmt.get(id, lo, hi) as Row | undefined
         if (!row) continue
         pending.delete(id)
@@ -659,8 +759,15 @@ export class MetricsStore {
   }
 
   /** Stream every row of `series` in `ranges` to `fn`, without collecting them. */
-  private eachRow(b: Bucket, ranges: Range[], series: SeriesRow[], fn: (row: Row) => void): void {
+  private eachRow(
+    b: Bucket,
+    ranges: Range[],
+    series: SeriesRow[],
+    fn: (row: Row) => void,
+    checkStop: () => void = () => {}
+  ): void {
     const ids = series.map((s) => s.id)
+    let rows = 0
     for (const { table, lo, hi } of ranges) {
       if (lo >= hi) continue
       const cols =
@@ -669,10 +776,16 @@ export class MetricsStore {
           : 'avg, min, max, last, sum, count'
       // Chunk ids to stay well below SQLite's bound-parameter limit.
       for (let i = 0; i < ids.length; i += 500) {
+        checkStop()
         const chunk = ids.slice(i, i + 500)
         const sql = `select series_id, ts, ${cols} from ${table}
           where series_id in (${chunk.map(() => '?').join(', ')}) and ts >= ? and ts < ?`
-        for (const row of this.stmt(b, sql).iterate(...chunk, lo, hi)) fn(row as unknown as Row)
+        for (const row of this.stmt(b, sql).iterate(...chunk, lo, hi)) {
+          // One cheap clock check per thousand rows keeps a dense chunk from
+          // running far past a caller's round budget.
+          if (rows++ % 1000 === 0) checkStop()
+          fn(row as unknown as Row)
+        }
       }
     }
   }

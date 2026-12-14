@@ -94,7 +94,9 @@ export interface RetentionConfig {
   budgetMs?: number
   /** Audit-log window in days; 0 keeps events forever. Undefined = 365. */
   auditRetentionDays?: number
-  /** Per-hostname traffic minute buckets, hours; 0 keeps forever. */
+  /** Per-hostname traffic minute buckets, hours; 0 keeps forever. The
+   * current and two previous UTC days are retained regardless so late accepted
+   * buckets cannot make a daily rollup partial. */
   trafficMinuteHours?: number
   /** Per-hostname traffic daily rollups, days; 0 keeps forever. */
   trafficDayDays?: number

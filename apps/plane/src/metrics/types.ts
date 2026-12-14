@@ -32,6 +32,25 @@ export interface QueryInput {
   step?: number
   agg?: Agg
   groupBy?: string[]
+  /** Maximum number of stored series this query may read. Bounded readers
+   * pass one more than their output cap and inspect `QueryResult.inputTruncated`. */
+  seriesLimit?: number
+}
+
+/** A stored series selected for a query, with its labels already parsed. */
+export interface MatchedSeries {
+  id: number
+  metric: string
+  kind: Kind
+  labels: Record<string, string>
+}
+
+export interface QueryResult {
+  series: Series[]
+  /** The stored series that fed `series` (at most `QueryInput.seriesLimit`). */
+  inputSeries: MatchedSeries[]
+  /** True when another matching stored series existed beyond `seriesLimit`. */
+  inputTruncated: boolean
 }
 
 export interface SeriesPoint {

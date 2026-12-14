@@ -7,6 +7,13 @@ const H = 60 * MIN
 const D = 24 * H
 const FIVE_MIN = 5 * MIN
 const DEFAULT_BATCH = 5000
+/** Series cleanup probes each candidate row in the three sample tables; keep
+ * one transaction small even when the caller's row-delete batch is larger. */
+const SERIES_CLEANUP_BATCH = 500
+/** Free pages reclaimed in one maintenance step (1 MiB at the default page
+ * size). Large cleanups make progress over successive rounds instead of one
+ * unbounded synchronous vacuum. */
+export const METRICS_VACUUM_PAGES_PER_ROUND = 256
 
 export interface BucketMaintainReport {
   bucket: BucketName
@@ -203,8 +210,69 @@ function dbBytes(db: DatabaseSync): number {
 }
 
 function reclaim(db: DatabaseSync): void {
-  db.exec('pragma incremental_vacuum')
+  db.exec(`pragma incremental_vacuum(${METRICS_VACUUM_PAGES_PER_ROUND})`)
   db.prepare('pragma wal_checkpoint(TRUNCATE)').get()
+}
+
+interface OrphanSeriesBatch {
+  scanned: number
+  deleted: Array<{ id: number; metric: string }>
+  cursor: number
+}
+
+/**
+ * Delete sample-less series in keyset-ordered batches. The batch itself is
+ * selected by primary key before the three anti-existence probes run, so one
+ * round never scans or locks the whole series table in a single synchronous
+ * statement. Rows created concurrently already have their first sample in the
+ * same write transaction and therefore cannot be missed orphans.
+ */
+function deleteOrphanSeriesBatch(
+  db: DatabaseSync,
+  cursor: number,
+  batch: number
+): OrphanSeriesBatch {
+  return transaction(db, () => {
+    const rows = db
+      .prepare(
+        `with batch as (
+           select id, metric from series where id > ? order by id limit ?
+         )
+         select id, metric,
+                (exists(select 1 from samples_raw where series_id = batch.id)
+                 or exists(select 1 from samples_5m where series_id = batch.id)
+                 or exists(select 1 from samples_1h where series_id = batch.id)) as has_samples
+           from batch order by id`
+      )
+      .all(cursor, batch) as Array<{ id: number; metric: string; has_samples: number }>
+    if (rows.length === 0) return { scanned: 0, deleted: [], cursor }
+    const deleted = rows.filter((row) => !row.has_samples).map(({ id, metric }) => ({ id, metric }))
+    if (deleted.length > 0) {
+      db.prepare(`delete from series where id in (${deleted.map(() => '?').join(', ')})`).run(
+        ...deleted.map((row) => row.id)
+      )
+    }
+    return { scanned: rows.length, deleted, cursor: rows[rows.length - 1]!.id }
+  })
+}
+
+async function deleteOrphanSeries(
+  db: DatabaseSync,
+  h: BucketHandle,
+  batch: number,
+  signal?: AbortSignal
+): Promise<number> {
+  const batchSize = Math.max(1, Math.min(batch, SERIES_CLEANUP_BATCH))
+  let total = 0
+  let cursor = 0
+  for (;;) {
+    const out = deleteOrphanSeriesBatch(db, cursor, batchSize)
+    cursor = out.cursor
+    if (out.deleted.length > 0) h.seriesDeleted(out.deleted)
+    total += out.deleted.length
+    if (out.scanned < batchSize) return total
+    await yieldToLoop(signal)
+  }
 }
 
 /** Newest sample timestamp a maxBytes trim deleted, per source table. */
@@ -275,19 +343,7 @@ async function maintainBucket(
   // 3. Series without samples in any tier, and dedupe keys past raw retention.
   let seriesDeleted = 0
   if (seriesCleanup) {
-    seriesDeleted = transaction(db, () =>
-      Number(
-        db
-          .prepare(
-            `delete from series where
-               not exists (select 1 from samples_raw where series_id = series.id)
-               and not exists (select 1 from samples_5m where series_id = series.id)
-               and not exists (select 1 from samples_1h where series_id = series.id)`
-          )
-          .run().changes
-      )
-    )
-    h.seriesDeleted(seriesDeleted)
+    seriesDeleted = await deleteOrphanSeries(db, h, batch, signal)
     const stmt = db.prepare(
       'delete from ingested where key in (select key from ingested where ts < ? limit ?)'
     )

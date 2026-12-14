@@ -114,6 +114,10 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
       .all() as unknown as MetricRow[]
 
     for (const row of metrics) {
+      if (emitted >= maxSeries) {
+        truncated = true
+        break
+      }
       const name = metricName(bucket, row.metric, row.kind)
       // Two stored metrics can sanitize to one name; they share the family.
       let family = families.get(name)
@@ -128,35 +132,34 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
         }
         families.set(name, family)
       }
-      // `query` only returns labels named in `groupBy`, so collect every label
-      // key that appears on this metric first. Without that, a metric with two
-      // workers would collapse into one unlabeled sample.
-      const labelKeys = new Set<string>()
-      const labelRows = db
-        .prepare('select labels from series where metric = ?')
-        .all(row.metric) as Array<{ labels: string }>
-      for (const labelRow of labelRows) {
-        try {
-          const parsed = JSON.parse(labelRow.labels) as Record<string, string>
-          for (const key of Object.keys(parsed)) labelKeys.add(key)
-        } catch {
-          // ignore: a corrupt label row is skipped; it must not fail the scrape
-        }
-      }
-      let series: Series[]
+      const remaining = Math.max(0, maxSeries - emitted)
+      const seriesLimit = remaining + 1
+      let selected: ReturnType<MetricsStore['selectSeries']>
+      let result: ReturnType<MetricsStore['queryDetailed']>
       try {
-        series = store.query(bucket, {
+        selected = store.selectSeries(bucket, row.metric, {}, seriesLimit)
+        // `query` only returns labels named in `groupBy`. Deriving the keys
+        // from the bounded input selection preserves one output series per
+        // stored series without scanning every label row in the metric first.
+        const labelKeys = new Set<string>()
+        for (const input of selected.inputSeries) {
+          for (const key of Object.keys(input.labels)) labelKeys.add(key)
+        }
+        result = store.queryDetailed(bucket, {
           metric: row.metric,
           from,
           to: options.now,
           step: MIN,
           agg: row.kind === 'counter' ? 'sum' : 'last',
           groupBy: [...labelKeys],
+          seriesLimit,
         })
       } catch {
         // ignore: a malformed metric name or an unreadable tier must not take the whole scrape down
         continue
       }
+      if (selected.inputTruncated || result.inputTruncated) truncated = true
+      const series = result.series
       for (const item of series) {
         const value = row.kind === 'counter' ? windowSum(item) : lastValue(item)
         if (value === null) continue
