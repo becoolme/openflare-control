@@ -86,7 +86,10 @@ const pending = ref(false)
 const error = ref('')
 const loadedOlder = ref(false)
 
+let requestSeq = 0
+
 async function load() {
+  const seq = ++requestSeq
   pending.value = true
   error.value = ''
   try {
@@ -95,18 +98,20 @@ async function load() {
     const data = await consoleApi<{ operations: OperationRow[]; nextCursor: string | null }>(
       `/api/v1/observability/operations?${p}`
     )
+    if (seq !== requestSeq) return
     operations.value = data.operations
     nextCursor.value = data.nextCursor
     loadedOlder.value = false
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (seq === requestSeq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    pending.value = false
+    if (seq === requestSeq) pending.value = false
   }
 }
 
 async function loadMore() {
   if (!nextCursor.value || pending.value) return
+  const seq = ++requestSeq
   pending.value = true
   const p = new URLSearchParams(params.value)
   p.set('limit', '100')
@@ -115,13 +120,14 @@ async function loadMore() {
     const data = await consoleApi<{ operations: OperationRow[]; nextCursor: string | null }>(
       `/api/v1/observability/operations?${p}`
     )
+    if (seq !== requestSeq) return
     operations.value = [...operations.value, ...data.operations]
     nextCursor.value = data.nextCursor
     loadedOlder.value = true
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (seq === requestSeq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    pending.value = false
+    if (seq === requestSeq) pending.value = false
   }
 }
 

@@ -114,6 +114,47 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).toContain('Payload values and SQL text are never shown')
   })
 
+  it('ignores stale responses when filters change before the first request finishes', async () => {
+    let resolveFirst: ((value: unknown) => void) | undefined
+    let resolveSecond: ((value: unknown) => void) | undefined
+    api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+    const wrapper = mountExplorer()
+    await flush()
+    expect(api).toHaveBeenCalledTimes(1)
+
+    api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve
+        })
+    )
+    route.query = { resource: 'kv' }
+    await flush()
+    expect(api).toHaveBeenCalledTimes(2)
+
+    resolveSecond?.({
+      operations: [row({ target: { key: 'newest-key' } })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await flush()
+    expect(wrapper.text()).toContain('newest-key')
+
+    resolveFirst?.({
+      operations: [row({ target: { key: 'stale-key' } })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await flush()
+    expect(wrapper.text()).toContain('newest-key')
+    expect(wrapper.text()).not.toContain('stale-key')
+  })
+
   it('uses cursor pagination when loading older operations', async () => {
     api
       .mockResolvedValueOnce({ operations: [row()], nextCursor: '123:op-1', hasMore: true })
