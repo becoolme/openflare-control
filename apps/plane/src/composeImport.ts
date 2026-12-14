@@ -275,17 +275,23 @@ function slug(value: string, max: number): string {
 
 class Entries {
   private readonly used = new Set<string>()
+  private readonly nextSuffix = new Map<string, number>()
+
   constructor(private readonly suffix: (n: number) => string) {}
+
   take(base: string): string {
     const clean = base || 'item'
     if (!this.used.has(clean)) {
       this.used.add(clean)
       return clean
     }
-    for (let n = 2; ; n++) {
+    let n = this.nextSuffix.get(clean) ?? 2
+    for (;;) {
       const candidate = `${clean}${this.suffix(n)}`
+      n += 1
       if (!this.used.has(candidate)) {
         this.used.add(candidate)
+        this.nextSuffix.set(clean, n)
         return candidate
       }
     }
