@@ -2941,6 +2941,9 @@ create table if not exists plane_container_migrations (
   caller_key text not null check (length(caller_key) between 1 and 255),
   public_tcp_plan jsonb not null default '{}'::jsonb check (jsonb_typeof(public_tcp_plan) = 'object'),
   confirmation_digest text check (confirmation_digest is null or confirmation_digest ~ '^[0-9a-f]{64}$'),
+  cutover_mode text not null default 'manual' check (cutover_mode in ('manual','automatic')),
+  source_retention_hours integer not null default 24
+    check (source_retention_hours between 1 and 168),
   source_retain_until timestamptz,
   source_cleanup_state text not null default 'pending'
     check (source_cleanup_state in ('pending','retained','cleaned','skipped')),
@@ -2976,6 +2979,12 @@ create index if not exists plane_container_migrations_team_created
 create index if not exists plane_container_migrations_cells
   on plane_container_migrations(source_cell_id, target_cell_id, state);
 alter table plane_container_migrations add column if not exists env_secret_meta jsonb;
+alter table plane_container_migrations
+  add column if not exists cutover_mode text not null default 'manual'
+    check (cutover_mode in ('manual','automatic'));
+alter table plane_container_migrations
+  add column if not exists source_retention_hours integer not null default 24
+    check (source_retention_hours between 1 and 168);
 do $$ begin
   if not exists (
     select 1 from pg_constraint

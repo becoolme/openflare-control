@@ -459,9 +459,9 @@ async function assertStoppedStateCapability(db: Db, cell: string): Promise<void>
     )
 }
 
-/** A non-terminal cross-cell migration owns the container's placement and
- * stopped state (quiesce/rollback restart the source itself), so manual
- * stop/start is refused while one is active. */
+/** A non-terminal cross-cell migration owns the container's placement,
+ * stopped state, frozen deployment and endpoint inventory, so operator
+ * mutations are refused while one is active. */
 async function assertNoActiveContainerMigration(db: Db, containerId: string): Promise<void> {
   const [row] = await rows(
     db,
@@ -472,7 +472,7 @@ async function assertNoActiveContainerMigration(db: Db, containerId: string): Pr
   if (row)
     throw new OfControlError(
       409,
-      'Container has an active cross-cell migration; stop and start are managed by the migration',
+      'Container has an active cross-cell migration; mutations are frozen until it finishes',
       'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
     )
 }
@@ -1853,6 +1853,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         async (client, _tx, revision) => {
           await assertCapability(client, cell)
           const row = await loadContainer(client, team, cell, name, true)
+          await assertNoActiveContainerMigration(client, s(row.container_id))
           return fn(client, row, revision)
         }
       )
@@ -3352,7 +3353,6 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const mutation = await mutateContainer(c, 'CONTAINER_STOP', async (client, row) => {
       await assertStoppedStateCapability(client, cell)
       const id = s(row.container_id)
-      await assertNoActiveContainerMigration(client, id)
       const status = s(row.status)
       if (status === 'STOPPED')
         throw new OfControlError(
@@ -3389,7 +3389,6 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const mutation = await mutateContainer(c, 'CONTAINER_START', async (client, row) => {
       const id = s(row.container_id)
-      await assertNoActiveContainerMigration(client, id)
       if (s(row.status) !== 'STOPPED')
         throw new OfControlError(409, 'Container is not stopped', 'OF_CONTAINER_NOT_STOPPED')
       await client.query(

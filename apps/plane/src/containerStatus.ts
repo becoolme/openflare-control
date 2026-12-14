@@ -13,7 +13,10 @@
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
 import { type AdminDeps, type Row, rows } from './admin/context.js'
-import { CONTAINER_MIGRATION_TARGET_SHADOW_STATES } from './containerMigrationShadow.js'
+import {
+  CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
+  CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+} from './containerMigrationShadow.js'
 
 type Db = AdminDeps | PoolClient
 
@@ -104,8 +107,10 @@ export async function storeContainerStatus(
     )
     // Only containers this cell owns, under the tenant the runner names. A
     // migration target shadow is owned by the target for status evidence even
-    // though the canonical placement row still names the source cell. A
-    // soft-deleted container still counts until its runner stops reporting it.
+    // though the canonical placement row still names the source cell; the
+    // retained stopped source shadow likewise remains owned by the source
+    // until its cleanup projection is minted. A soft-deleted container still
+    // counts until its runner stops reporting it.
     const ids = [...new Set(push.containers.map((c) => c.containerId))]
     const owned = ids.length
       ? await rows(
@@ -118,11 +123,22 @@ export async function storeContainerStatus(
                 or exists (
                   select 1 from plane_container_migrations mig
                    where mig.container_id=c.container_id
-                     and mig.target_cell_id=$1
-                     and mig.state = any($3::text[])
+                     and (
+                       (mig.target_cell_id=$1 and mig.state = any($3::text[]))
+                       or (
+                         mig.source_cell_id=$1 and c.cluster_id <> $1 and mig.state = any($4::text[])
+                         and mig.source_cleanup_state='retained'
+                         and mig.source_retain_until is not null
+                       )
+                     )
                 )
               )`,
-          [cellId, ids, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
+          [
+            cellId,
+            ids,
+            [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES],
+            [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES],
+          ]
         )
       : []
     const team = new Map(owned.map((r) => [String(r.container_id), String(r.team_id)]))

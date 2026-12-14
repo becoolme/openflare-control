@@ -53,9 +53,6 @@ import { logPlaneEvent } from './observability.js'
 import { publishCell } from './publish.js'
 import type { Row } from './storeRows.js'
 
-/** Source data retention after cutover (design default: 24 hours). */
-export const CONTAINER_MIGRATION_SOURCE_RETENTION_MS = 24 * 60 * 60 * 1000
-
 /** Released source host ports stay out of the source pool for 24h. */
 const PUBLIC_PORT_RELEASE_COOLDOWN_MS = 24 * 60 * 60 * 1000
 
@@ -396,6 +393,14 @@ async function movePlacementInTransaction(
     allowCidrs: stringArray(row.allow_cidrs),
   }))
   const targetPool = publicTcpCapabilityOf(targetCapabilities)
+  // Serialize allocation with the ordinary public-port mutation path. The
+  // unique index is only a backstop: without this cell-scoped lock two
+  // cutovers (or a cutover and an unrelated expose) can read the same free
+  // set and turn a recoverable allocation race into a placement conflict.
+  if (requests.length > 0)
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `plane-public-ports:${migration.targetCellId}`,
+    ])
   const { rows: busyRows } = await client.query(
     `select host_port from plane_container_public_ports
       where cluster_id=$1 and (released_at is null or reusable_after > now())`,
@@ -459,12 +464,13 @@ async function movePlacementInTransaction(
     `update plane_containers set cluster_id=$2, status='ACTIVE' where container_id=$1`,
     [migration.containerId, migration.targetCellId]
   )
+  const sourceRetentionMs = migration.sourceRetentionHours * 60 * 60 * 1000
   const armed = await client.query(
     `update plane_container_migrations
         set source_retain_until=now() + ($2::bigint * interval '1 millisecond'),
             source_cleanup_state='retained', updated_at=now()
       where migration_id=$1 and state='cutover'`,
-    [migration.migrationId, CONTAINER_MIGRATION_SOURCE_RETENTION_MS]
+    [migration.migrationId, sourceRetentionMs]
   )
   if ((armed.rowCount ?? 0) !== 1)
     throw new PlacementFailure(
@@ -504,6 +510,23 @@ async function movePlacement(
     throw error
   } finally {
     client.release()
+  }
+}
+
+function plannedPublicTcpAddresses(migration: ContainerMigrationRecord): {
+  sourceAddress: string | null
+  targetAddress: string | null
+  addressChanged: boolean
+} {
+  const plan = migration.publicTcpPlan as { sourceAddress?: unknown; targetAddress?: unknown }
+  const sourceAddress = typeof plan.sourceAddress === 'string' ? plan.sourceAddress : null
+  const targetAddress = typeof plan.targetAddress === 'string' ? plan.targetAddress : null
+  const ports = migration.publicTcpPlan.ports
+  return {
+    sourceAddress,
+    targetAddress,
+    addressChanged:
+      Array.isArray(ports) && ports.length > 0 && plan.sourceAddress !== plan.targetAddress,
   }
 }
 
@@ -547,10 +570,12 @@ async function readTargetAllocations(
   })
 }
 
-/** Publish the source cell once so it drops its instance after the move.
- * Best-effort by design: the source data stays retained regardless, and
- * the migration is done on target evidence alone. */
-async function publishSourceRemoval(
+/** Publish the source cell once after the move. The migration-aware
+ * projection keeps the source byte-for-byte stopped during its retention
+ * window, so this is deliberately a retention publish rather than a removal
+ * publish. Best-effort by design: the source data stays retained regardless,
+ * and the migration is done on target evidence alone. */
+async function publishSourceRetention(
   deps: ContainerMigrationTargetExecutorDeps,
   migration: ContainerMigrationRecord,
   idempotencyKey: string
@@ -570,7 +595,7 @@ async function publishSourceRemoval(
   } catch (error) {
     const reason =
       error instanceof OfControlError ? (error.errorCode ?? error.message) : 'unknown-error'
-    logPlaneEvent('warn', 'container migration source removal publish failed', {
+    logPlaneEvent('warn', 'container migration source retention publish failed', {
       details: {
         migrationId: migration.migrationId,
         sourceCellId: migration.sourceCellId,
@@ -579,6 +604,31 @@ async function publishSourceRemoval(
       },
     })
     return `failed:${reason.slice(0, 128)}`
+  }
+}
+
+async function executeAwaitingCutover(
+  context: ContainerMigrationStepContext
+): Promise<ContainerMigrationStepResult> {
+  const migration = context.migration
+  if (migration.cutoverMode === 'manual') {
+    return {
+      status: 'PENDING',
+      output: { waiting: 'operator-cutover-confirmation' },
+    }
+  }
+  if (!migration.confirmationDigest) {
+    return conflictResult(
+      'MIGRATION_CUTOVER_UNCONFIRMED',
+      'automatic cutover has no recorded creation-time confirmation digest'
+    )
+  }
+  return {
+    status: 'DONE',
+    output: {
+      confirmation: 'automatic',
+      confirmationDigest: migration.confirmationDigest,
+    },
   }
 }
 
@@ -655,7 +705,10 @@ async function executeCutover(
   }
 
   allocations ??= await readTargetAllocations(deps, migration)
-  const sourcePublication = await publishSourceRemoval(deps, migration, context.idempotencyKey)
+  const plannedAddresses = plannedPublicTcpAddresses(migration)
+  if (plannedAddresses.addressChanged)
+    allocations = allocations.map((allocation) => ({ ...allocation, endpointChanged: true }))
+  const sourcePublication = await publishSourceRetention(deps, migration, context.idempotencyKey)
   const [migrationRow] = await queryRows(
     deps.pool,
     'select source_retain_until, source_cleanup_state from plane_container_migrations where migration_id=$1',
@@ -667,6 +720,12 @@ async function executeCutover(
       portName: allocation.portName,
       sourceHostPort: allocation.sourceHostPort,
       targetHostPort: allocation.hostPort,
+      ...(plannedAddresses.addressChanged
+        ? {
+            sourceAddress: plannedAddresses.sourceAddress,
+            targetAddress: plannedAddresses.targetAddress,
+          }
+        : {}),
     }))
   return {
     status: 'DONE',
@@ -865,11 +924,13 @@ async function executeRollback(
   }
 }
 
-/** Real executors for the `cutover` and `rolling-back` saga states. */
+/** Real executors for automatic `awaiting-cutover` confirmation, the
+ * `cutover` point of no return and pre-cutover `rolling-back` compensation. */
 export function createContainerMigrationCutoverExecutors(
   deps: ContainerMigrationTargetExecutorDeps
-): Pick<ContainerMigrationStepExecutors, 'cutover' | 'rolling-back'> {
+): Pick<ContainerMigrationStepExecutors, 'awaiting-cutover' | 'cutover' | 'rolling-back'> {
   return {
+    'awaiting-cutover': (context) => executeAwaitingCutover(context),
     cutover: (context) => executeCutover(deps, context),
     'rolling-back': (context) => executeRollback(deps, context),
   }

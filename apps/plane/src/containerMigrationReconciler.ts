@@ -1,10 +1,11 @@
 /**
  * Periodic scanner for the migration states that have real plane
  * executors: source quiesce, target-volume probe and staged restore, target
- * deploy/verify, placement cutover and pre-cutover rollback compensation.
- * `planned` waits for target preparation that is not implemented yet, and
- * `awaiting-cutover` advances only through the operator confirm-cutover API.
- * A no-op executor must never fake any of them.
+ * deploy/verify, automatic cutover confirmation, placement cutover and
+ * pre-cutover rollback compensation. `planned` waits for target preparation
+ * that is not implemented yet; manual `awaiting-cutover` migrations advance
+ * only through the operator confirm-cutover API. A no-op executor must never
+ * fake any of them.
  */
 import type { Pool } from 'pg'
 import {
@@ -21,13 +22,20 @@ export interface ContainerMigrationReconcileReport {
 }
 
 export type ContainerMigrationReconciledState =
-  'quiescing' | 'moving-data' | 'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+  | 'quiescing'
+  | 'moving-data'
+  | 'deploying'
+  | 'verifying'
+  | 'awaiting-cutover'
+  | 'cutover'
+  | 'rolling-back'
 
 export const CONTAINER_MIGRATION_RECONCILED_STATES: readonly ContainerMigrationReconciledState[] = [
   'quiescing',
   'moving-data',
   'deploying',
   'verifying',
+  'awaiting-cutover',
   'cutover',
   'rolling-back',
 ]
@@ -37,7 +45,13 @@ export interface ContainerMigrationReconcilerDeps {
   migrationStore: ContainerMigrationStore
   executors: Pick<
     ContainerMigrationStepExecutors,
-    'quiescing' | 'moving-data' | 'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+    | 'quiescing'
+    | 'moving-data'
+    | 'deploying'
+    | 'verifying'
+    | 'awaiting-cutover'
+    | 'cutover'
+    | 'rolling-back'
   >
   /** States to scan; defaults to every state with a real executor. */
   states?: readonly ContainerMigrationReconciledState[]
@@ -58,6 +72,7 @@ export async function reconcileContainerMigrationsOnce(
   const { rows } = await deps.pool.query<{ migration_id: string }>(
     `select migration_id from plane_container_migrations
       where state = any($1::text[])
+        and (state <> 'awaiting-cutover' or cutover_mode = 'automatic')
       order by random()
       limit $2`,
     [[...states], batchSize]

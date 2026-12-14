@@ -927,6 +927,8 @@ export type ContainerMigration = {
   publicTcpPlan: Record<string, unknown>
   endpointDiffDigest: string
   confirmationDigest: string | null
+  cutoverMode: 'manual' | 'automatic'
+  sourceRetentionHours: number
   sourceRetainUntil: string | null
   sourceCleanupState: 'pending' | 'retained' | 'cleaned' | 'skipped'
   errorCode: string | null

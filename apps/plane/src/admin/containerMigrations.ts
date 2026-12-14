@@ -4,11 +4,12 @@
  * This slice exposes the operator surface of the persisted migration state
  * machine: create a `planned` migration from the active frozen deployment,
  * read one migration with its step evidence, request a pre-cutover rollback
- * and confirm cutover from `awaiting-cutover`. Target deploy/verify,
- * placement cutover and rollback-compensation executors run through the
- * periodic migration reconciler; quiesce, backup and restore remain
- * separate slices. Nothing in this management route itself drives a
- * migration forward.
+ * and confirm cutover from `awaiting-cutover`. Creation can instead choose
+ * configured automatic cutover and the source retention window. Target
+ * deploy/verify, automatic confirmation, placement cutover and
+ * rollback-compensation executors run through the periodic migration
+ * reconciler; quiesce, backup and restore remain separate slices. Nothing in
+ * this management route itself drives a migration forward.
  *
  * Authorization is inherited from the container route template: API keys
  * need `containers:write` for the mutations and `containers:read` (or write)
@@ -47,7 +48,13 @@ import {
   createPostgresContainerMigrationStore,
 } from '../containerMigrationStore.js'
 import { preflightContainerMigration } from '../containerMigrationPreflight.js'
-import { ContainerMigrationTransitionError } from '../containerMigrationState.js'
+import {
+  CONTAINER_MIGRATION_CUTOVER_MODES,
+  CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT,
+  CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MAX,
+  CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MIN,
+  ContainerMigrationTransitionError,
+} from '../containerMigrationState.js'
 import type { ContainerSpec } from '../containerSpec.js'
 import { decryptEnvSnapshot, specWithFrozenEnv } from '../containerRollbackState.js'
 import { migrationEnvSecretMetaFromSnapshot } from '../containerMigrationShadow.js'
@@ -56,6 +63,14 @@ export const createContainerMigrationInput = z
   .object({
     targetCellId: cellIdInput,
     callerKey: z.string().min(1).max(255),
+    cutoverMode: z.enum(CONTAINER_MIGRATION_CUTOVER_MODES).default('manual'),
+    sourceRetentionHours: z
+      .number()
+      .int()
+      .min(CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MIN)
+      .max(CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MAX)
+      .default(CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT),
+    acknowledgeEndpointChange: z.boolean().optional(),
   })
   .strict()
 export type CreateContainerMigrationInput = z.infer<typeof createContainerMigrationInput>
@@ -131,6 +146,10 @@ function recordFromRow(row: Row): ContainerMigrationRecord {
     callerKey: s(row.caller_key),
     publicTcpPlan: objectValue(row.public_tcp_plan),
     confirmationDigest: row.confirmation_digest == null ? null : s(row.confirmation_digest),
+    cutoverMode: s(row.cutover_mode ?? 'manual') as ContainerMigrationRecord['cutoverMode'],
+    sourceRetentionHours: Number(
+      row.source_retention_hours ?? CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT
+    ),
     sourceRetainUntil: row.source_retain_until == null ? null : dateValue(row.source_retain_until),
     sourceCleanupState: s(
       row.source_cleanup_state
@@ -176,6 +195,8 @@ export function mapContainerMigration(record: ContainerMigrationRecord, containe
       publicTcpPlan: record.publicTcpPlan,
     }),
     confirmationDigest: record.confirmationDigest,
+    cutoverMode: record.cutoverMode,
+    sourceRetentionHours: record.sourceRetentionHours,
     sourceRetainUntil: iso(record.sourceRetainUntil),
     sourceCleanupState: record.sourceCleanupState,
     errorCode: record.errorCode,
@@ -260,6 +281,25 @@ function callerKeyConflict(): OfControlError {
     409,
     'callerKey was already used for a migration of this container with different inputs',
     'OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT'
+  )
+}
+
+function createInputMatches(row: Row, body: CreateContainerMigrationInput): boolean {
+  return (
+    s(row.target_cell_id) === body.targetCellId &&
+    s(row.cutover_mode ?? 'manual') === body.cutoverMode &&
+    Number(row.source_retention_hours ?? CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT) ===
+      body.sourceRetentionHours
+  )
+}
+
+function endpointChangeNeedsAcknowledgement(plan: ContainerMigrationJsonObject): boolean {
+  const ports = plan.ports
+  return (
+    Array.isArray(ports) &&
+    ports.length > 0 &&
+    (plan as { sourceAddress?: unknown }).sourceAddress !==
+      (plan as { targetAddress?: unknown }).targetAddress
   )
 }
 
@@ -507,6 +547,13 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         400,
         'Invalid request: targetCellId must differ from the source cell'
       )
+    const cutoverMode = body.cutoverMode
+    const sourceRetentionHours = body.sourceRetentionHours
+    if (cutoverMode === 'manual' && body.acknowledgeEndpointChange !== undefined)
+      throw new OfControlError(
+        400,
+        'Invalid request: acknowledgeEndpointChange is only valid with automatic cutover'
+      )
     await requireTeam(deps, team)
     const container = await loadMigrationContainer(deps, team, cell, name)
     const containerName = s(container.name)
@@ -520,7 +567,7 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       body.callerKey
     )
     if (existing) {
-      if (s(existing.target_cell_id) !== body.targetCellId) throw callerKeyConflict()
+      if (!createInputMatches(existing, body)) throw callerKeyConflict()
       return c.json(
         {
           data: {
@@ -600,6 +647,23 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       sourceAddress: target.publicPorts.length > 0 ? (sourcePool?.address ?? null) : null,
       targetAddress: target.publicPorts.length > 0 ? (target.publicTcp?.address ?? null) : null,
     }
+    const confirmationDigest =
+      cutoverMode === 'automatic'
+        ? containerMigrationEndpointDigest({
+            targetCellId: body.targetCellId,
+            publicTcpPlan,
+          })
+        : null
+    if (
+      cutoverMode === 'automatic' &&
+      endpointChangeNeedsAcknowledgement(publicTcpPlan) &&
+      body.acknowledgeEndpointChange !== true
+    )
+      throw new OfControlError(
+        400,
+        'Automatic cutover changes the public TCP endpoint; acknowledge the exact endpoint change by sending acknowledgeEndpointChange: true',
+        'OF_CONFIRMATION_REQUIRED'
+      )
 
     const actor = actorOf(c)
     let migration: ContainerMigrationRecord
@@ -618,6 +682,9 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         sourceCommit: frozen.sourceCommit,
         callerKey: body.callerKey,
         publicTcpPlan,
+        confirmationDigest,
+        cutoverMode,
+        sourceRetentionHours,
         actorKind: actor.actorKind,
         actorId: actor.actorId,
       })
@@ -630,7 +697,7 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         body.callerKey
       )
       if (raced) {
-        if (s(raced.target_cell_id) !== body.targetCellId) throw callerKeyConflict()
+        if (!createInputMatches(raced, body)) throw callerKeyConflict()
         return c.json(
           {
             data: {
@@ -705,12 +772,8 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         'The endpoint diff changed since this migration was read; fetch the migration again before confirming cutover',
         'OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH'
       )
-    const ports = record.publicTcpPlan.ports
-    const plan = record.publicTcpPlan as { sourceAddress?: unknown; targetAddress?: unknown }
     if (
-      Array.isArray(ports) &&
-      ports.length > 0 &&
-      plan.sourceAddress !== plan.targetAddress &&
+      endpointChangeNeedsAcknowledgement(record.publicTcpPlan) &&
       body.acknowledgeEndpointChange !== true
     )
       throw new OfControlError(

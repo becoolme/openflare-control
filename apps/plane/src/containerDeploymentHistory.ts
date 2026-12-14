@@ -43,12 +43,18 @@ export async function pruneDeploymentHistory(
       )
       -- A non-terminal migration must always be able to deploy/verify the
       -- exact frozen deployment it copied at plan time, even when newer
-      -- deployments would otherwise push it beyond the rollback window.
+      -- deployments would otherwise push it beyond the rollback window. A
+      -- completed migration pins the same row while its stopped source shadow
+      -- is retained: the shadow renders that frozen spec back to the source
+      -- cell until the retention projection is cleaned up.
       and not exists (
         select 1 from plane_container_migrations mig
          where mig.container_id=dep.container_id
            and mig.deployment_id=dep.deployment_id
-           and mig.state not in ('done','rolled-back')
+           and (
+             mig.state not in ('done','rolled-back')
+             or (mig.state='done' and mig.source_cleanup_state='retained')
+           )
       )`,
     [containerId, keep, active]
   )

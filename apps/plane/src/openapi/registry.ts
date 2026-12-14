@@ -35,6 +35,9 @@ import {
   requestContainerMigrationRollbackInput,
 } from '../admin/containerMigrations.js'
 import {
+  CONTAINER_MIGRATION_CUTOVER_MODES,
+  CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MAX,
+  CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MIN,
   CONTAINER_MIGRATION_STATES,
   CONTAINER_MIGRATION_STEP_STATUSES,
 } from '../containerMigrationState.js'
@@ -1419,6 +1422,19 @@ export const ContainerMigration = named(
         'Digest of the planned public TCP endpoint diff; a cutover confirmation must send this exact value.'
       ),
     confirmationDigest: z.string().nullable(),
+    cutoverMode: z
+      .enum(CONTAINER_MIGRATION_CUTOVER_MODES)
+      .describe(
+        '`manual` waits in awaiting-cutover for the confirm operation; `automatic` was confirmed by the migration creation request and is advanced by the migration reconciler.'
+      ),
+    sourceRetentionHours: z
+      .number()
+      .int()
+      .min(CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MIN)
+      .max(CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MAX)
+      .describe(
+        'Hours for which the stopped source projection and source volume data remain intact after cutover (1-168).'
+      ),
     sourceRetainUntil: timestamp,
     sourceCleanupState: z.enum(['pending', 'retained', 'cleaned', 'skipped']),
     errorCode: z.string().nullable(),
@@ -3539,9 +3555,14 @@ export const contracts: Record<string, OperationContract> = {
       'and have no same-name container or source service-binding consumer. The rollback planner must ' +
       'prove the frozen image can be re-pulled or rebuilt for the target and that the source container ' +
       'is still present for an in-place restore; otherwise planning answers 409 ' +
-      '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The same `callerKey` with the ' +
-      'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
-      'workload; step executors drive the persisted state machine separately.',
+      '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +
+      '`manual`; `automatic` confirms the creation-time endpoint digest in advance and requires ' +
+      '`acknowledgeEndpointChange: true` when the public TCP address changes; the acknowledgement ' +
+      'field is accepted only for automatic cutover. ' +
+      '`sourceRetentionHours` bounds the stopped source retention window after cutover (default 24, ' +
+      'range 1-168). The same `callerKey` with the same target and cutover configuration resumes the ' +
+      'existing plan with 200 and `resumed: true`. Creating the plan moves no workload; step executors ' +
+      'drive the persisted state machine separately.',
     body: createContainerMigrationInput,
     status: 201,
     alsoStatus: [200],

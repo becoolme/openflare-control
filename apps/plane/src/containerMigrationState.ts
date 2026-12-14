@@ -13,6 +13,13 @@ export const CONTAINER_MIGRATION_STATES = [
 
 export type ContainerMigrationState = (typeof CONTAINER_MIGRATION_STATES)[number]
 
+export const CONTAINER_MIGRATION_CUTOVER_MODES = ['manual', 'automatic'] as const
+export type ContainerMigrationCutoverMode = (typeof CONTAINER_MIGRATION_CUTOVER_MODES)[number]
+
+export const CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT = 24
+export const CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MIN = 1
+export const CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MAX = 168
+
 export const CONTAINER_MIGRATION_STEP_STATUSES = [
   'PENDING',
   'RUNNING',

@@ -350,7 +350,7 @@ export function validateMigrationShadowContainer(
   container: Record<string, unknown> | null,
   evidence: Pick<
     MigrationShadowEvidence,
-    'migration' | 'containerName' | 'spec' | 'secretMeta' | 'volumes'
+    'migration' | 'containerName' | 'spec' | 'secretMeta' | 'volumes' | 'targetCapabilities'
   >
 ): string | null {
   if (!container) return 'container-missing'
@@ -373,6 +373,7 @@ export function validateMigrationShadowContainer(
     'healthCheck',
     'volumes',
     'restartPolicy',
+    'stopTimeoutSecs',
     'readonlyRootfs',
   ])
   if (Object.keys(container).some((key) => !allowedKeys.has(key))) return 'unknown-field'
@@ -386,6 +387,11 @@ export function validateMigrationShadowContainer(
   if (!sameJson(container.instance, spec.instance)) return 'instance'
   if (!sameJson(container.healthCheck ?? null, spec.healthCheck ?? null)) return 'health-check'
   if (container.restartPolicy !== spec.restartPolicy) return 'restart-policy'
+  const expectedStopTimeout =
+    spec.stopTimeoutSecs !== undefined && evidence.targetCapabilities?.containerStopTimeout === true
+      ? spec.stopTimeoutSecs
+      : null
+  if (!sameJson(container.stopTimeoutSecs ?? null, expectedStopTimeout)) return 'stop-timeout'
   if ((spec.readonlyRootfs === true) !== (container.readonlyRootfs === true))
     return 'readonly-rootfs'
   if (spec.readonlyRootfs !== true && container.readonlyRootfs !== undefined)
