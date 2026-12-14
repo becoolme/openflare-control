@@ -190,9 +190,12 @@ export function workspaceUsageWithFileSystemSpace(
  *
  * @param {WorkspaceUsage} usage
  * @param {WorkspaceBudgetLimits} limits
+ * @param {{ code?: string, step?: string, workspace?: string, writer?: string }} [options]
  * @returns {RunnerError}
  */
-export function workspaceBudgetFailure(usage, limits) {
+export function workspaceBudgetFailure(usage, limits, options = {}) {
+  const workspace = options.workspace ?? 'build workspace'
+  const writer = options.writer ?? 'the untrusted build'
   const filesystemUsageDimension =
     usage.exceeded === 'filesystem-bytes' || usage.exceeded === 'filesystem-entries'
   const filesystemFloorDimension =
@@ -208,12 +211,12 @@ export function workspaceBudgetFailure(usage, limits) {
   const filesystemDetail =
     typeof filesystemCount === 'number' ? ` (${filesystemCount} of ${filesystemLimit})` : ''
   const message = filesystemUsageDimension
-    ? `build workspace exceeded its filesystem-accounted ${filesystemDimension} budget${filesystemDetail}; the untrusted build was stopped before it could fill the runner filesystem`
+    ? `${workspace} exceeded its filesystem-accounted ${filesystemDimension} budget${filesystemDetail}; ${writer} was stopped before it could fill the runner filesystem`
     : filesystemFloorDimension
-      ? 'build workspace exhausted the runner filesystem safety margin; the untrusted build was stopped before it could fill the runner filesystem'
-      : `build workspace exceeded its ${dimension} budget (${usage.bytes} of ${limits.maxBytes} bytes, ${usage.entries} of ${limits.maxEntries} entries); the untrusted build was stopped before it could fill the runner filesystem`
-  return new RunnerError('BUILD_LIMIT_EXCEEDED', message, {
-    step: 'build',
+      ? `${workspace} exhausted the runner filesystem safety margin; ${writer} was stopped before it could fill the runner filesystem`
+      : `${workspace} exceeded its ${dimension} budget (${usage.bytes} of ${limits.maxBytes} bytes, ${usage.entries} of ${limits.maxEntries} entries); ${writer} was stopped before it could fill the runner filesystem`
+  return new RunnerError(options.code ?? 'BUILD_LIMIT_EXCEEDED', message, {
+    step: options.step ?? 'build',
     metadata: {
       workspaceBudget: {
         dimension: usage.exceeded,

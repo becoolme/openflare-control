@@ -77,6 +77,25 @@ export function testConfig(overrides = {}) {
   })
 }
 
+/**
+ * Filesystem-backed clone budget inputs for tests whose git process is fake.
+ * The sample has three times the configured budget in free bytes and inodes.
+ */
+export function fakeCloneWorkspaceBudget() {
+  const build = testConfig().build
+  return {
+    workspaceLimits: {
+      maxBytes: build.workspaceLimitBytes,
+      maxEntries: build.workspaceLimitEntries,
+    },
+    sampleFilesystem: async () => ({
+      freeBytes: build.workspaceLimitBytes * 3,
+      freeInodes: build.workspaceLimitEntries * 3,
+      filesystems: 1,
+    }),
+  }
+}
+
 export function memoryLogger() {
   /** @type {{ level: string, message: string }[]} */
   const entries = []
