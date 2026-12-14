@@ -8,7 +8,8 @@
 
 - **Build cache reuse ratio:** the base-image `FROM` step is no longer counted as a cacheable step. BuildKit never reports it as cached, so a fully reused rebuild was shown as `7/8 steps reused` instead of 100% (#1337).
 - **Build runner cache mode on all-in-one:** the build runner's workspace and cache roots are mounted at the same absolute path inside and outside the container, so BuildKit workers started through the host Docker daemon find their state (#1337).
-- Release validation now builds the git runner from source with the pinned CLI, gives it a private workspace root, and routes the contract provider's PostgreSQL fixture through the tenant gateway endpoint required by Runtime `10e3f08` (#1337).
+- **Build secrets with a private-CA registry:** `BUILD_RUNNER_REGISTRY_CA_FILE` is now trusted by the build runner process too, not only by the BuildKit daemon. Before, the post-push secret-leak scan could not verify such a registry, and every build carrying a secret failed with `BUILD_SECRET_SCAN_FAILED` (#1337).
+- Release validation now builds the git runner from source with the pinned CLI, gives it a private workspace root, and routes the contract provider's PostgreSQL fixture through the tenant gateway endpoint required by Runtime `10e3f08`, and accepts cell-router's held 503 + `Retry-After` answer for a dead upstream (#1337).
 
 ## 2026-12-14 — 0.16.0: staged volume restores, container migration cutover, runtime policy settings, and a security hardening sweep
 
