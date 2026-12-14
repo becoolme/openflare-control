@@ -235,9 +235,11 @@ an honest limitation: an unavailable digest never fabricates a match.
   and the updater continues to check releases.
 - The last accepted revision is retained, but expired advisories are not shown
   as current.
-- An unreadable or corrupt updater state file is fail-closed: the updater
-  reports the feed as unavailable and refuses to replace that state, because
-  the persisted revision floor is unknown. Repair the file with the correct
-  revision floor, or remove it only as a deliberate re-bootstrap of the floor.
+- An unreadable or corrupt updater state file or revision-floor record is
+  fail-closed: the updater reports the feed as unavailable and refuses to
+  replace that state, because the persisted revision floor is unknown. Repair
+  the file with the correct revision floor, or remove `advisory-feed.json` and
+  its sibling `advisory-feed.json.floors` records only as a deliberate
+  re-bootstrap of the floor.
 - A feed error never blocks an upgrade, a deploy or any other management
   operation.

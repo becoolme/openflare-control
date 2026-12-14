@@ -167,6 +167,100 @@ test('accepts the same document at the floor revision but rejects a different on
   assert.equal(state.advisories[0].severity, 'high')
 })
 
+test('keeps the maximal revision when concurrent refreshes race', async () => {
+  const stateFile = join(dir, 'race-revision.json')
+  await storeFor('race-revision', signed(feed({ revision: 5 }))).refresh()
+  let releaseOlder
+  let releaseNewer
+  const olderFetch = () =>
+    new Promise((resolve) => {
+      releaseOlder = resolve
+    })
+  const newerFetch = () =>
+    new Promise((resolve) => {
+      releaseNewer = resolve
+    })
+  const older = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: olderFetch,
+    now: () => NOW,
+  })
+  const newer = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: newerFetch,
+    now: () => NOW,
+  })
+  const olderRefresh = older.refresh().catch((error) => error)
+  const newerRefresh = newer.refresh().catch((error) => error)
+  while (!releaseOlder || !releaseNewer) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  releaseNewer(
+    new Response(JSON.stringify(signed(feed({ revision: 7 }))), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  )
+  assert.equal(await newerRefresh, undefined)
+  releaseOlder(
+    new Response(JSON.stringify(signed(feed({ revision: 6 }))), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  )
+  assert.equal(await olderRefresh, undefined)
+  const state = await newer.current({ version: '0.10.4' })
+  assert.equal(state.status, 'ok')
+  assert.equal(state.feed.revision, 7)
+})
+
+test('keeps the first payload when equal revisions with different digests race', async () => {
+  const stateFile = join(dir, 'race-equal-revision.json')
+  await storeFor('race-equal-revision', signed(feed({ revision: 5 }))).refresh()
+  let releaseFirst
+  let releaseReplacement
+  const firstFetch = () =>
+    new Promise((resolve) => {
+      releaseFirst = resolve
+    })
+  const replacementFetch = () =>
+    new Promise((resolve) => {
+      releaseReplacement = resolve
+    })
+  const first = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: firstFetch,
+    now: () => NOW,
+  })
+  const replacement = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: replacementFetch,
+    now: () => NOW,
+  })
+  const firstRefresh = first.refresh().catch((error) => error)
+  const replacementRefresh = replacement.refresh().catch((error) => error)
+  while (!releaseFirst || !releaseReplacement) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  releaseFirst(
+    new Response(
+      JSON.stringify(
+        signed(feed({ revision: 6, advisories: [advisory({ severity: 'critical' })] }))
+      ),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    )
+  )
+  assert.equal(await firstRefresh, undefined)
+  releaseReplacement(
+    new Response(
+      JSON.stringify(signed(feed({ revision: 6, advisories: [advisory({ severity: 'low' })] }))),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    )
+  )
+  const replacementOutcome = await replacementRefresh
+  assert.equal(replacementOutcome?.code, 'ADVISORY_FEED_ROLLBACK')
+  const state = await first.current({ version: '0.10.4' })
+  assert.equal(state.status, 'ok')
+  assert.equal(state.feed.revision, 6)
+  assert.equal(state.advisories[0].severity, 'critical')
+})
+
 test('corrupt state fails closed and is not replaced by a correctly signed feed', async () => {
   const stateFile = join(dir, 'corrupt.json')
   await writeFile(stateFile, '{not json')

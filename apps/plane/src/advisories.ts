@@ -53,6 +53,7 @@ export interface AdvisoriesResponse {
 
 interface StoredFeedRow {
   revision: string | number
+  payload_digest: string | null
   envelope: unknown
   fetched_at: Date | string
 }
@@ -220,9 +221,21 @@ export class AdvisoryService {
 
   private async readStored(): Promise<StoredFeedRow | null> {
     const { rows } = await this.pool.query<StoredFeedRow>(
-      'select revision, envelope, fetched_at from plane_advisory_feed_state where id=1'
+      'select revision, payload_digest, envelope, fetched_at from plane_advisory_feed_state where id=1'
     )
     return rows[0] ?? null
+  }
+
+  private async backfillStoredPayloadDigest(stored: StoredFeedRow): Promise<void> {
+    if (stored.payload_digest) return
+    const digest = storedPayloadDigest(stored)
+    if (!digest) return
+    await this.pool.query(
+      `update plane_advisory_feed_state
+          set payload_digest=$1
+        where id=1 and revision=$2 and envelope=$3::jsonb and payload_digest is null`,
+      [digest, stored.revision, JSON.stringify(stored.envelope)]
+    )
   }
 
   private async fetchEnvelope(): Promise<string> {
@@ -266,6 +279,7 @@ export class AdvisoryService {
       try {
         const stored = await this.readStored()
         const floor = stored ? Number(stored.revision) : 0
+        if (stored) await this.backfillStoredPayloadDigest(stored)
         const text = await this.fetchEnvelope()
         const verified = parseAndVerifyAdvisoryFeed(text, {
           trustedKeys: this.config.trustedKeys,
@@ -274,26 +288,25 @@ export class AdvisoryService {
           acceptedPayloadDigest: storedPayloadDigest(stored),
         })
         const envelope = JSON.parse(text)
-        // Compare-and-set: the floor was read before the fetch, so a racing
-        // replica may already have stored a newer revision by the time this
-        // upsert lands. The conditional keeps the persisted revision maximal
-        // — without it the later writer wins even when it serves an older
-        // (still validly signed) envelope replayed inside its freshness window.
-        // `>=` rather than `>` so re-fetching the unchanged feed still advances
-        // fetched_at — maybeRefresh throttles on it, and a strict `>` would
-        // re-fetch on every read once the refresh interval elapses. Verification
-        // independently refuses a different document at the same revision.
+        // The floor was read before the fetch, so the atomic fence must repeat
+        // both monotonicity and same-revision identity in the database. Equal
+        // revisions rewrite only the same payload, which lets an unchanged feed
+        // advance fetched_at without accepting a replacement document.
         await this.pool.query(
           `insert into plane_advisory_feed_state
-             (id, revision, envelope, issued_at, expires_at, fetched_at)
-           values (1,$1,$2,$3,$4,now())
+             (id, revision, payload_digest, envelope, issued_at, expires_at, fetched_at)
+           values (1,$1,$2,$3,$4,$5,now())
            on conflict (id) do update set
-             revision=excluded.revision, envelope=excluded.envelope,
+             revision=excluded.revision, payload_digest=excluded.payload_digest,
+             envelope=excluded.envelope,
              issued_at=excluded.issued_at, expires_at=excluded.expires_at,
              fetched_at=excluded.fetched_at
-           where excluded.revision >= plane_advisory_feed_state.revision`,
+           where excluded.revision > plane_advisory_feed_state.revision
+              or (excluded.revision = plane_advisory_feed_state.revision
+                and excluded.payload_digest = plane_advisory_feed_state.payload_digest)`,
           [
             verified.revision,
+            verified.payloadDigest,
             JSON.stringify(envelope),
             verified.feed.issuedAt,
             verified.feed.expiresAt,
