@@ -685,7 +685,9 @@ plus the lease-release request completes before SIGKILL.
   exist at the same absolute path inside and outside the runner (the host
   daemon resolves the daemon's bind mount); the runner mounts it read-only
   into the BuildKit daemon and points `SSL_CERT_FILE` at it so pushes
-  verify. Unset keeps the daemon on the system CA bundle. Independently of
+  verify, and adds it to the runner process's own default trust so the
+  post-push secret-leak scan can read the pushed manifest. Unset keeps the
+  daemon on the system CA bundle. Independently of
   this setting, the runner resolves the claim's push registry host from its
   own network, pins the answers into the daemon (`--add-host`) and allows
   exactly those addresses on the registry port in the build-network

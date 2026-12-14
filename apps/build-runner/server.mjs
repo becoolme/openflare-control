@@ -8,6 +8,7 @@ import { BuildCacheSlotManager } from './lib/cacheSlots.mjs'
 import { BuildCacheEvictionManager } from './lib/cacheEviction.mjs'
 import { createConsoleLogger } from './lib/logger.mjs'
 import { PlaneClient } from './lib/planeClient.mjs'
+import { trustRegistryCa } from './lib/registryClient.mjs'
 import { BuildRunnerService } from './lib/runner.mjs'
 
 const redactor = new Redactor()
@@ -17,6 +18,10 @@ try {
   const config = loadConfig()
   redactor.addStatic(config.bearerToken)
   const logger = createConsoleLogger(redactor)
+  if (config.registryCaFile !== null) {
+    const added = trustRegistryCa(config.registryCaFile)
+    logger.info(`registry CA bundle trusted for the secret-leak scan (${added} certificate(s))`)
+  }
 
   const planeClient = new PlaneClient({
     baseUrl: config.planeUrl,

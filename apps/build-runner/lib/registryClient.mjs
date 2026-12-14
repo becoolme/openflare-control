@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import * as nodeTls from 'node:tls'
 import { RunnerError } from 'openflare-runner-core'
 import { SECRET_SCAN_ERROR_CODE } from './secretLeak.mjs'
 
@@ -122,6 +124,46 @@ function contentLengthExceeds(response, limit) {
   if (raw === null || raw === '') return false
   const length = Number(raw)
   return Number.isFinite(length) && length > limit
+}
+
+const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g
+
+/**
+ * Trust the operator's private registry CA in this process as well.
+ * BUILD_RUNNER_REGISTRY_CA_FILE is pinned into the BuildKit daemon for the
+ * push, but the post-push secret-leak scan reads the manifest from the
+ * runner itself; without this the scan cannot verify the registry and every
+ * build with a secret fails closed. The bundle is added to Node's default
+ * trust (system roots and NODE_EXTRA_CA_CERTS stay), so it also applies to
+ * the runner's other outbound TLS, the same scope NODE_EXTRA_CA_CERTS has.
+ *
+ * @param {string} caFile absolute path validated by loadConfig
+ * @param {{
+ *   readFile?: (path: string) => string,
+ *   tls?: {
+ *     getCACertificates?: ((kind: 'default') => string[]) | undefined,
+ *     setDefaultCACertificates?: ((certificates: string[]) => void) | undefined,
+ *   },
+ * }} [deps]
+ * @returns {number} the number of certificates added
+ */
+export function trustRegistryCa(caFile, deps = {}) {
+  const readFile = deps.readFile ?? ((path) => readFileSync(path, 'utf8'))
+  const tls = deps.tls ?? nodeTls
+  const certificates = readFile(caFile).match(PEM_CERTIFICATE) ?? []
+  if (certificates.length === 0) {
+    throw new Error('BUILD_RUNNER_REGISTRY_CA_FILE contains no PEM certificate')
+  }
+  if (
+    typeof tls.setDefaultCACertificates !== 'function' ||
+    typeof tls.getCACertificates !== 'function'
+  ) {
+    throw new Error(
+      'BUILD_RUNNER_REGISTRY_CA_FILE needs a Node.js runtime with tls.setDefaultCACertificates'
+    )
+  }
+  tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...certificates])
+  return certificates.length
 }
 
 export class RegistryClient {

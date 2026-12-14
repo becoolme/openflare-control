@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
+import { chmod, chown, mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { backupEncryptionRefusal } from './config.mjs'
@@ -70,6 +70,22 @@ export const privateCreateArgs = (command, args) => [
   command,
   ...args,
 ]
+
+/**
+ * Let the plane, and only the plane, read a finished artifact. The plane
+ * streams GET /api/v1/backups/:id/download from a read-only mount of the
+ * backup volume but runs as a different, unprivileged user, so a 0600
+ * artifact owned by the runner is unreadable there and every download fails.
+ * The file is still created 0600 (privateCreateArgs): the group is handed
+ * over first and only then is group read added, so at no point can anyone
+ * outside the runner and that one group read it, and other users never can.
+ * A null gid keeps the artifact private to the runner.
+ */
+export async function shareArtifactWithReader(path, gid) {
+  if (gid === null || gid === undefined) return
+  await chown(path, -1, gid)
+  await chmod(path, 0o640)
+}
 
 /** Every artifact the runner may have written, encrypted or not. */
 export const ARTIFACT_FILE = /^openflare-backup-.*\.tar\.gz(?:\.age)?$/
@@ -362,6 +378,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     } else {
       await packPlaintext({ sources, output: tmpPath })
     }
+    await shareArtifactWithReader(tmpPath, config.artifactGid ?? null)
     const bytes = (await stat(tmpPath)).size
     const sha256 = await sha256File(tmpPath)
     // Sidecar lands before the artifact (tmp + rename, like the artifact):

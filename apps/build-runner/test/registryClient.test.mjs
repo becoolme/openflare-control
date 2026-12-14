@@ -303,3 +303,35 @@ test('registry status and malformed documents fail with a redacted scan error', 
     (error) => error instanceof RunnerError && error.code === 'BUILD_SECRET_SCAN_FAILED'
   )
 })
+
+test('trustRegistryCa adds every PEM certificate on top of the default trust', async () => {
+  const { trustRegistryCa } = await import('../lib/registryClient.mjs')
+  const pem = (/** @type {string} */ n) =>
+    `-----BEGIN CERTIFICATE-----\nMII${n}\n-----END CERTIFICATE-----`
+  /** @type {string[] | null} */
+  let installed = null
+  const tls = {
+    getCACertificates: (/** @type {string} */ kind) => {
+      assert.equal(kind, 'default')
+      return ['system-root']
+    },
+    setDefaultCACertificates: (/** @type {string[]} */ certs) => {
+      installed = certs
+    },
+  }
+  const added = trustRegistryCa('/etc/ca.pem', {
+    readFile: () => `# lane CA\n${pem('A')}\n${pem('B')}\n`,
+    tls,
+  })
+  assert.equal(added, 2)
+  assert.deepEqual(installed, ['system-root', pem('A'), pem('B')])
+
+  assert.throws(
+    () => trustRegistryCa('/etc/ca.pem', { readFile: () => 'not a certificate', tls }),
+    /contains no PEM certificate/
+  )
+  assert.throws(
+    () => trustRegistryCa('/etc/ca.pem', { readFile: () => pem('A'), tls: {} }),
+    /tls\.setDefaultCACertificates/
+  )
+})

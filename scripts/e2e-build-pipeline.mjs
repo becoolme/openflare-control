@@ -572,12 +572,16 @@ async function runCacheStep(label, { version, release, ratio, secretChanged, ser
       `${label}: cold start reuses nothing (${summary.stdout.match(/cache:.*/)?.[0]})`
     )
   } else if (ratio === 'full') {
-    assert.equal(summary.hits, summary.total, `${label}: unchanged rebuild hits every step`)
+    assert.equal(
+      summary.hits,
+      summary.total,
+      `${label}: unchanged rebuild hits every step\n${summary.stdout.slice(-4000)}`
+    )
     assert.equal(summary.percent, 100, `${label}: hit ratio is 1.0`)
   } else {
     assert.ok(
       summary.hits > 0 && summary.hits < summary.total,
-      `${label}: one-file change reuses earlier steps only (${summary.hits}/${summary.total})`
+      `${label}: one-file change reuses earlier steps only (${summary.hits}/${summary.total})\n${summary.stdout.slice(-4000)}`
     )
   }
   if (secretChanged !== undefined) {
@@ -638,10 +642,29 @@ function tarEntries(buffer) {
 }
 
 async function assertImageHasNoSentinel(ref, sentinels, label) {
-  const inspected = await execFileAsync('docker', ['image', 'inspect', ref], {
-    maxBuffer: 64 * 1024 * 1024,
-    encoding: 'utf8',
-  })
+  // The image reaches the host engine when the runtime rolls the new
+  // deployment out. A step whose served answer matches the previous build
+  // (secret rotation keeps `secret: present`) can pass before that rollout,
+  // so wait for the digest to land instead of racing it.
+  let inspected = null
+  let lastError = null
+  const deadline = Date.now() + 180_000
+  while (inspected === null) {
+    try {
+      inspected = await execFileAsync('docker', ['image', 'inspect', ref], {
+        maxBuffer: 64 * 1024 * 1024,
+        encoding: 'utf8',
+      })
+    } catch (error) {
+      lastError = error
+      if (Date.now() > deadline) {
+        throw new Error(
+          `${label}: ${ref} never reached the host engine: ${lastError.stderr ?? lastError.message}`
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+  }
   assertNoSentinelText(
     `${inspected.stdout}\n${inspected.stderr}`,
     sentinels,

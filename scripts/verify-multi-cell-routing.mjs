@@ -16,7 +16,9 @@ import assert from 'node:assert/strict'
  * contract, because the honest failure taxonomy IS the contract:
  *
  *   worker in a registered cell with no endpoint -> 503 "no edge endpoint"
- *   endpoint registered but dead                 -> 502 bad upstream
+ *   endpoint registered but dead                 -> 502 bad upstream, or
+ *                                                   503 + Retry-After once an
+ *                                                   upgrade hold expires
  *   draining cell                                -> 409 OF_CELL_DRAINING on create
  *
  * A worker served BY a remote cell is the remaining uncovered half; it is
@@ -24,6 +26,22 @@ import assert from 'node:assert/strict'
  * local cell) plus the node-install path, which only a two-machine drill
  * exercises honestly — documented in docs/multi-server.zh-CN.md.
  */
+/**
+ * A dead upstream as cell-router reports it: 502 when it does not hold
+ * (EDGE_UPSTREAM_HOLD_MS=0), otherwise the expired hold's 503 + Retry-After.
+ * Both stay distinct from the unwired 503 ("no edge endpoint").
+ * @param {{ status: number, body?: string, headers?: Record<string, unknown> }} res
+ */
+export function isDeadUpstream(res) {
+  const body = res.body ?? ''
+  if (res.status === 502) return body.includes('unreachable')
+  return (
+    res.status === 503 &&
+    body.includes('unavailable (held') &&
+    res.headers?.['retry-after'] !== undefined
+  )
+}
+
 export async function verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name }) {
   const cellB = 'msb-' + name
   const rootB = '/api/v1/cells/' + cellB
@@ -64,16 +82,16 @@ export async function verifyMultiCellRouting({ api, waitFor, throughCellRouter, 
   })
 
   // Wire the endpoint to an address that resolves inside the compose
-  // network but refuses the connection: the router must answer 502,
-  // distinctly from both the unwired 503 and the fallback 404.
+  // network but refuses the connection: the router must report a dead
+  // upstream, distinctly from both the unwired 503 and the fallback 404.
   await data('PUT', rootB + '/endpoint', { endpoints: ['of-host:9999'] })
   await waitFor(
     async () => {
       const res = await throughCellRouter(host)
       last = `${res.status} ${res.body?.slice(0, 120)}`
-      return res.status === 502
+      return isDeadUpstream(res)
     },
-    'dead upstream reported as 502 through cell-router',
+    'dead upstream reported through cell-router',
     60000
   ).catch((e) => {
     throw new Error(`${e.message} (last: ${last})`)
@@ -86,8 +104,11 @@ export async function verifyMultiCellRouting({ api, waitFor, throughCellRouter, 
   assert.equal(refused.status, 409, JSON.stringify(refused.body?.error))
   assert.equal(refused.body?.error?.code, 'OF_CELL_DRAINING')
   const stillRouted = await throughCellRouter(host)
-  assert.equal(stillRouted.status, 502, 'draining must not disturb existing routes')
+  assert.ok(
+    isDeadUpstream(stillRouted),
+    `draining must not disturb existing routes (got ${stillRouted.status} ${stillRouted.body?.slice(0, 120)})`
+  )
   await data('PUT', rootB + '/status', { status: 'ACTIVE' })
 
-  console.log('multi-cell routing: unwired 503 + dead-upstream 502 + draining lifecycle OK')
+  console.log('multi-cell routing: unwired 503 + dead upstream + draining lifecycle OK')
 }
