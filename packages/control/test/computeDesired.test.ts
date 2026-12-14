@@ -321,6 +321,50 @@ describe('tail consumer fixpoint exclusion', () => {
   })
 })
 
+describe('service cycle fixpoint exclusion', () => {
+  const serviceBinding = (resourceId: string) => ({
+    name: 'SVC',
+    type: 'SERVICE' as const,
+    resourceId,
+    permissionRead: true,
+    permissionWrite: false,
+  })
+
+  it('drops cycle members in reverse list order, then orphaned referrers', () => {
+    const built = build([
+      view({
+        workerId: 'aaa',
+        name: 'aaa',
+        hostnames: [],
+        bindings: [serviceBinding('bbb')] as never,
+      }),
+      view({
+        workerId: 'bbb',
+        name: 'bbb',
+        hostnames: [],
+        bindings: [serviceBinding('aaa')] as never,
+      }),
+      view({
+        workerId: 'ccc',
+        name: 'ccc',
+        hostnames: [],
+        bindings: [serviceBinding('aaa')] as never,
+      }),
+      view({ workerId: 'ddd', name: 'ddd', hostnames: [] }),
+    ])
+
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['ddd'])
+    expect(built.excluded).toEqual([
+      { workerId: 'bbb', reason: 'service bindings form a cycle' },
+      { workerId: 'aaa', reason: 'service bindings form a cycle' },
+      {
+        workerId: 'ccc',
+        reason: expect.stringContaining('service binding target is not serving'),
+      },
+    ])
+  })
+})
+
 describe('durable-object fixpoint resolution', () => {
   const className = 'Counter'
   const declarerClasses = [{ className, uniqueKey: 'a'.repeat(64), enableSql: true }]

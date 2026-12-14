@@ -1708,8 +1708,9 @@ export function buildComputeDesiredPayload(input: {
     // Indexed worklist fixpoint (#1367, residual of #997): the per-pass
     // winner map and the durable-object class index above make each probe
     // constant time, but the old loop still rescanned every remaining
-    // worker to find the next drop and rebuilt both indexes on every pass,
-    // so a tenant with many drops paid quadratic work. Here the serving
+    // worker to find the next drop and rebuilt the serving set and winner
+    // map on every pass, so a tenant with many drops paid quadratic work.
+    // Here the serving
     // set, the (defining worker, workflow name) winners and each worker's
     // drop reason are maintained incrementally: dropping a worker can
     // only change the outcome for workers that reference it (service, DO,
@@ -1729,7 +1730,10 @@ export function buildComputeDesiredPayload(input: {
     // instead of filtering the target's port list per binding per pass.
     const containerHttpById = new Map<string, { networkId: unknown; httpNames: Set<string> }>()
     for (const [containerId, container] of servingContainers) {
-      const ports = container.ports as { name: string; protocol?: string }[]
+      // Serialized containers always carry ports; the fallback keeps a
+      // malformed record fail-closed (no http port) instead of throwing
+      // the whole publication here.
+      const ports = (container.ports as { name: string; protocol?: string }[] | undefined) ?? []
       const httpNames = new Set<string>()
       for (const port of ports) {
         if (port.protocol === 'http') httpNames.add(port.name)
