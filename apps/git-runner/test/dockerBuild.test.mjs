@@ -1,12 +1,16 @@
 import { stageCapture, GIT_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
 import { randomBytes } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { link, lstat, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { inspect } from 'node:util'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ARTIFACT_SCAN_EXIT_INVALID,
   ARTIFACT_SCAN_EXIT_MISSING,
-  ARTIFACT_SCAN_SCRIPT,
+  artifactScanScript,
   assertBuildContainerSpecIsolated,
   buildScriptForJob,
   createDockerBuildSpec,
@@ -22,7 +26,13 @@ import {
   parseArtifactScanUsage,
   tmpfsInodeLimit,
 } from '../lib/dockerBuild.mjs'
-import { testConfig, testInstallationToken, testJob, testToken } from './helpers.mjs'
+import {
+  testConfig,
+  testDeploymentId,
+  testInstallationToken,
+  testJob,
+  testToken,
+} from './helpers.mjs'
 
 const resources = testConfig().build
 
@@ -39,28 +49,42 @@ function specFixture(overrides = {}) {
 }
 
 test('build script runs binding commands only inside the container and ends at the artifact boundary', () => {
-  const script = buildScriptForJob(testJob())
+  const spec = specFixture()
+  const script = spec.script
   assert.match(script, /^set -eu\n/)
-  assert.match(script, /^ulimit -H -f 2097152 /m)
-  assert.match(script, /^ulimit -S -f 2097152 /m)
-  assert.match(script, /cd '\/work\/repo\/apps\/worker'/)
+  assert.match(script, /^ulimit -H -f 65536 /m)
+  assert.match(script, /^ulimit -S -f 65536 /m)
+  assert.equal(script.includes(`cd '${spec.containerRepoPath}/apps/worker'`), true)
   assert.match(script, /pnpm install --frozen-lockfile/)
   assert.match(script, /pnpm build/)
-  assert.match(script, /mkdir -p '\/work\/out\/artifact'/)
-  assert.match(script, /of build --format openflare-artifact --output \/work\/out\/artifact \./)
+  assert.equal(script.includes(`mkdir -p '${spec.containerArtifactPath}'`), true)
+  assert.equal(
+    script.includes(
+      `of build --format openflare-artifact --output '${spec.containerArtifactPath}' .`
+    ),
+    true
+  )
   assert.equal(script.includes(testToken), false)
   assert.equal(script.includes(testInstallationToken), false)
 })
 
 test('build script applies the per-file hard limit derived from the workspace budget', () => {
-  const script = buildScriptForJob(testJob(), { fileSizeLimitBytes: 512 * 1024 * 1024 })
+  const spec = specFixture()
+  const scriptOptions = {
+    repoPath: spec.containerRepoPath,
+    artifactPath: spec.containerArtifactPath,
+  }
+  const script = buildScriptForJob(testJob(), {
+    ...scriptOptions,
+    fileSizeLimitBytes: 512 * 1024 * 1024,
+  })
   assert.match(script, /^ulimit -H -f 524288 /m)
   assert.match(script, /^ulimit -S -f 524288 /m)
   assert.ok(
     script.indexOf('ulimit -S -f') < script.indexOf('ulimit -H -f'),
     'the soft limit is lowered before the hard limit so POSIX shells accept the pair'
   )
-  const tiny = buildScriptForJob(testJob(), { fileSizeLimitBytes: 1 })
+  const tiny = buildScriptForJob(testJob(), { ...scriptOptions, fileSizeLimitBytes: 1 })
   assert.match(tiny, /^ulimit -H -f 1 /m, 'the block limit never becomes zero')
 })
 
@@ -72,7 +96,7 @@ test('host transfer paths may contain commas because docker cp receives discrete
   assert.deepEqual(dockerCopyInputArguments(spec), [
     'cp',
     '/tmp/ofgit-job,with-comma/repo/.',
-    `${spec.containerName}:/work/repo`,
+    `${spec.containerName}:${spec.containerRepoPath}`,
   ])
   assert.deepEqual(dockerCopyArtifactArguments(spec).at(-1), '/tmp/ofgit-job,with-comma/artifact')
 })
@@ -108,7 +132,10 @@ test('docker construction uses a per-job sized tmpfs volume instead of writable 
   assert.equal(joined.includes(testInstallationToken), false)
 
   const mounts = args.filter((arg) => arg.startsWith('--mount='))
-  assert.deepEqual(mounts, [`--mount=type=volume,source=${spec.volumeName},target=/work`])
+  assert.deepEqual(mounts, [
+    `--mount=type=volume,source=${spec.volumeName},target=${spec.containerWorkspaceRoot}`,
+  ])
+  assert.equal(args.includes('--workdir=/'), true)
 
   const volumeArgs = dockerVolumeCreateArguments(spec)
   assert.equal(volumeArgs.at(-1), spec.volumeName)
@@ -122,15 +149,22 @@ test('docker construction uses a per-job sized tmpfs volume instead of writable 
 
   const scannerArgs = dockerScannerRunArguments(spec)
   assert.equal(
-    scannerArgs.includes(`--mount=type=volume,source=${spec.volumeName},target=/work,readonly`),
+    scannerArgs.includes(
+      `--mount=type=volume,source=${spec.volumeName},target=${spec.containerWorkspaceRoot},readonly`
+    ),
     true
   )
   assert.equal(scannerArgs.includes('--network=none'), true)
+  assert.equal(scannerArgs.includes('--workdir=/'), true)
 })
 
 test('unlinked writes are outside the trust boundary because the only writable workspace is kernel-sized', () => {
   const spec = specFixture()
   assert.deepEqual(spec.mounts, [])
+  assert.equal(spec.containerWorkspaceRoot, `/ofwork-${testDeploymentId}`)
+  assert.equal(spec.containerRepoPath, `${spec.containerWorkspaceRoot}/repo`)
+  assert.equal(spec.containerOutputPath, `${spec.containerWorkspaceRoot}/out`)
+  assert.equal(spec.containerArtifactPath, `${spec.containerOutputPath}/artifact`)
   const createJoined = dockerRunArguments(spec).join(' ')
   assert.equal(createJoined.includes('type=bind'), false)
   assert.equal(createJoined.includes(spec.repoDir), false)
@@ -140,8 +174,12 @@ test('unlinked writes are outside the trust boundary because the only writable w
   assert.match(volumeOptions, /size=67108864/)
   assert.match(volumeOptions, /nr_inodes=10016/)
   // No writable host-backed path is needed for the build, so hidden writes
-  // cannot grow on the runner filesystem between directory samples.
+  // cannot grow on the runner filesystem between directory samples. Scratch
+  // filesystems that remain writable inside the container are explicitly
+  // kernel-sized as well.
   assert.equal(createJoined.includes('--memory-swap'), false)
+  assert.equal(createJoined.includes('--shm-size=64m'), true)
+  assert.match(createJoined, /--tmpfs=\/tmp:[^ ]*size=134217728/)
 })
 
 test('build container always runs as an explicit unprivileged uid:gid with no privilege escalation', () => {
@@ -258,17 +296,17 @@ test('copy operations move only trusted input/output across the container bounda
   assert.deepEqual(dockerCopyInputArguments(spec), [
     'cp',
     '/tmp/ofgit-job/repo/.',
-    `${spec.containerName}:/work/repo`,
+    `${spec.containerName}:${spec.containerRepoPath}`,
   ])
   assert.deepEqual(dockerCopyArtifactArguments(spec), [
     'cp',
-    `${spec.scannerName}:/work/out/artifact`,
+    `${spec.scannerName}:${spec.containerArtifactPath}`,
     '/tmp/ofgit-job/artifact',
   ])
   const buildExec = dockerBuildExecArguments(spec, { hasInput: true })
   assert.equal(buildExec[0], 'exec')
   assert.equal(buildExec.includes('--interactive'), true)
-  assert.equal(buildExec.includes('--workdir=/work/repo'), true)
+  assert.equal(buildExec.includes(`--workdir=${spec.containerRepoPath}`), true)
   assert.equal(buildExec.at(-1)?.endsWith(spec.script), true)
   assert.equal(buildExec.includes(spec.containerName), true)
   assert.deepEqual(dockerArtifactScanArguments(spec).slice(0, 5), [
@@ -278,15 +316,98 @@ test('copy operations move only trusted input/output across the container bounda
     'node',
     '-e',
   ])
-  assert.equal(dockerArtifactScanArguments(spec).at(-1), ARTIFACT_SCAN_SCRIPT)
-  assert.match(ARTIFACT_SCAN_SCRIPT, /ARTIFACT_SHAPE/)
-  assert.match(ARTIFACT_SCAN_SCRIPT, /info\.nlink!==1/)
+  const scanScript = artifactScanScript(spec.containerOutputPath, spec.containerArtifactPath)
+  assert.equal(dockerArtifactScanArguments(spec).at(-1), scanScript)
+  assert.equal(scanScript.includes(JSON.stringify(spec.containerOutputPath)), true)
+  assert.equal(scanScript.includes(JSON.stringify(spec.containerArtifactPath)), true)
+  assert.match(scanScript, /ARTIFACT_SHAPE/)
+  assert.match(scanScript, /info\.nlink!==1/)
 })
 
 test('artifact scan parser accepts only bounded numeric usage', () => {
   assert.deepEqual(parseArtifactScanUsage('123 45\n'), { bytes: 123, entries: 45 })
   for (const invalid of ['', 'x y', '1', '1 2 3', '-1 2', `${Number.MAX_SAFE_INTEGER + 1} 1`]) {
     assert.equal(parseArtifactScanUsage(invalid), null, invalid)
+  }
+})
+
+test('artifact scan script measures regular files and rejects unsafe tree shapes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-artifact-scan-'))
+  try {
+    const output = join(root, 'out')
+    const artifact = join(output, 'artifact')
+    await mkdir(join(artifact, 'nested'), { recursive: true })
+    await writeFile(join(artifact, 'bundle.js'), 'a'.repeat(100))
+    await writeFile(join(artifact, 'nested', 'asset.txt'), 'b'.repeat(50))
+
+    const scan = spawnSync(process.execPath, ['-e', artifactScanScript(output, artifact)], {
+      encoding: 'utf8',
+    })
+    assert.equal(scan.status, 0, scan.stderr)
+    const usage = parseArtifactScanUsage(scan.stdout)
+    const infos = await Promise.all([
+      lstat(join(artifact, 'bundle.js')),
+      lstat(join(artifact, 'nested', 'asset.txt')),
+    ])
+    const expectedBytes = infos.reduce((total, info) => {
+      const allocated = info.blocks * 512
+      return total + Math.max(info.size, Number.isFinite(allocated) ? allocated : 0)
+    }, 0)
+    assert.deepEqual(usage, { bytes: expectedBytes, entries: 4 })
+
+    await symlink(join(artifact, 'bundle.js'), join(artifact, 'escape'))
+    const linked = spawnSync(process.execPath, ['-e', artifactScanScript(output, artifact)], {
+      encoding: 'utf8',
+    })
+    assert.equal(linked.status, ARTIFACT_SCAN_EXIT_INVALID)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('artifact scan script charges a sparse file at its materialised logical size', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-artifact-scan-sparse-'))
+  try {
+    const output = join(root, 'out')
+    const artifact = join(output, 'artifact')
+    await mkdir(artifact, { recursive: true })
+    const sparse = join(artifact, 'sparse.bin')
+    await writeFile(sparse, 'x')
+    await truncate(sparse, 1024 * 1024)
+    const scan = spawnSync(process.execPath, ['-e', artifactScanScript(output, artifact)], {
+      encoding: 'utf8',
+    })
+    assert.equal(scan.status, 0, scan.stderr)
+    const usage = parseArtifactScanUsage(scan.stdout)
+    assert.equal(usage !== null && usage.bytes >= 1024 * 1024, true)
+    assert.equal(usage?.entries, 2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('artifact scan script rejects hard links and reports a missing artifact distinctly', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-artifact-scan-shape-'))
+  try {
+    const output = join(root, 'out')
+    const artifact = join(output, 'artifact')
+    await mkdir(artifact, { recursive: true })
+    const first = join(artifact, 'first')
+    await writeFile(first, 'x')
+    await link(first, join(artifact, 'second'))
+    const hardLinked = spawnSync(process.execPath, ['-e', artifactScanScript(output, artifact)], {
+      encoding: 'utf8',
+    })
+    assert.equal(hardLinked.status, ARTIFACT_SCAN_EXIT_INVALID)
+
+    const missing = spawnSync(
+      process.execPath,
+      ['-e', artifactScanScript(join(root, 'absent-out'), join(root, 'absent-artifact'))],
+      { encoding: 'utf8' }
+    )
+    assert.equal(missing.status, ARTIFACT_SCAN_EXIT_MISSING)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 

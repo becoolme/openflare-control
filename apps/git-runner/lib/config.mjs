@@ -200,8 +200,8 @@ function validateOfBinary(value) {
 /** @param {string} value */
 function validateWorkspaceRoot(value) {
   const absolute = isAbsolute(value) ? value : resolve(value)
-  if (hasControlCharacters(absolute) || absolute.includes(',')) {
-    throw new Error('GIT_RUNNER_WORKSPACE_ROOT must not contain control characters or commas')
+  if (hasControlCharacters(absolute)) {
+    throw new Error('GIT_RUNNER_WORKSPACE_ROOT must not contain control characters')
   }
   for (const forbidden of ['/opt/openflare', '/var/lib/openflare', '/var/run/docker.sock']) {
     if (absolute === forbidden || absolute.startsWith(`${forbidden}/`)) {

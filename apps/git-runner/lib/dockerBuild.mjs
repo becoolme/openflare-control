@@ -21,8 +21,6 @@ const BUILD_USER = /^([0-9]{1,10}):([0-9]{1,10})$/
 
 /** `ulimit -f` units in non-POSIX bash are 1024-byte blocks; dash uses 512. */
 const ULIMIT_BLOCK_BYTES = 1024
-const CONTAINER_ARTIFACT_PATH = '/work/out/artifact'
-const CONTAINER_OUTPUT_PATH = '/work/out'
 const SCANNER_TMP_INODES = 16
 const SCANNER_IDLE_COMMAND = 'while :; do sleep 3600; done'
 
@@ -30,6 +28,23 @@ const SCANNER_IDLE_COMMAND = 'while :; do sleep 3600; done'
 export const ARTIFACT_SCAN_EXIT_MISSING = 3
 /** Artifact scan result when the output cannot safely cross docker cp. */
 export const ARTIFACT_SCAN_EXIT_INVALID = 4
+
+/**
+ * The writable workspace is mounted below a deployment-scoped path rather than
+ * a fixed `/work` root. A fresh Docker volume therefore does not inherit the
+ * builder image's fixed `/work/repo` directory (root-owned in the release
+ * image), and the trusted input copy creates the repository root with the
+ * ownership prepared on the host instead of merging into that directory.
+ *
+ * @param {string} deploymentId validated lowercase alphanumeric deployment id
+ * @returns {{ workspaceRoot: string, repo: string, output: string, artifact: string }}
+ */
+function containerWorkspacePaths(deploymentId) {
+  const workspaceRoot = `/ofwork-${deploymentId}`
+  const repo = `${workspaceRoot}/repo`
+  const output = `${workspaceRoot}/out`
+  return { workspaceRoot, repo, output, artifact: `${output}/artifact` }
+}
 
 /**
  * Trusted artifact measurement executed inside the scanner image after the
@@ -41,16 +56,22 @@ export const ARTIFACT_SCAN_EXIT_INVALID = 4
  * not a directory; ordinary artifact validation reports that shape instead of
  * hiding it behind an infrastructure error. Exit code 4 means the tree shape
  * cannot cross the trusted copy boundary.
+ *
+ * @param {string} outputPath container output directory
+ * @param {string} artifactPath container artifact root
+ * @returns {string}
  */
-export const ARTIFACT_SCAN_SCRIPT = [
-  'const {readdir,lstat}=require("node:fs/promises")',
-  'const {join}=require("node:path")',
-  `const root=${JSON.stringify(CONTAINER_ARTIFACT_PATH)}`,
-  'let bytes=0,entries=1,invalid=false',
-  'function shapeError(){const error=new Error("artifact shape");error.code="ARTIFACT_SHAPE";return error}',
-  'async function walk(dir){for(const name of await readdir(dir)){entries+=1;const path=join(dir,name);const info=await lstat(path);if(info.isDirectory()){await walk(path);continue}if(info.isFile()){if(info.nlink!==1)invalid=true;const allocated=info.blocks*512;bytes+=Math.max(info.size,Number.isFinite(allocated)?allocated:0);continue}invalid=true}}',
-  `(async()=>{for(const path of [${JSON.stringify(CONTAINER_OUTPUT_PATH)},root]){const info=await lstat(path);if(!info.isDirectory()||info.isSymbolicLink())throw shapeError()}await walk(root)})().then(()=>{if(invalid)process.exit(${ARTIFACT_SCAN_EXIT_INVALID});console.log(bytes+" "+entries)},(error)=>process.exit(error&&(error.code==="ENOENT"||error.code==="ENOTDIR")?${ARTIFACT_SCAN_EXIT_MISSING}:error&&error.code==="ARTIFACT_SHAPE"?${ARTIFACT_SCAN_EXIT_INVALID}:1))`,
-].join('\n')
+export function artifactScanScript(outputPath, artifactPath) {
+  return [
+    'const {readdir,lstat}=require("node:fs/promises")',
+    'const {join}=require("node:path")',
+    `const root=${JSON.stringify(artifactPath)}`,
+    'let bytes=0,entries=1,invalid=false',
+    'function shapeError(){const error=new Error("artifact shape");error.code="ARTIFACT_SHAPE";return error}',
+    'async function walk(dir){for(const name of await readdir(dir)){entries+=1;const path=join(dir,name);const info=await lstat(path);if(info.isDirectory()){await walk(path);continue}if(info.isFile()){if(info.nlink!==1)invalid=true;const allocated=info.blocks*512;bytes+=Math.max(info.size,Number.isFinite(allocated)?allocated:0);continue}invalid=true}}',
+    `(async()=>{for(const path of [${JSON.stringify(outputPath)},root]){const info=await lstat(path);if(!info.isDirectory()||info.isSymbolicLink())throw shapeError()}await walk(root)})().then(()=>{if(invalid)process.exit(${ARTIFACT_SCAN_EXIT_INVALID});console.log(bytes+" "+entries)},(error)=>process.exit(error&&(error.code==="ENOENT"||error.code==="ENOTDIR")?${ARTIFACT_SCAN_EXIT_MISSING}:error&&error.code==="ARTIFACT_SHAPE"?${ARTIFACT_SCAN_EXIT_INVALID}:1))`,
+  ].join('\n')
+}
 
 /**
  * @typedef {object} DockerBuildResources
@@ -71,6 +92,10 @@ export const ARTIFACT_SCAN_SCRIPT = [
  * @property {string} networkName
  * @property {string} scannerName
  * @property {string} volumeName
+ * @property {string} containerWorkspaceRoot
+ * @property {string} containerRepoPath
+ * @property {string} containerOutputPath
+ * @property {string} containerArtifactPath
  * @property {string} repoDir
  * @property {string} artifactDir
  * @property {string} image
@@ -113,12 +138,15 @@ export function buildEnvironmentInput(items) {
   return lines.join('\n') + '\n'
 }
 
-/** @param {import('openflare-runner-core').GitDeploymentJob} job */
-export function containerWorkdir(job) {
+/**
+ * @param {import('openflare-runner-core').GitDeploymentJob} job
+ * @param {string} repoPath deployment-scoped repository root inside the container
+ */
+export function containerWorkdir(job, repoPath) {
   if (!isValidRootDirectory(job.rootDirectory)) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'job root directory is invalid', { step: 'build' })
   }
-  return job.rootDirectory === '.' ? '/work/repo' : `/work/repo/${job.rootDirectory}`
+  return job.rootDirectory === '.' ? repoPath : `${repoPath}/${job.rootDirectory}`
 }
 
 /**
@@ -134,11 +162,11 @@ export function containerWorkdir(job) {
  * 1024-byte blocks keeps the effective cap between half and all of the budget.
  *
  * @param {import('openflare-runner-core').GitDeploymentJob} job
- * @param {{ fileSizeLimitBytes?: number }} [options]
+ * @param {{ fileSizeLimitBytes?: number, repoPath: string, artifactPath: string }} options
  * @returns {string}
  */
-export function buildScriptForJob(job, options = {}) {
-  const workdir = containerWorkdir(job)
+export function buildScriptForJob(job, options) {
+  const workdir = containerWorkdir(job, options.repoPath)
   const fileSizeLimitBlocks = Math.max(
     1,
     Math.floor((options.fileSizeLimitBytes ?? DEFAULT_WORKSPACE_LIMIT_BYTES) / ULIMIT_BLOCK_BYTES)
@@ -153,8 +181,8 @@ export function buildScriptForJob(job, options = {}) {
   ]
   if (job.installCommand !== null) lines.push(job.installCommand, `cd ${shellQuote(workdir)}`)
   if (job.buildCommand !== null) lines.push(job.buildCommand, `cd ${shellQuote(workdir)}`)
-  lines.push(`mkdir -p ${shellQuote(CONTAINER_ARTIFACT_PATH)}`)
-  lines.push(`of build --format openflare-artifact --output ${CONTAINER_ARTIFACT_PATH} .`)
+  lines.push(`mkdir -p ${shellQuote(options.artifactPath)}`)
+  lines.push(`of build --format openflare-artifact --output ${shellQuote(options.artifactPath)} .`)
   return `${lines.join('\n')}\n`
 }
 
@@ -217,14 +245,21 @@ export function createDockerBuildSpec(options, request) {
   if (!/^[a-z0-9]{26}$/.test(deploymentId)) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'deployment id is invalid', { step: 'build' })
   }
+  const workspace = containerWorkspacePaths(deploymentId)
   const script = buildScriptForJob(request.job, {
     fileSizeLimitBytes: resources.workspaceLimitBytes,
+    repoPath: workspace.repo,
+    artifactPath: workspace.artifact,
   })
   return {
     containerName: `ofgb-${deploymentId}`,
     networkName: `ofgb-net-${deploymentId}`,
     scannerName: `ofgb-scan-${deploymentId}`,
     volumeName: `ofgb-vol-${deploymentId}`,
+    containerWorkspaceRoot: workspace.workspaceRoot,
+    containerRepoPath: workspace.repo,
+    containerOutputPath: workspace.output,
+    containerArtifactPath: workspace.artifact,
     repoDir: request.repoDir,
     artifactDir: request.artifactDir,
     image: options.image,
@@ -313,11 +348,17 @@ export function dockerRunArguments(spec) {
     // HOME=/tmp: world-writable sticky tmpfs so the unprivileged build user
     // can write caches (corepack, npm, pnpm) despite the read-only rootfs.
     '--tmpfs=/tmp:rw,nosuid,nodev,size=134217728,mode=1777',
+    // Docker's inherited /dev/shm default is host-dependent and can be much
+    // larger than the traditional 64 MiB. Pin every writable scratch tmpfs to
+    // an explicit finite size rather than leaving a second filesystem outside
+    // the job's resource boundary.
+    '--shm-size=64m',
     // Build output is captured by docker exec. Container logs are not needed,
     // and disabling them avoids a second host-side copy.
     '--log-driver=none',
     '--stop-timeout=5',
-    `--mount=type=volume,source=${spec.volumeName},target=/work`,
+    `--mount=type=volume,source=${spec.volumeName},target=${spec.containerWorkspaceRoot}`,
+    '--workdir=/',
   ]
   for (const [key, value] of Object.entries(spec.env)) args.push(`--env=${key}=${value}`)
   args.push('--entrypoint=/bin/sh', spec.image, '-c', SCANNER_IDLE_COMMAND)
@@ -339,7 +380,7 @@ export function dockerBuildExecArguments(spec, mode = {}) {
     'exec',
     `--user=${spec.resources.user}`,
     ...(mode.hasInput ? ['--interactive'] : []),
-    '--workdir=/work/repo',
+    `--workdir=${spec.containerRepoPath}`,
   ]
   for (const [key, value] of Object.entries(spec.env)) args.push(`--env=${key}=${value}`)
   const initialize = mode.hasInput
@@ -412,7 +453,8 @@ export function dockerScannerRunArguments(spec) {
     `--cpus=${spec.resources.cpus}`,
     '--log-driver=none',
     '--stop-timeout=5',
-    `--mount=type=volume,source=${spec.volumeName},target=/work,readonly`,
+    `--mount=type=volume,source=${spec.volumeName},target=${spec.containerWorkspaceRoot},readonly`,
+    '--workdir=/',
     '--entrypoint=/bin/sh',
     spec.image,
     '-c',
@@ -428,7 +470,7 @@ export function dockerArtifactScanArguments(spec) {
     spec.scannerName,
     'node',
     '-e',
-    ARTIFACT_SCAN_SCRIPT,
+    artifactScanScript(spec.containerOutputPath, spec.containerArtifactPath),
   ]
 }
 
@@ -439,12 +481,16 @@ function directoryContentsSource(path) {
 
 /** @param {DockerBuildSpec} spec @returns {string[]} */
 export function dockerCopyInputArguments(spec) {
-  return ['cp', directoryContentsSource(spec.repoDir), `${spec.containerName}:/work/repo`]
+  return [
+    'cp',
+    directoryContentsSource(spec.repoDir),
+    `${spec.containerName}:${spec.containerRepoPath}`,
+  ]
 }
 
 /** @param {DockerBuildSpec} spec @returns {string[]} */
 export function dockerCopyArtifactArguments(spec) {
-  return ['cp', `${spec.scannerName}:${CONTAINER_ARTIFACT_PATH}`, spec.artifactDir]
+  return ['cp', `${spec.scannerName}:${spec.containerArtifactPath}`, spec.artifactDir]
 }
 
 /** @param {string} stdout */

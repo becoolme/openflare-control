@@ -44,6 +44,8 @@ declare module 'node:fs/promises' {
   }
   export function open(path: string, flags: string): Promise<FileHandle>
   export function unlink(path: string): Promise<void>
+  export function link(existingPath: string, newPath: string): Promise<void>
+  export function truncate(path: string, length?: number): Promise<void>
   export function chmod(path: string, mode: number): Promise<void>
   export function lstat(path: string): Promise<{
     isDirectory(): boolean
@@ -253,6 +255,11 @@ declare module 'node:child_process' {
       windowsHide?: boolean
     }
   ): ChildProcessWithoutNullStreams
+  export function spawnSync(
+    command: string,
+    args: readonly string[],
+    options: { encoding: 'utf8' }
+  ): { status: number | null; stdout: string; stderr: string }
 }
 
 declare module 'node:test' {
