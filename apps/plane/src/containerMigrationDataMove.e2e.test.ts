@@ -342,6 +342,7 @@ maybe('container migration data move e2e', () => {
             containerExec: true,
             containerStoppedState: true,
             containerVolumeBackup: true,
+            containerStoppedVolumeArchive: true,
             containerVolumeRestore: true,
           }),
         ]

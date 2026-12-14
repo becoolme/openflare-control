@@ -58,6 +58,7 @@ import {
 import type { ContainerSpec } from '../containerSpec.js'
 import { decryptEnvSnapshot, specWithFrozenEnv } from '../containerRollbackState.js'
 import { migrationEnvSecretMetaFromSnapshot } from '../containerMigrationShadow.js'
+import { VOLUME_BACKUP_STOPPED_CAPABILITY } from '../volumeBackups.js'
 
 export const createContainerMigrationInput = z
   .object({
@@ -635,9 +636,21 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       'select capabilities from plane_cells where cluster_id=$1',
       [cell]
     )
-    const sourcePool = publicTcpCapabilityOf(
-      (sourceCell?.capabilities as OfCellCapabilities | null) ?? null
+    const sourceCapabilities = (sourceCell?.capabilities as OfCellCapabilities | null) ?? null
+    // The quiesce step archives every volume only after the source writer is
+    // stopped. Refuse the plan before persisting it when this cell's runtime
+    // still needs a running business instance to read a volume.
+    if (
+      frozen.spec.volumes.length > 0 &&
+      sourceCapabilities?.[VOLUME_BACKUP_STOPPED_CAPABILITY] !== true
     )
+      throw new OfControlError(
+        409,
+        `Source cell lacks capability: ${VOLUME_BACKUP_STOPPED_CAPABILITY}; ` +
+          'volume migration is not supported for stopped containers on this cell',
+        'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
+      )
+    const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
     const publicTcpPlan: ContainerMigrationJsonObject = {
       ports: target.publicPorts.map((p) => ({
         portName: s(p.port_name),

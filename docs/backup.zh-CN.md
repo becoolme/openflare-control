@@ -131,7 +131,8 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 - 至少一个启用的 S3 目的地（System 标签页 → Offsite destinations）；
 - plane 配置了 `OPENFLARE_BACKUP_AGE_RECIPIENTS`（与系统备份同一变量；卷备份只使用原生 `age1…` 收件人，ssh-ed25519/ssh-rsa 收件人只用于系统备份，会被跳过并记录日志）；
-- cell 声明 `containerVolumeBackup` 能力（cell-init 写入 `[standalone] volume_backup = true`）。
+- cell 声明 `containerVolumeBackup` 能力（cell-init 写入 `[standalone] volume_backup = true`）；
+- 若容器已处于停止状态，cell 还必须声明 `containerStoppedVolumeArchive` 能力；否则 plane 会在创建备份前拒绝，因为旧 runtime 只能通过仍在运行的容器实例读取卷。
 
 **策略**（勾选多个卷后「Set backup policy」批量设置）：
 
@@ -143,7 +144,7 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 **对象布局**：`<prefix>/volumes/<teamId>/<volumeId>/<时间>-<backupId>.tar.zst.age`。卷被删除后其备份仍保留并标注「Volume deleted」，直到保留策略清理。
 
-**失败**：历史抽屉显示错误码与信息——cell 侧为 `E_VOLUME_BACKUP_*`（如 `E_VOLUME_BACKUP_NO_SPACE`），plane 侧拒绝为 `OF_VOLUME_BACKUP_*`（`BUSY`、`UNSUPPORTED`、`NO_ENCRYPTION`、`NO_DESTINATION`、`NOT_MOUNTED`）。卡住的任务 6 小时后过期并中止未完成的 multipart 上传。失败和过期会触发 `backup.failed` 通知。
+**失败**：历史抽屉显示错误码与信息——cell 侧为 `E_VOLUME_BACKUP_*`（如 `E_VOLUME_BACKUP_NO_SPACE`），plane 侧拒绝为 `OF_VOLUME_BACKUP_*`（`BUSY`、`UNSUPPORTED`、`STOPPED_UNSUPPORTED`、`NO_ENCRYPTION`、`NO_DESTINATION`、`NOT_MOUNTED`）。卡住的任务 6 小时后过期并中止未完成的 multipart 上传。失败和过期会触发 `backup.failed` 通知。
 
 **API**（master token 或带 `backups:read` / `backups:write` 的 API key）：
 

@@ -338,6 +338,7 @@ maybe('container migration cutover/rollback e2e', () => {
       containerTcpPorts: true,
       containerExec: true,
       containerStoppedState: true,
+      containerStoppedVolumeArchive: true,
       standaloneContainersPublicTcp: {
         address: PUBLIC_TCP_ADDRESS,
         portRange: PUBLIC_TCP_POOL,

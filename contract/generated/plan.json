@@ -2605,7 +2605,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers)."
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest, and covers legacy-deployment refusal, target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers), and source-cell stopped-volume archive capability refusal for volume-bearing migrations."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
@@ -349627,6 +349627,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "74fd52f31dad83fed5a0dfa78d3166c01162183f91bcbab1fe217926c189bcd8",
-  "planDigest": "182a8ca38977d0024f8567917b103f92e9fdd6a68369d04643f591266b3fdfb4"
+  "definitionsDigest": "f6ffd369781b2807e156b5e0229ee003400654a4b5b4a5a204a7f97933ee10e9",
+  "planDigest": "c2f201ca08a7a642d8297bbf2a4b7585c44fefec9f95abacb4053265c8965a69"
 }

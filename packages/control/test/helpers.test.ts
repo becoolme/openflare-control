@@ -34,7 +34,15 @@ describe('cross-worker target collection', () => {
 
 describe('capability bits', () => {
   it('normalizes unknown keys away and non-true bits to false', () => {
-    expect(normalizeOfCellCapabilities({ cron: true, assets: 'yes', kv: 1, extra: true })).toEqual({
+    expect(
+      normalizeOfCellCapabilities({
+        cron: true,
+        assets: 'yes',
+        kv: 1,
+        extra: true,
+        containerStoppedVolumeArchive: true,
+      })
+    ).toEqual({
       cron: true,
       assets: false,
       d1: false,
@@ -81,6 +89,7 @@ describe('capability bits', () => {
       cache: false,
       containerTcpPorts: false,
       containerVolumeBackup: false,
+      containerStoppedVolumeArchive: true,
       containerExec: false,
       containerVolumeRestore: false,
       containerStoppedState: false,

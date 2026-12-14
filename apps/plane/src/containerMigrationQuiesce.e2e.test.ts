@@ -265,6 +265,7 @@ maybe('container migration quiesce e2e', () => {
             containerExec: true,
             containerStoppedState: true,
             containerVolumeBackup: true,
+            containerStoppedVolumeArchive: true,
           }),
         ]
       )
@@ -307,6 +308,45 @@ maybe('container migration quiesce e2e', () => {
       .query('delete from plane_backup_destinations where id=$1', [destinationId])
       .catch(() => undefined)
     await pool.end()
+  })
+
+  it('refuses to stop the source when stopped-volume archive is not reported', async () => {
+    const fixture = await createFixture(`qcap${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    await pool.query(
+      `update plane_cells set capabilities=capabilities - 'containerStoppedVolumeArchive'
+        where cell_id=$1`,
+      [source]
+    )
+    try {
+      const refused = await drive(fixture.migrationId)
+      expect(refused).toMatchObject({
+        kind: 'conflict',
+        state: 'quiescing',
+        stepKey: 'quiescing',
+        code: 'MIGRATION_SOURCE_INCAPABLE',
+      })
+      expect(
+        (
+          await pool.query('select status from plane_containers where container_id=$1', [
+            fixture.containerId,
+          ])
+        ).rows[0].status
+      ).toBe('ACTIVE')
+      expect(
+        await publicationByCausePrefix(
+          source,
+          `CONTAINER_MIGRATION_QUIESCE:${fixture.migrationId}:`
+        )
+      ).toHaveLength(0)
+      expect(await migrationBackups(fixture.migrationId)).toHaveLength(0)
+    } finally {
+      await pool.query(
+        `update plane_cells set capabilities=capabilities || '{"containerStoppedVolumeArchive":true}'::jsonb
+          where cell_id=$1`,
+        [source]
+      )
+    }
   })
 
   it('stops the source, takes one protected final backup per volume and resumes without duplicates', async () => {
