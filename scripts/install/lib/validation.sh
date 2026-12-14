@@ -6,6 +6,9 @@ if [[ -n ${OPENFLARE_INSTALL_VALIDATION_SH:-} ]]; then
 fi
 OPENFLARE_INSTALL_VALIDATION_SH=1
 
+INSTALLER_ACME_CA_PEM_MAX_BYTES=33554432
+INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES=1048576
+
 NORMALIZED_HOSTNAME=''
 NORMALIZED_LABELS=''
 
@@ -414,6 +417,20 @@ validate_stage_or_die() {
   esac
 }
 
+validate_file_size_within_or_die() {
+  local name=$1
+  local path=$2
+  local max_bytes=$3
+  local limit_label=$4
+  local error_code=${5:-E_INPUT_FILE}
+  local bytes
+
+  bytes=$(installer_file_size_bytes "$path") || \
+    die_input "$error_code" "unable to size $name: $path"
+  ((bytes <= max_bytes)) || \
+    die_input "$error_code" "$name exceeds the $limit_label installer limit: $path"
+}
+
 # A custom/private ACME CA certificate must be a readable PEM bundle in which
 # every certificate block parses. openssl crl2pkcs7 reads all certificates in
 # the file and fails on any malformed block, but silently accepts input with
@@ -427,6 +444,8 @@ validate_acme_ca_pem_file_or_die() {
   [[ ! -L $path ]] || die_input 'E_ACME_INPUT' "$name must not be a symlink: $path"
   [[ -f $path && -r $path ]] || \
     die_input 'E_ACME_INPUT' "$name is not a readable regular file: $path"
+  validate_file_size_within_or_die "$name" "$path" \
+    "$INSTALLER_ACME_CA_PEM_MAX_BYTES" '32 MiB' 'E_ACME_INPUT'
   if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$path" 2>/dev/null; then
     die_input 'E_ACME_INPUT' "$name contains no PEM certificate block: $path"
   fi
@@ -472,7 +491,7 @@ stage_acme_ca_certificate_or_die() {
   local saved_dry_run=${INSTALLER_DRY_RUN:-0}
 
   INSTALLER_DRY_RUN=0
-  atomic_copy_file "$source" "$staged" 0600
+  atomic_copy_file_bounded "$source" "$staged" 0600 "$INSTALLER_ACME_CA_PEM_MAX_BYTES"
   INSTALLER_DRY_RUN=$saved_dry_run
   validate_acme_ca_pem_file_or_die 'staged ACME CA certificate' "$staged"
   STAGED_ACME_CA_CERTIFICATE=$staged
@@ -952,6 +971,20 @@ validate_acme_import_input_or_die() {
     die_input 'E_ACME_IMPORT' 'OPENFLARE_IMPORT_ACME_JSON_DRY_RUN must be 0 or 1'
 }
 
+validate_github_secret_file_or_die() {
+  local label=$1
+  local path=$2
+
+  [[ ! -L $path ]] || \
+    die_input 'E_GITDEPLOY_INPUT' "GitHub secret input paths must not be symlinks: $path"
+  [[ -f $path && -r $path ]] || \
+    die_input 'E_GITDEPLOY_INPUT' "$label is not readable: $path"
+  validate_file_size_within_or_die "$label" "$path" \
+    "$INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES" '1 MiB' 'E_GITDEPLOY_INPUT'
+  LC_ALL=C grep -q '[^[:space:]]' "$path" 2>/dev/null || \
+    die_input 'E_GITDEPLOY_INPUT' "$label must not be empty: $path"
+}
+
 validate_host_change_backup_inputs_or_die() {
   case ${INSTALLER_HOST_CHANGE_BACKUP_MODE:-stop} in
     stop|live) ;;
@@ -1045,23 +1078,19 @@ validate_input_configuration() {
       validate_absolute_env_path_or_die OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
       [[ ! -L $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && ! -L $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
         die_input 'E_GITDEPLOY_INPUT' 'GitHub App secret input paths must not be symlinks'
-      [[ -f $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && -r $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH ]] || \
-        die_input 'E_GITDEPLOY_INPUT' "GitHub App private key is not readable: $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
-      [[ -f $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH && -r $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
-        die_input 'E_GITDEPLOY_INPUT' "GitHub webhook secret is not readable: $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
-      LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 2>/dev/null || \
-        die_input 'E_GITDEPLOY_INPUT' 'GitHub App private key must not be empty'
-      LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 2>/dev/null || \
-        die_input 'E_GITDEPLOY_INPUT' 'GitHub webhook secret must not be empty'
-      register_secret_value "$(cat "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
-      register_secret_value "$(cat "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
+      validate_github_secret_file_or_die 'GitHub App private key' "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+      validate_github_secret_file_or_die 'GitHub webhook secret' "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+      register_secret_value "$(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
+      register_secret_value "$(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
       # Redaction is line-oriented, so a whole-file anchor can never match a
       # multi-line PEM echoed one line at a time. Register each substantial
       # line individually as well — base64 payload lines are long and unique,
       # while short armor lines are skipped to avoid over-redacting noise.
+      # The stream itself is capped too: replacing the operator file after
+      # validation must not turn redaction registration into an unbounded read.
       while IFS= read -r pem_line; do
         ((${#pem_line} >= 32)) && register_secret_value "$pem_line"
-      done < "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+      done < <(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 2>/dev/null)
     fi
     [[ $OPENFLARE_GIT_VERIFY_PROBE == public || $OPENFLARE_GIT_VERIFY_PROBE == off ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_VERIFY_PROBE must be public or off'

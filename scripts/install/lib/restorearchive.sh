@@ -31,12 +31,23 @@ restore_archive_validate_members() {
     restore_archive_error 'python3 is required to validate a system backup archive before extraction'
     return 69
   fi
-  python3 - "$archive" "$dest" \
+  local rc=0
+  local -a python_cmd=(python3)
+  if command -v timeout >/dev/null 2>&1; then
+    python_cmd=(timeout -k 5 130 python3)
+  fi
+  # The Python validator carries its own 120-second alarm. On the Linux
+  # restore target, coreutils timeout is a slightly longer process-level
+  # backstop so a stuck interpreter or gzip/tar native operation cannot
+  # ignore the bound and run forever. The in-validator alarm remains the
+  # primary bound on minimal environments without coreutils timeout.
+  "${python_cmd[@]}" - "$archive" "$dest" \
     "${OPENFLARE_RESTORE_MAX_MEMBERS:-${RESTORE_ARCHIVE_MAX_MEMBERS:-}}" \
     "${OPENFLARE_RESTORE_MAX_MEMBER_BYTES:-}" \
     "${OPENFLARE_RESTORE_MAX_TOTAL_BYTES:-${RESTORE_ARCHIVE_MAX_BYTES:-}}" \
-    "${OPENFLARE_RESTORE_MIN_FREE_BYTES:-}" <<'PY'
+    "${OPENFLARE_RESTORE_MIN_FREE_BYTES:-}" <<'PY' || rc=$?
 import os
+import signal
 import sys
 import tarfile
 
@@ -45,13 +56,31 @@ dest = sys.argv[2]
 allowed_exact = {"manifest.json", "plane.pgdump"}
 allowed_roots = {"bundles", "assets", "state"}
 
+VALIDATION_TIMEOUT_SECONDS = 120
+MAX_MEMBER_NAME_LENGTH = 1024
+MAX_MEMBER_PATH_DEPTH = 64
+
 
 def reject(message):
     print(f"restore-archive: unsafe backup archive: {message}", file=sys.stderr)
     sys.exit(65)
 
 
-def bounded_limit(name, raw, default):
+def validation_timeout(_signum, _frame):
+    print(
+        "restore-archive: unsafe backup archive: validation exceeded the "
+        f"{VALIDATION_TIMEOUT_SECONDS}-second time limit",
+        file=sys.stderr,
+        flush=True,
+    )
+    os._exit(65)
+
+
+signal.signal(signal.SIGALRM, validation_timeout)
+signal.setitimer(signal.ITIMER_REAL, VALIDATION_TIMEOUT_SECONDS)
+
+
+def bounded_limit(name, raw, default, maximum):
     if raw == "":
         return default
     try:
@@ -60,22 +89,40 @@ def bounded_limit(name, raw, default):
         reject(f"{name} is not an integer: {raw!r}")
     if value < 1:
         reject(f"{name} must be a positive integer: {raw!r}")
+    if value > maximum:
+        reject(f"{name} exceeds the supported maximum of {maximum}: {raw!r}")
     return value
 
 
-max_members = bounded_limit("OPENFLARE_RESTORE_MAX_MEMBERS", sys.argv[3], 100_000)
+max_members = bounded_limit(
+    "OPENFLARE_RESTORE_MAX_MEMBERS", sys.argv[3], 100_000, 1_000_000
+)
 max_member_bytes = bounded_limit(
-    "OPENFLARE_RESTORE_MAX_MEMBER_BYTES", sys.argv[4], 64 * 1024 * 1024 * 1024
+    "OPENFLARE_RESTORE_MAX_MEMBER_BYTES",
+    sys.argv[4],
+    64 * 1024 * 1024 * 1024,
+    1024 * 1024 * 1024 * 1024,
 )
 max_total_bytes = bounded_limit(
-    "OPENFLARE_RESTORE_MAX_TOTAL_BYTES", sys.argv[5], 256 * 1024 * 1024 * 1024
+    "OPENFLARE_RESTORE_MAX_TOTAL_BYTES",
+    sys.argv[5],
+    256 * 1024 * 1024 * 1024,
+    4 * 1024 * 1024 * 1024 * 1024,
 )
 min_free_bytes = bounded_limit(
-    "OPENFLARE_RESTORE_MIN_FREE_BYTES", sys.argv[6], 1024 * 1024 * 1024
+    "OPENFLARE_RESTORE_MIN_FREE_BYTES",
+    sys.argv[6],
+    1024 * 1024 * 1024,
+    2**63 - 1,
 )
 
 
 def normalize(name):
+    if len(name) > MAX_MEMBER_NAME_LENGTH:
+        reject(
+            f"member name is {len(name)} characters, above the "
+            f"{MAX_MEMBER_NAME_LENGTH}-character limit: {name[:120]!r}..."
+        )
     if name.startswith("/"):
         reject(f"absolute member path {name!r}")
     parts = []
@@ -87,7 +134,18 @@ def normalize(name):
         if part == "..":
             reject(f"member path traversal in {name!r}")
         parts.append(part)
-    return "/".join(parts)
+    path = "/".join(parts)
+    if len(path) > MAX_MEMBER_NAME_LENGTH:
+        reject(
+            f"normalized member path is {len(path)} characters, above the "
+            f"{MAX_MEMBER_NAME_LENGTH}-character limit: {name[:120]!r}..."
+        )
+    if len(parts) > MAX_MEMBER_PATH_DEPTH:
+        reject(
+            f"normalized member path is {len(parts)} components deep, above the "
+            f"{MAX_MEMBER_PATH_DEPTH}-component limit: {name[:120]!r}..."
+        )
+    return path
 
 
 try:
@@ -96,10 +154,28 @@ except (OSError, EOFError, tarfile.TarError) as error:
     reject(f"not a readable gzipped tar ({error})")
 
 entries = []
+extracted_paths = set()
 total_bytes = 0
+member_count = 0
+
+
+def track_extracted_path(path):
+    parts = path.split("/")
+    for index in range(1, len(parts) + 1):
+        extracted_paths.add("/".join(parts[:index]))
+        if len(extracted_paths) > max_members:
+            reject(f"archive expands to more than {max_members} filesystem entries")
+
+
 try:
     with tar:
         for member in tar:
+            # Root and otherwise unrestorable members are still attacker-
+            # controlled member-table entries. Count every header before any
+            # normalization branch can skip it.
+            member_count += 1
+            if member_count > max_members:
+                reject(f"archive has more than {max_members} members")
             if member.isreg():
                 kind = "file"
             elif member.isdir():
@@ -134,23 +210,13 @@ try:
                         f"archive expands to more than the {max_total_bytes}-byte "
                         "restore limit"
                     )
+            track_extracted_path(path)
             entries.append((path, kind, member.name))
-            if len(entries) > max_members:
-                reject(f"archive has more than {max_members} members")
 except (EOFError, tarfile.TarError) as error:
     reject(f"damaged tar member table ({error})")
 
 if not entries:
     reject("archive has no restorable backup members")
-
-extracted_paths = set()
-for path, _, _ in entries:
-    extracted_paths.add(path)
-    parts = path.split("/")
-    for index in range(1, len(parts)):
-        extracted_paths.add("/".join(parts[:index]))
-if len(extracted_paths) > max_members:
-    reject(f"archive expands to more than {max_members} filesystem entries")
 
 estimated_bytes = total_bytes + len(extracted_paths) * 4096
 probe = os.path.abspath(dest)
@@ -185,6 +251,15 @@ for path, _, original in entries:
         if parent in files:
             reject(f"member {original!r} writes through regular file {parent!r}")
 PY
+  if ((rc == 124)); then
+    restore_archive_error 'unsafe backup archive: validation exceeded the 120-second time limit'
+    return 65
+  fi
+  if ((rc == 125)); then
+    restore_archive_error 'unable to execute bounded backup archive validation'
+    return 69
+  fi
+  return "$rc"
 }
 
 # Extraction-time invariant check. The member validator should already make

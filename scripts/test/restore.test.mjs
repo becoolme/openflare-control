@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import {
   chmodSync,
   existsSync,
@@ -29,10 +29,23 @@ function writeOctal(header, value, offset, length) {
   header.write(text.slice(-(length - 1)), offset, length - 1, 'ascii')
 }
 
+function splitUstarName(name) {
+  if (Buffer.byteLength(name) < 100) return { name, prefix: '' }
+  for (let index = name.length - 1; index >= 0; index -= 1) {
+    if (name[index] !== '/') continue
+    const prefix = name.slice(0, index)
+    const suffix = name.slice(index + 1)
+    if (Buffer.byteLength(prefix) <= 155 && Buffer.byteLength(suffix) < 100) {
+      return { name: suffix, prefix }
+    }
+  }
+  assert.fail('test tar fixture name does not fit the ustar prefix contract')
+}
+
 function tarHeader({ name, type = '0', mode = 0o644, size = 0, linkname = '' }) {
-  assert.ok(Buffer.byteLength(name) < 100, 'test tar fixture names stay in the ustar name field')
+  const split = splitUstarName(name)
   const header = Buffer.alloc(512)
-  header.write(name, 0, 100, 'ascii')
+  header.write(split.name, 0, 100, 'ascii')
   writeOctal(header, mode, 100, 8)
   writeOctal(header, 0, 108, 8)
   writeOctal(header, 0, 116, 8)
@@ -45,10 +58,47 @@ function tarHeader({ name, type = '0', mode = 0o644, size = 0, linkname = '' }) 
   header.write('00', 263, 2, 'ascii')
   header.write('root', 265, 32, 'ascii')
   header.write('root', 297, 32, 'ascii')
+  header.write(split.prefix, 345, 155, 'ascii')
   let checksum = 0
   for (const byte of header) checksum += byte
   header.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii')
   return header
+}
+
+function paddedTarBody(body) {
+  const padding = (512 - (body.length % 512)) % 512
+  return padding ? Buffer.concat([body, Buffer.alloc(padding)]) : body
+}
+
+function paxRecord(key, value) {
+  let length = key.length + Buffer.byteLength(value) + 3
+  for (;;) {
+    const record = `${length} ${key}=${value}\n`
+    const actual = Buffer.byteLength(record)
+    if (actual === length) return Buffer.from(record)
+    length = actual
+  }
+}
+
+// POSIX tar's ustar prefix fields cannot carry a 1 KiB test path. A small pax
+// extended header lets the fixture exercise the validator's raw-name limit in
+// the same format real tar implementations use for long paths.
+function paxLongFileEntry(name, content) {
+  const record = paxRecord('path', name)
+  const body = Buffer.from(content)
+  return Buffer.concat([
+    tarHeader({ name: 'PaxHeader', type: 'x', size: record.length }),
+    paddedTarBody(record),
+    tarHeader({ name: name.slice(-99), type: '0', size: body.length }),
+    paddedTarBody(body),
+  ])
+}
+
+function backupBytesWithAppendedTarEntry(entryBytes) {
+  const tar = gunzipSync(backupBytes())
+  return gzipSync(
+    Buffer.concat([tar.subarray(0, tar.length - 1024), entryBytes, Buffer.alloc(1024)])
+  )
 }
 
 function tarArchive(entries) {
@@ -366,6 +416,88 @@ test('honest archives pass the default extraction bounds', () => {
   } finally {
     f.cleanup()
   }
+})
+
+test('root members count against the member-table bound before normalization skips them', () => {
+  const f = fixture()
+  try {
+    // The ordinary fixture has 11 non-root members. Two digest-matched root
+    // directory headers must therefore push the inventory to 13 even though
+    // they normalize to the unrestorable archive root.
+    const sha = f.writeArchive(
+      backupBytes({
+        extraEntries: [
+          { type: 'dir', name: '.' },
+          { type: 'dir', name: './' },
+        ],
+      })
+    )
+    const result = f.run([f.archive, '--sha256', sha], { OPENFLARE_RESTORE_MAX_MEMBERS: '11' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /more than 11 members/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('raw member names are rejected even when normalization would collapse them', () => {
+  const f = fixture()
+  try {
+    const collapsingName = `state/${'./'.repeat(510)}file`
+    assert.ok(collapsingName.length > 1024)
+    const bytes = backupBytesWithAppendedTarEntry(paxLongFileEntry(collapsingName, 'x'))
+    const sha = f.writeArchive(bytes)
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /1024-character limit/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('normalized member path depth is rejected before parent expansion', () => {
+  const f = fixture()
+  try {
+    const deepName = `state/${Array.from({ length: 66 }, () => 'a').join('/')}/file`
+    const sha = f.writeArchive(backupBytes({ extraEntries: [{ name: deepName, content: 'x' }] }))
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /64-component limit/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+for (const [name, value] of [
+  ['OPENFLARE_RESTORE_MAX_MEMBERS', '1000001'],
+  ['OPENFLARE_RESTORE_MAX_MEMBER_BYTES', '1099511627777'],
+  ['OPENFLARE_RESTORE_MAX_TOTAL_BYTES', '4398046511105'],
+  ['OPENFLARE_RESTORE_MIN_FREE_BYTES', '9223372036854775808'],
+]) {
+  test(`${name} cannot be raised beyond the validator's hard ceiling`, () => {
+    const f = fixture()
+    try {
+      const sha = f.writeArchive()
+      const result = f.run([f.archive, '--sha256', sha], { [name]: value })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /exceeds the supported maximum/)
+      assert.equal(existsSync(f.configRoot), false)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+test('the validator carries fixed wall-clock and member shape bounds', () => {
+  const source = readFileSync(join(root, 'scripts/install/lib/restorearchive.sh'), 'utf8')
+  assert.match(source, /VALIDATION_TIMEOUT_SECONDS = 120/)
+  assert.match(source, /python_cmd=\(timeout -k 5 130 python3\)/)
+  assert.match(source, /setitimer\(signal\.ITIMER_REAL/)
+  assert.match(source, /MAX_MEMBER_NAME_LENGTH = 1024/)
+  assert.match(source, /MAX_MEMBER_PATH_DEPTH = 64/)
 })
 
 function checksumPairFixture() {

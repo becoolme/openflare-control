@@ -550,7 +550,16 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/empty-webhook-secret"
   expect_failure_with 'webhook secret must not be empty' validate_input_configuration || return 1
 
+  dd if=/dev/null of="$TEST_TMP/gitdeploy-input/oversized-webhook-secret" bs=1 count=1 seek=1048577 >/dev/null 2>&1
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/oversized-webhook-secret"
+  expect_failure_with 'GitHub webhook secret exceeds the 1 MiB installer limit' validate_input_configuration || return 1
+
+  dd if=/dev/null of="$TEST_TMP/gitdeploy-input/oversized-app.pem" bs=1 count=1 seek=1048577 >/dev/null 2>&1
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-input/oversized-app.pem"
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-secret"
+  expect_failure_with 'GitHub App private key exceeds the 1 MiB installer limit' validate_input_configuration || return 1
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-input/app.pem"
+
   OPENFLARE_GIT_VERIFY_PROBE=disabled
   expect_failure_with 'OPENFLARE_GIT_VERIFY_PROBE must be public or off' validate_input_configuration || return 1
 
@@ -2195,6 +2204,17 @@ test_atomic_writes() {
   fsync_directory "$TEST_TMP" >/dev/null 2>&1 || {
     test_fail 'real directory fsync helper failed'; return 1; }
 
+  # The bounded variant used for operator-supplied PEM/secret copies accepts
+  # the exact boundary but never publishes an oversize prefix.
+  printf 'abcd' >"$TEST_TMP/atomic/bounded-exact"
+  atomic_copy_file_bounded "$TEST_TMP/atomic/bounded-exact" "$TEST_TMP/atomic/bounded-exact-copy" 0600 4
+  cmp -s "$TEST_TMP/atomic/bounded-exact" "$TEST_TMP/atomic/bounded-exact-copy" || {
+    test_fail 'exact-size bounded copy content differs'; return 1; }
+  printf 'abcde' >"$TEST_TMP/atomic/bounded-oversize"
+  expect_failure_with '4-byte copy limit'     atomic_copy_file_bounded "$TEST_TMP/atomic/bounded-oversize" "$TEST_TMP/atomic/bounded-oversize-copy" 0600 4 || return 1
+  [[ ! -e $TEST_TMP/atomic/bounded-oversize-copy ]] || {
+    test_fail 'oversize bounded copy published a truncated prefix'; return 1; }
+
   local symlink_target="$TEST_TMP/atomic/link"
   ln -s "$target" "$symlink_target"
   expect_failure_with 'E_CONFIG_PATH' atomic_write_text "$symlink_target" 0600 'bad' || return 1
@@ -2981,6 +3001,16 @@ test_gitdeploy_env_and_secret_files() {
   cmp -s "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$webhook_copy" || {
     test_fail 'GitHub webhook secret copy content differs'; return 1; }
 
+  # Input validation is not the only bounded use point: a file replaced after
+  # validation but before publication is validated again and the copy itself
+  # is byte-capped, so the managed target keeps the last good secret.
+  cp "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid"
+  dd if=/dev/null of="$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" bs=1 count=1 seek=1048577 >/dev/null 2>&1
+  expect_failure_with 'GitHub webhook secret input exceeds the 1 MiB installer limit' write_github_secret_files || return 1
+  cmp -s "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid" "$webhook_copy" || {
+    test_fail 'oversized post-validation input replaced the managed webhook secret'; return 1; }
+  mv "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+
   local runner_token_copy="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
   assert_eq 600 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
   local runner_token_value
@@ -3145,6 +3175,10 @@ test_acme_ca_pem_fail_closed() {
   printf 'not a pem at all\n' >"$TEST_TMP/garbage.pem"
   OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/garbage.pem"
   expect_failure_with 'no PEM certificate block' validate_input_configuration || return 1
+
+  dd if=/dev/null of="$TEST_TMP/oversized-ca.pem" bs=1 count=1 seek=33554433 >/dev/null 2>&1
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/oversized-ca.pem"
+  expect_failure_with 'OPENFLARE_ACME_CA_CERTIFICATES exceeds the 32 MiB installer limit' validate_input_configuration || return 1
 
   cat >"$TEST_TMP/corrupt.pem" <<'EOF'
 -----BEGIN CERTIFICATE-----
@@ -3810,6 +3844,47 @@ test_github_webhook_route_rendering_and_disable_cleanup() {
   OPENFLARE_ENABLE_GIT_DEPLOY=0
   render_traefik_configuration
   [[ ! -e $route_file ]] || { test_fail 'disabled webhook route was not removed'; return 1; }
+  set_valid_inputs
+}
+
+test_github_webhook_validation_failure_does_not_partially_publish_traefik() {
+  test_begin 'invalid webhook renders fail before static or dynamic Traefik config is published'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/github-webhook-atomicity-tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  use_isolated_install_paths github-webhook-atomicity
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/config" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+
+  local release="$TEST_TMP/github-webhook-atomicity-release"
+  local template_dir="$release/deploy/docker/all-in-one/traefik"
+  mkdir -p "$template_dir"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/traefik.template.yml" "$template_dir/traefik.template.yml"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/edge-routes.template.yml" "$template_dir/edge-routes.template.yml"
+  printf 'broken webhook render\n' >"$template_dir/github-webhook.template.yml"
+  OPENFLARE_INSTALL_DIR=$release
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  OPENFLARE_GITHUB_WEBHOOK_HOST=ghooks.example.com
+
+  printf 'previous static config\n' >"$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+  printf 'previous dynamic config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  printf 'previous webhook config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+
+  expect_failure_with 'exact POST webhook path' render_traefik_configuration || return 1
+  assert_eq 'previous static config' "$(cat "$OPENFLARE_TRAEFIK_STATIC_CONFIG")" 'static config remains unpublished after webhook validation failure' || return 1
+  assert_eq 'previous dynamic config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml")" 'dynamic config remains unpublished after webhook validation failure' || return 1
+  assert_eq 'previous webhook config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml")" 'webhook config remains unchanged after webhook validation failure' || return 1
+
+  # The missing-template failure mode from the reliability report has the
+  # same ordering contract: nothing in the three-file set may be published.
+  rm -f -- "$template_dir/github-webhook.template.yml"
+  printf 'second previous static config\n' >"$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+  printf 'second previous dynamic config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  printf 'second previous webhook config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+  expect_failure_with 'github-webhook.template.yml' render_traefik_configuration || return 1
+  assert_eq 'second previous static config' "$(cat "$OPENFLARE_TRAEFIK_STATIC_CONFIG")" 'static config remains unpublished when the webhook template is missing' || return 1
+  assert_eq 'second previous dynamic config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml")" 'dynamic config remains unpublished when the webhook template is missing' || return 1
+  assert_eq 'second previous webhook config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml")" 'webhook config remains unchanged when the webhook template is missing' || return 1
   set_valid_inputs
 }
 
@@ -5684,6 +5759,51 @@ test_release_checkout_normalizes_permissions() {
     test_fail 'release module still contains a recursive chmod'
     return 1
   fi
+}
+
+test_git_network_operations_are_bounded_and_noninteractive() {
+  test_begin 'release git network operations are noninteractive, stall-bounded, and wall-clock-bounded'
+  local rc=0
+  ( trap - EXIT; installer_exec_with_timeout 1 sh -c 'sleep 5' ) >/dev/null 2>&1 || rc=$?
+  assert_eq 124 "$rc" 'timeout helper returns the conventional timeout status' || return 1
+
+  local fakebin="$TEST_TMP/fake-git-bin"
+  local git_log="$TEST_TMP/fake-git.log"
+  mkdir -p "$fakebin"
+  cat >"$fakebin/git" <<'EOF_FAKE_GIT'
+#!/bin/sh
+{
+  printf 'terminal=%s\n' "${GIT_TERMINAL_PROMPT-unset}"
+  printf 'ssh=%s\n' "${GIT_SSH_COMMAND-unset}"
+  printf 'args='
+  for arg in "$@"; do
+    printf '<%s>' "$arg"
+  done
+  printf '\n'
+} >>"${FAKE_GIT_LOG:?}"
+EOF_FAKE_GIT
+  chmod 755 "$fakebin/git"
+  (
+    export PATH="$fakebin:$PATH"
+    export FAKE_GIT_LOG=$git_log
+    release_git_network_exec -C /tmp fetch origin refs/tags/v1.2.3:refs/tags/v1.2.3
+  ) >/dev/null 2>&1 || {
+    test_fail 'fake bounded git invocation failed'
+    return 1
+  }
+  grep -Fqx 'terminal=0' "$git_log" || {
+    test_fail 'git credential prompting was not disabled'; return 1; }
+  grep -Fqx 'ssh=ssh -o BatchMode=yes' "$git_log" || {
+    test_fail 'SSH batch mode was not enabled for git network operations'; return 1; }
+  grep -Fq 'args=<-c><http.lowSpeedLimit=1><-c><http.lowSpeedTime=30><-C></tmp><fetch>' "$git_log" || {
+    test_fail "git low-speed stall bounds missing from invocation: $(cat "$git_log")"; return 1; }
+
+  grep -Fq 'release_git_network_exec -C "$OPENFLARE_INSTALL_DIR" fetch' "$INSTALLER_ROOT/install/lib/release.sh" || {
+    test_fail 'release fetch does not use the bounded network wrapper'; return 1; }
+  grep -Fq 'release_git_network_exec clone --no-checkout' "$INSTALLER_ROOT/install/lib/release.sh" || {
+    test_fail 'release clone does not use the bounded network wrapper'; return 1; }
+  grep -Fq 'release_git_network_exec -C "$OPENFLARE_INSTALL_DIR" checkout --detach' "$INSTALLER_ROOT/install/lib/release.sh" || {
+    test_fail 'partial-clone checkout backfill does not use the bounded network wrapper'; return 1; }
 }
 
 test_exact_release_checkout() {
@@ -7593,6 +7713,27 @@ EOF_FAKE_COSIGN
     return 1
   }
 
+  # The acquisition smoke check is bounded too. This timeout double returns
+  # the conventional status immediately, so the test exercises classification
+  # rather than waiting for either real deadline.
+  mkdir -p "$work/timeout-bin"
+  cat >"$work/timeout-bin/timeout" <<'EOF_TIMEOUT_DOUBLE'
+#!/bin/sh
+exit 124
+EOF_TIMEOUT_DOUBLE
+  chmod 755 "$work/timeout-bin/timeout"
+  sigstore_acquire_with_timeout_double() {
+    PATH="$work/timeout-bin:$PATH" sigstore_acquire_cosign_or_die
+  }
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  expect_failure_with 'smoke check within 30 seconds'     sigstore_acquire_with_timeout_double || return 1
+  unset -f sigstore_acquire_with_timeout_double
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  sigstore_acquire_cosign_or_die || {
+    test_fail 'pin-correct pre-staged cosign was rejected after the smoke timeout case'
+    return 1
+  }
+
   # positive verification passes and logs the exact identity
   printf 'clean evidence\n' >"$work/clean.txt"
   sigstore_verify_blob_or_die "$work/clean.txt" "$work/bundle.json" v9.9.9 'test evidence' || {
@@ -7610,6 +7751,24 @@ EOF_FAKE_COSIGN
   printf 'TRUSTFAIL\n' >"$work/trustfail.txt"
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   expect_failure_with 'E_RELEASE_SIGNATURE_VERIFY'     sigstore_verify_blob_or_die "$work/trustfail.txt" "$work/bundle.json" v9.9.9 'test evidence' || return 1
+
+  # A stalled verifier is classified as a verification timeout, not as an
+  # identity/content rejection or an indefinite installer hang. The timeout
+  # double sits behind the same installer_exec_with_timeout seam and returns
+  # the conventional GNU-timeout status immediately.
+  sigstore_verify_with_timeout_double() {
+    PATH="$work/timeout-bin:$PATH" sigstore_verify_blob_or_die \
+      "$work/clean.txt" "$work/bundle.json" v9.9.9 'test evidence'
+  }
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  sigstore_acquire_cosign_or_die || {
+    test_fail 'pin-correct pre-staged cosign was rejected before timeout classification'
+    return 1
+  }
+  expect_failure_with 'sigstore verification timed out after 120 seconds' \
+    sigstore_verify_with_timeout_double || return 1
+  unset -f sigstore_verify_with_timeout_double
+
   # a missing bundle never reaches cosign at all
   SIGSTORE_COSIGN_BIN_RESOLVED=''
   expect_failure_with 'E_RELEASE_SIGNATURE_ASSET'     sigstore_verify_blob_or_die "$work/clean.txt" "$work/absent-bundle.json" v9.9.9 'test evidence' || return 1
@@ -9813,6 +9972,7 @@ INSTALLER_TESTS=(
   test_full_dry_run_enumerates_integration_gaps
   test_traefik_renderer_fixture_parity
   test_github_webhook_route_rendering_and_disable_cleanup
+  test_github_webhook_validation_failure_does_not_partially_publish_traefik
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight
@@ -9854,6 +10014,7 @@ INSTALLER_TESTS=(
   test_public_ip_consensus_detection
   test_installer_forces_deterministic_locale
   test_release_checkout_normalizes_permissions
+  test_git_network_operations_are_bounded_and_noninteractive
   test_exact_release_checkout
   test_config_root_exclusive_dir_contract
   test_postgres_volume_recovery_guard

@@ -99,6 +99,69 @@ command_exists() {
   command -v "$1" >/dev/null 2>&1
 }
 
+# File size in bytes across the installer target matrix (GNU stat on Linux,
+# BSD stat on the macOS test hosts). The caller validates path policy; this
+# helper deliberately only reports numeric sizes.
+installer_file_size_bytes() {
+  local bytes
+  bytes=$(stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null) || return 1
+  [[ $bytes =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$bytes"
+}
+
+# Execute one external command under a wall-clock deadline. The installer
+# targets Linux, where coreutils `timeout` is part of the supported base;
+# the Perl fallback keeps the same contract exercisable on the macOS test
+# hosts without making Perl an installer dependency. In both cases exit 124
+# means the deadline expired and 125 means no bounded executor was available.
+installer_exec_with_timeout() {
+  local seconds=$1
+  shift
+  [[ $seconds =~ ^[1-9][0-9]*$ ]] || return 64
+  (($# > 0)) || return 64
+
+  if command_exists timeout; then
+    timeout -k 5 "$seconds" "$@"
+    return $?
+  fi
+  if command_exists perl; then
+    perl -MPOSIX=setpgid,:sys_wait_h -e '
+use strict;
+use warnings;
+my ($seconds, @cmd) = @ARGV;
+my $pid = fork();
+exit 125 unless defined $pid;
+if ($pid == 0) {
+  setpgid(0, 0);
+  exec {$cmd[0]} @cmd;
+  exit 127;
+}
+setpgid($pid, $pid);
+local $SIG{ALRM} = sub {
+  kill q{TERM}, -$pid;
+  for (1..40) {
+    my $done = waitpid($pid, WNOHANG);
+    exit 124 if $done == $pid;
+    select(undef, undef, undef, 0.05);
+  }
+  kill q{KILL}, -$pid;
+  waitpid($pid, 0);
+  exit 124;
+};
+alarm($seconds);
+waitpid($pid, 0);
+my $status = $?;
+alarm(0);
+if ($status & 127) {
+  exit(128 + ($status & 127));
+}
+exit($status >> 8);
+' "$seconds" "$@"
+    return $?
+  fi
+  return 125
+}
+
 integration_gap() {
   local feature=$1
   local milestone=$2
@@ -446,15 +509,18 @@ atomic_write_text() {
   fi
 }
 
-atomic_copy_file() {
+atomic_copy_file_bounded() {
   local source=$1
   local path=$2
   local mode=$3
-  local dir base tmp
+  local max_bytes=$4
+  local dir base tmp copy_bytes
 
   require_absolute_path_for_write "$path"
   [[ -f $source && -r $source ]] || die_input 'E_INPUT_FILE' "file is not readable: $source"
   [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink target: $path"
+  [[ $max_bytes =~ ^[0-9]+$ ]] || \
+    die_unavailable 'E_CONFIG_WRITE' "internal error: invalid copy byte limit: $max_bytes"
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would copy $source to $path (mode $mode)"
@@ -468,7 +534,23 @@ atomic_copy_file() {
 
   tmp=$(mktemp "${dir}/.${base}.tmp.XXXXXX") || \
     die_unavailable 'E_CONFIG_WRITE' "unable to create temporary file in $dir"
-  if ! cp -- "$source" "$tmp"; then
+  if ((max_bytes > 0)); then
+    # Copy at most limit+1 bytes. The extra byte is the oversize witness:
+    # even a source that grows after validation can never stream unbounded
+    # bytes into installer staging or the target filesystem.
+    if ! head -c $((max_bytes + 1)) "$source" >"$tmp" 2>/dev/null; then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to copy $source"
+    fi
+    copy_bytes=$(installer_file_size_bytes "$tmp") || {
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to size copied file for $path"
+    }
+    if ((copy_bytes > max_bytes)); then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_input 'E_INPUT_FILE' "file exceeds the ${max_bytes}-byte copy limit: $source"
+    fi
+  elif ! cp -- "$source" "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_CONFIG_WRITE' "unable to copy $source"
   fi
@@ -485,6 +567,10 @@ atomic_copy_file() {
     die_unavailable 'E_CONFIG_WRITE' "unable to atomically replace $path"
   fi
   fsync_directory_or_die "$dir" "$path"
+}
+
+atomic_copy_file() {
+  atomic_copy_file_bounded "$1" "$2" "$3" 0
 }
 
 write_secret_atomically() {

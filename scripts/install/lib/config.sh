@@ -1594,17 +1594,16 @@ github_secret_copy_must_match_if_present() {
   local target=$2
   local label=$3
 
-  [[ ! -L $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input must not be a symlink: $source"
-  [[ -f $source && -r $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input is not a readable regular file: $source"
-  LC_ALL=C grep -q '[^[:space:]]' "$source" 2>/dev/null || \
-    die_input 'E_GITDEPLOY_INPUT' "$label input must not be empty: $source"
+  validate_github_secret_file_or_die "$label input" "$source"
 
   if [[ ! -e $target && ! -L $target ]]; then
     return 0
   fi
   [[ ! -L $target ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $target"
   [[ -f $target && -r $target ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $target"
-  if ! cmp -s -- "$source" "$target"; then
+  # Bound the comparison as well as the copy: an oversized operator file must
+  # not be streamed wholesale merely because a managed target already exists.
+  if ! cmp -s -n $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) -- "$source" "$target"; then
     die_input 'E_SECRET_ROTATION' "$target already exists and differs; automatic secret rotation is not supported"
   fi
 }
@@ -1633,20 +1632,22 @@ write_github_secret_files() {
   fi
   preflight_github_secret_files
   if [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]]; then
-    atomic_copy_file \
+    atomic_copy_file_bounded \
       "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
       "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
-      0600
+      0600 \
+      "$INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES"
     # The plane (uid 1000) imports this key into its sealed App store at boot;
     # a root-owned copy is unreadable there. The git runner runs as root and
     # can read it either way.
     chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
   fi
   if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
-    atomic_copy_file \
+    atomic_copy_file_bounded \
       "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
       "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
-      0600
+      0600 \
+      "$INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES"
     # The plane validates webhook signatures against this copy and runs as
     # uid 1000.
     chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
@@ -1668,7 +1669,7 @@ write_acme_ca_certificate_files() {
 
   for host_path in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
     target="$dir/ca-$index.pem"
-    atomic_copy_file "$host_path" "$target" 0600
+    atomic_copy_file_bounded "$host_path" "$target" 0600 "$INSTALLER_ACME_CA_PEM_MAX_BYTES"
     if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
       validate_acme_ca_pem_file_or_die 'copied ACME CA certificate' "$target"
     fi
