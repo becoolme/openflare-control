@@ -50,6 +50,9 @@ interface StatsBucket {
   levels: Record<string, number>
 }
 
+/** `lockedWorkerId` scopes every request (events, invocations, stats, fields
+ *  and the invocation drawer) to one worker, as the worker Logs tab does; the
+ *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
 const route = useRoute()
 const router = useRouter()
@@ -61,6 +64,7 @@ const keys = [
   'workers',
   'apps',
   'level',
+  'kind',
   'status',
   'trigger',
   'version',
@@ -74,6 +78,7 @@ const form = reactive({
   workers: '',
   apps: '',
   level: '',
+  kind: '',
   status: '',
   trigger: '',
   version: '',
@@ -82,15 +87,20 @@ const form = reactive({
   until: '',
   where: '',
 })
+/** `<input type="datetime-local">` holds local wall-clock minutes, which is
+ *  also how Date.parse reads them back. */
+const toLocalInput = (raw: string) => {
+  const date = new Date(Number(raw))
+  if (!raw || !Number.isFinite(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 const readForm = () => {
   for (const key of keys) {
     if (key === 'view') continue
     const raw = route.query[key]
     const value = typeof raw === 'string' ? raw : ''
-    if (key === 'since' || key === 'until') {
-      const date = new Date(Number(value))
-      form[key] = value && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 16) : ''
-    } else form[key] = value
+    form[key] = key === 'since' || key === 'until' ? toLocalInput(value) : value
   }
 }
 watch(() => route.query, readForm, { immediate: true, deep: true })
@@ -102,6 +112,7 @@ const params = computed(() => {
   if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
   for (const key of keys) {
     if (key === 'view' || key === 'since' || key === 'until') continue
+    if (props.lockedWorkerId && (key === 'workers' || key === 'apps')) continue
     const value = route.query[key]
     if (typeof value === 'string' && value) p.set(key, value)
   }
@@ -193,8 +204,13 @@ async function applyFilters() {
     if (key === 'view') continue
     const value = form[key]
     if (!value) delete query[key]
-    else if (key === 'since' || key === 'until') query[key] = String(Date.parse(value))
-    else query[key] = value
+    else if (key === 'since' || key === 'until') {
+      // Keep a deep-linked millisecond bound (a traffic interval, say) when
+      // the minute-precision input still shows it unchanged.
+      const current = route.query[key]
+      if (typeof current !== 'string' || toLocalInput(current) !== value)
+        query[key] = String(Date.parse(value))
+    } else query[key] = value
   }
   await router.push({ path: route.path, query })
 }
@@ -561,6 +577,10 @@ const timelineMetaOf = (row: LogRow) => {
       <UiSelect v-model="form.level" aria-label="Level"
         ><option value="">All levels</option><option>debug</option><option>info</option
         ><option>warn</option><option>error</option></UiSelect
+      >
+      <UiSelect v-model="form.kind" aria-label="Kind"
+        ><option value="">All kinds</option><option>log</option><option>exception</option
+        ><option>outcome</option><option>cron</option></UiSelect
       >
       <input v-model="form.status" placeholder="Status or 5xx" aria-label="Status" />
       <input v-model="form.trigger" placeholder="Trigger" aria-label="Trigger" />

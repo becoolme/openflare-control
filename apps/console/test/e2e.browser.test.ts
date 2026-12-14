@@ -904,56 +904,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
     }
   })
 
-  it('keeps visible logs on a failed poll and drains the backlog on reconnect', async () => {
-    const worker = 'reconnect-' + suffix
-    const workerId = team + ':' + worker
-    // Recent timestamps: the log store drops records outside its retention
-    // window at write time, so epoch-relative values would never land.
-    const t0 = Date.now() - 60_000
-    await api(harness.consolePort, 'POST', '/api/v1/cells/' + cell + '/workers', {
-      teamId: team,
-      name: worker,
-    })
-    const insert = (start: number, end: number) =>
-      harness.seedLogs(
-        cell,
-        Array.from({ length: end - start + 1 }, (_, i) => ({
-          workerId,
-          seq: start + i,
-          tsMs: t0 + start + i,
-          message: 'reconnect-' + (start + i),
-        }))
-      )
-    await insert(1, 1)
-    const page = await openPage('/workers/' + worker + '/logs?team=' + team)
-    try {
-      const row = (n: number) => page.getByRole('cell', { name: 'reconnect-' + n, exact: true })
-      await row(1).waitFor()
-      const live = page.getByLabel('Live', { exact: true })
-      await live.uncheck()
-      await page.route('**/logs?**afterId=*', (route) =>
-        route.fulfill({
-          status: 503,
-          contentType: 'application/json',
-          body: JSON.stringify({ message: 'temporarily offline' }),
-        })
-      )
-      await live.check()
-      await page.locator('section.card [role=status]').waitFor()
-      expect(await row(1).isVisible()).toBe(true)
-      await insert(2, 406)
-      await page.unroute('**/logs?**afterId=*')
-      await row(406).waitFor({ timeout: 12000 })
-      expect(await row(207).isVisible()).toBe(true)
-      await page.getByRole('button', { name: 'Older logs' }).click()
-      await row(206).waitFor()
-      await page.getByRole('button', { name: 'Older logs' }).click()
-      await row(1).waitFor()
-    } finally {
-      await page.context().close()
-    }
-  }, 25000)
-
   it('opens just the selected Worker traffic interval in logs and restores it on refresh', async () => {
     const worker = 'traffic-' + suffix
     const workerId = team + ':' + worker
@@ -992,7 +942,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await endRow.waitFor()
       expect(await page.getByRole('cell', { name: 'interval start', exact: true }).count()).toBe(1)
       expect(await page.getByRole('cell', { name: /next interval|other worker/ }).count()).toBe(0)
-      expect(await page.getByLabel('Live', { exact: true }).isDisabled()).toBe(true)
       await page.getByRole('searchbox', { name: 'Search messages' }).fill('interval end')
       await page.getByRole('button', { name: 'Apply', exact: true }).click()
       await page

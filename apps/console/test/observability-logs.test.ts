@@ -38,9 +38,12 @@ async function flush() {
   await nextTick()
 }
 
-function mountExplorer() {
-  return mount(LogsExplorer, { global: { components: stubs } })
+function mountExplorer(props: Record<string, unknown> = {}) {
+  return mount(LogsExplorer, { props, global: { components: stubs } })
 }
+
+const calls = (part: string) =>
+  api.mock.calls.map(([path]) => String(path)).filter((path) => path.includes(part))
 
 describe('observability logs URL state', () => {
   beforeEach(() => {
@@ -369,5 +372,48 @@ describe('observability logs URL state', () => {
     expect(push).toHaveBeenCalled()
     const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
     expect(target.query).toMatchObject({ q: 'timeout', status: '5xx', country: 'DE' })
+  })
+
+  it('locks every request to one worker and ignores worker/app filters in the URL', async () => {
+    route.query = { workers: 'team-2:other', apps: 'web', kind: 'cron', invocation: 'inv-9' }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      if (path.includes('/observability/invocations/')) return Promise.resolve({ logs: [] })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer({ lockedWorkerId: 'team-1:shop' })
+    await flush()
+    for (const part of [
+      '/observability/logs?',
+      '/logs/stats?',
+      '/fields?',
+      '/invocations/inv-9?',
+    ]) {
+      const [path] = calls(part)
+      expect(path, part).toBeTruthy()
+      const query = new URLSearchParams(path!.split('?')[1])
+      expect(query.getAll('workers'), part).toEqual(['team-1:shop'])
+      expect(query.has('apps'), part).toBe(false)
+      expect(query.has('team'), part).toBe(false)
+    }
+    expect(new URLSearchParams(calls('/observability/logs?')[0]!.split('?')[1]).get('kind')).toBe(
+      'cron'
+    )
+    expect(wrapper.find('input[aria-label="Workers"]').exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="Apps"]').exists()).toBe(false)
+  })
+
+  it('keeps a deep-linked millisecond time window when Apply leaves it unchanged', async () => {
+    route.query = { since: '1700000000000', until: '1700003599999' }
+    const wrapper = mountExplorer()
+    await flush()
+    await wrapper.find('input[aria-label="Search messages"]').setValue('end')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flush()
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query).toMatchObject({ q: 'end', since: '1700000000000', until: '1700003599999' })
   })
 })

@@ -340,8 +340,6 @@ export const en = {
   'logs.searchPlaceholder': 'Search messages',
   'logs.searchAria': 'Search messages',
   'logs.allLevels': 'All levels',
-  'logs.allKinds': 'All kinds',
-  'logs.outcomePlaceholder': 'Outcome',
   'logs.from': 'From',
   'logs.to': 'To',
   'logs.fromAria': 'From (UTC)',
