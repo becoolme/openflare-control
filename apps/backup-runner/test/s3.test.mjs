@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +32,14 @@ const target = {
   region: 'auto',
   prefix: 'ofb',
 }
+
+const md5Hex = (bytes) => createHash('md5').update(bytes).digest('hex')
+const compositeEtag = (hexDigests) =>
+  `${md5Hex(Buffer.concat(hexDigests.map((hex) => Buffer.from(hex, 'hex'))))}-${hexDigests.length}`
+const completeResultXml = (key, etag) =>
+  '<CompleteMultipartUploadResult>' +
+  `<Bucket>${target.bucket}</Bucket><Key>${key}</Key><ETag>"${etag}"</ETag>` +
+  '</CompleteMultipartUploadResult>'
 
 async function artifactFile() {
   const dir = await mkdtemp(join(tmpdir(), 'backup-s3-timeout-'))
@@ -99,6 +108,7 @@ test('s3 upload deadlines scale with artifact size and remain capped', () => {
 test('multipart upload creates, uploads every part and completes', async () => {
   const { dir, file } = await artifactFile()
   const calls = []
+  const partEtags = []
   const fetchImpl = async (url, init) => {
     const parsed = new URL(url)
     calls.push({ method: init.method, url: parsed, body: init.body })
@@ -109,11 +119,14 @@ test('multipart upload creates, uploads every part and completes', async () => {
       )
     }
     if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
-      const number = parsed.searchParams.get('partNumber')
-      return new Response('', { status: 200, headers: { etag: `"etag-${number}"` } })
+      const etag = md5Hex(init.body)
+      partEtags.push(etag)
+      return new Response('', { status: 200, headers: { etag: `"${etag}"` } })
     }
     if (init.method === 'POST' && parsed.searchParams.get('uploadId') === 'up-1') {
-      return new Response('<CompleteMultipartUploadResult/>', { status: 200 })
+      return new Response(completeResultXml('ofb/artifact.tar.gz', compositeEtag(partEtags)), {
+        status: 200,
+      })
     }
     if (init.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-1') {
       return new Response('', { status: 204 })
@@ -139,8 +152,8 @@ test('multipart upload creates, uploads every part and completes', async () => {
     assert.equal(complete.method, 'POST')
     assert.equal(complete.url.searchParams.get('uploadId'), 'up-1')
     const body = complete.body.toString()
-    assert.match(body, /<ETag>&quot;etag-1&quot;<\/ETag>/)
-    assert.match(body, /<ETag>&quot;etag-3&quot;<\/ETag>/)
+    assert.match(body, /<ETag>&quot;[0-9a-f]{32}&quot;<\/ETag>/)
+    assert.equal((body.match(/<Part>/g) ?? []).length, 3)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -368,4 +381,191 @@ test('a recorded key is deleted at exactly that key, with no prefix applied', as
       ['DELETE', '/backups/ofb/backup-1.tar.age'],
     ]
   )
+})
+
+test('multipart complete rejects an HTTP 200 body containing an embedded S3 error', async () => {
+  const { dir, file } = await artifactFile()
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url)
+    calls.push({ method: init.method, url: parsed })
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return new Response(
+        '<InitiateMultipartUploadResult><UploadId>up-bad</UploadId></InitiateMultipartUploadResult>',
+        {
+          status: 200,
+        }
+      )
+    }
+    if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      return new Response('', { status: 200, headers: { etag: `"${md5Hex(init.body)}"` } })
+    }
+    if (init.method === 'POST' && parsed.searchParams.get('uploadId') === 'up-bad') {
+      return new Response(
+        '<Error><Code>InvalidPart</Code><Message>part missing</Message></Error>',
+        { status: 200 }
+      )
+    }
+    if (init.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-bad') {
+      return new Response('', { status: 204 })
+    }
+    throw new Error(`unexpected request ${init.method} ${url}`)
+  }
+  try {
+    await assert.rejects(
+      uploadToS3(target, file, 'artifact.tar.gz', {
+        fetchImpl,
+        multipartThresholdBytes: 1,
+        partBytes: 3,
+      }),
+      /HTTP 200 embedded S3 error InvalidPart/
+    )
+    assert.equal(calls.at(-1).method, 'DELETE', 'failed completion aborts the multipart upload')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('multipart complete rejects a wrong bucket, key or standard ETag', async () => {
+  const cases = [
+    {
+      xml: (key, etag) =>
+        `<CompleteMultipartUploadResult><Bucket>other</Bucket><Key>${key}</Key><ETag>"${etag}"</ETag></CompleteMultipartUploadResult>`,
+      pattern: /result bucket other does not match backups/,
+    },
+    {
+      xml: (_key, etag) =>
+        `<CompleteMultipartUploadResult><Bucket>backups</Bucket><Key>ofb/other.tar.gz</Key><ETag>"${etag}"</ETag></CompleteMultipartUploadResult>`,
+      pattern: /result key .* does not match the uploaded object/,
+    },
+    {
+      xml: (key) =>
+        `<CompleteMultipartUploadResult><Bucket>backups</Bucket><Key>${key}</Key><ETag>"${'0'.repeat(32)}-3"</ETag></CompleteMultipartUploadResult>`,
+      pattern: /result ETag does not match the completed parts/,
+    },
+  ]
+  for (const variant of cases) {
+    const { dir, file } = await artifactFile()
+    const partEtags = []
+    const fetchImpl = async (url, init) => {
+      const parsed = new URL(url)
+      if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+        return new Response('<UploadId>up-verify</UploadId>', { status: 200 })
+      }
+      if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+        const etag = md5Hex(init.body)
+        partEtags.push(etag)
+        return new Response('', { status: 200, headers: { etag: `"${etag}"` } })
+      }
+      if (init.method === 'POST' && parsed.searchParams.get('uploadId') === 'up-verify') {
+        return new Response(variant.xml('ofb/artifact.tar.gz', compositeEtag(partEtags)), {
+          status: 200,
+        })
+      }
+      if (init.method === 'DELETE') return new Response('', { status: 204 })
+      throw new Error(`unexpected request ${init.method} ${url}`)
+    }
+    try {
+      await assert.rejects(
+        uploadToS3(target, file, 'artifact.tar.gz', {
+          fetchImpl,
+          multipartThresholdBytes: 1,
+          partBytes: 3,
+        }),
+        variant.pattern
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('multipart initiate response-body reads are bounded by the request deadline', async () => {
+  const { dir, file } = await artifactFile()
+  let canceled = false
+  const stream = new ReadableStream(
+    {
+      pull() {
+        return new Promise(() => {})
+      },
+      cancel() {
+        canceled = true
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const fetchImpl = async () => new Response(stream, { status: 200 })
+  try {
+    await assert.rejects(
+      uploadToS3(target, file, 'artifact.tar.gz', {
+        fetchImpl,
+        multipartThresholdBytes: 1,
+        partBytes: 3,
+        controlTimeoutMs: 20,
+      }),
+      /HTTP request timed out after 20 ms/
+    )
+    assert.equal(canceled, true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('stalled s3 error bodies do not extend a fetch request past its deadline', async () => {
+  const { dir, file } = await artifactFile()
+  let canceled = false
+  const stream = new ReadableStream(
+    {
+      pull() {
+        return new Promise(() => {})
+      },
+      cancel() {
+        canceled = true
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const fetchImpl = async () => new Response(stream, { status: 500 })
+  try {
+    const started = Date.now()
+    await assert.rejects(
+      uploadToS3(target, file, 'artifact.tar.gz', { timeoutMs: 20, fetchImpl }),
+      /S3 upload failed: HTTP 500/
+    )
+    assert.ok(Date.now() - started < 500, 'stalled error body escaped its deadline')
+    assert.equal(canceled, true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a pinned transport response that stalls after headers is still timed out', async () => {
+  const { dir, file } = await artifactFile()
+  const server = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(500, { 'content-type': 'text/plain' })
+      res.flushHeaders()
+      // Never write or end the body: only the absolute body deadline may
+      // unblock the reader.
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const started = Date.now()
+    await assert.rejects(
+      uploadToS3(
+        { ...target, endpoint: `http://127.0.0.1:${server.address().port}` },
+        file,
+        'artifact.tar.gz',
+        { timeoutMs: 40, requestImpl: allowLoopback }
+      ),
+      /S3 upload failed: HTTP 500/
+    )
+    assert.ok(Date.now() - started < 1000, 'pinned stalled body escaped its deadline')
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  }
 })

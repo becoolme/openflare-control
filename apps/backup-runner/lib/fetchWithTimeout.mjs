@@ -6,8 +6,14 @@ export class HttpRequestTimeoutError extends Error {
   }
 }
 
-export function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
-  if (typeof fetchImpl !== 'function') throw new Error('fetch implementation is required')
+const responseTimeouts = new WeakMap()
+
+/**
+ * One absolute request deadline. The same promise bounds the initial response
+ * and every later body read: resolving at response headers must not give a
+ * stalled or endless body a fresh, unbounded lifetime.
+ */
+export function createHttpTimeout(timeoutMs) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
     throw new Error('HTTP timeout must be a positive integer')
   }
@@ -15,14 +21,57 @@ export function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   // until the deadline, so a request that never settles still rejects.
   const controller = new AbortController()
   let timer
-  const timeout = new Promise((_, reject) => {
+  const promise = new Promise((_, reject) => {
     timer = setTimeout(() => {
       controller.abort()
       reject(new HttpRequestTimeoutError(timeoutMs))
     }, timeoutMs)
   })
+  // Promise.race callers abandon this promise when the response arrives first;
+  // the catch marks the later deadline rejection as observed in that case.
+  promise.catch(() => {})
+  return {
+    controller,
+    promise,
+    timeoutMs,
+    clear() {
+      clearTimeout(timer)
+    },
+  }
+}
+
+/** Associate a live response with the unconsumed remainder of its deadline. */
+export function bindResponseTimeout(response, timeout) {
+  if (!response?.body) {
+    timeout.clear()
+    return response
+  }
+  responseTimeouts.set(response, timeout)
+  return response
+}
+
+export function responseTimeout(response) {
+  return responseTimeouts.get(response) ?? null
+}
+
+export function clearResponseTimeout(response) {
+  const timeout = responseTimeouts.get(response)
+  if (!timeout) return
+  timeout.clear()
+  responseTimeouts.delete(response)
+}
+
+export async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
+  if (typeof fetchImpl !== 'function') throw new Error('fetch implementation is required')
+  const timeout = createHttpTimeout(timeoutMs)
   const request = Promise.resolve().then(() =>
-    fetchImpl(url, { ...init, signal: controller.signal })
+    fetchImpl(url, { ...init, signal: timeout.controller.signal })
   )
-  return Promise.race([request, timeout]).finally(() => clearTimeout(timer))
+  try {
+    const response = await Promise.race([request, timeout.promise])
+    return bindResponseTimeout(response, timeout)
+  } catch (error) {
+    timeout.clear()
+    throw error
+  }
 }

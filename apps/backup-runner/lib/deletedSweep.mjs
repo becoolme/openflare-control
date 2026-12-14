@@ -10,14 +10,8 @@
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ARTIFACT_FILE, checksumSidecarName } from './backup.mjs'
-import { pruneOffsite as defaultPruneOffsite } from './retentionOps.mjs'
+import { pruneOffsite as defaultPruneOffsite, recordedUploads } from './retentionOps.mjs'
 import { scrubUrlCredentials } from './s3.mjs'
-
-/** Recorded per-destination upload keys from a job row's `uploads`. */
-const recordedUploads = (uploads) =>
-  (Array.isArray(uploads) ? uploads : [])
-    .filter((up) => up && typeof up.key === 'string' && typeof up.destinationId === 'string')
-    .map((up) => ({ destinationId: up.destinationId, key: up.key }))
 
 /**
  * @param {object} input

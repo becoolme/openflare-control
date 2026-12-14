@@ -61,6 +61,12 @@ export function throttledDestinationCheck(api, destinationId, intervalMs = 5000,
   }
 }
 
+/** Recorded per-destination upload keys from a job row's `uploads`. */
+export const recordedUploads = (uploads) =>
+  (Array.isArray(uploads) ? uploads : [])
+    .filter((up) => up && typeof up.key === 'string' && typeof up.destinationId === 'string')
+    .map((up) => ({ destinationId: up.destinationId, key: up.key }))
+
 /**
  * Delete pruned artifacts (and their checksum sidecars) offsite, keyed by
  * the uploads the jobs actually recorded. Recorded keys carry their
@@ -68,9 +74,10 @@ export function throttledDestinationCheck(api, destinationId, intervalMs = 5000,
  * with no current prefix applied; bare names remain as the fallback for rows that predate
  * key recording. Copies recorded against destinations that no longer accept
  * deletion are flagged as operator-managed orphans, not silent leaks.
- * Best effort: a failed delete is logged and the object stays. When the
- * destination list itself cannot be fetched nothing is attempted and the
- * result carries `failed: true`, so a caller can retry later.
+ * A failed delete is logged and the object stays, with the result carrying
+ * `failed: true` so the caller keeps its local artifact/row and retries on a
+ * later sweep. When the destination list itself cannot be fetched nothing is
+ * attempted and the result is failed for the same reason.
  */
 export async function pruneOffsite({
   api,
@@ -101,11 +108,13 @@ export async function pruneOffsite({
     const base = slash < 0 ? key : key.slice(slash + 1)
     return `${slash < 0 ? '' : key.slice(0, slash + 1)}${checksumSidecarName(base)}`
   }
+  let failed = false
   const deletePair = async (target, key, label, remove) => {
     for (const object of [key, sidecarKeyOf(key)]) {
       try {
         await remove(target, object)
       } catch (error) {
+        failed = true
         log(
           `retention: delete of ${object} from '${label}' failed: ` +
             scrubUrlCredentials(error instanceof Error ? error.message : String(error)).slice(
@@ -134,5 +143,5 @@ export async function pruneOffsite({
       await deletePair(s3Target, rec.key, dest.name, deleteKeyImpl)
     }
   }
-  return { destinations: destinations.length, orphans: orphaned.length }
+  return { destinations: destinations.length, orphans: orphaned.length, failed }
 }
