@@ -1052,8 +1052,9 @@ provider applies the same public-only policy at connect time and dials only
 the vetted answers, so later DNS rebinding cannot redirect an accepted origin
 to loopback, private, link-local or metadata addresses. For an intentionally
 private origin in a trusted deployment, set `OF_ALLOW_PRIVATE_PG_ORIGIN=1` on
-both the plane and the provider. Credential rotation also refuses a
-legacy row whose stored origin is not a valid postgres TCP URL, because such
+both the plane and the provider. Credential rotation re-resolves the stored
+origin under the same rule before `credential_version` increments, and refuses
+a legacy row whose stored origin is not a valid postgres TCP URL, because such
 a credential could never be rendered to the cell. A version binding must reference `ofdb:<server-minted-id>`
 owned by the same team and cell, and the resource must already have a
 write-only credential; missing, cross-team, or credential-less references
@@ -1074,10 +1075,19 @@ metadata; the token is write-only, encrypted at rest, never returned by admin
 reads, and delivered only through the provider-only `pg` map in cell
 render-inputs. Creation is not idempotent for the same reason as Hyperdrive:
 a duplicate name cannot prove whether a resubmitted write-only token was
-applied, so rotation must use `PUT .../{id}/credential`. `PATCH .../{id}`
-changes endpoint, tenantSlug, or readOnly intentionally; token rotation and
-connection-affecting PATCHes increment `credential_version` so cells observe a
-new credential generation.
+applied, so rotation must use `PUT .../{id}/credential`. Endpoint writes
+resolve the host and require every answer to be globally routable. For an
+intentionally internal platform tenant gateway, `OF_ALLOW_PRIVATE_PG_ORIGIN=1`
+lets the plane store and rotate that endpoint, and the provider must
+additionally pin the exact base URL in its `tenantGatewayEndpoint` setting;
+unlike Hyperdrive there is no provider process-wide private-endpoint bypass.
+A PATCH that leaves the endpoint unchanged revalidates the stored endpoint
+because it still advances the credential generation, and credential rotation
+does the same before replacing the token. The provider also resolves under
+the public-only policy at connect time, follows no redirects, and uses no
+ambient proxy. `PATCH .../{id}` intentionally changes endpoint, tenantSlug,
+or readOnly. Token rotation and every PATCH increment `credential_version` so
+cells observe a new credential generation.
 
 A version `PG` binding must reference `ofpg:<server-minted-id>` owned by the
 same team and cell, and the tenant must already have a credential; malformed,

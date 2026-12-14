@@ -202,8 +202,26 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/services/hyperdrive.ts',
-    why: 'Hyperdrive origins reject non-public DNS answers before credentials are stored or replaced',
-    tokens: ['resolvesGloballyRoutable', 'globally routable addresses'],
+    why: 'Hyperdrive origins reject non-public DNS answers before credentials are stored, replaced, or rotated',
+    tokens: [
+      'resolvesGloballyRoutable',
+      'globally routable addresses',
+      {
+        token: 'assertPublicHyperdriveHost(originShape.parts.host, resolveHyperdriveHost)',
+        min: 2,
+      },
+      'assertPublicHyperdriveHost(connectionShape.parts.host, resolveHyperdriveHost)',
+    ],
+  },
+  {
+    file: 'apps/plane/src/admin/services/pg.ts',
+    why: 'PG endpoints reject non-public DNS answers before tokens are stored or rotated',
+    tokens: [
+      'resolvesGloballyRoutable',
+      'globally routable addresses',
+      { token: 'assertPublicPgEndpoint(body.endpoint, resolvePgHost)', min: 2 },
+      { token: 'assertPublicPgEndpoint(String(existing.endpoint), resolvePgHost)', min: 2 },
+    ],
   },
   {
     file: 'apps/plane/src/outboundUrl.ts',

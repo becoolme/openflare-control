@@ -101,6 +101,7 @@ maybe('authorization negative matrix e2e', () => {
       consolePassword: PASSWORD,
       signing: resolvePlaneSigningKey('authz-signing-secret-test-0000000001'),
       secrets: createSecretsCipher('authz-secrets-key-test-00000000000001'),
+      hyperdriveDnsLookup: async () => [{ address: '93.184.215.14', family: 4 }],
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
       containerUploadStore: new MemoryContainerUploadStore(),
