@@ -54,6 +54,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'nav.group.storage': '存储与数据库',
   'nav.group.observability': '可观测性',
   'nav.Logs': '日志',
+  'nav.Operations': '操作',
   'nav.Tail': '实时跟踪',
   'nav.Analytics': '分析引擎',
   'nav.Projects': '项目',

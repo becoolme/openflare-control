@@ -580,6 +580,40 @@ export const mapWorker = (r: Row) => {
   }
 }
 
+/** Durable attribution recorded when a management operation is minted. The
+ * label is informational display metadata; the kind/id pair is the audit
+ * identity. `system` covers internally minted maintenance work. */
+export interface OpSubmitter {
+  kind: 'admin' | 'api_key' | 'member_api_key' | 'member' | 'worker_token' | 'system'
+  id: string | null
+  label: string | null
+}
+
+/** Resolve the authenticated request principal for op provenance. Specific
+ * personal credentials win over the member identity they delegate; operator
+ * API keys and worker tokens similarly win over broader ambient context. */
+export function opSubmitter(c: Context): OpSubmitter {
+  const memberKey = c.get('memberApiKey')
+  if (memberKey) return { kind: 'member_api_key', id: memberKey.id, label: memberKey.label }
+  const apiKey = c.get('apiKey')
+  if (apiKey) return { kind: 'api_key', id: apiKey.id, label: apiKey.label }
+  const workerToken = c.get('workerToken')
+  if (workerToken) return { kind: 'worker_token', id: workerToken.id, label: null }
+  const member = c.get('member') as { login?: unknown } | undefined
+  if (member?.login) return { kind: 'member', id: String(member.login), label: null }
+  if (c.get('masterPrincipal') === true) return { kind: 'admin', id: 'master', label: null }
+  return { kind: 'system', id: null, label: null }
+}
+
+/** SQL parameter tuple in the column order used by every op insert. */
+export const opSubmitterValues = (
+  submitter: OpSubmitter
+): readonly [string, string | null, string | null] => [
+  submitter.kind,
+  submitter.id,
+  submitter.label,
+]
+
 /**
  * Cell op results cross the JSON channel with binary values base64-encoded
  * (`valueBase64`). The plane API speaks text: decode KV results back into a

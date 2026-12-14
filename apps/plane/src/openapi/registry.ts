@@ -111,6 +111,7 @@ import {
   statsQuery as observabilityStatsQuery,
   fieldsQuery as observabilityFieldsQuery,
   invocationsQuery as observabilityInvocationsQuery,
+  operationsQuery as observabilityOperationsQuery,
   tailQuery as observabilityTailQuery,
 } from '../admin/observability.js'
 
@@ -1823,6 +1824,41 @@ export const contracts: Record<string, OperationContract> = {
     query: observabilityLogsQuery,
     response: z.looseObject({
       logs: z.array(z.looseObject({})),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'GET /api/v1/observability/operations': {
+    summary: 'List management storage operations',
+    description:
+      'Cross-resource KV, R2, D1 and queue operation history. Payload values, message bodies and SQL text are never returned; key and object names are included only when the caller also holds the corresponding kv:read or r2:read scope. Terminal rows follow the plane operation retention (`opsRetentionDays`); expired pending rows are reclaimed after the existing one-day grace.',
+    query: observabilityOperationsQuery,
+    response: z.looseObject({
+      operations: z.array(
+        z.looseObject({
+          id: z.string(),
+          cellId: z.string(),
+          teamId: z.string().nullable(),
+          resource: z.looseObject({
+            type: z.enum(['kv', 'r2', 'd1', 'queue']),
+            id: z.string().nullable(),
+            name: z.string().nullable(),
+          }),
+          kind: z.string(),
+          status: z.enum(['PENDING', 'DONE', 'FAILED', 'EXPIRED']),
+          error: z.string().nullable(),
+          createdAt: timestamp,
+          finishedAt: timestamp,
+          expiresAt: timestamp,
+          latencyMs: z.number().nullable(),
+          submitter: z.looseObject({
+            kind: z.string().nullable(),
+            id: z.string().nullable(),
+            label: z.string().nullable(),
+          }),
+          target: z.record(z.string(), z.unknown()).nullable(),
+        })
+      ),
       hasMore: z.boolean(),
       nextCursor: z.string().nullable(),
     }),

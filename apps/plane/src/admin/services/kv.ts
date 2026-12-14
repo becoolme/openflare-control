@@ -7,6 +7,8 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opSubmitter,
+  opSubmitterValues,
   parse,
   readJson,
   requireTeam,
@@ -198,11 +200,20 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(400, 'Scope fields are server-injected')
     }
     const opId = randomUUID()
+    const submitter = opSubmitter(c)
     const inserted = await deps.pool.query(
       `with ns as (select team_id,physical_id from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2 for share)
-       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at)
-       select $3,$2,null,ns.physical_id,$4,$5::jsonb||jsonb_build_object('tenantId',ns.team_id,'namespaceId',ns.physical_id),to_timestamp($6::double precision) from ns`,
-      [id, cell, opId, body.kind, kvCellPayload(body.kind, body.payload), body.expiresAt ?? null]
+       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
+       select $3,$2,null,ns.physical_id,$4,$5::jsonb||jsonb_build_object('tenantId',ns.team_id,'namespaceId',ns.physical_id),to_timestamp($6::double precision),ns.team_id,$7,$8,$9 from ns`,
+      [
+        id,
+        cell,
+        opId,
+        body.kind,
+        kvCellPayload(body.kind, body.payload),
+        body.expiresAt ?? null,
+        ...opSubmitterValues(submitter),
+      ]
     )
     if (!inserted.rowCount) throw new OfControlError(404, 'KV namespace not found')
     return c.json({ data: { opId, channel: 'cell' } }, 202)

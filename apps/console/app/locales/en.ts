@@ -57,6 +57,7 @@ export const en = {
   'nav.group.storage': 'Storage & Databases',
   'nav.group.observability': 'Observability',
   'nav.Logs': 'Logs',
+  'nav.Operations': 'Operations',
   'nav.Tail': 'Live tail',
   'nav.Analytics': 'Analytics Engine',
   'nav.Projects': 'Projects',

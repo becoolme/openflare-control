@@ -7,6 +7,8 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opSubmitter,
+  opSubmitterValues,
   parse,
   readJson,
   requireTeam,
@@ -371,11 +373,20 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(400, 'Scope fields are server-injected')
     }
     const opId = randomUUID()
+    const submitter = opSubmitter(c)
     const inserted = await deps.pool.query(
       `with bucket as (select b.team_id,b.bucket_id from plane_r2_buckets b where bucket_name=$1 and cluster_id=$2 and not exists(select 1 from plane_r2_mounts m where m.bucket_id=b.bucket_id and (not initialized or detach_op is not null)) for share)
-       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at)
-       select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),to_timestamp($6::double precision) from bucket`,
-      [name, cell, opId, body.kind, r2CellPayload(body.kind, body.payload), body.expiresAt ?? null]
+       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
+       select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),to_timestamp($6::double precision),bucket.team_id,$7,$8,$9 from bucket`,
+      [
+        name,
+        cell,
+        opId,
+        body.kind,
+        r2CellPayload(body.kind, body.payload),
+        body.expiresAt ?? null,
+        ...opSubmitterValues(submitter),
+      ]
     )
     if (!inserted.rowCount) {
       const found = await deps.pool.query(

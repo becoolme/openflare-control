@@ -9,6 +9,8 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opSubmitter,
+  opSubmitterValues,
   parse,
   readJson,
   requireTeam,
@@ -250,7 +252,8 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
               tenantId: String(database.team_id),
             },
             tx,
-            () => assertNoPendingD1Work(tx, cell, id)
+            () => assertNoPendingD1Work(tx, cell, id),
+            opSubmitter(c)
           )
         },
         lockClient
@@ -423,7 +426,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     await requireDatabase(deps, c.req.param('cellId'), id)
     const body = parse(d1QueryInput, await readJson(c))
     const opId = randomUUID()
-    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client) => {
+    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client, database) => {
       // A query must not run against a database whose restore, promote,
       // import or time-travel is still pending — the result would describe a
       // database the structural op is about to replace. Sibling EXECUTE ops
@@ -432,14 +435,16 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         exceptKinds: ['EXECUTE'],
       })
       await client.query(
-        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-         values ($1,$2,$3,'EXECUTE',$4,to_timestamp($5::double precision))`,
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,$3,'EXECUTE',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
         [
           opId,
           c.req.param('cellId'),
           id,
           { sql: body.sql, ...(body.params ? { params: body.params } : {}) },
           body.expiresAt ?? null,
+          database.team_id,
+          ...opSubmitterValues(opSubmitter(c)),
         ]
       )
     })
@@ -484,7 +489,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           alreadyApplied: string[]
         }
       | undefined
-    await withD1OpTransaction(deps, cellId, id, async (client) => {
+    await withD1OpTransaction(deps, cellId, id, async (client, database) => {
       const requestedNames = body.migrations.map((migration) => migration.name)
       const appliedRows = await client.query(
         `select name from plane_d1_migrations
@@ -534,10 +539,18 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       await assertNoPendingD1Work(client, cellId, id)
       const opId = randomUUID()
       const inserted = await client.query(
-        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-         values ($1,$2,$3,'MIGRATIONS_APPLY',$4,to_timestamp($5::double precision))
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,$3,'MIGRATIONS_APPLY',$4,to_timestamp($5::double precision),$6,$7,$8,$9)
          returning seq`,
-        [opId, cellId, id, { migrations: pending }, body.expiresAt ?? null]
+        [
+          opId,
+          cellId,
+          id,
+          { migrations: pending },
+          body.expiresAt ?? null,
+          database.team_id,
+          ...opSubmitterValues(opSubmitter(c)),
+        ]
       )
       outcome = {
         type: 'op',
@@ -747,12 +760,20 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     if (body.generation !== undefined) payload.generation = body.generation
     if (body.writerAddr !== undefined) payload.writerAddr = body.writerAddr
     if (body.reason !== undefined) payload.reason = body.reason
-    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client) => {
+    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client, database) => {
       await assertNoPendingD1Work(client, c.req.param('cellId'), id)
       await client.query(
-        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-         values ($1,$2,$3,'PROMOTE',$4,to_timestamp($5::double precision))`,
-        [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,$3,'PROMOTE',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
+        [
+          opId,
+          c.req.param('cellId'),
+          id,
+          payload,
+          body.expiresAt ?? null,
+          database.team_id,
+          ...opSubmitterValues(opSubmitter(c)),
+        ]
       )
     })
     return c.json({ data: { opId, channel: 'd1' } }, 202)
@@ -798,12 +819,20 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     if (body.atMs !== undefined) payload.atMs = body.atMs
     if (body.bookmark !== undefined) payload.bookmark = body.bookmark
     if (body.dryRun !== undefined) payload.dryRun = body.dryRun
-    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client) => {
+    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client, database) => {
       await assertNoPendingD1Work(client, c.req.param('cellId'), id)
       await client.query(
-        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-         values ($1,$2,$3,'TIME_TRAVEL',$4,to_timestamp($5::double precision))`,
-        [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,$3,'TIME_TRAVEL',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
+        [
+          opId,
+          c.req.param('cellId'),
+          id,
+          payload,
+          body.expiresAt ?? null,
+          database.team_id,
+          ...opSubmitterValues(opSubmitter(c)),
+        ]
       )
     })
     return c.json({ data: { opId, channel: 'd1' } }, 202)
@@ -857,12 +886,20 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const payload: Record<string, unknown> = {}
     if (body.mode !== undefined) payload.mode = body.mode
     if (body.tables !== undefined) payload.tables = body.tables
-    await withD1OpTransaction(deps, cell, id, async (client) => {
+    await withD1OpTransaction(deps, cell, id, async (client, database) => {
       await assertNoPendingD1Work(client, cell, id)
       await client.query(
-        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-         values ($1,$2,'',$3,'EXPORT',$4,$5)`,
-        [opId, cell, id, payload, body.expiresAt ? new Date(body.expiresAt * 1000) : null]
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,'',$3,'EXPORT',$4,$5,$6,$7,$8,$9)`,
+        [
+          opId,
+          cell,
+          id,
+          payload,
+          body.expiresAt ? new Date(body.expiresAt * 1000) : null,
+          database.team_id,
+          ...opSubmitterValues(opSubmitter(c)),
+        ]
       )
     })
     return c.json({ data: { opId, channel: 'cell' } }, 202)
@@ -1126,7 +1163,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     const opId = randomUUID()
-    await withD1OpTransaction(deps, cell, id, async (client) => {
+    await withD1OpTransaction(deps, cell, id, async (client, database) => {
       // The op payload carries the digest attestation from the artifact row
       // minted at upload — never client-supplied metadata.
       const [asset] = await rows(
@@ -1149,9 +1186,17 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       // between the two leaves the asset unbound (retryable) rather than
       // double-bound.
       await client.query(
-        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-         values ($1,$2,'',$3,'IMPORT',$4,$5)`,
-        [opId, cell, id, payload, body.expiresAt ? new Date(body.expiresAt * 1000) : null]
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,'',$3,'IMPORT',$4,$5,$6,$7,$8,$9)`,
+        [
+          opId,
+          cell,
+          id,
+          payload,
+          body.expiresAt ? new Date(body.expiresAt * 1000) : null,
+          database.team_id,
+          ...opSubmitterValues(opSubmitter(c)),
+        ]
       )
       const bound = await client.query(
         `update plane_d1_transfer_artifacts set op_id=$1
