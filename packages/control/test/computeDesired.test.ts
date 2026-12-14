@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildComputeDesiredPayload,
   OF_DO_TOMBSTONE_MAX,
@@ -318,6 +318,93 @@ describe('tail consumer fixpoint exclusion', () => {
     expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual([])
     expect(built.excluded).toHaveLength(3)
     expect(built.excluded.map((e) => e.workerId)).toEqual(['w-leaf', 'w-mid', 'w-producer'])
+  })
+})
+
+describe('durable-object fixpoint resolution', () => {
+  const className = 'Counter'
+  const declarerClasses = [{ className, uniqueKey: 'a'.repeat(64), enableSql: true }]
+  const doBinding = (target: string) => ({
+    name: 'DO',
+    type: 'DO' as const,
+    resourceId: `${target}:${className}`,
+    permissionRead: true,
+    permissionWrite: false,
+  })
+
+  it('resolves declaring workers without rescanning the worker list', () => {
+    const target = 'zz-declarer'
+    const referrers = Array.from({ length: 32 }, (_, i) =>
+      view({
+        workerId: `ref-${String(i).padStart(2, '0')}`,
+        name: `ref-${String(i).padStart(2, '0')}`,
+        hostnames: [],
+        bindings: [doBinding(target)],
+      })
+    )
+    const workers = [
+      ...referrers,
+      view({
+        workerId: target,
+        name: target,
+        hostnames: [],
+        durableObjectClasses: declarerClasses,
+      }),
+    ]
+
+    const findSpy = vi.spyOn(Array.prototype, 'find')
+    let built!: ReturnType<typeof build>
+    let findCalls = 0
+    try {
+      built = build(workers)
+    } finally {
+      findCalls = findSpy.mock.calls.length
+      findSpy.mockRestore()
+    }
+
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers).toHaveLength(workers.length)
+    expect(findCalls).toBe(0)
+  })
+
+  it('keeps self-bindings serving and rejects missing classes or targets', () => {
+    const built = build([
+      view({
+        workerId: 'aa-self',
+        name: 'aa-self',
+        hostnames: [],
+        bindings: [doBinding('aa-self')],
+        durableObjectClasses: declarerClasses,
+      }),
+      view({
+        workerId: 'missing-class-ref',
+        name: 'missing-class-ref',
+        hostnames: [],
+        bindings: [doBinding('zz-empty-declarer')],
+      }),
+      view({
+        workerId: 'missing-target-ref',
+        name: 'missing-target-ref',
+        hostnames: [],
+        bindings: [doBinding('zz-absent')],
+      }),
+      view({ workerId: 'zz-empty-declarer', name: 'zz-empty-declarer', hostnames: [] }),
+    ])
+
+    expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual([
+      'aa-self',
+      'zz-empty-declarer',
+    ])
+    expect(built.excluded).toEqual([
+      {
+        workerId: 'missing-class-ref',
+        reason: expect.stringContaining('service binding target is not serving'),
+      },
+      {
+        workerId: 'missing-target-ref',
+        reason: expect.stringContaining('service binding target is not serving'),
+      },
+    ])
   })
 })
 
