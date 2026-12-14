@@ -134,6 +134,35 @@ test('commit status API uses installation token and constrained status payload',
   })
 })
 
+test('catalog caller cancellation stops the sequential token and repository chain', async () => {
+  const { privateKey } = rsaFixture()
+  /** @type {string[]} */
+  const calls = []
+  const client = new GitHubAppClient({
+    appId: '12345',
+    privateKey,
+    apiBaseUrl: 'https://github-api.test',
+    fetchImpl: async (url) => {
+      calls.push(String(url))
+      if (String(url).includes('/access_tokens')) {
+        return jsonResponse(201, {
+          token: testInstallationToken,
+          expires_at: '2024-01-01T00:10:00Z',
+        })
+      }
+      return jsonResponse(200, { repositories: [] })
+    },
+  })
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    client.catalog('123456', 1, null, controller.signal),
+    /GitHub request canceled/
+  )
+  assert.equal(calls.length, 1, 'no repository request runs after the catalog signal is aborted')
+  assert.equal(calls[0]?.includes('/access_tokens'), true)
+})
+
 test('GitHub timeout also bounds a response body that never finishes', async () => {
   const { privateKey } = rsaFixture()
   const client = new GitHubAppClient({

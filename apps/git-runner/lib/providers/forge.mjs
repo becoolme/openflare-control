@@ -255,7 +255,11 @@ class TokenForgeProvider {
     // implement DNS themselves, so every status request first passes the same
     // private-network policy as a standalone check. The production transport
     // then repeats the validation inside its pinned connect-time lookup.
-    if (!(await resolvesUnderPrivateNetworkPolicy(new URL(request.url).hostname, this.dnsLookup))) {
+    if (
+      !(await resolvesUnderPrivateNetworkPolicy(new URL(request.url).hostname, this.dnsLookup, {
+        timeoutMs: this.timeoutMs,
+      }))
+    ) {
       throw fail(`${this.displayName} commit status host is blocked by the egress policy`)
     }
     let response

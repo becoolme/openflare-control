@@ -111,6 +111,33 @@ test('one vetted address is selected for connect-time pinning', async () => {
   assert.equal(await resolvePrivateNetworkAddress('localhost', dnsAnswers(['93.184.216.34'])), null)
 })
 
+test('private-network resolution times out instead of waiting for a blackholed resolver', async () => {
+  const pendingLookup = /** @type {import('../lib/egressGuard.mjs').DnsLookup} */ (
+    () => new Promise(() => {})
+  )
+  const outcome = await Promise.race([
+    resolvePrivateNetworkAddress('git.example.test', pendingLookup, { timeoutMs: 5 }),
+    new Promise((resolve) => setTimeout(() => resolve('still-waiting'), 250)),
+  ])
+  assert.equal(outcome, null)
+})
+
+test('private-network resolution observes caller cancellation', async () => {
+  const pendingLookup = /** @type {import('../lib/egressGuard.mjs').DnsLookup} */ (
+    () => new Promise(() => {})
+  )
+  const controller = new AbortController()
+  controller.abort()
+  const outcome = await Promise.race([
+    resolvePrivateNetworkAddress('git.example.test', pendingLookup, {
+      timeoutMs: 60_000,
+      signal: controller.signal,
+    }),
+    new Promise((resolve) => setTimeout(() => resolve('still-waiting'), 250)),
+  ])
+  assert.equal(outcome, null)
+})
+
 /**
  * @param {import('../lib/egressGuard.mjs').PinnedLookup} lookup
  * @param {string} hostname

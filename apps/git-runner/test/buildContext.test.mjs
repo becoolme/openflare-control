@@ -334,6 +334,22 @@ test('entry, extracted, and compressed caps are enforced while streaming', async
   )
 })
 
+test('entry cap is enforced while scanning a directory before interpreting entries', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'build-context-scan-cap-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  // `.gitmodules` sorts before the regular files. If the scanner first
+  // materializes and interprets the whole directory, this input fails as
+  // unsupported submodule input. Once more names than the budget exist, the
+  // scan itself must already have failed closed with the size cap instead.
+  await writeFile(join(root, '.gitmodules'), '[submodule "vendor"]\n')
+  await writeFile(join(root, 'a.txt'), 'a')
+  await writeFile(join(root, 'b.txt'), 'b')
+  await assert.rejects(
+    packRepositoryContext(root, collector().sink, { maxEntries: 1 }),
+    (error) => error instanceof RunnerError && error.code === 'GIT_CONTEXT_TOO_LARGE'
+  )
+})
+
 test('pax headers count against entry and extracted caps while packing', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'build-context-pax-caps-'))
   t.after(() => rm(root, { recursive: true, force: true }))

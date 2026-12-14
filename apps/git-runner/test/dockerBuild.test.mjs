@@ -819,6 +819,28 @@ test('executor creates and removes a per-job network and never passes secrets to
   assert.equal(hostEnv.PATH, '/usr/bin')
 })
 
+test('failed stale-container reconciliation still attempts container and network cleanup', async () => {
+  const runner = fakeDockerRunner({
+    rmResult: () => ({ code: 1, stderr: 'docker daemon unavailable\n' }),
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /stale build container could not be removed/.test(error.message)
+  )
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'rm', 'network'],
+    'reconciliation is best-effort across both resources, then unconditional cleanup repeats it'
+  )
+})
+
 test('build timeout is typed and cleanup still runs', async () => {
   const runner = fakeDockerRunner({ runResult: { timedOut: true, code: null, signal: 'SIGTERM' } })
   const executor = executorWith(runner)

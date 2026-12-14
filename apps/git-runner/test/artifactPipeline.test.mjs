@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, open, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_MANIFEST_BYTES } from '../lib/artifact.mjs'
@@ -366,6 +367,94 @@ test('readVerifiedPayload rejects payloads escaping through symlinked intermedia
       1024
     )
     assert.deepEqual(read, payload)
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('readVerifiedPayload streams one open handle and rejects growth after fstat', async () => {
+  const dirs = await makeDirs()
+  try {
+    const payload = Buffer.from('payload bytes')
+    await writeFile(join(dirs.artifactDir, 'payload'), payload)
+    const sha256 = createHash('sha256').update(payload).digest('hex')
+    let backing = Buffer.from(payload)
+    let position = 0
+    let opens = 0
+    let openFlags = 0
+    let closed = false
+    /** @type {(path: string, flags: number) => Promise<import('node:fs/promises').FileHandle>} */
+    const openImpl = async (_path, flags) => {
+      opens += 1
+      openFlags = flags
+      return /** @type {never} */ ({
+        async stat() {
+          return { isFile: () => true, size: payload.byteLength }
+        },
+        /**
+         * @param {Buffer} buffer
+         * @param {number} offset
+         * @param {number} length
+         */
+        async read(buffer, offset, length) {
+          if (position === 0 && backing.byteLength === payload.byteLength) {
+            backing = Buffer.concat([backing, Buffer.from('x')])
+          }
+          const end = Math.min(backing.byteLength, position + length)
+          if (end <= position) return { bytesRead: 0 }
+          backing.copy(buffer, offset, position, end)
+          const bytesRead = end - position
+          position = end
+          return { bytesRead }
+        },
+        async close() {
+          closed = true
+        },
+      })
+    }
+    await assert.rejects(
+      readVerifiedPayload(dirs.artifactDir, 'payload', sha256, payload.length, 1024, {
+        openImpl,
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_PAYLOAD_INVALID')
+        assert.match(/** @type {Error} */ (error).message, /size does not match/)
+        return true
+      }
+    )
+    assert.equal(opens, 1, 'the payload is opened exactly once')
+    assert.equal(closed, true, 'the handle is closed after the rejection')
+    if (typeof constants.O_NOFOLLOW === 'number') {
+      assert.notEqual(openFlags & constants.O_NOFOLLOW, 0, 'final symlinks are not followed')
+    }
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('readVerifiedPayload honors cancellation before reading payload bytes', async () => {
+  const dirs = await makeDirs()
+  try {
+    const payload = Buffer.from('payload bytes')
+    await writeFile(join(dirs.artifactDir, 'payload'), payload)
+    const sha256 = createHash('sha256').update(payload).digest('hex')
+    const controller = new AbortController()
+    controller.abort()
+    let opens = 0
+    await assert.rejects(
+      readVerifiedPayload(dirs.artifactDir, 'payload', sha256, payload.length, 1024, {
+        signal: controller.signal,
+        openImpl: async (path, flags) => {
+          opens += 1
+          return open(path, flags)
+        },
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_UPLOAD_CANCELED')
+        return true
+      }
+    )
+    assert.equal(opens, 0)
   } finally {
     await dirs.cleanup()
   }

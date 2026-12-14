@@ -25,6 +25,7 @@ import { isIP } from 'node:net'
  *   options: { all?: boolean },
  *   callback: PinnedLookupCallback
  * ) => void} PinnedLookup
+ * @typedef {{ timeoutMs?: number, signal?: AbortSignal }} DnsResolutionOptions
  */
 
 /** @param {string} hostname */
@@ -180,6 +181,52 @@ export function privateNetworkOrPublicIp(address) {
   return globallyRoutableIp(address) || privateNetworkIp(address)
 }
 
+const DEFAULT_DNS_RESOLUTION_TIMEOUT_MS = 10_000
+
+/**
+ * Resolve one hostname with a finite upper bound. Node's resolver API does not
+ * cancel the underlying query, so the promise race is the cancellation
+ * boundary: the runner continues while the blackholed resolver operation is
+ * left to finish harmlessly in the background. Lookup errors, timeout and
+ * caller abort all collapse to `null`; callers already fail closed for every
+ * resolution failure.
+ *
+ * @param {DnsLookup} resolve
+ * @param {string} hostname normalized hostname, never an IP literal
+ * @param {DnsResolutionOptions} [options]
+ * @returns {Promise<DnsLookupAddress[] | null>}
+ */
+async function lookupWithDeadline(resolve, hostname, options = {}) {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_DNS_RESOLUTION_TIMEOUT_MS
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    throw new TypeError('DNS resolution timeout must be a positive integer number of milliseconds')
+  }
+  return await new Promise((resolvePromise) => {
+    let settled = false
+    /** @param {DnsLookupAddress[] | null} value */
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      options.signal?.removeEventListener('abort', onAbort)
+      resolvePromise(value)
+    }
+    const onAbort = () => finish(null)
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    if (options.signal?.aborted) {
+      finish(null)
+      return
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true })
+    Promise.resolve()
+      .then(() => resolve(hostname, { all: true, verbatim: true }))
+      .then(
+        (addresses) => finish(addresses),
+        () => finish(null)
+      )
+  })
+}
+
 /**
  * Resolve a forge host once and return the single address a connection may
  * use. Every answer must satisfy the private-network policy, and DNS failure
@@ -193,11 +240,13 @@ export function privateNetworkOrPublicIp(address) {
  *
  * @param {string} hostname
  * @param {DnsLookup} [resolve]
+ * @param {DnsResolutionOptions} [options]
  * @returns {Promise<DnsLookupAddress | null>}
  */
 export async function resolvePrivateNetworkAddress(
   hostname,
-  resolve = /** @type {DnsLookup} */ (systemDnsLookup)
+  resolve = /** @type {DnsLookup} */ (systemDnsLookup),
+  options = {}
 ) {
   const literal = unbracketIpLiteral(hostname)
   if (!literal || loopbackOrMetadataHostname(literal)) return null
@@ -206,13 +255,8 @@ export async function resolvePrivateNetworkAddress(
     return privateNetworkOrPublicIp(literal) ? { address: literal, family: literalVersion } : null
   }
   if (literal.includes(':') || literal.includes('%')) return null
-  let addresses
-  try {
-    addresses = await resolve(literal, { all: true, verbatim: true })
-  } catch {
-    return null
-  }
-  if (addresses.length === 0) return null
+  const addresses = await lookupWithDeadline(resolve, literal, options)
+  if (addresses === null || addresses.length === 0) return null
   if (!addresses.every((entry) => privateNetworkOrPublicIp(entry.address))) return null
   return addresses.find((entry) => entry.family === 4) ?? addresses[0] ?? null
 }
@@ -223,12 +267,14 @@ export async function resolvePrivateNetworkAddress(
  *
  * @param {string} hostname
  * @param {DnsLookup} [resolve]
+ * @param {DnsResolutionOptions} [options]
  */
 export async function resolvesUnderPrivateNetworkPolicy(
   hostname,
-  resolve = /** @type {DnsLookup} */ (systemDnsLookup)
+  resolve = /** @type {DnsLookup} */ (systemDnsLookup),
+  options = {}
 ) {
-  return (await resolvePrivateNetworkAddress(hostname, resolve)) !== null
+  return (await resolvePrivateNetworkAddress(hostname, resolve, options)) !== null
 }
 
 /**
@@ -253,9 +299,10 @@ export function createPrivateNetworkPinnedLookup(resolve, label) {
       callback(new Error(`${label} hostname is blocked by the egress policy`), '', 0)
       return
     }
-    void resolve(literal, { all: true, verbatim: true }).then(
+    void lookupWithDeadline(resolve, literal).then(
       (addresses) => {
         if (
+          addresses === null ||
           addresses.length === 0 ||
           !addresses.every((entry) => privateNetworkOrPublicIp(entry.address))
         ) {

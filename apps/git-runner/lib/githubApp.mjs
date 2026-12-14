@@ -9,7 +9,7 @@ import {
 } from 'openflare-runner-core'
 import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
-/** @typedef {{ method: string, token: string, body?: Record<string, unknown>, failureCode: string, step: string }} GitHubRequest */
+/** @typedef {{ method: string, token: string, body?: Record<string, unknown>, failureCode: string, step: string, signal?: AbortSignal }} GitHubRequest */
 
 /** @param {string | Uint8Array} value */
 function base64url(value) {
@@ -83,10 +83,30 @@ export class GitHubAppClient {
   async requestPage(path, request) {
     const controller = new AbortController()
     let timedOut = false
+    let externallyAborted = false
+    const onExternalAbort = () => {
+      externallyAborted = true
+      controller.abort()
+    }
+    if (request.signal?.aborted) onExternalAbort()
+    else request.signal?.addEventListener('abort', onExternalAbort, { once: true })
     const timeout = setTimeout(() => {
       timedOut = true
       controller.abort()
     }, this.timeoutMs)
+    const canceled = () => externallyAborted || request.signal?.aborted === true
+    /** @param {unknown} cause */
+    const transportError = (cause) =>
+      new GitHubApiError(
+        request.failureCode,
+        0,
+        canceled()
+          ? 'GitHub request canceled'
+          : timedOut
+            ? 'GitHub request timed out'
+            : 'GitHub request failed',
+        { cause, step: request.step }
+      )
     let response
     try {
       response = await this.fetchImpl(`${this.apiBaseUrl}${path}`, {
@@ -104,24 +124,15 @@ export class GitHubAppClient {
       })
     } catch (cause) {
       clearTimeout(timeout)
-      throw new GitHubApiError(
-        request.failureCode,
-        0,
-        timedOut ? 'GitHub request timed out' : 'GitHub request failed',
-        { cause, step: request.step }
-      )
+      request.signal?.removeEventListener('abort', onExternalAbort)
+      throw transportError(cause)
     }
 
     let payload = null
     try {
       payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'GitHub response')
     } catch (cause) {
-      if (timedOut) {
-        throw new GitHubApiError(request.failureCode, 0, 'GitHub request timed out', {
-          cause,
-          step: request.step,
-        })
-      }
+      if (canceled() || timedOut) throw transportError(cause)
       if (cause instanceof HttpResponseTooLargeError) {
         throw new GitHubApiError(request.failureCode, response.status, cause.message, {
           cause,
@@ -131,7 +142,9 @@ export class GitHubAppClient {
       payload = null
     } finally {
       clearTimeout(timeout)
+      request.signal?.removeEventListener('abort', onExternalAbort)
     }
+    if (canceled()) throw transportError(new Error('GitHub request canceled'))
     if (!response.ok) {
       throw new GitHubApiError(
         request.failureCode,
@@ -160,9 +173,10 @@ export class GitHubAppClient {
    *
    * @param {string} installationId numeric GitHub installation id
    * @param {{permissions: Record<string,string>, repository_ids?: number[]}} [scope]
+   * @param {AbortSignal} [signal]
    * @returns {Promise<{ token: string, expiresAt: string | null }>}
    */
-  async createInstallationToken(installationId, scope) {
+  async createInstallationToken(installationId, scope, signal) {
     if (!/^[0-9]{1,39}$/.test(installationId)) {
       throw new GitHubApiError(
         'GITHUB_TOKEN_EXCHANGE_FAILED',
@@ -184,6 +198,7 @@ export class GitHubAppClient {
         body: scope,
         failureCode: 'GITHUB_TOKEN_EXCHANGE_FAILED',
         step: 'github-token',
+        signal,
       }
     )
     const token = payload.token
@@ -206,8 +221,8 @@ export class GitHubAppClient {
     }
   }
 
-  /** @param {number} page */
-  async listInstallations(page) {
+  /** @param {number} page @param {AbortSignal} [signal] */
+  async listInstallations(page, signal) {
     const jwt = createGitHubAppJwt({
       appId: this.appId,
       privateKey: this.privateKey,
@@ -220,6 +235,7 @@ export class GitHubAppClient {
         token: jwt,
         failureCode: 'GITHUB_CATALOG_FAILED',
         step: 'github-catalog',
+        signal,
       }
     )
     if (!Array.isArray(payload))
@@ -249,21 +265,23 @@ export class GitHubAppClient {
   /**
    * The token for branch discovery can see only the selected repository. Resolve
    * its current name from GitHub; callers never supply an arbitrary repo URL.
-   * @param {string} installationId @param {number} page @param {number | null} repositoryId
+   * @param {string} installationId @param {number} page @param {number | null} repositoryId @param {AbortSignal} [signal]
    */
-  async catalog(installationId, page, repositoryId) {
+  async catalog(installationId, page, repositoryId, signal) {
     const paging = 'per_page=100&page=' + page
     const { token } = await this.createInstallationToken(
       installationId,
       repositoryId === null
         ? { permissions: { metadata: 'read' } }
-        : { permissions: { contents: 'read' }, repository_ids: [repositoryId] }
+        : { permissions: { contents: 'read' }, repository_ids: [repositoryId] },
+      signal
     )
     const request = {
       method: 'GET',
       token,
       failureCode: 'GITHUB_CATALOG_FAILED',
       step: 'github-catalog',
+      signal,
     }
     const invalid = () =>
       new GitHubApiError(request.failureCode, 502, 'Invalid GitHub catalog response', {
