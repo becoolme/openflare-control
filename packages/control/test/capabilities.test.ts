@@ -77,6 +77,7 @@ describe('capability requirements', () => {
       'containers',
       'containerMaxInstances',
       'containerRegistryCredentials',
+      'containerStoppedVolumeArchive',
     ]) {
       expect(OF_CELL_CAPABILITY_KEYS).toContain(key)
     }

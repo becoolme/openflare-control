@@ -18,11 +18,13 @@
  * preferred, and every allocation is recorded in the step output, so a
  * changed endpoint is visible in the migration evidence instead of silent.
  *
- * `rolling-back` compensates a pre-cutover migration: first the routeless
- * target shadow is removed and proven gone (applied publication without
- * the container, and no ready target runtime row), only then is the
- * source republished and its runtime readiness awaited. Target volume
- * data is retained by default; this executor never deletes it.
+ * `rolling-back` compensates a pre-cutover migration: active migration
+ * backup/restore operations are superseded, then the routeless target
+ * shadow is removed and proven gone (an applied publication without the
+ * container plus a fresh full-cell report with no target runtime row).
+ * Only then is the source republished and its fresh runtime readiness
+ * awaited. Target volume data is retained by default; this executor never
+ * deletes it.
  *
  * The quiesce and data-move executors remain separate slices: they depend
  * on the runtime stopped desired state and cell-executed staged restore,
@@ -30,6 +32,7 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError, publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
+import { insertAuditEvent } from './audit.js'
 import type {
   ContainerMigrationJsonObject,
   ContainerMigrationRecord,
@@ -49,6 +52,9 @@ import {
   type MigrationShadowEvidence,
   type PublicationRow,
 } from './containerMigrationTarget.js'
+import { migrationBackupId, migrationRestoreId } from './containerMigrationOperationIds.js'
+import { ACTIVE_STATUSES as ACTIVE_BACKUP_STATUSES } from './volumeBackups.js'
+import { RESTORE_ACTIVE_STATUSES } from './volumeRestores.js'
 import { logPlaneEvent } from './observability.js'
 import { publishCell } from './publish.js'
 import type { Row } from './storeRows.js'
@@ -138,7 +144,11 @@ export function classifyMigrationPublication(input: {
   return { kind: 'wait' }
 }
 
-async function queryRows(pool: Pool, sql: string, params: unknown[] = []): Promise<Row[]> {
+async function queryRows(
+  pool: Pool | PoolClient,
+  sql: string,
+  params: unknown[] = []
+): Promise<Row[]> {
   const result = await pool.query(sql, params)
   return result.rows as Row[]
 }
@@ -753,6 +763,284 @@ async function executeCutover(
 }
 
 const TARGET_SHADOW_ORIGINS = new Set(['deploying', 'verifying', 'awaiting-cutover'])
+const ACTIVE_ROLLBACK_BACKUP_STATUSES = [...ACTIVE_BACKUP_STATUSES]
+const ACTIVE_ROLLBACK_RESTORE_STATUSES = [...RESTORE_ACTIVE_STATUSES]
+export const MIGRATION_ROLLBACK_SUPERSEDED_ERROR =
+  'MIGRATION_ROLLBACK_SUPERSEDED: the migration was rolled back before this operation completed'
+
+interface SupersededBackupEvidence {
+  volumeId: string
+  backupId: string
+  opId: string | null
+}
+
+interface SupersededRestoreEvidence {
+  volumeId: string
+  restoreId: string
+  prepareOpId: string | null
+  applyOpId: string | null
+}
+
+interface SupersededOperationEvidence {
+  backups: SupersededBackupEvidence[]
+  restores: SupersededRestoreEvidence[]
+}
+
+async function containerStatusRevision(pool: Pool, cellId: string): Promise<number | null> {
+  const [row] = await queryRows(
+    pool,
+    'select revision from plane_cell_container_status where cluster_id=$1',
+    [cellId]
+  )
+  return row?.revision == null ? null : Number(row.revision)
+}
+
+function integerField(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
+}
+
+async function collectMigrationDataOperationIds(
+  deps: ContainerMigrationTargetExecutorDeps,
+  migration: ContainerMigrationRecord
+): Promise<{ backupIds: string[]; restoreIds: string[] }> {
+  const backupIds = new Set<string>()
+  const restoreIds = new Set<string>()
+  const artifacts = await queryRows(
+    deps.pool,
+    `select backup_id, restore_id from plane_container_migration_volumes where migration_id=$1`,
+    [migration.migrationId]
+  )
+  for (const row of artifacts) {
+    if (row.backup_id != null) backupIds.add(String(row.backup_id))
+    if (row.restore_id != null) restoreIds.add(String(row.restore_id))
+  }
+
+  const volumeRows = await queryRows(
+    deps.pool,
+    `select volume_id from plane_container_migration_volumes where migration_id=$1
+      union
+     select volume_id from plane_container_volumes where container_id=$2`,
+    [migration.migrationId, migration.containerId]
+  )
+  const volumeIds = volumeRows.map((row) => String(row.volume_id))
+  const steps = await queryRows(
+    deps.pool,
+    `select step_key, idempotency_key from plane_container_migration_steps
+      where migration_id=$1 and step_key in ('quiescing','moving-data')`,
+    [migration.migrationId]
+  )
+  for (const step of steps) {
+    const stepKey = String(step.step_key)
+    const idempotencyKey = String(step.idempotency_key)
+    for (const volumeId of volumeIds) {
+      if (stepKey === 'quiescing') backupIds.add(migrationBackupId(idempotencyKey, volumeId))
+      if (stepKey === 'moving-data') restoreIds.add(migrationRestoreId(idempotencyKey, volumeId))
+    }
+  }
+  return { backupIds: [...backupIds], restoreIds: [...restoreIds] }
+}
+
+async function supersedeMigrationDataOperations(
+  deps: ContainerMigrationTargetExecutorDeps,
+  migration: ContainerMigrationRecord
+): Promise<SupersededOperationEvidence> {
+  const { backupIds, restoreIds } = await collectMigrationDataOperationIds(deps, migration)
+  const client = await deps.pool.connect()
+  let backups: Row[] = []
+  let restores: Row[] = []
+  try {
+    await client.query('begin')
+    if (backupIds.length > 0) {
+      await client.query(
+        `update plane_volume_backups
+            set status='EXPIRED', error=$2, finished_at=coalesce(finished_at, now())
+          where id=any($1::text[]) and status=any($3::text[])`,
+        [backupIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR, ACTIVE_ROLLBACK_BACKUP_STATUSES]
+      )
+      await client.query(
+        `update plane_container_migration_volumes
+            set backup_status='EXPIRED', updated_at=now()
+          where migration_id=$1 and backup_id=any($2::text[]) and backup_status=any($3::text[])`,
+        [migration.migrationId, backupIds, ACTIVE_ROLLBACK_BACKUP_STATUSES]
+      )
+    }
+    if (restoreIds.length > 0) {
+      await client.query(
+        `update plane_volume_restores
+            set status='EXPIRED', error=$2, finished_at=coalesce(finished_at, now())
+          where id=any($1::text[]) and status=any($3::text[])`,
+        [restoreIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR, ACTIVE_ROLLBACK_RESTORE_STATUSES]
+      )
+      await client.query(
+        `update plane_container_migration_volumes
+            set restore_status='EXPIRED', restore_error=$3, updated_at=now()
+          where migration_id=$1 and restore_id=any($2::text[]) and restore_status=any($4::text[])`,
+        [
+          migration.migrationId,
+          restoreIds,
+          MIGRATION_ROLLBACK_SUPERSEDED_ERROR,
+          ACTIVE_ROLLBACK_RESTORE_STATUSES,
+        ]
+      )
+    }
+
+    backups = backupIds.length
+      ? await queryRows(
+          client,
+          `select id, volume_id, op_id from plane_volume_backups
+            where id=any($1::text[]) and status='EXPIRED' and error=$2
+            order by id`,
+          [backupIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+        )
+      : []
+    restores = restoreIds.length
+      ? await queryRows(
+          client,
+          `select id, volume_id, prepare_op_id, apply_op_id from plane_volume_restores
+            where id=any($1::text[]) and status='EXPIRED' and error=$2
+            order by id`,
+          [restoreIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+        )
+      : []
+
+    const opIds = [
+      ...backups.map((row) => row.op_id).filter((value) => value != null),
+      ...restores
+        .flatMap((row) => [row.prepare_op_id, row.apply_op_id])
+        .filter((value) => value != null),
+    ].map(String)
+    if (opIds.length > 0) {
+      await client.query(
+        `update plane_cell_ops set status='EXPIRED', error=$2
+          where id=any($1::text[]) and status='PENDING'`,
+        [opIds, MIGRATION_ROLLBACK_SUPERSEDED_ERROR]
+      )
+    }
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+
+  return {
+    backups: backups.map((row) => ({
+      volumeId: String(row.volume_id),
+      backupId: String(row.id),
+      opId: row.op_id == null ? null : String(row.op_id),
+    })),
+    restores: restores.map((row) => ({
+      volumeId: String(row.volume_id),
+      restoreId: String(row.id),
+      prepareOpId: row.prepare_op_id == null ? null : String(row.prepare_op_id),
+      applyOpId: row.apply_op_id == null ? null : String(row.apply_op_id),
+    })),
+  }
+}
+
+interface ReleasedBackupProtectionEvidence {
+  volumeId: string
+  backupId: string
+}
+
+async function releaseMigrationBackupProtection(
+  deps: ContainerMigrationTargetExecutorDeps,
+  migration: ContainerMigrationRecord
+): Promise<ReleasedBackupProtectionEvidence[]> {
+  const actor = `${DRIVER_ACTOR}:${migration.migrationId}`
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    // Protection is intentionally tracked on the backup row, not only through
+    // the current per-volume migration row: a failed quiesce attempt can be
+    // superseded by a later deterministic backup id, and the orphaned earlier
+    // backup must not stay protected forever. The actor string is
+    // migration-scoped, while operator-requested protection has a different
+    // owner and is never matched here.
+    const released = await queryRows(
+      client,
+      `update plane_volume_backups
+          set protected=false, protected_at=null, protected_by=null
+        where container_id=$1 and kind='migration' and protected=true and protected_by=$2
+        returning id, volume_id`,
+      [migration.containerId, actor]
+    )
+    for (const row of released) {
+      await insertAuditEvent(client, {
+        actorKind: 'system',
+        actorId: DRIVER_ACTOR,
+        teamId: migration.teamId,
+        action: 'backup.volume.unprotect',
+        resourceKind: 'volume_backup',
+        resourceId: String(row.id),
+        details: {
+          reason: 'container-migration-rollback',
+          migrationId: migration.migrationId,
+          volumeId: String(row.volume_id),
+        },
+      })
+    }
+
+    const pending = await queryRows(
+      client,
+      `select mv.backup_id
+         from plane_container_migration_volumes mv
+        where mv.migration_id=$1 and mv.backup_protected_by_migration=true
+          and mv.backup_id is not null and mv.backup_protection_released_at is null
+        order by mv.backup_id
+        for update`,
+      [migration.migrationId]
+    )
+    if (pending.length > 0) {
+      await client.query(
+        `update plane_container_migration_volumes
+            set backup_protection_released_at=now(), updated_at=now()
+          where migration_id=$1 and backup_id=any($2::text[])`,
+        [migration.migrationId, pending.map((row) => String(row.backup_id))]
+      )
+    }
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+
+  // The audit rows are the durable exactly-once evidence. They include
+  // orphaned backups from superseded quiesce attempts even though those ids
+  // no longer fit in the one-current-backup-per-volume migration rows.
+  const rows = await queryRows(
+    deps.pool,
+    `select resource_id, details->>'volumeId' as volume_id
+       from plane_audit_events
+      where action='backup.volume.unprotect'
+        and details->>'reason'='container-migration-rollback'
+        and details->>'migrationId'=$1
+      order by resource_id`,
+    [migration.migrationId]
+  )
+  return rows.map((row) => ({
+    volumeId: String(row.volume_id),
+    backupId: String(row.resource_id),
+  }))
+}
+
+function rollbackFrozenEvidenceFailure(
+  migration: ContainerMigrationRecord,
+  evidence: MigrationShadowEvidence
+): ContainerMigrationStepResult | null {
+  if (evidence.activeDeploymentId === migration.deploymentId) return null
+  return conflictResult(
+    'MIGRATION_ROLLBACK_ACTIVE_DEPLOYMENT_CHANGED',
+    'the frozen deployment is no longer the canonical active deployment',
+    {
+      frozenDeploymentId: migration.deploymentId,
+      activeDeploymentId: evidence.activeDeploymentId,
+    }
+  )
+}
 
 async function executeRollback(
   deps: ContainerMigrationTargetExecutorDeps,
@@ -768,12 +1056,32 @@ async function executeRollback(
       { retryable: false }
     )
   }
+
+  const supersededOperations = await supersedeMigrationDataOperations(deps, migration)
+  let evidence: MigrationShadowEvidence
+  try {
+    evidence = await loadFrozenEvidence(deps, migration, { requireTarget: false })
+  } catch (error) {
+    const failure = evidenceFailure(error)
+    if (failure) return failure
+    throw error
+  }
+  const frozenFailure = rollbackFrozenEvidenceFailure(migration, evidence)
+  if (frozenFailure) return frozenFailure
   const baseOutput: ContainerMigrationJsonObject = {
     rollbackOriginState: origin,
+    sourceRestartMode: 'in-place',
     targetVolumes: 'retained',
+    retainedTargetVolumes: evidence.volumes.map((volume) => ({
+      volumeId: volume.volumeId,
+      volumeName: volume.name,
+      mountPath: volume.mountPath,
+    })),
+    supersededOperations,
   }
 
   let targetShadow = 'never-deployed'
+  let targetEvidence: ContainerMigrationJsonObject = {}
   if (TARGET_SHADOW_ORIGINS.has(origin)) {
     targetShadow = 'removing'
     const ensured = await ensureCellPublication(
@@ -814,15 +1122,16 @@ async function executeRollback(
         publication.revision
       )
     }
+    const targetReportRevision = await containerStatusRevision(deps.pool, migration.targetCellId)
     const targetRuntime = await runtimeForCell(
       deps.pool,
       migration.containerId,
       migration.targetCellId
     )
     if (
-      targetRuntime &&
-      targetRuntime.deploymentId === migration.deploymentId &&
-      targetRuntime.readyReplicas > 0
+      targetReportRevision == null ||
+      targetReportRevision < publication.revision ||
+      targetRuntime
     ) {
       return pendingResult(
         { ...baseOutput, waiting: 'target-no-running-evidence' },
@@ -831,6 +1140,24 @@ async function executeRollback(
       )
     }
     targetShadow = 'removed'
+    const priorOutput = context.resumption?.output ?? {}
+    const priorPublicationRevision = integerField(priorOutput.targetPublicationRevision)
+    const priorStatusRevision = integerField(priorOutput.targetStatusRevision)
+    targetEvidence =
+      priorPublicationRevision === publication.revision &&
+      priorOutput.targetPayloadDigest === publication.payloadDigest &&
+      priorStatusRevision !== null &&
+      priorStatusRevision >= publication.revision
+        ? {
+            targetPublicationRevision: priorPublicationRevision,
+            targetPayloadDigest: publication.payloadDigest,
+            targetStatusRevision: priorStatusRevision,
+          }
+        : {
+            targetPublicationRevision: publication.revision,
+            targetPayloadDigest: publication.payloadDigest,
+            targetStatusRevision: targetReportRevision,
+          }
   }
 
   // Quiescing stops the source and keeps it stopped through data move and
@@ -853,6 +1180,7 @@ async function executeRollback(
   const sourcePublication = ensuredSource
   const sourceOutput: ContainerMigrationJsonObject = {
     ...baseOutput,
+    ...targetEvidence,
     targetShadow,
     sourcePublicationRevision: sourcePublication.revision,
     sourcePayloadDigest: sourcePublication.payloadDigest,
@@ -862,14 +1190,21 @@ async function executeRollback(
     migration.containerId,
     migration.teamId
   )
-  if (!entry || entry.stopped === true) {
+  const entryDeploymentId = String(entry?.deploymentId ?? '')
+  if (!entry || entry.stopped === true || entryDeploymentId !== migration.deploymentId) {
     if (sourcePublication.ackStatus === 'APPLIED') {
       return failedResult(
         'MIGRATION_ROLLBACK_SOURCE_MISSING',
-        entry
-          ? 'the applied source publication still stops the container'
-          : 'the applied source publication does not carry the container',
-        { publicationRevision: sourcePublication.revision },
+        !entry
+          ? 'the applied source publication does not carry the container'
+          : entry.stopped === true
+            ? 'the applied source publication still stops the container'
+            : 'the applied source publication does not restore the frozen deployment',
+        {
+          publicationRevision: sourcePublication.revision,
+          frozenDeploymentId: migration.deploymentId,
+          publicationDeploymentId: entryDeploymentId || null,
+        },
         {
           publicationCellId: migration.sourceCellId,
           publicationRevision: sourcePublication.revision,
@@ -889,17 +1224,20 @@ async function executeRollback(
       sourcePublication.revision
     )
   }
+  const sourceReportRevision = await containerStatusRevision(deps.pool, migration.sourceCellId)
   const sourceRuntime = await runtimeForCell(
     deps.pool,
     migration.containerId,
     migration.sourceCellId
   )
-  const entryDeploymentId = String(entry.deploymentId ?? '')
   if (
+    sourceReportRevision == null ||
+    sourceReportRevision < sourcePublication.revision ||
     !sourceRuntime ||
     sourceRuntime.error ||
-    sourceRuntime.deploymentId !== entryDeploymentId ||
-    sourceRuntime.desiredReplicas <= 0 ||
+    sourceRuntime.stopped === true ||
+    sourceRuntime.deploymentId !== migration.deploymentId ||
+    sourceRuntime.desiredReplicas !== evidence.spec.replicas ||
     sourceRuntime.readyReplicas !== sourceRuntime.desiredReplicas
   ) {
     return pendingResult(
@@ -908,15 +1246,19 @@ async function executeRollback(
       sourcePublication.revision
     )
   }
+  const releasedBackupProtections = await releaseMigrationBackupProtection(deps, migration)
   return {
     status: 'DONE',
     output: {
       ...sourceOutput,
-      sourceDeploymentId: entryDeploymentId,
+      releasedBackupProtections,
+      sourceDeploymentId: migration.deploymentId,
       sourceRuntime: {
         deploymentId: sourceRuntime.deploymentId,
         desiredReplicas: sourceRuntime.desiredReplicas,
         readyReplicas: sourceRuntime.readyReplicas,
+        stopped: sourceRuntime.stopped,
+        statusRevision: sourceReportRevision,
       },
     },
     publicationCellId: migration.sourceCellId,

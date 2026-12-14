@@ -69,6 +69,8 @@ export interface MigrationShadowEvidence {
   containerName: string
   /** Canonical placement cell at load time (source before cutover, target after). */
   containerCellId: string
+  /** Canonical active deployment at load time; rollback requires it to be the frozen one. */
+  activeDeploymentId: string | null
   spec: ContainerSpec
   secretMeta: ContainerMigrationEnvSecretMeta
   volumes: FrozenVolume[]
@@ -125,11 +127,12 @@ function sameEnvVars(
 export async function loadFrozenEvidence(
   deps: ContainerMigrationTargetExecutorDeps,
   migration: ContainerMigrationRecord,
-  options: { allowTargetPlacement?: boolean } = {}
+  options: { allowTargetPlacement?: boolean; requireTarget?: boolean } = {}
 ): Promise<MigrationShadowEvidence> {
   const [row] = await queryRows(
     deps.pool,
     `select c.name, c.cluster_id, c.status as container_status, c.deleted_at,
+            c.active_deployment_id,
             d.spec, d.status as deployment_status, d.freeze_state, d.image_digest, d.env_snapshot_id,
             snap.ciphertext, mig.env_secret_meta,
             target.status as target_status, target.capabilities as target_capabilities
@@ -165,9 +168,10 @@ export async function loadFrozenEvidence(
       'MIGRATION_PLACEMENT_CHANGED',
       'canonical placement changed before cutover'
     )
-  if (row.target_status == null)
+  const requireTarget = options.requireTarget !== false
+  if (requireTarget && row.target_status == null)
     throw new EvidenceError('MIGRATION_TARGET_MISSING', 'target cell is missing', 'infrastructure')
-  if (String(row.target_status ?? 'ACTIVE') !== 'ACTIVE')
+  if (requireTarget && String(row.target_status ?? 'ACTIVE') !== 'ACTIVE')
     throw new EvidenceError(
       'MIGRATION_TARGET_INACTIVE',
       `target cell is ${String(row.target_status)}`,
@@ -282,6 +286,7 @@ export async function loadFrozenEvidence(
     migration,
     containerName: String(row.name),
     containerCellId: placementCellId,
+    activeDeploymentId: row.active_deployment_id == null ? null : String(row.active_deployment_id),
     spec,
     secretMeta,
     volumes,

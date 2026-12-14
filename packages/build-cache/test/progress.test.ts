@@ -26,7 +26,7 @@ function vertex(
 }
 
 describe('BuildKit rawjson progress parser', () => {
-  it('counts completed instruction hits and misses while excluding internal and exporter vertices', () => {
+  it('counts completed instruction hits and misses while excluding internal, base-image and exporter vertices', () => {
     const raw = [
       event({
         vertexes: [vertex('sha256:in', '[internal] load build definition from Dockerfile')],
@@ -50,8 +50,11 @@ describe('BuildKit rawjson progress parser', () => {
           }),
         ],
       }),
-      event({ vertexes: [vertex('sha256:copy', '[2/3] COPY . /app', { completed: true })] }),
+      event({
+        vertexes: [vertex('sha256:copy', '[2/3] COPY . /app', { cached: true, completed: true })],
+      }),
       event({ vertexes: [vertex('sha256:run', '[3/3] RUN npm run build', { started: true })] }),
+      event({ vertexes: [vertex('sha256:run', '[3/3] RUN npm run build', { completed: true })] }),
       event({ vertexes: [vertex('sha256:export', 'exporting to image', { completed: true })] }),
     ].join('')
 
@@ -150,7 +153,9 @@ describe('BuildKit rawjson progress parser', () => {
   })
 
   it('classifies numbered and instruction-shaped cacheable vertices', () => {
-    expect(isBuildKitCacheableVertexName('[1/2] FROM docker.io/library/alpine')).toBe(true)
+    // BuildKit never reports the base-image source as CACHED.
+    expect(isBuildKitCacheableVertexName('[1/2] FROM docker.io/library/alpine')).toBe(false)
+    expect(isBuildKitCacheableVertexName('FROM node:22-alpine AS deps')).toBe(false)
     expect(isBuildKitCacheableVertexName('[stage-1 2/2] RUN npm test')).toBe(true)
     expect(isBuildKitCacheableVertexName('COPY package.json ./')).toBe(true)
     expect(isBuildKitCacheableVertexName('[internal] load build context')).toBe(false)

@@ -23,7 +23,10 @@ import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { driveContainerMigrationOnce } from './containerMigrationDriver.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
 import { seedExistingContainerMigrationForTest } from './containerMigrationTestUtils.js'
-import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
+import {
+  createContainerMigrationCutoverExecutors,
+  MIGRATION_ROLLBACK_SUPERSEDED_ERROR,
+} from './containerMigrationCutover.js'
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 
@@ -207,7 +210,7 @@ maybe('container migration quiesce e2e', () => {
 
   async function migrationBackups(migrationId: string) {
     const { rows } = await pool.query(
-      `select id, volume_id, status, protected, protected_by
+      `select id, volume_id, status, error, op_id, protected, protected_by
          from plane_volume_backups
         where kind='migration'
           and container_id=(select container_id from plane_container_migrations where migration_id=$1)
@@ -267,6 +270,7 @@ maybe('container migration quiesce e2e', () => {
             containerExec: true,
             containerStoppedState: true,
             containerVolumeBackup: true,
+            containerStoppedVolumeArchive: true,
           }),
         ]
       )
@@ -309,6 +313,45 @@ maybe('container migration quiesce e2e', () => {
       .query('delete from plane_backup_destinations where id=$1', [destinationId])
       .catch(() => undefined)
     await pool.end()
+  })
+
+  it('refuses to stop the source when stopped-volume archive is not reported', async () => {
+    const fixture = await createFixture(`qcap${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    await pool.query(
+      `update plane_cells set capabilities=capabilities - 'containerStoppedVolumeArchive'
+        where cell_id=$1`,
+      [source]
+    )
+    try {
+      const refused = await drive(fixture.migrationId)
+      expect(refused).toMatchObject({
+        kind: 'conflict',
+        state: 'quiescing',
+        stepKey: 'quiescing',
+        code: 'MIGRATION_SOURCE_INCAPABLE',
+      })
+      expect(
+        (
+          await pool.query('select status from plane_containers where container_id=$1', [
+            fixture.containerId,
+          ])
+        ).rows[0].status
+      ).toBe('ACTIVE')
+      expect(
+        await publicationByCausePrefix(
+          source,
+          `CONTAINER_MIGRATION_QUIESCE:${fixture.migrationId}:`
+        )
+      ).toHaveLength(0)
+      expect(await migrationBackups(fixture.migrationId)).toHaveLength(0)
+    } finally {
+      await pool.query(
+        `update plane_cells set capabilities=capabilities || '{"containerStoppedVolumeArchive":true}'::jsonb
+          where cell_id=$1`,
+        [source]
+      )
+    }
   })
 
   it('stops the source, takes one protected final backup per volume and resumes without duplicates', async () => {
@@ -443,6 +486,100 @@ maybe('container migration quiesce e2e', () => {
       .standaloneContainers.find((container: any) => container.containerId === fixture.containerId)
     expect(shadow).toMatchObject({ deploymentId: fixture.deploymentId })
     expect(shadow.stopped).toBeUndefined()
+  })
+
+  it('rollback supersedes in-flight migration backups before restarting the source', async () => {
+    const fixture = await createFixture(`qrb${suffix}`)
+    await quiesceUntilBackupsAreMinted(fixture)
+    const backups = await migrationBackups(fixture.migrationId)
+    expect(backups).toHaveLength(2)
+    expect(backups.every((backup) => backup.status === 'PENDING')).toBe(true)
+    for (const backup of backups) {
+      await pool.query(
+        `update plane_volume_backups
+            set bytes=1024, sha256=$2, upload_completed_at=now()
+          where id=$1`,
+        [backup.id, sha256(`late-backup:${backup.id}`)]
+      )
+    }
+
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      {}
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(rollback.body.data.migration.rollbackOriginState).toBe('quiescing')
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    const expired = await migrationBackups(fixture.migrationId)
+    expect(expired.every((backup) => backup.status === 'EXPIRED')).toBe(true)
+    expect(expired.every((backup) => backup.error === MIGRATION_ROLLBACK_SUPERSEDED_ERROR)).toBe(
+      true
+    )
+    const ops = await pool.query(
+      `select id, seq, status, error from plane_cell_ops where id=any($1::text[]) order by id`,
+      [expired.map((backup) => backup.op_id)]
+    )
+    expect(ops.rows).toHaveLength(2)
+    expect(ops.rows.every((op) => op.status === 'EXPIRED')).toBe(true)
+    expect(ops.rows.every((op) => op.error === MIGRATION_ROLLBACK_SUPERSEDED_ERROR)).toBe(true)
+
+    const lateBackup = expired[0]
+    const lateOp = ops.rows.find((op) => op.id === lateBackup.op_id)
+    const lateAck = await call('POST', `/api/internal/clusters/${source}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(lateOp.seq),
+          status: 'DONE',
+          result: {
+            bytes: 1024,
+            sha256: sha256(`late-backup:${lateBackup.id}`),
+            stoppedContainer: false,
+            durationMs: 10,
+          },
+        },
+      ],
+    })
+    expect(lateAck.status, JSON.stringify(lateAck.body)).toBe(200)
+    expect(lateAck.body.data).toEqual({ acked: 0, malformed: 0 })
+    expect(
+      (await migrationBackups(fixture.migrationId)).every((backup) => backup.status === 'EXPIRED')
+    ).toBe(true)
+    const volumeEvidence = await pool.query(
+      `select backup_status from plane_container_migration_volumes
+        where migration_id=$1 order by volume_id`,
+      [fixture.migrationId]
+    )
+    expect(volumeEvidence.rows.map((row) => row.backup_status)).toEqual(['EXPIRED', 'EXPIRED'])
+
+    const [startPublication] = await publicationByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    expect(startPublication).toBeTruthy()
+    await ackPublication(source, startPublication)
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+    const step = await pool.query(
+      `select output from plane_container_migration_steps
+        where migration_id=$1 and step_key='rolling-back' order by attempt desc limit 1`,
+      [fixture.migrationId]
+    )
+    expect(step.rows[0].output).toMatchObject({
+      rollbackOriginState: 'quiescing',
+      sourceRestartMode: 'in-place',
+      targetVolumes: 'retained',
+    })
+    expect(step.rows[0].output.supersededOperations.backups).toHaveLength(2)
+    expect(step.rows[0].output.supersededOperations.restores).toEqual([])
   })
 
   it('keeps the stopped source restartable when the final backup fails', async () => {

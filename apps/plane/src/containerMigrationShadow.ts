@@ -25,6 +25,15 @@ export const CONTAINER_MIGRATION_TARGET_SHADOW_STATES = [
  * entry. */
 export const CONTAINER_MIGRATION_SOURCE_SHADOW_STATES = ['cutover', 'done'] as const
 
+/** States in which target-cell runtime/report evidence still belongs to the
+ * migration. This is wider than the desired-state shadow set on purpose:
+ * `rolling-back` must keep accepting target evidence while it proves the
+ * shadow is gone, without projecting the shadow again. */
+export const CONTAINER_MIGRATION_TARGET_EVIDENCE_STATES = [
+  ...CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+  'rolling-back',
+] as const
+
 /** States in which the target may receive registry credentials for pre-pull. */
 export const CONTAINER_MIGRATION_TARGET_REGISTRY_STATES = [
   'planned',

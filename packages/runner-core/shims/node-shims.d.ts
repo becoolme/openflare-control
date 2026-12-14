@@ -37,12 +37,31 @@ declare module 'node:fs/promises' {
     uid: number
     mode: number
     size: number
+    dev: number
+  }>
+  export function statfs(path: string): Promise<{
+    bsize: number
+    frsize: number
+    blocks: number
+    bfree: number
+    bavail: number
+    files: number
+    ffree: number
   }>
   export function mkdir(
     path: string,
     options?: { recursive?: boolean; mode?: number }
   ): Promise<unknown>
   export function mkdtemp(prefix: string): Promise<string>
+  export function open(
+    path: string,
+    flags: string
+  ): Promise<{
+    writeFile(data: string | Uint8Array): Promise<void>
+    sync(): Promise<void>
+    close(): Promise<void>
+  }>
+  export function unlink(path: string): Promise<void>
   export function readdir(path: string): Promise<string[]>
   export function readdir(
     path: string,
@@ -60,9 +79,14 @@ declare module 'node:fs/promises' {
     data: string | Uint8Array,
     options?: { mode?: number }
   ): Promise<void>
-  export function stat(
-    path: string
-  ): Promise<{ isDirectory(): boolean; isFile(): boolean; mode: number; size: number; uid: number }>
+  export function stat(path: string): Promise<{
+    isDirectory(): boolean
+    isFile(): boolean
+    mode: number
+    size: number
+    uid: number
+    dev: number
+  }>
   export function symlink(target: string, path: string, type?: string): Promise<void>
 }
 

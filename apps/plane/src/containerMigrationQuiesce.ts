@@ -12,11 +12,11 @@
  * restartable; rollback compensates by flipping the canonical status back and
  * publishing the ordinary running desired state.
  */
-import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import type { OfCellCapabilities } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
 import { ensureCellPublication } from './containerMigrationCutover.js'
+import { migrationBackupId, migrationBackupOpId } from './containerMigrationOperationIds.js'
 import {
   type ContainerMigrationJsonObject,
   type ContainerMigrationRecord,
@@ -73,25 +73,7 @@ function queryRows(pool: Pool, sql: string, params: unknown[] = []): Promise<Row
   return pool.query(sql, params).then((result) => result.rows as Row[])
 }
 
-function hashHex(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
-}
-
-/** Stable per-attempt backup identity: a rediscovered attempt attaches to the
- * same backup row/op instead of uploading a second archive. */
-export function migrationBackupId(idempotencyKey: string, volumeId: string): string {
-  return `vbk_${hashHex(`${idempotencyKey}:backup:${volumeId}`).slice(0, 20)}`
-}
-
-/** UUID-shaped stable op id for the same reason. */
-export function migrationBackupOpId(idempotencyKey: string, volumeId: string): string {
-  const hex = hashHex(`${idempotencyKey}:backup-op:${volumeId}`)
-  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16)
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(
-    17,
-    20
-  )}-${hex.slice(20, 32)}`
-}
+export { migrationBackupId, migrationBackupOpId }
 
 function protectionActor(migrationId: string): string {
   return `${DRIVER_ACTOR}:${migrationId}`
@@ -630,6 +612,11 @@ async function executeQuiesce(
     return conflictResult(
       'MIGRATION_SOURCE_INCAPABLE',
       'the source cell lacks capability: containerVolumeBackup'
+    )
+  if (evidence.volumes.length > 0 && caps.containerStoppedVolumeArchive !== true)
+    return conflictResult(
+      'MIGRATION_SOURCE_INCAPABLE',
+      'the source cell lacks capability: containerStoppedVolumeArchive'
     )
 
   const stopped = await ensureSourceStopped(deps.pool, migration)

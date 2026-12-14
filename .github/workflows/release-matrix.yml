@@ -275,6 +275,13 @@ jobs:
             "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
           sudo chown -R 1000:1000 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
             "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          # The git-runner process is root and refuses a workspace root that is
+          # not its own mode-0700 directory. Without an explicit source the host
+          # daemon would create the default bind source 0755, as the installer
+          # otherwise would not, so pre-create it like the installer does. The
+          # same absolute path is used inside the runner (Docker-in-Docker).
+          install -d -m 0700 "$OPENFLARE_CONFIG_ROOT/git-runner-workspace"
+          sudo chown root:root "$OPENFLARE_CONFIG_ROOT/git-runner-workspace"
           {
             echo "OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
             echo "OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
@@ -283,6 +290,8 @@ jobs:
             echo "OPENFLARE_BUILD_PIPELINE_CA_SOURCE=$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt"
             echo "OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_CONFIG_ROOT/build-runner-workspace"
             echo "OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+            echo "OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_CONFIG_ROOT/git-runner-workspace"
+            echo "GIT_RUNNER_WORKSPACE_ROOT=$OPENFLARE_CONFIG_ROOT/git-runner-workspace"
           } >> "$GITHUB_ENV"
           # The cell runs in the host network namespace: resolve the lane
           # registry hostname to the shim's published loopback port and
@@ -331,6 +340,16 @@ jobs:
           pull_with_retries node:22-alpine
           pull_with_retries "$(grep -o 'moby/buildkit:[^'"'"']*' apps/build-runner/lib/buildkit.mjs | head -n 1)"
           docker compose pull build-registry-upstream
+      - name: Export the pinned of CLI commit for the git-runner source build
+        # The dev overlay builds git-runner from source (the release tag is
+        # not published while this gate runs) and its Dockerfile needs the
+        # same exact CLI pin the release image build uses. The lock file is
+        # data: read the one assignment instead of running a release script.
+        run: |
+          set -euo pipefail
+          commit=$(sed -n "s/^OPENFLARE_CLI_COMMIT='\([0-9a-f]\{40\}\)'$/\1/p" scripts/release/openflare-cli-lock.env)
+          [ -n "$commit" ] || { echo 'no exact OPENFLARE_CLI_COMMIT in the CLI lock' >&2; exit 1; }
+          echo "OPENFLARE_CLI_COMMIT=$commit" >> "$GITHUB_ENV"
       - run: docker compose up -d --build
       - name: Real build pipeline e2e
         run: node scripts/e2e-build-pipeline.mjs
@@ -369,6 +388,10 @@ jobs:
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-config
       OF_CELL_ID: aio-e2e
+      # Keep cell-router's upgrade hold on, but short: the multi-cell routing
+      # check wires a dead endpoint and waits for the held request to expire
+      # into 503 + Retry-After, which must fit inside its per-request timeout.
+      OPENFLARE_EDGE_UPSTREAM_HOLD_MS: '2000'
       # Release validation exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.contract-matrix.yml

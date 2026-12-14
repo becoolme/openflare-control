@@ -36,15 +36,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+// FROM is deliberately absent: BuildKit resolves the base image on every
+// solve and reports that vertex as DONE, never CACHED, even when every later
+// layer is reused. Counting it would cap an unchanged rebuild below 100%.
 const INSTRUCTION =
-  /^(FROM|RUN|COPY|ADD|WORKDIR|ENV|ARG|EXPOSE|USER|VOLUME|ENTRYPOINT|CMD|LABEL|HEALTHCHECK|SHELL|STOPSIGNAL)\b/
+  /^(RUN|COPY|ADD|WORKDIR|ENV|ARG|EXPOSE|USER|VOLUME|ENTRYPOINT|CMD|LABEL|HEALTHCHECK|SHELL|STOPSIGNAL)\b/
 const NUMBERED_STEP = /^\[(?:[^\]\s]+\s+)?\d+\/\d+\]\s+(\S+)/
 
 /**
  * Whether a completed BuildKit vertex represents a cacheable Dockerfile
  * instruction. BuildKit's bookkeeping vertices (`[internal] load ...`, image
- * resolution, exporter and naming vertices) are not instructions and would
- * otherwise make the user-facing hit ratio systematically misleading.
+ * resolution, exporter and naming vertices) and the base-image `FROM` source
+ * are not cacheable build steps and would otherwise make the user-facing hit
+ * ratio systematically misleading.
  */
 export function isBuildKitCacheableVertexName(name: string): boolean {
   const trimmed = name.trim()

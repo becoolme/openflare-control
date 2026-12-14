@@ -97,6 +97,17 @@ export function loadConfig(env = process.env) {
   // is the only way to accept that trade-off, and it must be explicit.
   const allowPlaintext = booleanFlag(env.BACKUP_ALLOW_PLAINTEXT, 'BACKUP_ALLOW_PLAINTEXT')
 
+  // Group that may read finished artifacts: the plane's, so it can stream
+  // downloads from its read-only mount of the backup volume. Unset keeps
+  // artifacts readable by the runner alone.
+  const artifactGid = integerInRange(
+    env.BACKUP_ARTIFACT_GID,
+    'BACKUP_ARTIFACT_GID',
+    null,
+    0,
+    2 ** 31 - 2
+  )
+
   return {
     planeUrl,
     backupToken,
@@ -104,6 +115,7 @@ export function loadConfig(env = process.env) {
     stateDir,
     ageRecipients,
     allowPlaintext,
+    artifactGid,
     ageBin: env.BACKUP_AGE_BIN || 'age',
     pg: {
       host: env.PGHOST ?? 'postgres',

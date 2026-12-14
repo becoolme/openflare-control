@@ -77,6 +77,7 @@ import {
 } from './tlsProbe.js'
 import { addressGuardFor } from './outboundUrl.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import { sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
 import { createTlsProbeLimiter } from './tlsProbeLimiter.js'
 import { smtpConfigFromEnv } from './notifications/email.js'
 import {
@@ -674,6 +675,9 @@ const settingsTimer = setInterval(async () => {
   }
 }, 5000)
 settingsTimer.unref()
+const defaultWorkerDomain = process.env.PLANE_DEFAULT_WORKER_DOMAIN
+const previewDomain = process.env.PLANE_PREVIEW_DOMAIN?.trim().toLowerCase()
+const reservedWorkerLabels = parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS)
 const app = createApp({
   runtimeSettings,
   metrics,
@@ -691,13 +695,11 @@ const app = createApp({
   errorExporter,
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
-  defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
+  defaultWorkerDomain,
   // Zone for pull request previews (`pr-<n>--<worker>.<zone>`); defaults to
   // the worker domain. Previews also need per-project opt-in.
-  ...(process.env.PLANE_PREVIEW_DOMAIN?.trim()
-    ? { previewDomain: process.env.PLANE_PREVIEW_DOMAIN.trim().toLowerCase() }
-    : {}),
-  reservedWorkerLabels: parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS),
+  ...(previewDomain ? { previewDomain } : {}),
+  reservedWorkerLabels,
   store,
   pool,
   advisoryLockTimeoutMs: dbPoolConfig.advisoryLockTimeoutMs,
@@ -750,6 +752,35 @@ const app = createApp({
   mcp: parseMcpConfig(),
   advisories,
 })
+
+const sweepR2PublicDomains = async (): Promise<void> => {
+  const report = await sweepLegacyR2PublicDomainClaims({
+    pool,
+    signing,
+    defaultWorkerDomain,
+    reservedWorkerLabels,
+    onError: (error, cellId) => {
+      reportError(error, {
+        exporter: errorExporter,
+        context: { principalType: 'cell', principalId: cellId },
+      })
+    },
+  })
+  if (report.candidates > 0 || report.failed > 0) {
+    logPlaneEvent(report.failed > 0 ? 'warn' : 'info', 'R2 public domain verification sweep', {
+      details: { ...report },
+    })
+  }
+}
+await runPlaneJob('r2-public-domain-verification-sweep', sweepR2PublicDomains, {
+  intervalMs: DEFAULT_JOB_SWEEP_MS,
+})
+const r2PublicDomainSweepTimer = setInterval(() => {
+  void runPlaneJob('r2-public-domain-verification-sweep', sweepR2PublicDomains, {
+    intervalMs: DEFAULT_JOB_SWEEP_MS,
+  })
+}, DEFAULT_JOB_SWEEP_MS)
+r2PublicDomainSweepTimer.unref()
 
 if (!imageBuilds.enabled) {
   // Best-effort housekeeping: a row this sweep cannot make terminal must not
@@ -1204,6 +1235,7 @@ const shutdown = async (signal: string): Promise<void> => {
   tableGrowthSampler?.stop()
   imageBuildQueueSampler.stop()
   clearInterval(settingsTimer)
+  clearInterval(r2PublicDomainSweepTimer)
   retentionSweeper.stop()
   jobSweeper.stop()
   advisories.stop()

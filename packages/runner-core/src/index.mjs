@@ -1,4 +1,5 @@
 export * from './errors.mjs'
+export * from './filesystemUsage.mjs'
 export * from './job.mjs'
 export * from './logTail.mjs'
 export * from './process.mjs'

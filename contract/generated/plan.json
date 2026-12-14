@@ -2605,7 +2605,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) before the creation capability refusal."
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
@@ -8083,6 +8083,30 @@
           },
           "evidence": "packages/control/test/bindingParity.test.ts asserts the wire fields are emitted only at non-defaults and bounds-checked; apps/plane/src/versionFields.e2e.test.ts exercises the version body schema",
           "io": "body"
+        },
+        {
+          "operation": "observability.operations",
+          "method": "GET",
+          "path": "/api/v1/observability/operations",
+          "fields": [
+            "apiKey",
+            "before",
+            "cell",
+            "kind",
+            "limit",
+            "resource",
+            "since",
+            "status",
+            "team",
+            "until"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "pinned-protocol",
+            "ref": "apps/plane/src/admin/observability.ts"
+          },
+          "evidence": "apps/plane/src/observabilityOperations.e2e.test.ts exercises the real endpoint against Postgres, including resource/kind/status/API-key/time filters and cursor pagination",
+          "io": "query"
         }
       ],
       "responseCoverage": [
@@ -8174,6 +8198,38 @@
             "ref": "apps/plane/src/admin/observability.ts"
           },
           "evidence": "apps/plane/src/adminRoutes.test.ts exercises the settings endpoint against the SQLite logstore; apps/plane/src/logstore.test.ts covers the env parsing"
+        },
+        {
+          "operation": "observability.operations",
+          "method": "GET",
+          "path": "/api/v1/observability/operations",
+          "fields": [
+            "hasMore",
+            "nextCursor",
+            "operations[].cellId",
+            "operations[].createdAt",
+            "operations[].error",
+            "operations[].expiresAt",
+            "operations[].finishedAt",
+            "operations[].id",
+            "operations[].kind",
+            "operations[].latencyMs",
+            "operations[].resource.id",
+            "operations[].resource.name",
+            "operations[].resource.type",
+            "operations[].status",
+            "operations[].submitter.id",
+            "operations[].submitter.kind",
+            "operations[].submitter.label",
+            "operations[].target.*",
+            "operations[].teamId"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "pinned-protocol",
+            "ref": "apps/plane/src/admin/observability.ts"
+          },
+          "evidence": "apps/plane/src/observabilityOperations.e2e.test.ts asserts the real response shape, submitter identity, latency, redacted targets and scoped key-name visibility through the management API"
         }
       ],
       "file": "observability-api.v1.json"
@@ -9878,7 +9934,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs), verifies that a stopped container on a cell without containerStoppedVolumeArchive is refused before a backup row or cell op exists, and verifies that the same backup is accepted once the cell reports that capability."
         },
         {
           "operation": "backups.volumes.history",
@@ -11301,7 +11357,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4103,
+    "generatedCases": 4142,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -11397,6 +11453,18 @@
         "surface": "zod-operation-query",
         "operation": "GET /api/v1/observability/logs/stats",
         "path": "workers",
+        "reason": "union requires a semantic union fixture"
+      },
+      {
+        "surface": "zod-operation-query",
+        "operation": "GET /api/v1/observability/operations",
+        "path": "cell",
+        "reason": "union requires a semantic union fixture"
+      },
+      {
+        "surface": "zod-operation-query",
+        "operation": "GET /api/v1/observability/operations",
+        "path": "team",
         "reason": "union requires a semantic union fixture"
       },
       {
@@ -66946,6 +67014,2125 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.apiKey.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "apiKey",
+      "derivedField": {
+        "path": "apiKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.apiKey.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "apiKey",
+      "derivedField": {
+        "path": "apiKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.apiKey.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "apiKey",
+      "derivedField": {
+        "path": "apiKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.apiKey.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "apiKey",
+      "derivedField": {
+        "path": "apiKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.apiKey.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "apiKey",
+      "derivedField": {
+        "path": "apiKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.apiKey.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "apiKey",
+      "derivedField": {
+        "path": "apiKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.apiKey.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "apiKey",
+      "derivedField": {
+        "path": "apiKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.before.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.before.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.before.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.before.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.before.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.before.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.before.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.kind.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "KV_GET",
+            "KV_PUT",
+            "KV_DELETE",
+            "KV_LIST",
+            "KV_BULK_PUT",
+            "KV_BULK_DELETE",
+            "R2_LIST",
+            "R2_HEAD",
+            "R2_GET",
+            "R2_PUT",
+            "R2_DELETE",
+            "EXECUTE",
+            "MIGRATIONS_APPLY",
+            "PROMOTE",
+            "TIME_TRAVEL",
+            "EXPORT",
+            "IMPORT",
+            "DROP",
+            "QUEUE_SEND",
+            "QUEUE_PULL",
+            "QUEUE_ACK",
+            "QUEUE_HTTP_CONFIG"
+          ]
+        },
+        "values": [
+          "KV_GET",
+          "KV_PUT",
+          "KV_DELETE",
+          "KV_LIST",
+          "KV_BULK_PUT",
+          "KV_BULK_DELETE",
+          "R2_LIST",
+          "R2_HEAD",
+          "R2_GET",
+          "R2_PUT",
+          "R2_DELETE",
+          "EXECUTE",
+          "MIGRATIONS_APPLY",
+          "PROMOTE",
+          "TIME_TRAVEL",
+          "EXPORT",
+          "IMPORT",
+          "DROP",
+          "QUEUE_SEND",
+          "QUEUE_PULL",
+          "QUEUE_ACK",
+          "QUEUE_HTTP_CONFIG"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.kind.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "KV_GET",
+            "KV_PUT",
+            "KV_DELETE",
+            "KV_LIST",
+            "KV_BULK_PUT",
+            "KV_BULK_DELETE",
+            "R2_LIST",
+            "R2_HEAD",
+            "R2_GET",
+            "R2_PUT",
+            "R2_DELETE",
+            "EXECUTE",
+            "MIGRATIONS_APPLY",
+            "PROMOTE",
+            "TIME_TRAVEL",
+            "EXPORT",
+            "IMPORT",
+            "DROP",
+            "QUEUE_SEND",
+            "QUEUE_PULL",
+            "QUEUE_ACK",
+            "QUEUE_HTTP_CONFIG"
+          ]
+        },
+        "values": [
+          "KV_GET",
+          "KV_PUT",
+          "KV_DELETE",
+          "KV_LIST",
+          "KV_BULK_PUT",
+          "KV_BULK_DELETE",
+          "R2_LIST",
+          "R2_HEAD",
+          "R2_GET",
+          "R2_PUT",
+          "R2_DELETE",
+          "EXECUTE",
+          "MIGRATIONS_APPLY",
+          "PROMOTE",
+          "TIME_TRAVEL",
+          "EXPORT",
+          "IMPORT",
+          "DROP",
+          "QUEUE_SEND",
+          "QUEUE_PULL",
+          "QUEUE_ACK",
+          "QUEUE_HTTP_CONFIG"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.kind.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "KV_GET",
+            "KV_PUT",
+            "KV_DELETE",
+            "KV_LIST",
+            "KV_BULK_PUT",
+            "KV_BULK_DELETE",
+            "R2_LIST",
+            "R2_HEAD",
+            "R2_GET",
+            "R2_PUT",
+            "R2_DELETE",
+            "EXECUTE",
+            "MIGRATIONS_APPLY",
+            "PROMOTE",
+            "TIME_TRAVEL",
+            "EXPORT",
+            "IMPORT",
+            "DROP",
+            "QUEUE_SEND",
+            "QUEUE_PULL",
+            "QUEUE_ACK",
+            "QUEUE_HTTP_CONFIG"
+          ]
+        },
+        "values": [
+          "KV_GET",
+          "KV_PUT",
+          "KV_DELETE",
+          "KV_LIST",
+          "KV_BULK_PUT",
+          "KV_BULK_DELETE",
+          "R2_LIST",
+          "R2_HEAD",
+          "R2_GET",
+          "R2_PUT",
+          "R2_DELETE",
+          "EXECUTE",
+          "MIGRATIONS_APPLY",
+          "PROMOTE",
+          "TIME_TRAVEL",
+          "EXPORT",
+          "IMPORT",
+          "DROP",
+          "QUEUE_SEND",
+          "QUEUE_PULL",
+          "QUEUE_ACK",
+          "QUEUE_HTTP_CONFIG"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.kind.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "KV_GET",
+            "KV_PUT",
+            "KV_DELETE",
+            "KV_LIST",
+            "KV_BULK_PUT",
+            "KV_BULK_DELETE",
+            "R2_LIST",
+            "R2_HEAD",
+            "R2_GET",
+            "R2_PUT",
+            "R2_DELETE",
+            "EXECUTE",
+            "MIGRATIONS_APPLY",
+            "PROMOTE",
+            "TIME_TRAVEL",
+            "EXPORT",
+            "IMPORT",
+            "DROP",
+            "QUEUE_SEND",
+            "QUEUE_PULL",
+            "QUEUE_ACK",
+            "QUEUE_HTTP_CONFIG"
+          ]
+        },
+        "values": [
+          "KV_GET",
+          "KV_PUT",
+          "KV_DELETE",
+          "KV_LIST",
+          "KV_BULK_PUT",
+          "KV_BULK_DELETE",
+          "R2_LIST",
+          "R2_HEAD",
+          "R2_GET",
+          "R2_PUT",
+          "R2_DELETE",
+          "EXECUTE",
+          "MIGRATIONS_APPLY",
+          "PROMOTE",
+          "TIME_TRAVEL",
+          "EXPORT",
+          "IMPORT",
+          "DROP",
+          "QUEUE_SEND",
+          "QUEUE_PULL",
+          "QUEUE_ACK",
+          "QUEUE_HTTP_CONFIG"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.limit.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 501,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.limit.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.limit.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 500
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 500
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.limit.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.limit.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.limit.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": 100
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.limit.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "not-a-number",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.resource.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "kv",
+            "r2",
+            "d1",
+            "queue"
+          ]
+        },
+        "values": [
+          "kv",
+          "r2",
+          "d1",
+          "queue"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.resource.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "kv",
+            "r2",
+            "d1",
+            "queue"
+          ]
+        },
+        "values": [
+          "kv",
+          "r2",
+          "d1",
+          "queue"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.resource.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "kv",
+            "r2",
+            "d1",
+            "queue"
+          ]
+        },
+        "values": [
+          "kv",
+          "r2",
+          "d1",
+          "queue"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.resource.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "kv",
+            "r2",
+            "d1",
+            "queue"
+          ]
+        },
+        "values": [
+          "kv",
+          "r2",
+          "d1",
+          "queue"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.since.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.since.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.since.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.status.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "status",
+      "derivedField": {
+        "path": "status",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "PENDING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
+        },
+        "values": [
+          "PENDING",
+          "DONE",
+          "FAILED",
+          "EXPIRED"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.status.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "status",
+      "derivedField": {
+        "path": "status",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "PENDING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
+        },
+        "values": [
+          "PENDING",
+          "DONE",
+          "FAILED",
+          "EXPIRED"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.status.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "status",
+      "derivedField": {
+        "path": "status",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "PENDING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
+        },
+        "values": [
+          "PENDING",
+          "DONE",
+          "FAILED",
+          "EXPIRED"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.status.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "status",
+      "derivedField": {
+        "path": "status",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "PENDING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
+        },
+        "values": [
+          "PENDING",
+          "DONE",
+          "FAILED",
+          "EXPIRED"
+        ]
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.until.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.until.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_operations.query.until.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/operations",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "apiKey": "valid",
+        "before": "valid",
+        "kind": "KV_GET",
+        "limit": 1,
+        "resource": "kv",
+        "since": 1,
+        "status": "PENDING",
+        "until": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -349627,6 +351814,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "b53a8df7fca6826b5e666ee7ffc640e19e30c1ca7f5164da4c33bd50fb03d4f6",
-  "planDigest": "846736407eb4c0076c2e19da2c22f19c4ddee88e92b5a567fee6e935a3e7e376"
+  "definitionsDigest": "038ff186217bfdf252c79a79d02d1f9fdd601b4a5a715a03b536539866adbf2e",
+  "planDigest": "1fb0d730f60b190fecd707865157812ba21f791b29a787444c42b4ebc0242bca"
 }

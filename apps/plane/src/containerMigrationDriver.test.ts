@@ -508,7 +508,7 @@ describe('container migration driver', () => {
     })
     expect(rolledBack.state).toBe('rolling-back')
     expect(rolledBack.rollbackOriginState).toBe('verifying')
-    expect(store.events.at(-1)?.event).toMatchObject({
+    expect(store.events.find((entry) => entry.event.kind === 'state')?.event).toMatchObject({
       kind: 'state',
       state: 'rolling-back',
       auditPlatform: true,
@@ -522,6 +522,37 @@ describe('container migration driver', () => {
     expect(outcome).toMatchObject({ kind: 'advanced', from: 'rolling-back', to: 'rolled-back' })
     expect(store.migration.state).toBe('rolled-back')
     expect(store.migration.terminalAt).not.toBeNull()
+  })
+
+  it('terminates the active origin step as ROLLED_BACK when rollback is requested', async () => {
+    const store = new MemoryStore(migrationFixture('quiescing'))
+    const outcome = await driveContainerMigrationOnce(store, 'mig_test', {
+      quiescing: () => ({ status: 'PENDING', output: { waiting: 'volume-backup' } }),
+    })
+    expect(outcome.kind).toBe('pending')
+    expect(store.steps[0]).toMatchObject({ stepKey: 'quiescing', status: 'PENDING' })
+
+    await requestContainerMigrationRollback(store, 'mig_test', {
+      reason: 'operator requested rollback',
+      actorKind: 'member',
+      actorId: 'operator',
+    })
+
+    expect(store.steps[0]).toMatchObject({
+      stepKey: 'quiescing',
+      status: 'ROLLED_BACK',
+      output: { waiting: 'volume-backup' },
+    })
+    expect(store.steps[0]?.finishedAt).not.toBeNull()
+    expect(store.events.at(-1)?.event).toMatchObject({
+      kind: 'step',
+      stepKey: 'quiescing',
+      attempt: 1,
+      status: 'ROLLED_BACK',
+      actorKind: 'member',
+      actorId: 'operator',
+    })
+    expect(store.events.at(-1)?.event.details).toMatchObject({ reason: 'rollback-requested' })
   })
 
   it('confirms cutover from awaiting-cutover and records the endpoint-diff digest', async () => {

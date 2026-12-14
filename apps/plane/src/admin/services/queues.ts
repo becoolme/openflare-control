@@ -6,6 +6,8 @@ import {
   type AdminDeps,
   generatedId,
   opExpiresAt,
+  opSubmitter,
+  opSubmitterValues,
   parse,
   readJson,
   requireTeam,
@@ -148,8 +150,8 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     }
     const opId = randomUUID()
     await deps.pool.query(
-      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,null,$3,'QUEUE_SEND',$4,to_timestamp($5::double precision))`,
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+       values ($1,$2,null,$3,'QUEUE_SEND',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
       [
         opId,
         cell,
@@ -160,6 +162,8 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
           messages,
         },
         body.expiresAt ?? null,
+        queue.team_id,
+        ...opSubmitterValues(opSubmitter(c)),
       ]
     )
     return c.json({ data: { opId, channel: 'cell', messages: messages.length } }, 202)
@@ -295,14 +299,15 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
           throw new OfControlError(409, 'HTTP pull consumer disabled')
         }
         const opId = randomUUID()
+        const submitter = opSubmitter(c)
         const kind = {
           'consumer/http': 'QUEUE_HTTP_CONFIG',
           'messages/pull': 'QUEUE_PULL',
           'messages/ack': 'QUEUE_ACK',
         }[operation]
         await client.query(
-          `insert into plane_cell_ops(id,cell_id,worker_id,resource_key,kind,payload,expires_at)
-           values($1,$2,null,$3,$4,$5,now()+interval '1 hour')`,
+          `insert into plane_cell_ops(id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
+           values($1,$2,null,$3,$4,$5,now()+interval '1 hour',$6,$7,$8,$9)`,
           [
             opId,
             cell,
@@ -321,6 +326,8 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
               tenantId: queue.team_id,
               queueId: id,
             },
+            queue.team_id,
+            ...opSubmitterValues(submitter),
           ]
         )
         await client.query('commit')
@@ -393,7 +400,9 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
           id: queueId,
           tenantId: String(queue.team_id),
         },
-        lockClient
+        lockClient,
+        undefined,
+        opSubmitter(c)
       )
       return c.json(
         { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },

@@ -267,6 +267,8 @@ maybe('container migration target deploy/verify e2e', () => {
             containerTcpPorts: true,
             containerExec: true,
             containerStoppedState: true,
+            containerVolumeBackup: true,
+            containerStoppedVolumeArchive: true,
             containerStopTimeout: true,
           }),
         ]

@@ -91,3 +91,19 @@ describe('PG tenant management scope', () => {
     }
   })
 })
+
+describe('observability scope', () => {
+  it('is its own API-key resource, accepted by the scope schema', () => {
+    expect(API_KEY_RESOURCES).toContain('observability')
+    expect(apiKeyScopeShape.safeParse(['observability:read']).success).toBe(true)
+  })
+
+  it('classifies observability reads without inheriting another resource scope', () => {
+    for (const leaf of ['logs', 'operations', 'tail']) {
+      expect(staticScopeRequirement('GET', ['api', 'v1', 'observability', leaf])).toEqual({
+        type: 'anyOf',
+        scopes: ['observability:read'],
+      })
+    }
+  })
+})

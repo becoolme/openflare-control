@@ -12,10 +12,13 @@ or configured automatic confirmation, the plane-side `cutover` placement
 transaction (container, live volumes, public-TCP release and target
 allocation, source retention arming), stopped source-shadow retention and
 retention-expiry projection cleanup, and the pre-cutover `rolling-back`
-compensation. Public ports are allocated at cutover rather than reserved at
-plan time; allocations that differ from the source port are recorded in the
-cutover step output. Quiescing stops the
-source desired state, waits for an APPLIED source publication and
+compensation. Rollback supersedes active migration-owned backup/restore
+operations (so late ACKs cannot validate an abandoned generation), withdraws
+the target shadow and its render-input secrets, and completes only on fresh
+full-cell source runtime evidence for the frozen deployment. Public ports
+are allocated at cutover rather than reserved at plan time; allocations that
+differ from the source port are recorded in the cutover step output.
+Quiescing stops the source desired state, waits for an APPLIED source publication and
 runner-confirmed stopped status, then mints one protected `migration` backup
 per frozen volume through the pre-deploy backup channel and records each
 backup identity on `plane_container_migration_volumes`. Data move probes
@@ -427,7 +430,8 @@ after success returns the recorded result; it never executes the side effect aga
 
 1. Validate target cell existence, `ACTIVE` status, capabilities, and compatibility. If the
    container has verified route-enabled hostnames, the target must already have at least one
-   registered edge endpoint.
+   registered edge endpoint. A container with volumes is planned only when the source cell reports
+   `containerStoppedVolumeArchive`; otherwise creation is refused before a migration row exists.
 2. Prove with the rollback planner that the frozen version can still run where it is about to
    go — a cached redeploy, a registry re-pull of the pinned digest, or a rebuild from the
    recorded source commit — and that the source container is still present for the in-place

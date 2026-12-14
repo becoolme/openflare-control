@@ -111,6 +111,7 @@ import {
   statsQuery as observabilityStatsQuery,
   fieldsQuery as observabilityFieldsQuery,
   invocationsQuery as observabilityInvocationsQuery,
+  operationsQuery as observabilityOperationsQuery,
   tailQuery as observabilityTailQuery,
 } from '../admin/observability.js'
 
@@ -1827,6 +1828,41 @@ export const contracts: Record<string, OperationContract> = {
       nextCursor: z.string().nullable(),
     }),
   },
+  'GET /api/v1/observability/operations': {
+    summary: 'List management storage operations',
+    description:
+      'Cross-resource KV, R2, D1 and queue operation history. Payload values, message bodies and SQL text are never returned; key and object names are included only when the caller also holds the corresponding kv:read or r2:read scope. Terminal rows follow the plane operation retention (`opsRetentionDays`); expired pending rows are reclaimed after the existing one-day grace.',
+    query: observabilityOperationsQuery,
+    response: z.looseObject({
+      operations: z.array(
+        z.looseObject({
+          id: z.string(),
+          cellId: z.string(),
+          teamId: z.string().nullable(),
+          resource: z.looseObject({
+            type: z.enum(['kv', 'r2', 'd1', 'queue']),
+            id: z.string().nullable(),
+            name: z.string().nullable(),
+          }),
+          kind: z.string(),
+          status: z.enum(['PENDING', 'DONE', 'FAILED', 'EXPIRED']),
+          error: z.string().nullable(),
+          createdAt: timestamp,
+          finishedAt: timestamp,
+          expiresAt: timestamp,
+          latencyMs: z.number().nullable(),
+          submitter: z.looseObject({
+            kind: z.string().nullable(),
+            id: z.string().nullable(),
+            label: z.string().nullable(),
+          }),
+          target: z.record(z.string(), z.unknown()).nullable(),
+        })
+      ),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
   'GET /api/v1/observability/invocations': {
     summary: 'List invocation summaries',
     query: observabilityInvocationsQuery,
@@ -1919,7 +1955,9 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/backups/volumes/:volumeId/run': {
     summary: 'Back up a container volume now',
     description:
-      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / `_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
+      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / ' +
+      '`_STOPPED_UNSUPPORTED` (the container is stopped and the cell lacks containerStoppedVolumeArchive) / ' +
+      '`_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
     body: volumeBackupRunInput,
     bodyOptional: true,
     status: 202,
@@ -3555,7 +3593,9 @@ export const contracts: Record<string, OperationContract> = {
       'the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus ' +
       '`containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and ' +
       '`containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified ' +
-      'hostnames exist, and have no same-name container or source service-binding consumer. The rollback ' +
+      'hostnames exist, and have no same-name container or source service-binding consumer. When the ' +
+      'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive`; otherwise ' +
+      'the request answers 409 `OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`. The rollback ' +
       'planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source ' +
       'container is still present for an in-place restore; otherwise the request answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +
