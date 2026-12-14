@@ -569,17 +569,16 @@ maybe('step-up enforcement e2e', () => {
           )
         ).rows[0].n
       )
+    // An IP-literal https URL passes the SSRF guard with no DNS stub, so
+    // the denied create below would succeed (201 + secret) without step-up.
+    const hookUrl = `https://1.1.1.1/hook-${unique}`
+    const createdIds: string[] = []
     try {
       await pool.query(
         `insert into plane_notification_channels
            (channel_id, team_id, kind, name, url_sealed, secret_sealed)
          values ($1, $2, 'webhook', 'step-up rotate', $3, $4)`,
-        [
-          channelId,
-          team,
-          cipher.encrypt(`https://hooks.example.test/${unique}`),
-          cipher.encrypt(originalSecret),
-        ]
+        [channelId, team, cipher.encrypt(hookUrl), cipher.encrypt(originalSecret)]
       )
       const sealedBefore = await sealedOf()
       const countBefore = await teamChannelCount()
@@ -600,7 +599,7 @@ maybe('step-up enforcement e2e', () => {
       const create = await call('POST', channelsBase, session(token), {
         kind: 'webhook',
         name: 'stale create',
-        url: `https://hooks.example.test/${unique}`,
+        url: hookUrl,
         events: ['deploy.succeeded'],
       })
       expect(create.status, create.text).toBe(403)
@@ -623,6 +622,25 @@ maybe('step-up enforcement e2e', () => {
       expect(rotated.body.data.secret).not.toBe(originalSecret)
       expect(cipher.decrypt(await sealedOf())).toBe(rotated.body.data.secret)
 
+      // Creation works in the window too, returning its secret exactly once.
+      const created = await call('POST', channelsBase, session(token), {
+        kind: 'webhook',
+        name: 'step-up create',
+        url: hookUrl,
+        events: ['deploy.succeeded'],
+      })
+      expect(created.status, created.text).toBe(201)
+      expect(created.body.data.secret).toMatch(/^whsec_/)
+      createdIds.push(String(created.body.data.id))
+      const createdSealed = (
+        await pool.query(
+          'select secret_sealed from plane_notification_channels where channel_id=$1',
+          [created.body.data.id]
+        )
+      ).rows[0].secret_sealed as string
+      expect(cipher.decrypt(createdSealed)).toBe(created.body.data.secret)
+      expect(await teamChannelCount()).toBe(countBefore + 1)
+
       const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
         (e) => e.actor_id === 'master'
       )
@@ -635,7 +653,9 @@ maybe('step-up enforcement e2e', () => {
       expect(JSON.stringify(denied)).not.toContain(originalSecret)
       expect(JSON.stringify(denied)).not.toContain(rotated.body.data.secret)
     } finally {
-      await pool.query('delete from plane_notification_channels where channel_id=$1', [channelId])
+      await pool.query('delete from plane_notification_channels where channel_id = any($1)', [
+        [channelId, ...createdIds],
+      ])
     }
   })
 

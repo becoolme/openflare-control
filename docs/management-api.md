@@ -1374,7 +1374,7 @@ team's channels and, as `deployer`, manage them. For an interactive console
 session, creating a channel and `rotate-secret` are step-up actions in both
 scopes (`notifications.channel.create` / `.rotate_secret` installation-wide,
 `teams.notification_channel.create` / `.rotate_secret` per team), Recommended
-`grace` because the response carries the signing secret. Payload format, signature
+`grace` because the generic-webhook forms return the signing secret. Payload format, signature
 verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
 semantics are covered in [notifications.md](notifications.md).
 
