@@ -548,9 +548,9 @@ describe('Backups → Apps', () => {
 
     await clickHistory(w, 'vol_pg')
     expect(requests).toHaveLength(2)
-    requests[0]!.resolve({ backups: [backup({ id: 'vbk_stale' })] })
+    requests[0]!.reject(new Error('stale history failure'))
     await flushPromises()
-    expect(w.find('[data-backup="vbk_stale"]').exists()).toBe(false)
+    expect(w.get('[data-history]').text()).not.toContain('stale history failure')
     expect(w.get('[data-history]').text()).toContain('Loading…')
 
     requests[1]!.resolve({ backups: [backup({ id: 'vbk_fresh' })] })

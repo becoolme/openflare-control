@@ -148,6 +148,17 @@ function closeHistory() {
 function historyRequestCurrent(volumeId: string, seq: number) {
   return seq === historySeq && historyFor.value?.volumeId === volumeId
 }
+async function fetchHistory(volumeId: string, seq: number) {
+  try {
+    const res = await consoleApi<{ backups: VolumeBackup[] }>(
+      `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}/history`
+    )
+    if (historyRequestCurrent(volumeId, seq)) history.value = res.backups
+  } catch (e) {
+    if (historyRequestCurrent(volumeId, seq))
+      historyError.value = e instanceof Error ? e.message : String(e)
+  }
+}
 function openHistory(v: BackupableVolume) {
   const volumeId = v.volumeId
   const seq = ++historySeq
@@ -155,16 +166,7 @@ function openHistory(v: BackupableVolume) {
   history.value = null
   historyError.value = null
   protectError.value = null
-  void consoleApi<{ backups: VolumeBackup[] }>(
-    `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}/history`
-  )
-    .then((res) => {
-      if (historyRequestCurrent(volumeId, seq)) history.value = res.backups
-    })
-    .catch((e) => {
-      if (historyRequestCurrent(volumeId, seq))
-        historyError.value = e instanceof Error ? e.message : String(e)
-    })
+  void fetchHistory(volumeId, seq)
 }
 
 // ---- protection ----
