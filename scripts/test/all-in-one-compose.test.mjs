@@ -1403,6 +1403,8 @@ test('backup-runner defaults to requiring encryption and maps the explicit opt-o
   const env = source.services['backup-runner'].environment
   assert.equal(env.BACKUP_AGE_RECIPIENTS, '${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}')
   assert.equal(env.BACKUP_ALLOW_PLAINTEXT, '${OPENFLARE_BACKUP_ALLOW_PLAINTEXT:-0}')
+  assert.equal(env.BACKUP_PG_DUMP_TIMEOUT_MS, '${OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS:-3600000}')
+  assert.equal(env.BACKUP_ARCHIVE_TIMEOUT_MS, '${OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS:-21600000}')
 })
 
 test('plane mounts the backup-runner artifact volume at PLANE_BACKUP_DIR (read-only)', () => {

@@ -42,6 +42,10 @@ console Backups →「System」的 _Schedule and retention_ 卡片保存到 plan
 
 在 Backups 页手动删除一条备份同样传播：plane 把 job 行标记为删除墓碑（操作面即刻不可见、不可下载），backup-runner 在下一次保留扫描时消费墓碑——删除本地工件与 `.sha256` 旁文件、删除各异地目的地上的副本，然后才丢弃墓碑行。runner 离线期间墓碑保留，传播在 runner 恢复后补做；plane 永不回答时什么都不删。无工件的失败任务没有可传播的内容，立即硬删除。
 
+## 本地执行超时（部署配置）
+
+`pg_dump` 与 tar/age 打包子进程都有有限的防卡死截止时间，避免一个挂死的子进程永久占住串行 backup-runner。它们是部署级安全边界而不是 console 动态策略：`OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS` 默认 3,600,000 ms（1 小时），`OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS` 默认 21,600,000 ms（6 小时），允许范围都是 1 秒到 24 小时。确实需要更长时间的超大型安装可以在 `.env` 中调大；修改后必须通过 Compose 重新创建 `backup-runner` 容器才生效，普通 `restart` 不会刷新容器环境变量。
+
 ## 异地副本（可选，数据库动态配置）
 
 目的地不是环境变量——它们是 plane 数据库里的行，通过 console Backups 页或 `POST /api/v1/backup-destinations` 管理：

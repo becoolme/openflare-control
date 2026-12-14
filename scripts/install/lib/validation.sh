@@ -150,6 +150,18 @@ validate_scale_zero_inputs_or_die() {
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=$((10#$OPENFLARE_SCALE_TO_ZERO_IDLE_MS))
 }
 
+validate_backup_timeout_inputs_or_die() {
+  local name value
+  for name in OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS; do
+    value=${!name}
+    [[ $value =~ ^[0-9]{1,9}$ ]] || \
+      die_input 'E_BACKUP_TIMEOUT_INPUT' "$name must be an integer number of milliseconds"
+    ((10#$value >= 1000 && 10#$value <= 86400000)) || \
+      die_input 'E_BACKUP_TIMEOUT_INPUT' "$name must be between 1000 and 86400000"
+    printf -v "$name" '%s' "$((10#$value))"
+  done
+}
+
 validate_compose_wait_timeout_or_die() {
   local value=${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}
   [[ $value =~ ^[0-9]{1,4}$ ]] || \
@@ -957,6 +969,7 @@ validate_input_configuration() {
   validate_updater_url_or_die
   validate_loopback_port_inputs_or_die
   validate_scale_zero_inputs_or_die
+  validate_backup_timeout_inputs_or_die
   validate_compose_wait_timeout_or_die
   validate_hidden_runtime_knobs_or_die
   validate_sigstore_inputs_or_die
