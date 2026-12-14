@@ -332,6 +332,23 @@ maybe('container migration management API e2e', () => {
     expect(active.body.error.code).toBe('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
   })
 
+  it('freezes container mutations while a migration is active', async () => {
+    const fixture = await makeContainer({ tcp: true, publicPort: true })
+    const created = await createMigration(fixture, target, 'mutation-freeze')
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+
+    for (const mutate of [
+      () => call('PATCH', fixture.path, { stopTimeoutSecs: 30 }),
+      () => call('PUT', `${fixture.path}/secrets/TOKEN`, { value: 'changed' }),
+      () => call('DELETE', `${fixture.path}/public-ports/db`),
+      () => call('DELETE', fixture.path),
+    ]) {
+      const res = await mutate()
+      expect(res.status, JSON.stringify(res.body)).toBe(409)
+      expect(res.body.error.code).toBe('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
+    }
+  })
+
   it('validates the create body and container scope', async () => {
     const fixture = await makeContainer()
     for (const body of [
