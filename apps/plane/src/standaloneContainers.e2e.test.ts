@@ -1465,7 +1465,16 @@ maybe('standalone containers e2e', () => {
     expect((await call('GET', `${base}/nope/logs`)).status).toBe(404)
     expect((await call('GET', `${base}/shop/logs?since=5&until=1`)).status).toBe(400)
     const vols = await call('GET', `${base}/shop/volumes`)
-    expect(vols.body.data.volumes).toMatchObject([{ name: 'data', sizeGb: 5, mountPath: '/data' }])
+    expect(vols.body.data.volumes).toMatchObject([
+      { name: 'data', sizeGb: 5, mountPath: '/data', usedBytes: null, usedBytesAt: null },
+    ])
+    await pool.query(
+      `update plane_container_volumes set used_bytes=12345, used_bytes_at=now() where volume_id=$1`,
+      [vols.body.data.volumes[0].volumeId]
+    )
+    const sampled = await call('GET', `${base}/shop/volumes`)
+    expect(sampled.body.data.volumes[0].usedBytes).toBe(12345)
+    expect(typeof sampled.body.data.volumes[0].usedBytesAt).toBe('string')
   })
 
   it('lists standalone and worker-backed containers on the cell', async () => {

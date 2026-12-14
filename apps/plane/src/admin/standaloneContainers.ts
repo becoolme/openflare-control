@@ -4071,7 +4071,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const spec = row.spec as ContainerSpec | null
     const list = await rows(
       deps,
-      `select volume_id, name, size_gb, created_at from plane_container_volumes
+      `select volume_id, name, size_gb, created_at, used_bytes, used_bytes_at
+         from plane_container_volumes
         where container_id=$1 and deleted_at is null order by name`,
       [row.container_id]
     )
@@ -4086,6 +4087,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             mountPath: mount?.mountPath ?? null,
             readOnly: mount?.readOnly === true,
             createdAt: iso(v.created_at),
+            usedBytes: v.used_bytes == null ? null : Number(v.used_bytes),
+            usedBytesAt: v.used_bytes_at == null ? null : iso(v.used_bytes_at),
           }
         }),
       },

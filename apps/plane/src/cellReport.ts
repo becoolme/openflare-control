@@ -246,6 +246,7 @@ const hostSchema = z
 
 // Standalone container instances. Counters are window deltas;
 // `memoryMaxBytes` is omitted when the instance has no limit.
+// `volumes` needs this plane first: older planes reject the unknown key.
 const containersSchema = z
   .array(
     z
@@ -261,6 +262,12 @@ const containersSchema = z
         netTxBytes: count.optional(),
         blkReadBytes: count.optional(),
         blkWriteBytes: count.optional(),
+        // Bytes used on each data volume mounted by this instance (a gauge,
+        // sampled less often than the counters; absent between samples).
+        volumes: z
+          .array(z.object({ volumeId: z.string().min(1).max(256), usedBytes: count }).strict())
+          .max(64)
+          .optional(),
       })
       .strict()
   )
