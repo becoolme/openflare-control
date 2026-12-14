@@ -76,6 +76,12 @@ create table if not exists plane_api_keys (
   revoked_at timestamptz,
   last_used_at timestamptz
 );
+-- Console user whose session minted the key (`POST /api/v1/api-keys` or an
+-- approved `of login`); null when the master token minted it directly.
+-- Disabling that user revokes its keys.
+alter table plane_api_keys add column if not exists created_by text;
+create index if not exists plane_api_keys_created_by
+  on plane_api_keys(created_by) where created_by is not null and revoked_at is null;
 
 -- One-time codes for browser login of the `of` CLI (loopback + PKCE). Only
 -- the code hash is stored; rows are short-lived and pruned on approve.

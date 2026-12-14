@@ -8,6 +8,7 @@
  * The installation owner `admin` is shared with other e2e files, so this
  * file never sets its password.
  */
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -43,6 +44,8 @@ maybe('console users e2e', () => {
   const adminC = `admc-${suffix}`
   const memberD = `memd-${suffix}`
   const legacyM = `legm-${suffix}`
+  const adminE = `adme-${suffix}`
+  const memberF = `memf-${suffix}`
   const master: Headers = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
   const session = (token: string): Headers => ({
     authorization: `Session ${token}`,
@@ -285,5 +288,111 @@ maybe('console users e2e', () => {
     )
     expect(rows.map((r) => r.action).sort()).toEqual(['auth.password.changed', 'user.create'])
     expect(rows.find((r) => r.action === 'auth.password.changed')?.actor_id).toBe(ownerB)
+  })
+
+  it('a non-owner admin cannot disable an owner', async () => {
+    const adminToken = await token(adminC, 'pass phrase for admin ok')
+    const res = await call('PATCH', `/api/v1/users/${ownerB}`, session(adminToken), {
+      disabled: true,
+    })
+    expect(res.status).toBe(403)
+    expect(res.body.error.code).toBe('OF_USERS_OWNER_REQUIRED')
+    expect((await call('GET', `/api/v1/users/${ownerB}`, master)).body.data.disabled).toBe(false)
+  })
+
+  it('disabling an admin revokes the API keys its sessions minted', async () => {
+    const created = await call('POST', '/api/v1/users', master, {
+      login: adminE,
+      role: 'admin',
+      password: 'pass phrase for admin e',
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const adminToken = await token(adminE, 'pass phrase for admin e')
+    const bearer = (key: string): Headers => ({ authorization: `Bearer ${key}` })
+
+    const minted = await call('POST', '/api/v1/api-keys', session(adminToken), {
+      label: `by ${adminE}`,
+      scopes: ['*'],
+    })
+    expect(minted.status, JSON.stringify(minted.body)).toBe(201)
+    const sessionKey = minted.body.data.key.token as string
+
+    // `of login` approved from the admin's console session.
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const approved = await call('POST', '/api/v1/cli-auth/approve', session(adminToken), {
+      challenge,
+      label: `cli ${adminE}`,
+    })
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    const exchanged = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { 'content-type': 'application/json' },
+      { code: approved.body.data.code, verifier }
+    )
+    expect(exchanged.status, JSON.stringify(exchanged.body)).toBe(200)
+    const cliKey = exchanged.body.data.token as string
+
+    // The master token's own key belongs to nobody and survives.
+    const masterKey = await call('POST', '/api/v1/api-keys', master, {
+      label: `master ${suffix}`,
+      scopes: ['*'],
+    })
+    expect(masterKey.status).toBe(201)
+
+    for (const key of [sessionKey, cliKey, masterKey.body.data.key.token])
+      expect((await call('GET', '/api/v1/teams', bearer(key))).status).toBe(200)
+
+    expect(
+      (await call('PATCH', `/api/v1/users/${adminE}`, master, { disabled: true })).status
+    ).toBe(200)
+    expect((await call('GET', '/api/v1/teams', bearer(sessionKey))).status).toBe(401)
+    expect((await call('GET', '/api/v1/teams', bearer(cliKey))).status).toBe(401)
+    expect((await call('GET', '/api/v1/teams', bearer(masterKey.body.data.key.token))).status).toBe(
+      200
+    )
+    const { rows } = await pool.query(
+      `select details from plane_audit_events
+        where action='user.update' and resource_id=$1 order by occurred_at desc limit 1`,
+      [adminE]
+    )
+    expect(rows[0]?.details).toMatchObject({ disabled: true, revokedApiKeyCount: 2 })
+  })
+
+  it('limits wrong current passwords on a password change', async () => {
+    const created = await call('POST', '/api/v1/users', master, {
+      login: memberF,
+      role: 'member',
+      password: 'pass phrase for member f',
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const memberToken = await token(memberF, 'pass phrase for member f')
+    const statuses: number[] = []
+    for (let i = 0; i < 6; i++) {
+      const res = await call('POST', '/api/v1/auth/password', session(memberToken), {
+        currentPassword: `wrong guess number ${i}`,
+        newPassword: 'a brand new member passphrase',
+      })
+      statuses.push(res.status)
+      if (res.status === 429) {
+        expect(res.body.error.code).toBe('OF_SECOND_FACTOR_RATE_LIMITED')
+        break
+      }
+    }
+    expect(statuses.at(-1)).toBe(429)
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true)
+    // Locked: even the right password waits.
+    const right = await call('POST', '/api/v1/auth/password', session(memberToken), {
+      currentPassword: 'pass phrase for member f',
+      newPassword: 'a brand new member passphrase',
+    })
+    expect(right.status).toBe(429)
+    const { rows } = await pool.query(
+      `select count(*)::int as n from plane_audit_events
+        where action='auth.reauth.failed' and resource_id=$1`,
+      [memberF]
+    )
+    expect(rows[0].n).toBeGreaterThanOrEqual(5)
   })
 })

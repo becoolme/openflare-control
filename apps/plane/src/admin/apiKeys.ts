@@ -726,9 +726,17 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
     // ofk_ prefix makes keys recognizable in logs and leak scans, same
     // convention as ofw_ worker tokens.
     const token = `ofk_${randomBytes(24).toString('hex')}`
+    const session = c.get('consoleSession')
     await deps.pool.query(
-      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at) values ($1,$2,$3,$4,$5)',
-      [id, body.label, tokenHash(token), JSON.stringify(body.scopes), body.expiresAt ?? null]
+      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by) values ($1,$2,$3,$4,$5,$6)',
+      [
+        id,
+        body.label,
+        tokenHash(token),
+        JSON.stringify(body.scopes),
+        body.expiresAt ?? null,
+        session?.kind === 'admin' ? session.login : null,
+      ]
     )
     const [row] = await rows(deps, 'select * from plane_api_keys where id=$1', [id])
     auditHint(c, {

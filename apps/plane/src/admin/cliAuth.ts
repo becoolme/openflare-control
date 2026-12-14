@@ -152,11 +152,13 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     // dies when the master credential family rotates. Rows approved before
     // approver tracking existed carry nulls and fail closed: the code
     // window is 120 seconds, so the operator simply reruns `of login`.
+    // The approving console user owns the key: disabling it revokes the key.
+    let createdBy: string | null = null
     if (row.approver_session_hash !== null && row.approver_session_hash !== undefined) {
       const {
         rows: [live],
       } = await deps.pool.query(
-        `select s.credential_fingerprint, ${ADMIN_USER_COLUMNS}
+        `select s.credential_fingerprint, s.login, ${ADMIN_USER_COLUMNS}
            from plane_console_sessions s
            ${ADMIN_USER_JOIN}
           where s.id_hash=$1 and s.principal_kind='admin' and s.revoked_at is null
@@ -164,6 +166,7 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
         [String(row.approver_session_hash)]
       )
       if (!live || !adminSessionLive(deps, live)) throw fail()
+      createdBy = String(live.login)
     } else if (row.approver_fingerprint !== null && row.approver_fingerprint !== undefined) {
       const current = Buffer.from(approverTokenFingerprint(deps))
       const granted = Buffer.from(String(row.approver_fingerprint))
@@ -175,8 +178,8 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     const key = `ofk_${randomBytes(24).toString('hex')}`
     const expiresAt = new Date(Date.now() + KEY_TTL_DAYS * 86_400_000).toISOString()
     await deps.pool.query(
-      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at) values ($1,$2,$3,$4,$5)',
-      [id, String(row.label), sha256hex(key), JSON.stringify(['*']), expiresAt]
+      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by) values ($1,$2,$3,$4,$5,$6)',
+      [id, String(row.label), sha256hex(key), JSON.stringify(['*']), expiresAt, createdBy]
     )
     // The CLI is anonymous until this point; the minted key is its identity.
     auditHint(c, {

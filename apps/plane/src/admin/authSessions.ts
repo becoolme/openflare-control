@@ -694,6 +694,9 @@ export async function verifyCredentials(
       if (member && member.login === login)
         return { principal: { kind: 'member', login }, fingerprint: credentialHash, legacy: true }
     }
+    // Same KDF time as a wrong password for a user that holds one, so an
+    // `ofm_`-shaped guess does not tell which logins have a password.
+    await burnPasswordCheck(password)
     return null
   }
   if (

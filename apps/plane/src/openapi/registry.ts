@@ -2561,7 +2561,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/auth/sign-in': {
     summary: 'Sign in to the console',
     description:
-      'Unauthenticated. A console user signs in with its login and password. Until a user has set a password it signs in with its legacy credential instead: `admin` with the console password (CONSOLE_AUTH_PASSWORD), a member with its `ofm_` credential; the response then has `passwordSetupRequired: true`. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Any Authorization header other than the master bearer is refused (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Failures are limited per login at one client address, per client address (IPv6 per /64) and per login across all addresses (429 with Retry-After). The session ends when the credential that opened it changes.',
+      'Unauthenticated. A console user signs in with its login and password. Until a user has set a password it signs in with its legacy credential instead: `admin` with the console password (CONSOLE_AUTH_PASSWORD), a member with its `ofm_` credential; the response then has `passwordSetupRequired: true`. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Any Authorization header other than the master bearer is refused (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Failures are limited per login at one client address, per client address (IPv6 per /64) and per login across all addresses (429 with Retry-After). Password checks run a bounded number at a time; past that, 429 OF_PASSWORD_BUSY. The session ends when the credential that opened it changes.',
     body: signInInput,
     status: 201,
     public: true,
@@ -2900,14 +2900,14 @@ export const contracts: Record<string, OperationContract> = {
   'PATCH /api/v1/users/:login': {
     summary: 'Change a console user',
     description:
-      "Owner or admin only; changing an owner or admin, or granting either role, needs an owner (403 OF_USERS_OWNER_REQUIRED). The last enabled owner can be neither demoted nor disabled (409 OF_LAST_OWNER), and nobody can disable themselves. Disabling ends the user's sessions (and for a member user its credential, member API keys and credential-derived MCP grants); re-enabling a member user gives it a fresh random credential. Moving between the member role and owner/admin is not supported yet (409 OF_ROLE_KIND_CHANGE). Audited as `user.update`.",
+      "Owner or admin only; changing an owner or admin, or granting either role, needs an owner (403 OF_USERS_OWNER_REQUIRED). The last enabled owner can be neither demoted nor disabled (409 OF_LAST_OWNER), and nobody can disable themselves. Disabling ends the user's sessions (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included; for a member user its credential, member API keys and credential-derived MCP grants); re-enabling a member user gives it a fresh random credential. Moving between the member role and owner/admin is not supported yet (409 OF_ROLE_KIND_CHANGE). Audited as `user.update`.",
     body: updateUserInput,
     response: User,
   },
   'POST /api/v1/auth/password': {
     summary: 'Set or change your own password',
     description:
-      'Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends and the current session continues. Audited as `auth.password.changed`.',
+      'Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.',
     body: changePasswordInput,
     response: z.looseObject({ changed: z.literal(true), sessionsRevoked: z.number().int() }),
   },

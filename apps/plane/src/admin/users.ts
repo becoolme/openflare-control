@@ -12,15 +12,25 @@ import {
   sha256,
   withTransaction,
 } from './context.js'
-import { auditHint } from '../audit.js'
+import { auditHint, insertAuditEvent, requestIdOf, requestIp } from '../audit.js'
 import {
+  type ConsoleSession,
   type SessionPrincipal,
   callerPrincipal,
+  limiterAddress,
   platformKind,
+  principalActor,
+  publicId,
   revokePrincipalSessions,
   userSessionFingerprint,
   verifyCredentials,
 } from './authSessions.js'
+import {
+  type AttemptKey,
+  recordAttemptFailure,
+  releaseAttempt,
+  reserveAttempt,
+} from '../mfa/attempts.js'
 import { hashPassword, passwordProblem, PASSWORD_MAX_LENGTH } from '../auth/password.js'
 import { secondFactorExistsSql } from '../mfa/store.js'
 import { revokeMemberCredentialGrants } from '../mcp/principal.js'
@@ -136,7 +146,15 @@ async function managerRole(c: Context, deps: AdminDeps): Promise<PlatformRole> {
   const [row] = await rows(deps, 'select platform_role from plane_users where login=$1', [
     session.login,
   ])
-  return (row?.platform_role as PlatformRole | undefined) ?? 'admin'
+  // Sessions only stay alive while their user row is an enabled owner/admin;
+  // a missing row fails closed rather than defaulting to a role.
+  if (!row)
+    throw new OfControlError(
+      403,
+      'Managing users requires an owner or admin',
+      'OF_USERS_ADMIN_ONLY'
+    )
+  return row.platform_role as PlatformRole
 }
 
 const privileged = (role: string) => role === 'owner' || role === 'admin'
@@ -171,23 +189,35 @@ async function assertAnotherOwner(db: PoolClient, login: string): Promise<void> 
     throw new OfControlError(409, 'The installation needs at least one owner', 'OF_LAST_OWNER')
 }
 
-/** End every live credential of a user: sessions, and for a member user its
- * credential (so the legacy `ofm_` stops), member API keys and MCP grants
- * made from the bare credential. */
+interface RevokedAccess {
+  sessionsRevoked: number
+  memberApiKeysRevoked: number
+  apiKeysRevoked: number
+}
+
+/** End every live credential of a user: sessions; for an owner or admin the
+ * `ofk_` API keys its sessions minted (`of login` included); for a member
+ * user its credential (so the legacy `ofm_` stops), member API keys and MCP
+ * grants made from the bare credential. */
 async function revokeUserAccess(
   db: PoolClient,
   login: string,
   role: string
-): Promise<{ sessionsRevoked: number; memberApiKeysRevoked: number }> {
+): Promise<RevokedAccess> {
   const kind = platformKind(role)
   if (kind === 'admin') {
     await db.query(
       `update plane_users set session_epoch=replace(gen_random_uuid()::text, '-', '') where login=$1`,
       [login]
     )
+    const { rowCount } = await db.query(
+      'update plane_api_keys set revoked_at=now() where created_by=$1 and revoked_at is null',
+      [login]
+    )
     return {
       sessionsRevoked: await revokePrincipalSessions(db, 'admin', login),
       memberApiKeysRevoked: 0,
+      apiKeysRevoked: rowCount ?? 0,
     }
   }
   await db.query('update plane_members set revoked_at=coalesce(revoked_at, now()) where login=$1', [
@@ -201,7 +231,34 @@ async function revokeUserAccess(
   return {
     sessionsRevoked: await revokePrincipalSessions(db, 'member', login),
     memberApiKeysRevoked: rowCount ?? 0,
+    apiKeysRevoked: 0,
   }
+}
+
+/** Re-auth attempts share the persisted buckets of MFA enrollment and member
+ * API key minting, so a session token alone cannot guess the password at
+ * speed through any of them. */
+function reauthAttemptKey(session: ConsoleSession): AttemptKey {
+  return {
+    kind: session.kind,
+    login: session.login,
+    address: session.ip ? limiterAddress(session.ip) : null,
+    sessionId: publicId(session.idHash),
+  }
+}
+
+function reauthRateLimited(c: Context, retryAfter: number): Response {
+  return c.json(
+    {
+      data: null,
+      error: {
+        code: 'OF_SECOND_FACTOR_RATE_LIMITED',
+        message: 'Too many failed re-authentication attempts; try again later',
+      },
+    },
+    429,
+    { 'Retry-After': String(retryAfter) }
+  )
 }
 
 export function registerUsers(app: Hono, deps: AdminDeps): void {
@@ -275,7 +332,11 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       const fromRole = String(current.platform_role)
       requireOwnerFor(manager, fromRole, body.role)
       const changes: Record<string, unknown> = {}
-      let revoked = { sessionsRevoked: 0, memberApiKeysRevoked: 0 }
+      let revoked: RevokedAccess = {
+        sessionsRevoked: 0,
+        memberApiKeysRevoked: 0,
+        apiKeysRevoked: 0,
+      }
       if (body.role !== undefined && body.role !== fromRole) {
         if (platformKind(body.role) !== platformKind(fromRole))
           throw new OfControlError(
@@ -337,8 +398,12 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         ...(result.revoked.sessionsRevoked
           ? { sessionsRevoked: result.revoked.sessionsRevoked }
           : {}),
+        // `…Count` names: the audit redactor drops values of `apiKey`-like keys.
         ...(result.revoked.memberApiKeysRevoked
-          ? { memberApiKeysRevoked: result.revoked.memberApiKeysRevoked }
+          ? { revokedMemberApiKeyCount: result.revoked.memberApiKeysRevoked }
+          : {}),
+        ...(result.revoked.apiKeysRevoked
+          ? { revokedApiKeyCount: result.revoked.apiKeysRevoked }
           : {}),
       },
     })
@@ -357,13 +422,41 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
     const body = parse(changePasswordInput, await readJson(c, 8 * 1024))
     const problem = passwordProblem(body.newPassword, principal.login)
     if (problem) throw new OfControlError(400, problem, 'OF_PASSWORD_WEAK')
-    const proved = await verifyCredentials(deps, principal.login, body.currentPassword)
+    const attempt = reauthAttemptKey(session)
+    const wait = await reserveAttempt(deps.pool, attempt)
+    if (wait > 0) return reauthRateLimited(c, wait)
+    const proved = await verifyCredentials(deps, principal.login, body.currentPassword).catch(
+      async (error: unknown) => {
+        // Busy, not a wrong password: give the attempt back.
+        await releaseAttempt(deps.pool, attempt)
+        throw error
+      }
+    )
     if (
       !proved ||
       proved.principal.kind !== principal.kind ||
       proved.principal.login !== principal.login
-    )
+    ) {
+      const { lockedForSeconds: locked } = await recordAttemptFailure(deps.pool, attempt)
+      await insertAuditEvent(deps.pool, {
+        actorKind: principal.kind,
+        actorId: principalActor(principal).id,
+        action: 'auth.reauth.failed',
+        resourceKind: 'user',
+        resourceId: principal.login,
+        outcome: 'failed',
+        requestId: requestIdOf(c),
+        sourceIp: requestIp(c),
+        details: {
+          method: 'password',
+          purpose: 'password_change',
+          ...(locked ? { lockedForSeconds: locked } : {}),
+        },
+      }).catch(() => {})
+      if (locked) return reauthRateLimited(c, locked)
       throw new OfControlError(401, 'The current password is incorrect', 'OF_REAUTH_FAILED')
+    }
+    await releaseAttempt(deps.pool, attempt)
     const passwordHash = await hashPassword(body.newPassword)
     const result = await withTransaction(deps, async (db) => {
       const [user] = await rows(

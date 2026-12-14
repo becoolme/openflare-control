@@ -11,6 +11,7 @@
  * timing does not reveal which logins hold a password.
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { OfControlError } from 'openflare-control'
 
 const LOG_N = 15
 const R = 8
@@ -23,7 +24,56 @@ const MAX_MEMORY = 64 * 1024 * 1024
 export const PASSWORD_MIN_LENGTH = 12
 export const PASSWORD_MAX_LENGTH = 1024
 
-function derive(
+/**
+ * Each derivation holds ~32 MiB and a libuv worker thread for tens of
+ * milliseconds, and sign-in runs one for any login before the failure
+ * limiter has counted anything. At most {@link MAX_RUNNING} run at once
+ * (leaving the rest of the thread pool to file and DNS work), at most
+ * {@link MAX_WAITING} more wait their turn, and beyond that callers get 429
+ * instead of piling up memory and threads.
+ */
+const MAX_RUNNING = 2
+const MAX_WAITING = 16
+let running = 0
+const waiting: Array<() => void> = []
+
+async function acquireSlot(): Promise<void> {
+  if (running < MAX_RUNNING) {
+    running++
+    return
+  }
+  if (waiting.length >= MAX_WAITING)
+    throw new OfControlError(
+      429,
+      'Too many password checks in progress; try again shortly',
+      'OF_PASSWORD_BUSY'
+    )
+  // The releasing caller hands its slot over, so `running` stays put.
+  await new Promise<void>((resolve) => waiting.push(resolve))
+}
+
+function releaseSlot(): void {
+  const next = waiting.shift()
+  if (next) next()
+  else running--
+}
+
+async function derive(
+  password: string,
+  salt: Buffer,
+  logN: number,
+  r: number,
+  p: number
+): Promise<Buffer> {
+  await acquireSlot()
+  try {
+    return await deriveNow(password, salt, logN, r, p)
+  } finally {
+    releaseSlot()
+  }
+}
+
+function deriveNow(
   password: string,
   salt: Buffer,
   logN: number,
@@ -64,7 +114,11 @@ export async function verifyPassword(password: string, stored: string): Promise<
 let burnHash: Promise<string> | undefined
 /** Spend the same KDF time as a real check when there is no hash to test. */
 export async function burnPasswordCheck(password: string): Promise<void> {
-  burnHash ??= hashPassword(randomBytes(16).toString('hex'))
+  // A failed first hash (busy) must not leave a rejected promise behind.
+  burnHash ??= hashPassword(randomBytes(16).toString('hex')).catch((error: unknown) => {
+    burnHash = undefined
+    throw error
+  })
   await verifyPassword(password, await burnHash)
 }
 

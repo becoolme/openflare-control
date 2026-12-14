@@ -29,6 +29,23 @@ describe('console passwords', () => {
     await expect(burnPasswordCheck('anything')).resolves.toBeUndefined()
   })
 
+  it('runs a bounded number of checks and refuses the overflow with 429', async () => {
+    const stored = await hashPassword('a perfectly fine passphrase')
+    // Two run and sixteen wait; the nineteenth is refused at once.
+    const results = await Promise.allSettled(
+      Array.from({ length: 19 }, () => verifyPassword('a perfectly fine passphrase', stored))
+    )
+    const refused = results.filter((r) => r.status === 'rejected')
+    expect(refused).toHaveLength(1)
+    expect((refused[0] as PromiseRejectedResult).reason).toMatchObject({
+      status: 429,
+      errorCode: 'OF_PASSWORD_BUSY',
+    })
+    expect(results.filter((r) => r.status === 'fulfilled' && r.value === true)).toHaveLength(18)
+    // Every slot came back.
+    expect(await verifyPassword('a perfectly fine passphrase', stored)).toBe(true)
+  })
+
   it('names weak passwords', () => {
     expect(passwordProblem('short', 'alice')).toMatch(String(PASSWORD_MIN_LENGTH))
     expect(passwordProblem('alice-is-my-password', 'alice')).toMatch(/login/)
