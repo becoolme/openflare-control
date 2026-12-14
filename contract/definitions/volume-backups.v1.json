@@ -439,7 +439,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs), verifies that a stopped container on a cell without containerStoppedVolumeArchive is refused before a backup row or cell op exists, and verifies that the same backup is accepted once the cell reports that capability."
     },
     {
       "operation": "backups.volumes.history",

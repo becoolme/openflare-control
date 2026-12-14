@@ -1015,12 +1015,16 @@ Plan creation freezes the active deployment only: legacy (unfrozen) or
 incompletely frozen deployments are refused with
 `409 OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`, and the target cell is
 preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
-when the frozen spec has tcp ports, a public TCP pool when the container
-exposes ports, a registered edge endpoint when verified hostnames exist, a
-free team/cell/name allocation, and no source-cell service-binding
-consumers). It also runs the rollback planner: the frozen image must be
-re-pullable or rebuildable for the target and the source container must still
-be present for an in-place restore, otherwise plan creation answers
+when the frozen spec has tcp ports, `containerExec` when it has volumes, a
+public TCP pool when the container exposes ports, a registered edge endpoint
+when verified hostnames exist, a free team/cell/name allocation, and no
+source-cell service-binding consumers). A frozen spec with volumes also
+requires the source cell's `containerStoppedVolumeArchive` capability; without
+it, plan creation is refused with
+`409 OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED` before a
+migration row exists. It also runs the rollback planner: the frozen image must
+be re-pullable or rebuildable for the target and the source container must
+still be present for an in-place restore, otherwise plan creation answers
 `409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The
 caller key is the idempotency key: replaying it against the
 same target resumes the existing plan (`200` with `resumed: true`); reusing

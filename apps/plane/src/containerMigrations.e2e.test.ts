@@ -472,6 +472,7 @@ maybe('container migration management API e2e', () => {
       'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
     )
     expect(refused.body.error.message).toContain('containerStoppedVolumeArchive')
+    expect(refused.body.error.message).toContain('while the source container is stopped')
     const count = await pool.query(
       'select count(*)::int as n from plane_container_migrations where container_id=$1',
       [volumeFixture.containerId]

@@ -647,7 +647,7 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(
         409,
         `Source cell lacks capability: ${VOLUME_BACKUP_STOPPED_CAPABILITY}; ` +
-          'volume migration is not supported for stopped containers on this cell',
+          'volume migration requires archiving volumes while the source container is stopped',
         'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
       )
     const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
