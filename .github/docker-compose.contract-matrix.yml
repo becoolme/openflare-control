@@ -17,11 +17,13 @@ services:
   of-provider:
     entrypoint: ['/bin/sh', '/contract/provider-fixture.sh']
     environment:
-      # Runtime >= 42c082e7 (host-isolation hardening) makes the provider's own
-      # pg backend and Hyperdrive pgproxy dials refuse non-public addresses at
-      # connect time. The matrix fixtures (hyperdrive-pg, contract-upstream)
-      # live on the private compose network, so this disposable overlay opts
-      # out, mirroring the plane's OF_ALLOW_PRIVATE_PG_ORIGIN above.
+      # Runtime >= 42c082e7 (host-isolation hardening) makes the provider's
+      # Hyperdrive pgproxy dials refuse non-public addresses at connect time.
+      # The hyperdrive-pg fixture lives on the private compose network, so
+      # this disposable overlay opts out, mirroring the plane's
+      # OF_ALLOW_PRIVATE_PG_ORIGIN above. The PG HTTP backend no longer reads
+      # this variable (runtime >= db2c871d); provider-fixture.sh pins the
+      # contract upstream as [pg] tenantGatewayEndpoint instead.
       OF_ALLOW_PRIVATE_PG_ORIGIN: '1'
     depends_on:
       contract-upstream: { condition: service_healthy }

@@ -202,6 +202,12 @@ declare module 'node:dns/promises' {
   ): Promise<{ address: string; family: number }[]>
 }
 
+declare module 'node:tls' {
+  // Node 22.19 / 24.5+; optional so callers keep the runtime feature check.
+  export const getCACertificates: ((kind: 'default') => string[]) | undefined
+  export const setDefaultCACertificates: ((certificates: string[]) => void) | undefined
+}
+
 declare module 'node:net' {
   export function isIP(input: string): 0 | 4 | 6
 }
