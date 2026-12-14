@@ -227,6 +227,8 @@ export interface IngestTrafficOptions {
   batchSize?: number
   statementTimeoutMs?: number
   lockTimeoutMs?: number
+  /** Clock seam for tests; production uses the plane's wall clock. */
+  now?: () => number
 }
 
 /** Apply one cell snapshot in bounded per-window batches. A failure rejects
@@ -257,13 +259,26 @@ export async function ingestTraffic(
   if (!Number.isSafeInteger(lockTimeoutMs) || lockTimeoutMs < 0) {
     throw new Error('traffic ingest lockTimeoutMs must be a non-negative integer')
   }
+  const now = opts.now ?? Date.now
   const client = await pool.connect()
   try {
+    const setTransactionTimeouts = async () => {
+      await client.query("select set_config('statement_timeout', $1, true)", [
+        String(statementTimeoutMs),
+      ])
+      await client.query("select set_config('lock_timeout', $1, true)", [String(lockTimeoutMs)])
+    }
+    // The prefetch can inspect thousands of distinct hostnames for a backlog
+    // report, so give it the same local timeout instead of running it as an
+    // untimed preface to the write batches.
+    await client.query('begin read only')
+    await setTransactionTimeouts()
     const distinctHosts = [...new Set(report.windows.map((window) => window.hostname))]
     const [settings, ownerCells] = await Promise.all([
       hostSettings(client, distinctHosts),
       hostOwnerCells(client, distinctHosts),
     ])
+    await client.query('commit')
     // Drop — never store — windows whose hostname the authenticated cell
     // does not own. Reads aggregate by hostname alone, so writing a
     // foreign hostname here would poison that tenant's analytics even
@@ -276,17 +291,21 @@ export async function ingestTraffic(
     let visitors = 0
     for (let offset = 0; offset < owned.length; offset += batchSize) {
       const batch = owned.slice(offset, offset + batchSize)
+      const rollupMarkers = new Map<string, { hostname: string; day: string; claimId: string }>()
       await client.query('begin')
-      await client.query("select set_config('statement_timeout', $1, true)", [
-        String(statementTimeoutMs),
-      ])
-      await client.query("select set_config('lock_timeout', $1, true)", [String(lockTimeoutMs)])
+      await setTransactionTimeouts()
       for (const window of batch) {
         const setting = settings.get(window.hostname)
+        const oldestAcceptedMs = utcDayStart(now()) - DAY_MS
         if (
           !setting ||
           setting.status !== 'VERIFIED' ||
-          window.bucketStartMs < setting.trafficStartMs
+          window.bucketStartMs < setting.trafficStartMs ||
+          // A day older than yesterday may already have been rolled up and
+          // pruned. Accepting one replacement bucket then would let the next
+          // recompute overwrite the durable day with only that partial
+          // minute set, so the window is dropped instead.
+          window.bucketStartMs < oldestAcceptedMs
         ) {
           windowsDropped += 1
           continue
@@ -294,6 +313,14 @@ export async function ingestTraffic(
         windows += 1
         const bucket = new Date(window.bucketStartMs)
         const rollupDay = new Date(utcDayStart(window.bucketStartMs)).toISOString().slice(0, 10)
+        const markerKey = JSON.stringify([window.hostname, rollupDay, setting.claimId])
+        if (!rollupMarkers.has(markerKey)) {
+          rollupMarkers.set(markerKey, {
+            hostname: window.hostname,
+            day: rollupDay,
+            claimId: setting.claimId,
+          })
+        }
         const hashes = [...new Set(window.visitors)]
         visitors += hashes.length
         const status = window.status
@@ -341,11 +368,6 @@ export async function ingestTraffic(
             window.approximate,
             setting.claimId,
           ]
-        )
-        await client.query(
-          `insert into plane_traffic_rollup_dirty (cell_id, hostname, day, claim_id)
-         values ($1,$2,$3::date,$4) on conflict do nothing`,
-          [cellId, window.hostname, rollupDay, setting.claimId]
         )
         // Replace the optional dimensions, not append: the snapshot is the
         // complete bucket and a retry must not double-count.
@@ -415,6 +437,22 @@ export async function ingestTraffic(
           )
           pathsStored += paths.length
         }
+      }
+      if (rollupMarkers.size > 0) {
+        const markers = [...rollupMarkers.values()]
+        await client.query(
+          `insert into plane_traffic_rollup_dirty (cell_id, hostname, day, claim_id)
+           select $1, marker.hostname, marker.day::date, marker.claim_id
+             from unnest($2::text[], $3::text[], $4::text[])
+               as marker(hostname, day, claim_id)
+           on conflict do nothing`,
+          [
+            cellId,
+            markers.map((marker) => marker.hostname),
+            markers.map((marker) => marker.day),
+            markers.map((marker) => marker.claimId),
+          ]
+        )
       }
       await client.query('commit')
     }
@@ -506,14 +544,17 @@ export async function rollupTrafficDay(
          from plane_traffic_minute
         where bucket >= $1 and bucket < $2
        union
-       select distinct m.cell_id, m.hostname, m.claim_id, (m.bucket at time zone 'UTC')::date as day
-         from plane_traffic_minute m
-        where m.bucket < $1
-          and not exists (
-            select 1 from plane_traffic_day d
-             where d.cell_id = m.cell_id and d.hostname = m.hostname
-               and d.day = (m.bucket at time zone 'UTC')::date
-          )
+       select cell_id, hostname, claim_id, day from (
+         select distinct m.cell_id, m.hostname, m.claim_id,
+                (m.bucket at time zone 'UTC')::date as day
+           from plane_traffic_minute m
+          where m.bucket < $1
+       ) days
+        where not exists (
+          select 1 from plane_traffic_day d
+           where d.cell_id = days.cell_id and d.hostname = days.hostname
+             and d.day = days.day
+        )
        order by day, hostname, cell_id`,
       [yesterday, endOfYesterday, endOfYesterday.toISOString().slice(0, 10)]
     )
@@ -694,8 +735,10 @@ const TRAFFIC_DAY_TABLES: Array<{ table: string; keys: string }> = [
   { table: 'plane_traffic_country_day', keys: 'cell_id, hostname, day, country' },
 ]
 
-/** Minute rows are kept for `minuteHours`; daily rollups for `dayDays`. Child
- * dimensions cascade from the minute row. Deletes are batched per table
+/** Minute rows are kept for `minuteHours`, except that the current and two
+ * previous UTC days are always retained until their daily rollup window has
+ * closed; daily rollups are kept for `dayDays`. Child dimensions cascade
+ * from the minute row. Deletes are batched per table
  * under a per-table time budget (issue #679) instead of one unbounded
  * statement, so a large backlog produces bounded transactions/WAL bursts
  * and a truncated pass is reported rather than silently eating the sweep. */
@@ -720,13 +763,16 @@ export async function pruneTraffic(
                  where dirty.cell_id = m.cell_id and dirty.hostname = m.hostname
                    and dirty.day = (m.bucket at time zone 'UTC')::date
               )
-              and (
-                (m.bucket at time zone 'UTC')::date >= ((now() at time zone 'UTC')::date - 1)
-                or exists (
-                  select 1 from plane_traffic_day d
-                   where d.cell_id = m.cell_id and d.hostname = m.hostname
-                     and d.day = (m.bucket at time zone 'UTC')::date
-                )
+              -- Never prune the current or two previous UTC days: a complete
+              -- minute set must still exist when late-but-accepted buckets
+              -- for yesterday trigger a recompute. The extra day is margin
+              -- for an ingest batch that started while that day was still
+              -- accepted but commits just after the UTC midnight boundary.
+              and (m.bucket at time zone 'UTC')::date < ((now() at time zone 'UTC')::date - 2)
+              and exists (
+                select 1 from plane_traffic_day d
+                 where d.cell_id = m.cell_id and d.hostname = m.hostname
+                   and d.day = (m.bucket at time zone 'UTC')::date
               )
             order by bucket limit $2)`,
         values: [minuteHours, limit],

@@ -190,10 +190,14 @@ dimension is not stored. Turning it off deletes that project's stored path
 rows instead of only hiding them; the PUT response reports the deleted count.
 
 Retention is controlled by `PLANE_TRAFFIC_MINUTE_HOURS` (default 48) and
-`PLANE_TRAFFIC_DAY_DAYS` (default 400), or `0` to keep the data. The retention
-sweep first overwrites yesterday's rollup from complete minute buckets, then
-prunes old minutes and daily rows. Re-sending the same snapshot is idempotent:
-minute rows are replaced and daily rollups are recomputed, never added.
+`PLANE_TRAFFIC_DAY_DAYS` (default 400), or `0` to keep the data. Minute rows
+in the current and two previous UTC days are always retained until their
+daily rollup window has closed; buckets before the start of yesterday are
+dropped at ingest because their complete minute set may already have been
+pruned. The retention sweep first recomputes completed host-days that need a
+rollup, then prunes old minutes and daily rows. Re-sending the same snapshot
+is idempotent: minute rows are replaced and daily rollups are recomputed,
+never added.
 
 ### Resource metric history
 

@@ -8,7 +8,7 @@ import { resolvePlaneSigningKey } from '../signing.js'
 import { createSecretsCipher } from '../secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from '../metrics/testing.js'
-import { rollupTrafficDay, pruneTraffic } from './store.js'
+import { ingestTraffic, rollupTrafficDay, pruneTraffic } from './store.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -92,6 +92,15 @@ maybe('traffic analytics e2e', () => {
       ],
       ...overrides,
     }
+  }
+
+  async function ingestAt(windows: Array<ReturnType<typeof windowSnapshot>>, nowMs: number) {
+    return ingestTraffic(
+      pool,
+      cell,
+      { schemaVersion: 1, cellId: cell, generatedAtMs: nowMs, windows },
+      { now: () => nowMs }
+    )
   }
 
   async function call(
@@ -272,7 +281,7 @@ maybe('traffic analytics e2e', () => {
     const yesterday = new Date(Date.UTC(2026, 3, 12, 12, 0, 0))
     // Rollups use the real "now"; this bucket is safely in the past.
     const start = Math.floor(yesterday.getTime() / 60_000) * 60_000
-    expect((await ingest([windowSnapshot(start)])).status).toBe(200)
+    expect((await ingestAt([windowSnapshot(start)], start + 60_000)).windows).toBe(1)
     const now = new Date(Date.UTC(2026, 3, 13, 6, 0, 0))
     const first = await rollupTrafficDay(pool, now)
     expect(first.hosts).toBe(1)
@@ -317,7 +326,7 @@ maybe('traffic analytics e2e', () => {
     const day = new Date(utcToday - 3 * 86_400_000).toISOString().slice(0, 10)
     const firstStart = Math.floor(dayStart / 60_000) * 60_000
     const lateStart = firstStart + 60_000
-    expect((await ingest([windowSnapshot(firstStart)])).status).toBe(200)
+    expect((await ingestAt([windowSnapshot(firstStart)], firstStart + 60_000)).windows).toBe(1)
     await rollupTrafficDay(pool, rollupNow)
     const rolled = await pool.query(
       'select requests from plane_traffic_day where hostname=$1 and day=$2',
@@ -327,7 +336,10 @@ maybe('traffic analytics e2e', () => {
 
     // This minute arrives after the first rollup. Until the dirty marker is
     // consumed by a second rollup, pruning must not delete the only copy.
-    expect((await ingest([windowSnapshot(lateStart, { visitors: ['c3'] })])).status).toBe(200)
+    expect(
+      (await ingestAt([windowSnapshot(lateStart, { visitors: ['c3'] })], lateStart + 60_000))
+        .windows
+    ).toBe(1)
     await pruneTraffic(pool, 48, 400)
     const beforeRollup = await pool.query(
       'select count(*)::int as n from plane_traffic_minute where hostname=$1 and bucket = any($2::timestamptz[])',
@@ -354,6 +366,73 @@ maybe('traffic analytics e2e', () => {
       [hostname, day]
     )
     expect(durable.rows[0].requests).toBe('20')
+  })
+
+  it('drops a too-late bucket instead of overwriting a pruned day rollup', async () => {
+    const rollupNow = new Date()
+    const utcToday = Date.UTC(
+      rollupNow.getUTCFullYear(),
+      rollupNow.getUTCMonth(),
+      rollupNow.getUTCDate()
+    )
+    const dayStart = utcToday - 4 * 86_400_000 + 12 * 3_600_000
+    const day = new Date(utcToday - 4 * 86_400_000).toISOString().slice(0, 10)
+    const firstStart = Math.floor(dayStart / 60_000) * 60_000
+    const lateStart = firstStart + 60_000
+    expect((await ingestAt([windowSnapshot(firstStart)], firstStart + 60_000)).windows).toBe(1)
+    await rollupTrafficDay(pool, rollupNow)
+    await pruneTraffic(pool, 48, 400)
+    const pruned = await pool.query(
+      'select count(*)::int as n from plane_traffic_minute where hostname=$1 and bucket=$2',
+      [hostname, new Date(firstStart)]
+    )
+    expect(pruned.rows[0].n).toBe(0)
+
+    const late = await ingest([windowSnapshot(lateStart, { visitors: ['c3'] })])
+    expect(late.status).toBe(200)
+    expect(late.body!.data).toMatchObject({ windows: 0, windowsDropped: 1 })
+    const dirty = await pool.query(
+      'select count(*)::int as n from plane_traffic_rollup_dirty where hostname=$1 and day=$2',
+      [hostname, day]
+    )
+    expect(dirty.rows[0].n).toBe(0)
+
+    await rollupTrafficDay(pool, rollupNow)
+    const durable = await pool.query(
+      'select requests, visitors from plane_traffic_day where hostname=$1 and day=$2',
+      [hostname, day]
+    )
+    expect(durable.rows[0]).toMatchObject({ requests: '10', visitors: '2' })
+  })
+
+  it('backfills an older completed day that has minutes but no rollup', async () => {
+    const rollupNow = new Date()
+    const utcToday = Date.UTC(
+      rollupNow.getUTCFullYear(),
+      rollupNow.getUTCMonth(),
+      rollupNow.getUTCDate()
+    )
+    const dayStart = utcToday - 5 * 86_400_000 + 12 * 3_600_000
+    const day = new Date(utcToday - 5 * 86_400_000).toISOString().slice(0, 10)
+    const start = Math.floor(dayStart / 60_000) * 60_000
+    expect((await ingestAt([windowSnapshot(start)], start + 60_000)).windows).toBe(1)
+    // Simulate rows written before dirty markers existed: with the marker
+    // gone, only the missing-rollup backfill scan can discover this day.
+    await pool.query('delete from plane_traffic_rollup_dirty where hostname=$1 and day=$2', [
+      hostname,
+      day,
+    ])
+
+    await rollupTrafficDay(pool, rollupNow)
+    const rolled = await pool.query(
+      'select requests from plane_traffic_day where hostname=$1 and day=$2',
+      [hostname, day]
+    )
+    expect(rolled.rows[0]?.requests).toBe('10')
+
+    // Once the day is durable and clean, the scan must not select it again.
+    const second = await rollupTrafficDay(pool, rollupNow)
+    expect(second.hosts).toBe(0)
   })
 
   it('deletes analytics on release and fences them from the next claimant', async () => {
@@ -465,7 +544,7 @@ maybe('traffic analytics e2e', () => {
 
   it('prunes minute and daily data outside the configured windows', async () => {
     const old = minute(-72 * 60 * 60_000)
-    expect((await ingest([windowSnapshot(old)])).status).toBe(200)
+    expect((await ingestAt([windowSnapshot(old)], old + 60_000)).windows).toBe(1)
     await pool.query(
       `insert into plane_traffic_day
          (cell_id,hostname,day,requests,bytes_in,bytes_out,visitors,claim_id)

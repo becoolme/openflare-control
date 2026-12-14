@@ -114,23 +114,35 @@ describe('ingestTraffic', () => {
       schemaVersion: 1 as const,
       cellId: 'cell-1',
       generatedAtMs: NOW.getTime(),
-      windows: Array.from({ length: 5 }, (_, i) => trafficWindow(Date.UTC(2026, 3, 12, 0, i))),
+      windows: Array.from({ length: 5 }, (_, i) =>
+        trafficWindow(Date.UTC(2026, 3, 11, 23, 59) + i * 60_000)
+      ),
     }
-    const result = await ingestTraffic(pool, 'cell-1', report, { batchSize: 2 })
+    const result = await ingestTraffic(pool, 'cell-1', report, {
+      batchSize: 2,
+      now: () => Date.UTC(2026, 3, 12, 6),
+    })
     expect(result.windows).toBe(5)
     expect(queries.filter(({ text }) => text === 'begin')).toHaveLength(3)
-    expect(queries.filter(({ text }) => text === 'commit')).toHaveLength(3)
+    expect(queries.filter(({ text }) => text === 'begin read only')).toHaveLength(1)
+    expect(queries.filter(({ text }) => text === 'commit')).toHaveLength(4)
     expect(queries.filter(({ text }) => text === 'rollback')).toHaveLength(0)
     expect(
       queries.filter(({ text }) => text.includes('insert into plane_traffic_minute'))
     ).toHaveLength(5)
     expect(
       queries.filter(({ text }) => text.includes('insert into plane_traffic_rollup_dirty'))
-    ).toHaveLength(5)
+    ).toHaveLength(3)
+    const markerInsert = queries.find(({ text }) =>
+      text.includes('insert into plane_traffic_rollup_dirty')
+    )
+    expect(markerInsert?.text).toContain('unnest')
+    expect(markerInsert?.values?.[1]).toEqual(['app.example.com', 'app.example.com'])
+    expect(markerInsert?.values?.[2]).toEqual(['2026-04-11', '2026-04-12'])
     expect(
       queries.filter(({ text }) => text.includes("set_config('statement_timeout'"))
-    ).toHaveLength(3)
-    expect(queries.filter(({ text }) => text.includes("set_config('lock_timeout'"))).toHaveLength(3)
+    ).toHaveLength(4)
+    expect(queries.filter(({ text }) => text.includes("set_config('lock_timeout'"))).toHaveLength(4)
   })
 
   it('keeps earlier batches committed when a later batch fails', async () => {
@@ -141,10 +153,13 @@ describe('ingestTraffic', () => {
       generatedAtMs: NOW.getTime(),
       windows: Array.from({ length: 5 }, (_, i) => trafficWindow(Date.UTC(2026, 3, 12, 0, i))),
     }
-    await expect(ingestTraffic(pool, 'cell-1', report, { batchSize: 2 })).rejects.toThrow(
-      'minute insert failed'
-    )
-    expect(queries.filter(({ text }) => text === 'commit')).toHaveLength(1)
+    await expect(
+      ingestTraffic(pool, 'cell-1', report, {
+        batchSize: 2,
+        now: () => Date.UTC(2026, 3, 12, 6),
+      })
+    ).rejects.toThrow('minute insert failed')
+    expect(queries.filter(({ text }) => text === 'commit')).toHaveLength(2)
     expect(queries.filter(({ text }) => text === 'rollback')).toHaveLength(1)
   })
 })
@@ -256,7 +271,7 @@ describe('pruneTraffic', () => {
     expect(queries).toHaveLength(6)
     for (const q of queries) expect(q.text).toContain('limit $2')
     expect(queries[0]?.text).toContain('(cell_id, hostname, bucket) in')
-    expect(queries[0]?.text).toContain('or exists (')
+    expect(queries[0]?.text).toContain("::date < ((now() at time zone 'UTC')::date - 2")
     expect(queries[0]?.text).toContain('plane_traffic_day d')
     expect(queries[0]?.text).toContain('plane_traffic_rollup_dirty dirty')
     expect(queries[0]?.values).toEqual([48, 5])
