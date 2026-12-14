@@ -171,7 +171,7 @@ maybe('container migration target deploy/verify e2e', () => {
     return ops[0]
   }
 
-  async function createFixture(name: string) {
+  async function createFixture(name: string, opts: { stopTimeoutSecs?: number } = {}) {
     const created = await call('POST', `/api/v1/cells/${source}/teams/${team}/containers`, {
       name,
       image: 'ghcr.io/acme/api:1.2.3',
@@ -181,6 +181,7 @@ maybe('container migration target deploy/verify e2e', () => {
       secrets: [{ name: 'DB_PASSWORD', value: secretValue, asFile: true }],
       volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1 }],
       healthCheck: { kind: 'http', portName: 'http', path: '/healthz' },
+      ...(opts.stopTimeoutSecs === undefined ? {} : { stopTimeoutSecs: opts.stopTimeoutSecs }),
       autoDomain: true,
     })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
@@ -203,8 +204,16 @@ maybe('container migration target deploy/verify e2e', () => {
     }
   }
 
-  async function publishDeployingShadow(migrationId: string) {
+  async function publishDeployingShadow(migrationId: string, containerId: string) {
     await advanceTo(migrationId, 'deploying')
+    // Reaching deploying means quiescing has already stopped the canonical
+    // source row. The migration-aware target projection must still render
+    // the frozen shadow; `stopped` is lifecycle state, not deletion or loss
+    // of migration ownership.
+    await pool.query('update plane_containers set status=$2 where container_id=$1', [
+      containerId,
+      'STOPPED',
+    ])
     const first = await drive(migrationId)
     expect(first).toMatchObject({ kind: 'pending', stepKey: 'deploying' })
     return latestPublication(target)
@@ -215,7 +224,7 @@ maybe('container migration target deploy/verify e2e', () => {
     deploymentId: string
     migrationId: string
   }) {
-    const publication = await publishDeployingShadow(fixture.migrationId)
+    const publication = await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     await ackPublication(target, publication)
     expect(await drive(fixture.migrationId)).toMatchObject({
       kind: 'pending',
@@ -255,6 +264,8 @@ maybe('container migration target deploy/verify e2e', () => {
             standaloneContainers: true,
             containerTcpPorts: true,
             containerExec: true,
+            containerStoppedState: true,
+            containerStopTimeout: true,
           }),
         ]
       )
@@ -301,7 +312,7 @@ maybe('container migration target deploy/verify e2e', () => {
       'update plane_container_migrations set env_secret_meta=null where migration_id=$1',
       [fixture.migrationId]
     )
-    const publication = await publishDeployingShadow(fixture.migrationId)
+    const publication = await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     const backfilledMeta = await pool.query(
       'select env_secret_meta from plane_container_migrations where migration_id=$1',
       [fixture.migrationId]
@@ -440,9 +451,19 @@ maybe('container migration target deploy/verify e2e', () => {
     expect(execHistory.body.data.execs).toEqual([])
   })
 
+  it('accepts a frozen stop timeout in the exact target shadow', async () => {
+    const fixture = await createFixture(`stoptime${suffix}`, { stopTimeoutSecs: 45 })
+    const publication = await finishDeployment(fixture)
+    const tenant = publication.envelope.payload.tenants.find((row: any) => row.tenantId === team)
+    const shadow = tenant.standaloneContainers.find(
+      (row: any) => row.containerId === fixture.containerId
+    )
+    expect(shadow.stopTimeoutSecs).toBe(45)
+  })
+
   it('stops distributing frozen shadow secrets once the container is deleted', async () => {
     const fixture = await createFixture(`del${suffix}`)
-    await publishDeployingShadow(fixture.migrationId)
+    await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     const ref = `ctrsec:${fixture.containerId}:DB_PASSWORD`
     const before = await call('GET', `/api/internal/clusters/${target}/of/render-inputs`)
     expect(before.body.tenants[team].secrets[ref]).toBe(secretValue)
@@ -457,7 +478,7 @@ maybe('container migration target deploy/verify e2e', () => {
 
   it('does not treat a stale applied shadow as current desired state', async () => {
     const fixture = await createFixture(`stale${suffix}`)
-    const publication = await publishDeployingShadow(fixture.migrationId)
+    const publication = await publishDeployingShadow(fixture.migrationId, fixture.containerId)
     await ackPublication(target, publication)
 
     // Publication ACK rows are terminal: an older APPLIED row is not rewritten

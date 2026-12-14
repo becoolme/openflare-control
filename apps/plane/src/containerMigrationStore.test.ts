@@ -110,6 +110,7 @@ maybe('container migration Postgres store', () => {
   it('drives every forward transition with persisted steps, events and platform audit rows', async () => {
     const fixture = await createFixture()
     const migration = await createContainerMigration(pool, inputFor(fixture, `caller-${suffix}-1`))
+    expect(migration).toMatchObject({ cutoverMode: 'manual', sourceRetentionHours: 24 })
     const store = createPostgresContainerMigrationStore(pool)
 
     const outcome = await driveContainerMigration(store, migration.migrationId, executors)
@@ -161,6 +162,11 @@ maybe('container migration Postgres store', () => {
       [migration.migrationId]
     )
     expect(audit.rows).toHaveLength(8)
+    expect(audit.rows[0]?.details).toMatchObject({
+      created: true,
+      cutoverMode: 'manual',
+      sourceRetentionHours: 24,
+    })
     expect(audit.rows[1]?.details).toMatchObject({ from: 'planned', to: 'quiescing' })
     expect(audit.rows.at(-1)?.details).toMatchObject({ from: 'cutover', to: 'done' })
   })

@@ -1,5 +1,5 @@
 /**
- * Migration-controlled target-shadow metadata. The desired-state projection
+ * Migration-controlled target/source-shadow metadata. The desired-state projection
  * needs only key names and file-placement flags — never plaintext secret
  * values — so newly created migrations persist this small non-secret slice of
  * the sealed environment snapshot. Values are still decrypted from the sealed
@@ -16,6 +16,14 @@ export const CONTAINER_MIGRATION_TARGET_SHADOW_STATES = [
   'awaiting-cutover',
   'cutover',
 ] as const
+
+/** States in which a retained stopped source shadow may still render after
+ * placement has moved. The SQL projection additionally requires the armed
+ * retention window (`source_cleanup_state='retained' and
+ * `source_retain_until > now`) and excludes the canonical placement cell, so
+ * a crash before the placement commit never duplicates the ordinary source
+ * entry. */
+export const CONTAINER_MIGRATION_SOURCE_SHADOW_STATES = ['cutover', 'done'] as const
 
 /** States in which the target may receive registry credentials for pre-pull. */
 export const CONTAINER_MIGRATION_TARGET_REGISTRY_STATES = [

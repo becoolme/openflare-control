@@ -5,6 +5,7 @@ import {
   canTransitionContainerMigration,
   isTerminalContainerMigrationState,
   nextContainerMigrationState,
+  type ContainerMigrationCutoverMode,
   type ContainerMigrationState,
   type ContainerMigrationStepStatus,
 } from './containerMigrationState.js'
@@ -27,6 +28,8 @@ export interface ContainerMigrationRecord {
   callerKey: string
   publicTcpPlan: ContainerMigrationJsonObject
   confirmationDigest: string | null
+  cutoverMode: ContainerMigrationCutoverMode
+  sourceRetentionHours: number
   sourceRetainUntil: Date | null
   sourceCleanupState: 'pending' | 'retained' | 'cleaned' | 'skipped'
   errorCode: string | null

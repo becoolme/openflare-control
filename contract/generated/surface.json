@@ -12022,6 +12022,23 @@
           "defaulted": false
         },
         {
+          "path": "migration.cutoverMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "manual",
+              "automatic"
+            ]
+          },
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        {
           "path": "migration.deploymentId",
           "type": "string",
           "optional": false,
@@ -12162,6 +12179,21 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "migration.sourceRetentionHours",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
+          }
         },
         {
           "path": "migration.specSha256",
@@ -33797,6 +33829,13 @@
       "typed": true,
       "bodyFields": [
         {
+          "path": "acknowledgeEndpointChange",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "callerKey",
           "type": "string",
           "optional": false,
@@ -33805,6 +33844,40 @@
           "constraints": {
             "minLength": 1,
             "maxLength": 255
+          }
+        },
+        {
+          "path": "cutoverMode",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "manual",
+          "constraints": {
+            "values": [
+              "manual",
+              "automatic"
+            ]
+          },
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        {
+          "path": "sourceRetentionHours",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 24,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
           }
         },
         {
@@ -33869,6 +33942,23 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "migration.cutoverMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "manual",
+              "automatic"
+            ]
+          },
+          "values": [
+            "manual",
+            "automatic"
+          ]
         },
         {
           "path": "migration.deploymentId",
@@ -34011,6 +34101,21 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "migration.sourceRetentionHours",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
+          }
         },
         {
           "path": "migration.specSha256",
@@ -34164,6 +34269,23 @@
           "defaulted": false
         },
         {
+          "path": "migration.cutoverMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "manual",
+              "automatic"
+            ]
+          },
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        {
           "path": "migration.deploymentId",
           "type": "string",
           "optional": false,
@@ -34304,6 +34426,21 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "migration.sourceRetentionHours",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
+          }
         },
         {
           "path": "migration.specSha256",
@@ -34442,6 +34579,23 @@
           "defaulted": false
         },
         {
+          "path": "migration.cutoverMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "manual",
+              "automatic"
+            ]
+          },
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        {
           "path": "migration.deploymentId",
           "type": "string",
           "optional": false,
@@ -34582,6 +34736,21 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "migration.sourceRetentionHours",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
+          }
         },
         {
           "path": "migration.specSha256",

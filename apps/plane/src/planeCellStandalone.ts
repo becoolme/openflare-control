@@ -9,6 +9,7 @@ import {
 } from 'openflare-control'
 import { CONTAINER_TOMBSTONE_RETENTION_MS, type ContainerSpec } from './containerSpec.js'
 import {
+  CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
   CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
   parseMigrationEnvSecretMeta,
   type ContainerMigrationEnvSecretMeta,
@@ -87,6 +88,21 @@ export async function planeCellStandaloneState(
       limit $2`,
     [clusterId, OF_MAX_CONTAINER_DELETIONS]
   )
+  // Retention expiry is part of the complete desired-state replacement:
+  // the first publication rendered after the deadline omits the source
+  // shadow and records that desired-state cleanup in the same transaction.
+  // Runner convergence remains publication-driven; this flag is control-plane
+  // evidence, never a claim that the cell already applied the removal.
+  await client.query(
+    `update plane_container_migrations
+        set source_cleanup_state='cleaned', updated_at=now()
+      where source_cell_id=$1
+        and state = any($2::text[])
+        and source_cleanup_state='retained'
+        and source_retain_until is not null
+        and source_retain_until <= $3`,
+    [clusterId, [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES], now]
+  )
   const live = await queryRows(
     client,
     `select c.container_id, c.team_id, c.environment_id, c.name, c.active_deployment_id, c.status,
@@ -119,11 +135,34 @@ export async function planeCellStandaloneState(
       order by c.container_id`,
     [clusterId, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
   )
+  // After placement moves, the source keeps a migration-frozen stopped
+  // projection until its retention deadline. It is the same workload shape
+  // the source ran while quiesced: frozen deployment/spec/secret references,
+  // no public TCP, and zero replicas through `stopped: true`. Canonical
+  // placement is excluded so the entry never duplicates the normal row if
+  // cutover has not committed yet.
+  const sourceShadows = await queryRows(
+    client,
+    `select c.container_id, c.team_id, c.environment_id, c.name,
+            mig.deployment_id, mig.env_secret_meta, d.spec, d.status as deployment_status,
+            d.freeze_state, e.egress_mode
+       from plane_container_migrations mig
+       join plane_containers c on c.container_id=mig.container_id
+       join plane_project_environments e on e.environment_id=c.environment_id
+       left join plane_container_deployments d
+         on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
+      where mig.source_cell_id=$1 and mig.state = any($2::text[])
+        and mig.source_cleanup_state='retained'
+        and mig.source_retain_until is not null and mig.source_retain_until > $3
+        and c.cluster_id <> $1 and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
+      order by c.container_id`,
+    [clusterId, [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES], now]
+  )
   type Entry = {
     row: Row
     deploymentId: string
     spec: ContainerSpec
-    shadow: boolean
+    shadow: false | 'target' | 'source'
     stopped: boolean
     secretMeta: ContainerMigrationEnvSecretMeta | null
   }
@@ -135,11 +174,14 @@ export async function planeCellStandaloneState(
     stopped: row.status === 'STOPPED',
     secretMeta: null,
   }))
-  for (const row of shadows) {
+  for (const { row, kind } of [
+    ...shadows.map((row) => ({ row, kind: 'target' as const })),
+    ...sourceShadows.map((row) => ({ row, kind: 'source' as const })),
+  ]) {
     if (row.spec == null)
       throw new OfControlError(
         409,
-        'Migration target shadow cannot render because its frozen deployment is missing',
+        `Migration ${kind} shadow cannot render because its frozen deployment is missing`,
         'OF_CONTAINER_MIGRATION_SHADOW_DEPLOYMENT_MISSING'
       )
     if (
@@ -148,7 +190,7 @@ export async function planeCellStandaloneState(
     ) {
       throw new OfControlError(
         409,
-        'Migration target shadow cannot render because its frozen deployment is no longer deployable',
+        `Migration ${kind} shadow cannot render because its frozen deployment is no longer deployable`,
         'OF_CONTAINER_MIGRATION_SHADOW_DEPLOYMENT_INACTIVE'
       )
     }
@@ -156,15 +198,15 @@ export async function planeCellStandaloneState(
     if (!secretMeta)
       throw new OfControlError(
         409,
-        'Migration target shadow cannot render because its frozen environment metadata is missing or invalid',
+        `Migration ${kind} shadow cannot render because its frozen environment metadata is missing or invalid`,
         'OF_CONTAINER_MIGRATION_SHADOW_ENV_INVALID'
       )
     entries.push({
       row,
       deploymentId: String(row.deployment_id),
       spec: row.spec as ContainerSpec,
-      shadow: true,
-      stopped: false,
+      shadow: kind,
+      stopped: kind === 'source',
       secretMeta,
     })
   }
@@ -221,7 +263,7 @@ export async function planeCellStandaloneState(
     `select container_id, hostname, container_port from plane_hostnames
       where container_id = any($1::text[]) and status='VERIFIED' and route_enabled
       order by hostname`,
-    [liveIds]
+    [ids]
   )
   const volumeRows = await queryRows(
     client,
@@ -263,7 +305,7 @@ export async function planeCellStandaloneState(
     if (entry.shadow && spec.volumes.some((volume) => !volumeIds.has(volume.name)))
       throw new OfControlError(
         409,
-        'Migration target shadow cannot render because a frozen volume row is missing',
+        `Migration ${entry.shadow} shadow cannot render because a frozen volume row is missing`,
         'OF_CONTAINER_MIGRATION_SHADOW_VOLUME_MISSING'
       )
     const tcpPortNames = new Set(spec.ports.filter((p) => p.protocol === 'tcp').map((p) => p.name))
@@ -302,12 +344,13 @@ export async function planeCellStandaloneState(
       ...(spec.args?.length ? { args: spec.args } : {}),
       env: [...spec.env.map((e) => ({ name: e.name, value: e.value })), ...secretEnv],
       ports: spec.ports,
-      routes: entry.shadow
-        ? []
-        : (routesBy.get(id) ?? []).map((r) => ({
-            hostname: String(r.hostname),
-            portName: String(r.container_port),
-          })),
+      routes:
+        entry.shadow === 'target'
+          ? []
+          : (routesBy.get(id) ?? []).map((r) => ({
+              hostname: String(r.hostname),
+              portName: String(r.container_port),
+            })),
       ...(publicTcp.length ? { publicTcp } : {}),
       instance: spec.instance,
       replicas: spec.replicas,
