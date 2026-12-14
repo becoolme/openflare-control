@@ -431,7 +431,7 @@ export function loadConfig(env = process.env) {
       // size the per-job tmpfs workspace volume; unlike a bind mount, that
       // kernel filesystem accounts bytes and inodes even while an unlinked
       // file remains open. Because tmpfs is memory-backed, large values also
-      // reserve memory/swap headroom rather than ordinary runner disk space.
+      // require memory/swap headroom rather than ordinary runner disk space.
       workspaceLimitBytes: integerInRange(
         env.GIT_BUILDER_WORKSPACE_LIMIT_BYTES,
         'GIT_BUILDER_WORKSPACE_LIMIT_BYTES',

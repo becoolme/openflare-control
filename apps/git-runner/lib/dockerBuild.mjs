@@ -159,9 +159,9 @@ export function buildScriptForJob(job, options = {}) {
 }
 
 /** @param {string} path @param {string} name */
-function validateBindPath(path, name) {
-  if (!isAbsolute(path) || hasControlCharacters(path) || path.includes(',')) {
-    throw new RunnerError('BUILD_INPUT_INVALID', `${name} is not a safe absolute bind path`, {
+function validateHostTransferPath(path, name) {
+  if (!isAbsolute(path) || hasControlCharacters(path)) {
+    throw new RunnerError('BUILD_INPUT_INVALID', `${name} is not a safe absolute transfer path`, {
       step: 'build',
     })
   }
@@ -176,8 +176,8 @@ function validateBindPath(path, name) {
  * @returns {DockerBuildSpec}
  */
 export function createDockerBuildSpec(options, request) {
-  validateBindPath(request.repoDir, 'repoDir')
-  validateBindPath(request.artifactDir, 'artifactDir')
+  validateHostTransferPath(request.repoDir, 'repoDir')
+  validateHostTransferPath(request.artifactDir, 'artifactDir')
   if (
     typeof options.image !== 'string' ||
     options.image.length === 0 ||

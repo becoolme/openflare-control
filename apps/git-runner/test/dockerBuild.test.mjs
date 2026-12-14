@@ -56,8 +56,25 @@ test('build script applies the per-file hard limit derived from the workspace bu
   const script = buildScriptForJob(testJob(), { fileSizeLimitBytes: 512 * 1024 * 1024 })
   assert.match(script, /^ulimit -H -f 524288 /m)
   assert.match(script, /^ulimit -S -f 524288 /m)
+  assert.ok(
+    script.indexOf('ulimit -S -f') < script.indexOf('ulimit -H -f'),
+    'the soft limit is lowered before the hard limit so POSIX shells accept the pair'
+  )
   const tiny = buildScriptForJob(testJob(), { fileSizeLimitBytes: 1 })
   assert.match(tiny, /^ulimit -H -f 1 /m, 'the block limit never becomes zero')
+})
+
+test('host transfer paths may contain commas because docker cp receives discrete argv', () => {
+  const spec = specFixture({
+    repoDir: '/tmp/ofgit-job,with-comma/repo',
+    artifactDir: '/tmp/ofgit-job,with-comma/artifact',
+  })
+  assert.deepEqual(dockerCopyInputArguments(spec), [
+    'cp',
+    '/tmp/ofgit-job,with-comma/repo/.',
+    `${spec.containerName}:/work/repo`,
+  ])
+  assert.deepEqual(dockerCopyArtifactArguments(spec).at(-1), '/tmp/ofgit-job,with-comma/artifact')
 })
 
 test('docker construction uses a per-job sized tmpfs volume instead of writable host bind mounts', () => {
