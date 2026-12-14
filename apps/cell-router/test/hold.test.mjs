@@ -445,6 +445,39 @@ test('a websocket upgrade is held and then tunnels', async () => {
   await router.close()
 })
 
+test('a websocket client that disconnects during a held reconnect stops the deadline work', async () => {
+  const starts = []
+  const timeouts = []
+  const hold = createUpstreamHold({ holdMs: 500, maxHeld: 10 })
+  const router = await startRouter(tableFor(['refused.test:1']), hold, {
+    connectTimeoutMs: 2000,
+    netConnect: firstRefusedThenHangingNetConnect(starts, timeouts),
+  })
+  const { client } = await rawUpgrade(router.port)
+  await waitUntil(() => starts.length === 2)
+  assert.equal(hold.heldCount(), 1)
+  client.destroy()
+  await waitUntil(() => hold.heldCount() === 0)
+  await sleep(550)
+  assert.equal(starts.length, 2, 'neither the retry nor the expiry path starts more work')
+  await router.close()
+})
+
+test('websocket holding disabled keeps the immediate 502', async () => {
+  const port = await freePort()
+  const router = await startRouter(
+    tableFor([`127.0.0.1:${port}`]),
+    createUpstreamHold({ holdMs: 0, maxHeld: 1 })
+  )
+  const started = Date.now()
+  const { state } = await rawUpgrade(router.port)
+  await waitUntil(() => state.closed)
+  assert.match(state.received, /^HTTP\/1.1 502 Bad Gateway\r\n/)
+  assert.equal(state.received.includes('retry-after'), false)
+  assert.ok(Date.now() - started < 500)
+  await router.close()
+})
+
 test('the websocket hold deadline bounds the last multi-endpoint reconnect', async () => {
   const starts = []
   const timeouts = []
