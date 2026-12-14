@@ -894,6 +894,31 @@ export async function requestContainerMigrationRollback(
         auditPlatform: true,
         auditOutcome: 'success',
       })
+      const activeStep = await tx.latestStep(migration.state)
+      if (
+        activeStep &&
+        activeStep.stepKey === migration.state &&
+        (activeStep.status === 'PENDING' || activeStep.status === 'RUNNING')
+      ) {
+        await tx.updateStepAttempt(activeStep.stepKey, activeStep.attempt, {
+          status: 'ROLLED_BACK',
+          output: activeStep.output,
+          error: activeStep.error,
+          cellOpId: activeStep.cellOpId,
+          publicationCellId: activeStep.publicationCellId,
+          publicationRevision: activeStep.publicationRevision,
+          finished: true,
+        })
+        await tx.appendMigrationEvent(migration, {
+          kind: 'step',
+          stepKey: activeStep.stepKey,
+          attempt: activeStep.attempt,
+          status: 'ROLLED_BACK',
+          details: { reason: 'rollback-requested' },
+          actorKind: input.actorKind ?? migration.actorKind,
+          actorId: input.actorId ?? migration.actorId,
+        })
+      }
       return updated
     })
   )

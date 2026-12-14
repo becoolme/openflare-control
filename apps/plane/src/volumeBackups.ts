@@ -545,7 +545,7 @@ export async function expireStuckVolumeBackups(deps: VolumeBackupDeps): Promise<
   )
   for (const row of rows as Row[]) {
     await deps.pool.query(
-      `update plane_cell_ops set status='EXPIRED', error='volume backup expired'
+      `update plane_cell_ops set status='EXPIRED', error='volume backup expired', finished_at=clock_timestamp()
         where id=$1 and status='PENDING'`,
       [row.op_id]
     )

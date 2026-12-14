@@ -1,7 +1,7 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { describe, expect, it } from 'vitest'
-import { requireMasterToken } from './context.js'
+import { opSubmitter, requireMasterToken } from './context.js'
 
 const ADMIN = 'context-admin-token-0123456789'
 
@@ -90,6 +90,62 @@ describe('requireMasterToken', () => {
     expect(res.body).toEqual({
       code: 'OF_CUSTOM_MASTER_ONLY',
       message: 'This surface is master-only',
+    })
+  })
+})
+
+describe('opSubmitter', () => {
+  async function submitterFor(setup: (c: Context) => void) {
+    const app = new Hono()
+    app.get('/submitter', (c) => {
+      setup(c)
+      return c.json(opSubmitter(c))
+    })
+    const res = await app.request('/submitter')
+    return res.json()
+  }
+
+  it('records scoped operator keys before broader principals', async () => {
+    const body = await submitterFor((c) => {
+      c.set('masterPrincipal', true)
+      c.set('apiKey', {
+        id: 'key-id',
+        label: 'deploy key',
+        scopes: ['kv:write'],
+        createdAt: null,
+        expiresAt: null,
+        lastUsedAt: null,
+      })
+    })
+    expect(body).toEqual({ kind: 'api_key', id: 'key-id', label: 'deploy key' })
+  })
+
+  it('records member API keys before the owning member identity', async () => {
+    const body = await submitterFor((c) => {
+      c.set('member', { login: 'alice' } as never)
+      c.set('memberApiKey', {
+        id: 'member-key-id',
+        login: 'alice',
+        label: 'alice automation',
+        prefix: 'ofp_abcd',
+        scopes: ['observability:read'],
+        teams: null,
+        createdAt: null,
+        expiresAt: null,
+        lastUsedAt: null,
+      })
+    })
+    expect(body).toEqual({ kind: 'member_api_key', id: 'member-key-id', label: 'alice automation' })
+  })
+
+  it('records member sessions and the master principal distinctly', async () => {
+    await expect(
+      submitterFor((c) => c.set('member', { login: 'alice' } as never))
+    ).resolves.toEqual({ kind: 'member', id: 'alice', label: null })
+    await expect(submitterFor((c) => c.set('masterPrincipal', true))).resolves.toEqual({
+      kind: 'admin',
+      id: 'master',
+      label: null,
     })
   })
 })

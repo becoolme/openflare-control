@@ -1,5 +1,13 @@
-import { stageCapture, GIT_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
+import {
+  stageCapture,
+  GIT_STAGE_LOG_BYTES,
+  Redactor,
+  sampleFileSystemSpace,
+} from 'openflare-runner-core'
 import { randomBytes } from 'node:crypto'
+import { mkdir, mkdtemp, open, rm, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { inspect } from 'node:util'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -239,6 +247,11 @@ test('executor hands both bind-mount sources to the build uid before docker run'
     chown: async (path, uid, gid) => {
       order.push(`chown ${path} ${uid}:${gid}`)
     },
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes * 3,
+      freeInodes: resources.workspaceLimitEntries * 3,
+      filesystems: 1,
+    }),
   })
   await executor.execute({
     job: testJob(),
@@ -318,6 +331,309 @@ test('executor refuses to start a container whose workspace has too many entries
   assert.equal(runner.calls.length, 0)
 })
 
+test('executor rejects hidden workspace growth that only filesystem counters can see', async () => {
+  let samples = 0
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 60_000,
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => {
+      samples += 1
+      return samples <= 2
+        ? {
+            freeBytes: resources.workspaceLimitBytes * 3,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+        : {
+            freeBytes: resources.workspaceLimitBytes * 2 - 1,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED' &&
+      /filesystem-accounted byte budget/.test(error.message)
+  )
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'network', 'run', 'rm', 'network'],
+    'cleanup still runs after the final accounting rejects the build'
+  )
+})
+
+test('executor rejects a real unlinked file still charged through an open descriptor', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-hidden-open-'))
+  const repoDir = join(root, 'repo')
+  const artifactDir = join(root, 'artifact')
+  await mkdir(repoDir)
+  await mkdir(artifactDir)
+  const hiddenPath = join(repoDir, 'hidden-write')
+  const workspaceLimitBytes = 2 * 1024 * 1024
+  /** @type {{ handle: Awaited<ReturnType<typeof open>> | null }} */
+  const hidden = { handle: null }
+  const runner = fakeDockerRunner({
+    onRun: async () => {
+      hidden.handle = await open(hiddenPath, 'w')
+      await hidden.handle.writeFile(randomBytes(8 * 1024 * 1024))
+      await hidden.handle.sync()
+      await unlink(hiddenPath)
+      // Keep the descriptor open while the simulated build is still running.
+      // The directory walk can no longer see the file, but its blocks are
+      // still allocated on the shared filesystem.
+      const deadline = Date.now() + 500
+      while (!runner.calls.some((call) => call.args[0] === 'kill') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+    },
+  })
+  const executor = new DockerBuildExecutor({
+    processRunner: runner,
+    image: 'openflare-git-builder:test',
+    resources: { ...resources, workspaceLimitBytes },
+    redactor: new Redactor(),
+    hostEnv: { PATH: '/usr/bin' },
+    chown: async () => {},
+    // Isolate the filesystem-accounted dimension: while the fixture file is
+    // still linked, a real concurrent directory walk may legitimately report
+    // the visible byte budget first.
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    // Exercise real statfs byte accounting while disabling the inode dimension:
+    // inode counters are filesystem-wide, so unrelated temporary-file churn on
+    // the host running the test is not stable enough for this byte regression.
+    sampleFilesystem: async (roots) => ({
+      ...(await sampleFileSystemSpace(roots)),
+      freeInodes: null,
+    }),
+    workspaceMonitorIntervalMs: 1,
+  })
+  try {
+    await assert.rejects(
+      executor.execute({
+        job: testJob(),
+        repoDir,
+        artifactDir,
+      }),
+      (error) =>
+        error instanceof Error &&
+        /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED' &&
+        /filesystem-accounted byte budget/.test(error.message)
+    )
+    assert.notEqual(hidden.handle, null, 'the fixture really holds the unlinked file open')
+    assert.equal(
+      runner.calls.some((call) => call.args[0] === 'kill'),
+      true,
+      'the live watcher stops the writer while the hidden file is still open'
+    )
+  } finally {
+    await hidden.handle?.close().catch(() => {})
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('executor charges pre-build workspace and later filesystem growth against one budget', async () => {
+  let samples = 0
+  const initialBytes = Math.floor((resources.workspaceLimitBytes * 3) / 4)
+  const high = {
+    freeBytes: resources.workspaceLimitBytes * 3,
+    freeInodes: resources.workspaceLimitEntries * 3,
+    filesystems: 1,
+  }
+  const afterHiddenWrite = {
+    freeBytes: high.freeBytes - (Math.floor(resources.workspaceLimitBytes / 2) + 1),
+    freeInodes: high.freeInodes,
+    filesystems: 1,
+  }
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 60_000,
+    measureWorkspace: async () => ({ bytes: initialBytes, entries: 10, exceeded: null }),
+    sampleFilesystem: async () => {
+      samples += 1
+      return samples <= 2 ? high : afterHiddenWrite
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED' &&
+      /filesystem-accounted byte budget/.test(error.message)
+  )
+})
+
+test('executor kills a running build when filesystem counters cross the budget', async () => {
+  let samples = 0
+  const runner = fakeDockerRunner({
+    onRun: () => new Promise((resolve) => setTimeout(resolve, 40)),
+    runResult: { code: 137, signal: 'SIGKILL' },
+  })
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 1,
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => {
+      samples += 1
+      return samples <= 2
+        ? {
+            freeBytes: resources.workspaceLimitBytes * 3,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+        : {
+            freeBytes: resources.workspaceLimitBytes * 2 - 1,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => error instanceof Error && /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED'
+  )
+  const kill = runner.calls.find((call) => call.args[0] === 'kill')
+  assert.ok(kill, 'the untrusted container is killed on a filesystem-counter breach')
+  assert.equal(kill.args[1], `ofgb-${testDeploymentId}`)
+})
+
+test('executor force-removes a running build when docker kill does not stop it', async () => {
+  let measured = 0
+  const runner = fakeDockerRunner({
+    onRun: () => new Promise((resolve) => setTimeout(resolve, 40)),
+    runResult: { code: 137, signal: 'SIGKILL' },
+    killResult: { code: 1, stderr: 'container could not be killed\n' },
+  })
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 1,
+    measureWorkspace: async () => {
+      measured += 1
+      return measured <= 2
+        ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
+        : { bytes: resources.workspaceLimitBytes + 1, entries: 10, exceeded: 'bytes' }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => error instanceof Error && /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED'
+  )
+  const killIndex = runner.calls.findIndex((call) => call.args[0] === 'kill')
+  assert.notEqual(killIndex, -1, 'the first stop attempt uses docker kill')
+  assert.equal(
+    runner.calls.some(
+      (call, index) => index > killIndex && call.args[0] === 'rm' && call.args.includes('--force')
+    ),
+    true,
+    'a failed kill falls back to force removal while the build is still running'
+  )
+})
+
+test('executor reports infrastructure failure when budget enforcement cannot stop the writer', async () => {
+  let measured = 0
+  const runner = fakeDockerRunner({
+    onRun: () => new Promise((resolve) => setTimeout(resolve, 40)),
+    runResult: { code: 137, signal: 'SIGKILL' },
+    killResult: { code: 1, stderr: 'container could not be killed\n' },
+    rmResult: (calls) =>
+      calls.some((call) => call.args[0] === 'run')
+        ? { code: 1, stderr: 'docker daemon unavailable\n' }
+        : { code: 1, stderr: 'Error: No such container: ofgb-test' },
+  })
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 1,
+    measureWorkspace: async () => {
+      measured += 1
+      return measured <= 2
+        ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
+        : { bytes: resources.workspaceLimitBytes + 1, entries: 10, exceeded: 'bytes' }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /could not be stopped after workspace enforcement/.test(error.message)
+  )
+  const killIndex = runner.calls.findIndex((call) => call.args[0] === 'kill')
+  assert.notEqual(killIndex, -1)
+  assert.equal(
+    runner.calls.filter(
+      (call, index) => index > killIndex && call.args[0] === 'rm' && call.args.includes('--force')
+    ).length >= 2,
+    true,
+    'enforcement retries the idempotent force removal before reporting failure'
+  )
+})
+
+test('killBuildContainer retries force removal before reporting a stop failure', async () => {
+  let removals = 0
+  const runner = fakeDockerRunner({
+    killResult: { code: 1, stderr: 'container could not be killed\n' },
+    rmResult: () => {
+      removals += 1
+      return { code: 1, stderr: 'docker daemon unavailable\n' }
+    },
+  })
+  const executor = executorWith(runner)
+  await assert.rejects(
+    executor.killBuildContainer(`ofgb-${testDeploymentId}`),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /could not be stopped after workspace enforcement/.test(error.message)
+  )
+  assert.equal(removals, 2)
+})
+
+test('executor fails closed when filesystem usage cannot be measured', async () => {
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    sampleFilesystem: async () => {
+      throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' })
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /filesystem usage could not be measured/.test(error.message)
+  )
+  assert.equal(
+    runner.calls.some((call) => call.args[0] === 'run'),
+    false,
+    'the untrusted container never starts without a filesystem measurement'
+  )
+  assert.equal(runner.calls.length, 0, 'no docker resource is created without a measurement')
+})
+
 test('executor kills a running build once the workspace crosses the byte budget', async () => {
   let measured = 0
   const runner = fakeDockerRunner({
@@ -328,7 +644,7 @@ test('executor kills a running build once the workspace crosses the byte budget'
     workspaceMonitorIntervalMs: 1,
     measureWorkspace: async () => {
       measured += 1
-      return measured === 1
+      return measured <= 2
         ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
         : { bytes: resources.workspaceLimitBytes + 1, entries: 10, exceeded: 'bytes' }
     },
@@ -358,7 +674,7 @@ test('executor rejects a finished build that exceeded its budget between samples
     workspaceMonitorIntervalMs: 60_000,
     measureWorkspace: async () => {
       measured += 1
-      return measured === 1
+      return measured <= 2
         ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
         : { bytes: 1024, entries: 20_000, exceeded: 'entries' }
     },
@@ -422,7 +738,7 @@ test('bridge egress is explicit opt-in while the default network remains interna
   assert.equal(dockerNetworkCreateArguments(spec).includes('--internal'), false)
 })
 
-/** @param {{ runResult?: object, networkResult?: object, onRun?: () => void | Promise<void>, killResult?: object }} [behavior] */
+/** @param {{ runResult?: object, networkResult?: object, onRun?: () => void | Promise<void>, killResult?: object, rmResult?: object | ((calls: readonly { command: string, args: readonly string[], options: Record<string, unknown> }[]) => object) }} [behavior] */
 function fakeDockerRunner(behavior = {}) {
   /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
   const calls = []
@@ -451,6 +767,11 @@ function fakeDockerRunner(behavior = {}) {
         return { ...success, ...(behavior.killResult ?? {}) }
       }
       if (args[0] === 'rm') {
+        if (behavior.rmResult !== undefined) {
+          const override =
+            typeof behavior.rmResult === 'function' ? behavior.rmResult(calls) : behavior.rmResult
+          return { ...success, ...override }
+        }
         return { ...success, code: 1, stderr: 'Error: No such container: ofgb-test' }
       }
       return success
@@ -467,6 +788,11 @@ function executorWith(processRunner, redactor = new Redactor(), extra = {}) {
     redactor,
     hostEnv: { PATH: '/usr/bin', PLANE_ADMIN_TOKEN: 'must-not-inherit' },
     chown: async () => {},
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes * 3,
+      freeInodes: resources.workspaceLimitEntries * 3,
+      filesystems: 1,
+    }),
     ...extra,
   })
 }

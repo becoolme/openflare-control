@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   measureWorkspaceUsage,
   workspaceBudgetFailure,
+  workspaceUsageWithFileSystemSpace,
   WorkspaceBudgetWatcher,
 } from '../lib/workspaceBudget.mjs'
 
@@ -70,6 +71,114 @@ test('missing roots are treated as empty so cleanup races do not mask a failure'
   assert.deepEqual(usage, { bytes: 0, entries: 0, exceeded: null })
 })
 
+test('filesystem allocation deltas catch usage hidden from the directory walk', () => {
+  const usage = workspaceUsageWithFileSystemSpace(
+    { bytes: 0, entries: 0, exceeded: null },
+    { usedBytes: 1_001, usedInodes: 0 },
+    { freeBytes: 1_999, freeInodes: 300, filesystems: 1 },
+    { maxBytes: 1_000, maxEntries: 100 }
+  )
+  assert.deepEqual(usage, {
+    bytes: 0,
+    entries: 0,
+    filesystemBytes: 1_001,
+    filesystemEntries: 0,
+    exceeded: 'filesystem-bytes',
+  })
+})
+
+test('filesystem accounting charges the pre-build workspace against the same total budget', () => {
+  const usage = workspaceUsageWithFileSystemSpace(
+    { bytes: 600, entries: 60, exceeded: null },
+    { usedBytes: 401, usedInodes: 41 },
+    { freeBytes: 3_000, freeInodes: 300, filesystems: 1 },
+    { maxBytes: 1_000, maxEntries: 100 },
+    { bytes: 600, entries: 60 }
+  )
+  assert.deepEqual(usage, {
+    bytes: 600,
+    entries: 60,
+    filesystemBytes: 1_001,
+    filesystemEntries: 101,
+    exceeded: 'filesystem-bytes',
+  })
+
+  const entriesOnly = workspaceUsageWithFileSystemSpace(
+    { bytes: 100, entries: 60, exceeded: null },
+    { usedBytes: 100, usedInodes: 41 },
+    { freeBytes: 3_000, freeInodes: 300, filesystems: 1 },
+    { maxBytes: 1_000, maxEntries: 100 },
+    { bytes: 100, entries: 60 }
+  )
+  assert.equal(entriesOnly.filesystemEntries, 101)
+  assert.equal(entriesOnly.exceeded, 'filesystem-entries')
+})
+
+test('filesystem inode deltas apply only when the filesystem reports inode accounting', () => {
+  const limits = { maxBytes: 1_000, maxEntries: 100 }
+  assert.equal(
+    workspaceUsageWithFileSystemSpace(
+      { bytes: 0, entries: 0, exceeded: null },
+      { usedBytes: 0, usedInodes: 101 },
+      { freeBytes: 3_000, freeInodes: 199, filesystems: 1 },
+      limits
+    ).exceeded,
+    'filesystem-entries'
+  )
+  assert.equal(
+    workspaceUsageWithFileSystemSpace(
+      { bytes: 0, entries: 0, exceeded: null },
+      { usedBytes: 0, usedInodes: null },
+      { freeBytes: 3_000, freeInodes: null, filesystems: 1 },
+      limits
+    ).exceeded,
+    null
+  )
+})
+
+test('filesystem free-space floors still bound shared-filesystem noise', () => {
+  assert.equal(
+    workspaceUsageWithFileSystemSpace(
+      { bytes: 0, entries: 0, exceeded: null },
+      { usedBytes: 1_001, usedInodes: 0 },
+      { freeBytes: 999, freeInodes: 300, filesystems: 1 },
+      { maxBytes: 1_000, maxEntries: 100 }
+    ).exceeded,
+    'filesystem-bytes',
+    'the allocation delta is the primary per-job budget signal'
+  )
+  assert.equal(
+    workspaceUsageWithFileSystemSpace(
+      { bytes: 0, entries: 0, exceeded: null },
+      { usedBytes: 1_000, usedInodes: 0 },
+      { freeBytes: 999, freeInodes: 300, filesystems: 1 },
+      { maxBytes: 1_000, maxEntries: 100 }
+    ).exceeded,
+    'filesystem-free-bytes',
+    'the byte floor still applies when the delta itself is within budget'
+  )
+  assert.equal(
+    workspaceUsageWithFileSystemSpace(
+      { bytes: 0, entries: 0, exceeded: null },
+      { usedBytes: 1_000, usedInodes: 51 },
+      { freeBytes: 2_000, freeInodes: 99, filesystems: 1 },
+      { maxBytes: 1_000, maxEntries: 100 }
+    ).exceeded,
+    'filesystem-free-entries',
+    'the inode floor still applies when the delta itself is within budget'
+  )
+})
+
+test('visible budget breaches win over filesystem counter state', () => {
+  const usage = workspaceUsageWithFileSystemSpace(
+    { bytes: 1001, entries: 10, exceeded: 'bytes' },
+    { usedBytes: 3_000, usedInodes: 300 },
+    { freeBytes: 0, freeInodes: 0, filesystems: 1 },
+    { maxBytes: 1000, maxEntries: 100 }
+  )
+  assert.equal(usage.exceeded, 'bytes')
+})
+
 test('budget failure is typed, carries aggregate metadata, and leaks no workspace path', () => {
   const error = workspaceBudgetFailure(
     { bytes: 2049, entries: 10, exceeded: 'bytes' },
@@ -87,6 +196,34 @@ test('budget failure is typed, carries aggregate metadata, and leaks no workspac
     entries: 10,
     maxBytes: 2048,
     maxEntries: 100,
+  })
+})
+
+test('filesystem budget failure carries filesystem counters without workspace paths', () => {
+  const error = workspaceBudgetFailure(
+    {
+      bytes: 0,
+      entries: 0,
+      filesystemBytes: 2049,
+      filesystemEntries: 10,
+      exceeded: 'filesystem-bytes',
+    },
+    { maxBytes: 2048, maxEntries: 100 }
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'BUILD_LIMIT_EXCEEDED')
+  assert.match(error.message, /filesystem-accounted byte budget \(2049 of 2048\)/)
+  assert.equal(error.message.includes('/does/not/exist'), false)
+  const metadata = /** @type {Record<string, unknown>} */ (
+    /** @type {{ metadata?: Record<string, unknown> }} */ (error).metadata
+  )
+  assert.deepEqual(metadata.workspaceBudget, {
+    dimension: 'filesystem-bytes',
+    bytes: 0,
+    entries: 0,
+    maxBytes: 2048,
+    maxEntries: 100,
+    filesystemBytes: 2049,
+    filesystemEntries: 10,
   })
 })
 
@@ -130,4 +267,22 @@ test('watcher reports a measurement error instead of silently continuing', async
   const result = await watcher.stop()
   assert.equal(result.breach, null)
   assert.equal(result.measurementError instanceof Error, true)
+})
+
+test('watcher reports a writer-stop error separately from the breach', async () => {
+  const stopFailure = new Error('stop failed')
+  const watcher = new WorkspaceBudgetWatcher({
+    roots: ['/tmp/job-repo'],
+    limits: { maxBytes: 10, maxEntries: 10 },
+    intervalMs: 1,
+    measure: async () => ({ bytes: 11, entries: 1, exceeded: 'bytes' }),
+    onExceeded: async () => {
+      throw stopFailure
+    },
+  }).start()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const result = await watcher.stop()
+  assert.equal(result.breach?.exceeded, 'bytes')
+  assert.equal(result.measurementError, null)
+  assert.equal(result.actionError, stopFailure)
 })

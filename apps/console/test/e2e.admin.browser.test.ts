@@ -404,6 +404,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await row('workers').locator('select').selectOption('both')
     await row('kv').locator('select').selectOption('read')
     await row('backups').locator('select').selectOption('write')
+    await row('observability').locator('select').selectOption('read')
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect
       .poll(() => page.getByText('Copy this key now — it will never be shown again').isVisible())
@@ -415,6 +416,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(scoped.scopes.sort()).toEqual([
       'backups:write',
       'kv:read',
+      'observability:read',
       'workers:read',
       'workers:write',
     ])

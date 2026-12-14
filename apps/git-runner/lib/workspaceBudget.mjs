@@ -1,6 +1,10 @@
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { RunnerError } from 'openflare-runner-core'
+import {
+  fileSystemSpaceExceeded,
+  fileSystemSpaceUsageExceeded,
+  RunnerError,
+} from 'openflare-runner-core'
 
 /**
  * Per-job disk budget for the directories an untrusted build can write.
@@ -16,9 +20,21 @@ import { RunnerError } from 'openflare-runner-core'
  * A build runs concurrently with the measurement, so this is a bounded
  * overshoot control rather than an atomic quota: sampling stops a flood close
  * to the configured budget, and the final measurement after the container
- * exits rejects any allocation the sampler missed. The build script also
- * applies a per-file `RLIMIT_FSIZE` hard limit, so the single-file flood that
- * the finding describes is stopped by the kernel before the next sample.
+ * exits rejects any allocation the sampler missed. The directory measurement
+ * is paired with filesystem-level allocation deltas since the job baseline
+ * and with free block and inode floors. The baseline's visible usage is
+ * charged against the same total budget, since those files can also be
+ * unlinked while held open. Kernel counters still charge space held through
+ * an unlinked open file, which a directory walk cannot see, so the build is
+ * stopped before the shared filesystem can be filled even when the writing
+ * process hides its files. Filesystem counters are shared rather than
+ * per-job, so unrelated writes during the same window are a conservative
+ * failure rather than precise attribution; the free-space floor remains the
+ * host backstop when unrelated frees move the counters in the other direction.
+ *
+ * The build script also applies a per-file `RLIMIT_FSIZE` hard limit, so the
+ * single-file flood that the finding describes is stopped by the kernel
+ * before the next sample.
  */
 
 /** @typedef {{ maxBytes: number, maxEntries: number }} WorkspaceBudgetLimits */
@@ -27,7 +43,9 @@ import { RunnerError } from 'openflare-runner-core'
  * @typedef {object} WorkspaceUsage
  * @property {number} bytes apparent or allocated bytes, whichever is larger
  * @property {number} entries directory entries seen (files, directories, links)
- * @property {'bytes' | 'entries' | null} exceeded dimension that crossed first
+ * @property {number} [filesystemBytes] net filesystem-accounted workspace bytes at the sample, including the pre-build baseline charge
+ * @property {number | null} [filesystemEntries] net filesystem-accounted workspace inodes at the sample, including the pre-build baseline charge
+ * @property {'bytes' | 'entries' | import('openflare-runner-core').FileSystemSpaceDimension | null} exceeded dimension that crossed first
  */
 
 /** Default sampling period while an untrusted container runs. */
@@ -110,6 +128,63 @@ export async function measureWorkspaceUsage(roots, limits) {
 }
 
 /**
+ * Combine one visible workspace measurement with filesystem-level counters.
+ * The walker must run before the filesystem sample in the caller: a file
+ * created, unlinked and kept open during the walk is still charged in the
+ * later kernel counters. Two filesystem checks then apply:
+ *
+ * - net allocation since the job baseline, plus the baseline's
+ *   visible workspace usage, must stay within the configured byte and entry
+ *   budgets. The baseline charge is an upper bound on pre-existing files that
+ *   the build later unlinks while keeping open; new writes are not counted
+ *   twice because the visible walk is not added here.
+ * - free space must also stay above those budget-sized floors, bounding the
+ *   host impact even when unrelated filesystem noise makes the delta
+ *   attribution conservative.
+ *
+ * The counters are filesystem-wide, so positive unrelated writes can fail a
+ * job closed. The security boundary deliberately prefers that conservative
+ * failure over missing allocation a directory walk cannot see.
+ *
+ * @param {WorkspaceUsage} visible current visible measurement
+ * @param {import('openflare-runner-core').FileSystemSpaceUsage} filesystemUsage net filesystem allocation at this sample
+ * @param {import('openflare-runner-core').FileSystemSpace} filesystem current filesystem free-space measurement
+ * @param {WorkspaceBudgetLimits} limits
+ * @param {{ bytes: number, entries: number } | null} [baselineVisible] visible usage when the filesystem baseline was taken
+ * @returns {WorkspaceUsage}
+ */
+export function workspaceUsageWithFileSystemSpace(
+  visible,
+  filesystemUsage,
+  filesystem,
+  limits,
+  baselineVisible = null
+) {
+  const baselineBytes = baselineVisible?.bytes ?? 0
+  const baselineEntries = baselineVisible?.entries ?? 0
+  const accountedUsage = {
+    usedBytes: filesystemUsage.usedBytes + baselineBytes,
+    usedInodes:
+      filesystemUsage.usedInodes === null ? null : filesystemUsage.usedInodes + baselineEntries,
+  }
+  const usageBreach = fileSystemSpaceUsageExceeded(accountedUsage, {
+    maxBytes: limits.maxBytes,
+    maxEntries: limits.maxEntries,
+  })
+  const floorBreach = fileSystemSpaceExceeded(filesystem, {
+    minFreeBytes: limits.maxBytes,
+    minFreeInodes: limits.maxEntries,
+  })
+  return {
+    bytes: visible.bytes,
+    entries: visible.entries,
+    filesystemBytes: accountedUsage.usedBytes,
+    filesystemEntries: accountedUsage.usedInodes,
+    exceeded: visible.exceeded ?? usageBreach ?? floorBreach,
+  }
+}
+
+/**
  * Typed terminal failure for a budget breach. The message and metadata carry
  * only aggregate numbers: never workspace paths, which are host details.
  *
@@ -118,23 +193,43 @@ export async function measureWorkspaceUsage(roots, limits) {
  * @returns {RunnerError}
  */
 export function workspaceBudgetFailure(usage, limits) {
+  const filesystemUsageDimension =
+    usage.exceeded === 'filesystem-bytes' || usage.exceeded === 'filesystem-entries'
+  const filesystemFloorDimension =
+    usage.exceeded === 'filesystem-free-bytes' || usage.exceeded === 'filesystem-free-entries'
   const dimension = usage.exceeded === 'entries' ? 'entry' : 'byte'
-  return new RunnerError(
-    'BUILD_LIMIT_EXCEEDED',
-    `build workspace exceeded its ${dimension} budget (${usage.bytes} of ${limits.maxBytes} bytes, ${usage.entries} of ${limits.maxEntries} entries); the untrusted build was stopped before it could fill the runner filesystem`,
-    {
-      step: 'build',
-      metadata: {
-        workspaceBudget: {
-          dimension: usage.exceeded,
-          bytes: usage.bytes,
-          entries: usage.entries,
-          maxBytes: limits.maxBytes,
-          maxEntries: limits.maxEntries,
-        },
+  const filesystemDimension =
+    usage.exceeded === 'filesystem-entries' || usage.exceeded === 'filesystem-free-entries'
+      ? 'entry'
+      : 'byte'
+  const filesystemCount =
+    filesystemDimension === 'entry' ? usage.filesystemEntries : usage.filesystemBytes
+  const filesystemLimit = filesystemDimension === 'entry' ? limits.maxEntries : limits.maxBytes
+  const filesystemDetail =
+    typeof filesystemCount === 'number' ? ` (${filesystemCount} of ${filesystemLimit})` : ''
+  const message = filesystemUsageDimension
+    ? `build workspace exceeded its filesystem-accounted ${filesystemDimension} budget${filesystemDetail}; the untrusted build was stopped before it could fill the runner filesystem`
+    : filesystemFloorDimension
+      ? 'build workspace exhausted the runner filesystem safety margin; the untrusted build was stopped before it could fill the runner filesystem'
+      : `build workspace exceeded its ${dimension} budget (${usage.bytes} of ${limits.maxBytes} bytes, ${usage.entries} of ${limits.maxEntries} entries); the untrusted build was stopped before it could fill the runner filesystem`
+  return new RunnerError('BUILD_LIMIT_EXCEEDED', message, {
+    step: 'build',
+    metadata: {
+      workspaceBudget: {
+        dimension: usage.exceeded,
+        bytes: usage.bytes,
+        entries: usage.entries,
+        maxBytes: limits.maxBytes,
+        maxEntries: limits.maxEntries,
+        ...(usage.filesystemBytes === undefined
+          ? {}
+          : {
+              filesystemBytes: usage.filesystemBytes,
+              filesystemEntries: usage.filesystemEntries ?? null,
+            }),
       },
-    }
-  )
+    },
+  })
 }
 
 /**
@@ -179,6 +274,8 @@ export class WorkspaceBudgetWatcher {
     this.breach = null
     /** @type {unknown} */
     this.measurementError = null
+    /** @type {unknown} */
+    this.actionError = null
     this.stopped = false
     this.controller = new AbortController()
     /** @type {Promise<void> | null} */
@@ -218,10 +315,10 @@ export class WorkspaceBudgetWatcher {
     try {
       await this.onExceeded?.(usage)
     } catch (error) {
-      // The container kill is best effort. Cleanup still runs and the final
-      // measurement still decides the failure, so a kill error is not lost
-      // work; record it for the executor's diagnostics.
-      this.measurementError = this.measurementError ?? error
+      // Stopping the writer is best effort. Record it separately from
+      // measurement so the executor does not report a breach as though the
+      // writer had definitely been stopped.
+      this.actionError = this.actionError ?? error
     }
   }
 
@@ -237,6 +334,7 @@ export class WorkspaceBudgetWatcher {
     return {
       breach: this.breach,
       measurementError: this.measurementError,
+      actionError: this.actionError,
     }
   }
 }

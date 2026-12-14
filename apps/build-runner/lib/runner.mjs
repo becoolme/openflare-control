@@ -482,8 +482,17 @@ export class BuildRunnerService {
       supervisor.assertActive('build')
       await transition('BUILDING', { step: 'build', message: 'build started' })
 
+      // The claim predates resolution: an auto or generated build is claimed
+      // without a template, so the cache identity and anything else the
+      // executor derives must key on the strategy that was actually resolved.
+      const executionClaim = {
+        ...claim,
+        strategy: plan.strategy,
+        strategyVersion: plan.strategyVersion,
+        templateId: plan.strategy === 'generated' ? plan.templateId : null,
+      }
       const result = await this.executor.execute({
-        claim,
+        claim: executionClaim,
         workspace,
         dockerfile: {
           directory: generatedDir ?? workspace.repoDir,

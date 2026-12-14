@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { APP_BUILD_STRATEGY_VERSION } from 'openflare-app-build'
 import { IMAGE_BUILD_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
+import { deriveCacheIdentityForClaim } from '../lib/cacheIdentity.mjs'
 import { BuildContextExtractor } from '../lib/context.mjs'
 import { FakeBuildExecutor } from '../lib/executor.mjs'
 import { BuildRunnerService } from '../lib/runner.mjs'
@@ -485,6 +487,23 @@ test('generated builds write a private Dockerfile and report template evidence',
   assert.equal(resolution.effectiveDockerfile, observed.generated.dockerfile)
   assert.equal(plane.completions[0].completion.digest, `sha256:${'2'.repeat(64)}`)
   assert.match(String(plane.stageLogs[0].data.stdout), /strategy generated nuxt@1/)
+
+  // The executor sees the resolved strategy, not the template-less claim, so
+  // a per-project cache identity can be derived for the generated build.
+  const executed = observed.input.claim
+  assert.equal(executed.strategy, 'generated')
+  assert.equal(executed.strategyVersion, APP_BUILD_STRATEGY_VERSION)
+  assert.equal(executed.templateId, 'nuxt@1')
+  const identity = deriveCacheIdentityForClaim(
+    { ...executed, cachePolicy: { mode: 'per-project' } },
+    new Uint8Array(32).fill(7),
+    'moby/buildkit:test'
+  )
+  assert.deepEqual(identity.metadata.strategy, {
+    kind: 'generated',
+    version: APP_BUILD_STRATEGY_VERSION,
+    templateId: 'nuxt@1',
+  })
 })
 
 test('a context without a Dockerfile or supported framework fails before BUILDING', async () => {

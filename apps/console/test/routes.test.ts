@@ -20,6 +20,7 @@ const PAGE_FOR: Record<string, string> = {
   '/durable-objects': 'durable-objects/index.vue',
   '/hyperdrive': 'hyperdrive/index.vue',
   '/observability/logs': 'observability/logs.vue',
+  '/observability/operations': 'observability/operations.vue',
   '/observability/tail': 'observability/tail.vue',
   '/observability/metrics': 'observability/metrics.vue',
   '/observability/analytics': 'observability/analytics.vue',

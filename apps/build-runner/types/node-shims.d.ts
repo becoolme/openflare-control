@@ -53,6 +53,7 @@ declare module 'node:fs/promises' {
     close(): Promise<void>
   }
   export function open(path: string, flags: string, mode?: number): Promise<FileHandle>
+  export function unlink(path: string): Promise<void>
   export function rename(oldPath: string, newPath: string): Promise<void>
   export function chmod(path: string, mode: number): Promise<void>
   export interface Dirent {
@@ -200,6 +201,12 @@ declare module 'node:dns/promises' {
     hostname: string,
     options: { all: true; verbatim?: boolean }
   ): Promise<{ address: string; family: number }[]>
+}
+
+declare module 'node:tls' {
+  // Node 22.19 / 24.5+; optional so callers keep the runtime feature check.
+  export const getCACertificates: ((kind: 'default') => string[]) | undefined
+  export const setDefaultCACertificates: ((certificates: string[]) => void) | undefined
 }
 
 declare module 'node:net' {

@@ -685,7 +685,9 @@ plus the lease-release request completes before SIGKILL.
   exist at the same absolute path inside and outside the runner (the host
   daemon resolves the daemon's bind mount); the runner mounts it read-only
   into the BuildKit daemon and points `SSL_CERT_FILE` at it so pushes
-  verify. Unset keeps the daemon on the system CA bundle. Independently of
+  verify, and adds it to the runner process's own default trust so the
+  post-push secret-leak scan can read the pushed manifest. Unset keeps the
+  daemon on the system CA bundle. Independently of
   this setting, the runner resolves the claim's push registry host from its
   own network, pins the answers into the daemon (`--add-host`) and allows
   exactly those addresses on the registry port in the build-network
@@ -1157,15 +1159,34 @@ re-driving after a plane crash resumes instead of duplicating work.
   the reconciler retries. After the step's attempts are exhausted the
   migration stays in `cutover` with the error recorded on the migration and
   its step, and needs operator intervention before it can proceed.
-- **Rollback.** Request rollback any time before cutover. The target
-  shadow (once deployed) is removed first: the migration waits for an
-  applied target publication that no longer carries the container and for
-  no ready target runtime row (`waiting: target-no-running-evidence` in
-  the step output means the target cell has not applied or reported yet).
-  Only then is the source republished and its runtime readiness awaited
+- **Rollback.** Request rollback any time before cutover. Entering
+  rollback stops the migration's data work: active migration-owned backup
+  and staged-restore rows are terminally superseded together with their
+  unacknowledged cell operations, so a late ACK cannot validate work from the
+  abandoned migration generation. The rollback step output lists those
+  identities under `supersededOperations`, and the interrupted origin step
+  attempt is terminally marked `ROLLED_BACK`; completed backups/restores
+  remain evidence and target volume data is retained. The target shadow
+  (once deployed) is removed first: the migration waits for an applied
+  target publication that no longer carries the container and for a fresh
+  full-cell status report, at that publication revision or newer, with no
+  target runtime row (`waiting: target-no-running-evidence` in the step
+  output means the target cell has not applied or reported yet). Only
+  then is the exact frozen deployment republished on the source through
+  the in-place restart mode (`sourceRestartMode: in-place`). Completion
+  waits for an applied source publication and a fresh full-cell status
+  report showing that deployment non-stopped, desired and ready
   (`waiting: source-runtime` means the source cell has not reported the
-  frozen deployment ready). Rollback never deletes target volume data;
-  `targetVolumes: retained` in the step output lists that explicitly.
+  frozen deployment ready). The final output records the target removal
+  publication/status revisions and the source publication/status revisions
+  used as that evidence. Once the source is proven serving, protection
+  that the migration itself placed on completed backups is released
+  (`releasedBackupProtections` in the step output) so normal backup
+  retention owns those history rows again. Protection an operator
+  requested independently is never cleared. Rollback never deletes target
+  volume data;
+  `targetVolumes: retained` and the volume identities under
+  `retainedTargetVolumes` in the step output list that explicitly.
 - **Verification failures** on the target roll the migration back
   automatically (the `verifying` step records the failure and moves to
   `rolling-back` in the same transaction).
@@ -1189,9 +1210,8 @@ re-driving after a plane crash resumes instead of duplicating work.
   migration key material and image pre-pull) and the runtime-side restore
   executor. The control plane mints and tracks the restore operations; a
   cell that does not execute `CONTAINER_VOLUME_RESTORE` keeps the step
-  pending until its operation expires. Roll back from `planned`,
-  `quiescing` or `moving-data` (the source is simply republished and
-  confirmed serving) instead of moving data by hand. The target-volume rule
+  pending until its operation expires. Roll back before cutover instead
+  of moving data by hand. The target-volume rule
   is absolute: unknown emptiness is treated as non-empty and stops with a
   conflict, never an overwrite.
 

@@ -3,8 +3,8 @@
  * Cutover and rollback executors for cross-cell container migration. The
  * tests drive the real executors against PostgreSQL but simulate only the
  * cell-side evidence: publication acknowledgements and runner status
- * pushes. Quiesce/data-move states are still outside the migration
- * executors, so tests move rows along the guarded state chain directly.
+ * pushes. Tests move rows along the guarded state chain directly when the
+ * forward quiesce/data-move side effects are not the behavior under test.
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -136,10 +136,10 @@ maybe('container migration cutover/rollback e2e', () => {
     expect(ack.status, JSON.stringify(ack.body)).toBe(200)
   }
 
-  async function pushStatus(cellId: string, containers: unknown[]) {
+  async function pushStatus(cellId: string, containers: unknown[], revision?: number) {
     const pushed = await call('POST', `/api/internal/clusters/${cellId}/of/containers/status`, {
       observedAtMs: Date.now(),
-      revision: Number((await latestPublication(cellId)).revision),
+      revision: revision ?? Number((await latestPublication(cellId)).revision),
       containers,
     })
     expect(pushed.status, JSON.stringify(pushed.body)).toBe(200)
@@ -841,6 +841,10 @@ maybe('container migration cutover/rollback e2e', () => {
     expect(stopPublications).toHaveLength(1)
     await ackPublication(target, stopPublications[0])
 
+    // Re-report the still-running shadow at the removal revision. Rolling
+    // back must not cause this target evidence to be ignored as foreign.
+    await pushRuntime(target, fixture.containerId, fixture.deploymentId)
+
     // The target still reports the shadow ready: rollback must wait.
     expect(await drive(fixture.migrationId)).toMatchObject({
       kind: 'pending',
@@ -884,6 +888,167 @@ maybe('container migration cutover/rollback e2e', () => {
     expect(targetRuntime.rows[0].n).toBe(0)
   })
 
+  it.each([
+    { origin: 'quiescing', targetShadow: false },
+    { origin: 'moving-data', targetShadow: false },
+    { origin: 'deploying', targetShadow: true },
+    { origin: 'verifying', targetShadow: true },
+    { origin: 'awaiting-cutover', targetShadow: true },
+  ] as const)('rolls back from $origin and returns the source in place', async (scenario) => {
+    const fixture = await createFixture(`rb${scenario.origin.replaceAll('-', '')}${suffix}`)
+    await advanceTo(fixture.migrationId, scenario.origin)
+    await pool.query("update plane_containers set status='STOPPED' where container_id=$1", [
+      fixture.containerId,
+    ])
+
+    if (scenario.targetShadow) {
+      const revision = await publishCell(store, {
+        cellId: target,
+        signing,
+        cause: `TEST_TARGET_SHADOW:${fixture.migrationId}`,
+        requestTeamId: team,
+        publishedById: 'migration-cutover-test',
+      })
+      const shadowPublication = await publicationByRevision(target, revision)
+      expect(containerEntry(shadowPublication, fixture.containerId)).toMatchObject({
+        deploymentId: fixture.deploymentId,
+      })
+      await ackPublication(target, shadowPublication)
+      await pushRuntime(target, fixture.containerId, fixture.deploymentId)
+    }
+
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      {}
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(rollback.body.data.migration.rollbackOriginState).toBe(scenario.origin)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    const stopPublications = await publicationsByCausePrefix(
+      target,
+      `CONTAINER_MIGRATION_ROLLBACK_STOP_TARGET:${fixture.migrationId}:`
+    )
+    if (!scenario.targetShadow) {
+      expect(stopPublications).toHaveLength(0)
+    } else {
+      expect(stopPublications).toHaveLength(1)
+      expect(containerEntry(stopPublications[0], fixture.containerId)).toBeUndefined()
+      const targetInputs = await call('GET', `/api/internal/clusters/${target}/of/render-inputs`)
+      expect(
+        targetInputs.body.tenants[team]?.secrets?.[`ctrsec:${fixture.containerId}:DB_PASSWORD`]
+      ).toBeUndefined()
+      await ackPublication(target, stopPublications[0])
+
+      // An empty report from before the removal revision is stale and cannot
+      // prove that the target writer is gone.
+      await pushStatus(target, [], Number(stopPublications[0].revision) - 1)
+      expect(await drive(fixture.migrationId)).toMatchObject({
+        kind: 'pending',
+        stepKey: 'rolling-back',
+      })
+      expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+        'target-no-running-evidence'
+      )
+
+      // Rolling back must not make target evidence foreign: a shadow that is
+      // still running at the removal revision keeps rollback waiting.
+      await pushRuntime(target, fixture.containerId, fixture.deploymentId)
+      expect(await drive(fixture.migrationId)).toMatchObject({
+        kind: 'pending',
+        stepKey: 'rolling-back',
+      })
+      expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+        'target-no-running-evidence'
+      )
+      await pushStatus(target, [])
+      expect(await drive(fixture.migrationId)).toMatchObject({
+        kind: 'pending',
+        stepKey: 'rolling-back',
+      })
+    }
+
+    const startPublications = await publicationsByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    expect(startPublications).toHaveLength(1)
+    expect(containerEntry(startPublications[0], fixture.containerId)).toMatchObject({
+      deploymentId: fixture.deploymentId,
+    })
+    expect(containerEntry(startPublications[0], fixture.containerId).stopped).toBeUndefined()
+    expect(
+      (
+        await pool.query('select status from plane_containers where container_id=$1', [
+          fixture.containerId,
+        ])
+      ).rows[0].status
+    ).toBe('ACTIVE')
+    await ackPublication(source, startPublications[0])
+
+    // The pre-rollback ready row/report is stale evidence for this newer
+    // desired-state revision; only a fresh full-cell report can complete it.
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+      'source-runtime'
+    )
+    await pushStatus(source, [
+      {
+        tenantId: team,
+        containerId: fixture.containerId,
+        deploymentId: fixture.deploymentId,
+        desiredReplicas: 2,
+        readyReplicas: 2,
+        instances: [0, 1].map((index) => ({
+          id: `${fixture.containerId}-${index}`,
+          deploymentId: fixture.deploymentId,
+          state: 'ready',
+          restarts: 0,
+        })),
+      },
+    ])
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+      'source-runtime'
+    )
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+    expect(await containerCell(fixture.containerId)).toBe(source)
+    const step = await latestStep(fixture.migrationId, 'rolling-back')
+    expect(step.output).toMatchObject({
+      rollbackOriginState: scenario.origin,
+      sourceRestartMode: 'in-place',
+      targetShadow: scenario.targetShadow ? 'removed' : 'never-deployed',
+      targetVolumes: 'retained',
+      sourceDeploymentId: fixture.deploymentId,
+      ...(scenario.targetShadow
+        ? {
+            targetPublicationRevision: Number(stopPublications[0].revision),
+            targetStatusRevision: Number(stopPublications[0].revision),
+          }
+        : {}),
+      sourceRuntime: {
+        statusRevision: Number(startPublications[0].revision),
+      },
+    })
+    expect(step.output.supersededOperations).toEqual({ backups: [], restores: [] })
+  })
+
   it('rolls back from planned without ever touching the target', async () => {
     const fixture = await createFixture(`rbp${suffix}`)
     const rollback = await call(
@@ -909,6 +1074,31 @@ maybe('container migration cutover/rollback e2e', () => {
     )
     expect(startPublications).toHaveLength(1)
     await ackPublication(source, startPublications[0])
+    await pushStatus(source, [
+      {
+        tenantId: team,
+        containerId: fixture.containerId,
+        deploymentId: fixture.deploymentId,
+        desiredReplicas: 1,
+        readyReplicas: 1,
+        stopped: true,
+        instances: [
+          {
+            id: `${fixture.containerId}-0`,
+            deploymentId: fixture.deploymentId,
+            state: 'ready',
+            restarts: 0,
+          },
+        ],
+      },
+    ])
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+      'source-runtime'
+    )
     await pushRuntime(source, fixture.containerId, fixture.deploymentId)
 
     expect(await drive(fixture.migrationId)).toMatchObject({
@@ -918,6 +1108,10 @@ maybe('container migration cutover/rollback e2e', () => {
     })
     expect(await containerCell(fixture.containerId)).toBe(source)
     const step = await latestStep(fixture.migrationId, 'rolling-back')
-    expect(step.output.targetShadow).toBe('never-deployed')
+    expect(step.output).toMatchObject({
+      targetShadow: 'never-deployed',
+      sourceRestartMode: 'in-place',
+      sourceRuntime: { stopped: false },
+    })
   })
 })

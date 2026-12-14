@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { OfControlError, type OfCellCapabilities } from 'openflare-control'
-import { type AdminDeps, rows } from '../context.js'
+import { type AdminDeps, opSubmitterValues, rows, type OpSubmitter } from '../context.js'
 
 export type OfSqlDropKind = 'd1' | 'queue' | 'k2'
 
@@ -14,7 +14,8 @@ export async function enqueueOfSqlDrop(
   cell: string,
   resource: { kind: OfSqlDropKind; id: string; tenantId: string },
   client?: PoolClient,
-  beforeInsert?: () => Promise<void>
+  beforeInsert?: () => Promise<void>,
+  submitter: OpSubmitter = { kind: 'system', id: null, label: null }
 ): Promise<{ opId: string; seq: number }> {
   const runner = client ?? deps
   const [capabilityRow] = await rows(
@@ -39,10 +40,17 @@ export async function enqueueOfSqlDrop(
   const opId = randomUUID()
   const inserted = await rows(
     runner,
-    `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-     values ($1,$2,'',$3,'DROP',$4,null)
+    `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+     values ($1,$2,'',$3,'DROP',$4,null,$5,$6,$7,$8)
      returning seq`,
-    [opId, cell, resource.id, { kind: resource.kind, tenantId: resource.tenantId }]
+    [
+      opId,
+      cell,
+      resource.id,
+      { kind: resource.kind, tenantId: resource.tenantId },
+      resource.tenantId,
+      ...opSubmitterValues(submitter),
+    ]
   )
   return { opId, seq: Number(inserted[0]!.seq) }
 }

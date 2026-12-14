@@ -110,6 +110,7 @@ export const BUILD_CACHE_RUNNER_KEY_BYTES = 32
  * another tenant's metadata history.
  */
 export const DEFAULT_BUILD_CACHE_METADATA_SCAN_MAX_ENTRIES = 256
+export const BUILD_CACHE_MEASURE_MAX_ENTRIES = 200_000
 
 /**
  * Attach decision exposed to the executor for redacted build-log reporting.
@@ -427,7 +428,7 @@ function metadataString(metadata, field) {
  * @returns {Promise<ReturnType<typeof accountBuildCacheSize>>}
  */
 export async function measureBuildCacheStateSize(stateDir, options = {}) {
-  const maxEntries = options.maxEntries ?? 200_000
+  const maxEntries = options.maxEntries ?? BUILD_CACHE_MEASURE_MAX_ENTRIES
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
     throw cacheError('BUILD_CACHE_CONFIG_INVALID', 'cache size traversal limit is invalid')
   }
@@ -938,6 +939,34 @@ export class BuildCacheSlotManager {
       })
     }
     await this.withStorageLock(storageId, () => this.removeStorageState(storageId))
+  }
+
+  /**
+   * Stop the worker attached to one live build without deleting its cache
+   * state. Safety stops use the same serialized worker reference as a reset
+   * so the slot never points at a container that has already been removed;
+   * the next acquire simply starts a fresh worker on the preserved state.
+   *
+   * @param {BuildCacheSlotHandle} handle
+   * @returns {Promise<boolean>} true when a running worker was stopped
+   */
+  async stopWorkerForBuild(handle) {
+    const storageId = validateBuildCacheStorageId(handle.storageId)
+    const ownerKey = buildCacheOwnerKey(handle.owner)
+    const slot = this.slots.get(ownerKey)
+    if (!slot || slot.storageId !== storageId || slot.worker === null) return false
+    this.cancelIdleTimer(slot)
+    const layout = await this.layout()
+    await this.stopWorkerForReset(slot, {
+      owner: handle.owner,
+      ownerKey,
+      storageId,
+      cacheRoot: this.cacheRoot,
+      stateDir: join(layout.stateDir, storageId),
+      metadataPath: join(layout.metaDir, `${storageId}.json`),
+      workDir: handle.workDir,
+    })
+    return true
   }
 
   /**

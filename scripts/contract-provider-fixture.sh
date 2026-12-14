@@ -7,7 +7,21 @@ if grep -q '^\[email\]' /etc/of/of-provider.toml; then
   echo 'contract fixture requires a provider config without an existing email section' >&2
   exit 2
 fi
-cp /etc/of/of-provider.toml "$fixture_config"
+if ! grep -q '^\[pg\]$' /etc/of/of-provider.toml || grep -q '^tenantGatewayEndpoint' /etc/of/of-provider.toml; then
+  echo 'contract fixture requires a provider config with a [pg] section and no tenantGatewayEndpoint' >&2
+  exit 2
+fi
+# Runtime >= db2c871d resolves every PG HTTP credential endpoint under the
+# public-only egress policy; only an exact match with the operator-pinned
+# [pg] tenantGatewayEndpoint may reach a private address. Pin the in-compose
+# contract upstream (the pg-query-transaction lane's endpoint) in the
+# disposable copy only. Shell builtins keep this working without sed/awk.
+while IFS= read -r line || [ -n "$line" ]; do
+  printf '%s\n' "$line"
+  if [ "$line" = '[pg]' ]; then
+    printf '%s\n' 'tenantGatewayEndpoint = "http://contract-upstream.openflare.svc:8899"'
+  fi
+done < /etc/of/of-provider.toml > "$fixture_config"
 # The all-in-one provider config ships a [vectorize] store on the provider's
 # own volume; reuse it so the fixture exercises the installed wiring. Only a
 # config without one gets the disposable tmpfs store.
