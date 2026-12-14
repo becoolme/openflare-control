@@ -1,4 +1,5 @@
-import { lstat, readFile, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, open, readFile, rename, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   composeArgs,
@@ -670,6 +671,138 @@ async function executeRolloutStages({
   return { verifiedServices: allVerifiedServices, oneShotServices }
 }
 
+// Retired/target-only container cleanup is best-effort at the call sites (a
+// cleanup hiccup must not fail an otherwise verified update or rollback),
+// but a leaked `restart: unless-stopped` daemon keeps running against the
+// wrong release forever unless the removal is retried. stop/rm therefore
+// get a bounded retry with backoff here, and a still-failing removal is
+// persisted as a pending-cleanup record in the updater state volume so the
+// next update/rollback job retries it by container handle — by then the
+// compose file in effect may no longer list the retired service at all.
+const CONTAINER_CLEANUP_MAX_ATTEMPTS = 3
+const CONTAINER_CLEANUP_RETRY_DELAYS_MS = [250, 500]
+
+async function fsyncDirectory(path) {
+  let handle
+  try {
+    handle = await open(path, 'r')
+    await handle.sync()
+  } catch {
+    // Some virtualized Docker filesystems do not support directory fsync.
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
+export function pendingContainerCleanupFile(store) {
+  return join(store.root, 'pending-container-cleanup.json')
+}
+
+export async function readPendingContainerCleanups(store) {
+  if (!store?.root) return []
+  let text
+  try {
+    text = await readFile(pendingContainerCleanupFile(store), 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
+  }
+  try {
+    const parsed = JSON.parse(text)
+    return Array.isArray(parsed?.entries) ? parsed.entries : []
+  } catch {
+    // A torn record must not wedge cleanup forever; the containers it named
+    // are rediscovered by the next cleanup's compose enumeration.
+    return []
+  }
+}
+
+async function writePendingContainerCleanups(store, entries) {
+  const file = pendingContainerCleanupFile(store)
+  if (!entries.length) {
+    await rm(file, { force: true })
+    return
+  }
+  const tmp = `${file}.${process.pid}-${randomUUID()}.tmp`
+  let handle
+  try {
+    handle = await open(tmp, 'wx', 0o600)
+    await handle.writeFile(`${JSON.stringify({ entries }, null, 2)}\n`, 'utf8')
+    await handle.sync()
+    await handle.close()
+    handle = undefined
+    await rename(tmp, file)
+    await fsyncDirectory(dirname(file))
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw error
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
+/** Persist a failed removal for retry at the next mutating job. Returns
+ *  false when there is no state root to persist into (unit-test stores). */
+export async function recordPendingContainerCleanup(store, entry) {
+  if (!store?.root || !entry) return false
+  const existing = await readPendingContainerCleanups(store).catch(() => [])
+  const key = (candidate) =>
+    `${(candidate.handles ?? []).join(',')}|${(candidate.services ?? []).join(',')}`
+  const merged = [
+    ...existing.filter((candidate) => key(candidate) !== key(entry)),
+    {
+      services: entry.services ?? [],
+      handles: entry.handles ?? [],
+      label: entry.label ?? 'container cleanup',
+      attempts: entry.attempts ?? 1,
+      lastError: entry.lastError ?? null,
+      sourceJobId: entry.sourceJobId ?? null,
+      recordedAt: entry.recordedAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+  ]
+  await writePendingContainerCleanups(store, merged)
+  return true
+}
+
+function isNoSuchContainerError(error) {
+  return /no such container/i.test(error instanceof Error ? error.message : String(error))
+}
+
+async function stopAndRemoveContainers(handles, { env, execTextImpl }) {
+  try {
+    await execTextImpl('docker', ['stop', ...handles], {
+      env,
+      timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
+    })
+  } catch (error) {
+    // Already gone is the goal state, not a failure.
+    if (!isNoSuchContainerError(error)) throw error
+    return
+  }
+  try {
+    await execTextImpl('docker', ['rm', ...handles], {
+      env,
+      timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
+    })
+  } catch (error) {
+    if (!isNoSuchContainerError(error)) throw error
+  }
+}
+
+async function enumerateProjectServiceContainers({ compose, composeEnv, services }) {
+  const ps = await compose(['ps', '--all', '--orphans=true', '--format', 'json'], {
+    env: composeEnv,
+    timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+  })
+  const wanted = new Set(services)
+  const rows = parseComposePs(ps.stdout).filter((row) => wanted.has(row.Service))
+  return {
+    handles: [...new Set(rows.map((row) => row.ID ?? row.Name).filter(Boolean))],
+    affected: [...new Set(rows.map((row) => row.Service))],
+  }
+}
+
 /** Stop and remove the containers of retired services, scoped strictly to
  *  this compose project. `docker compose rm` cannot do this job: it errors
  *  with "no such service" for exactly the services at stake here — they are
@@ -680,39 +813,146 @@ async function executeRolloutStages({
  *  exists in the compose file. Removal then uses plain docker stop+rm on the
  *  enumerated container ids. The updater itself is always excluded: it is the
  *  process performing the job, and removing it mid-flight would orphan the
- *  job exactly like recreating it would. */
-async function removeProjectServiceContainers({
+ *  job exactly like recreating it would. On failure the thrown error carries
+ *  a `pendingCleanup` record for recordPendingContainerCleanup. */
+export async function removeProjectServiceContainers({
   compose,
   composeEnv,
   services,
   execTextImpl,
   log,
   label,
+  sleepImpl = sleep,
 }) {
   const retired = services.filter((service) => service !== UPDATER_SERVICE)
   if (!retired.length) return []
-  const ps = await compose(['ps', '--all', '--orphans=true', '--format', 'json'], {
-    env: composeEnv,
-    timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
-  })
-  const wanted = new Set(retired)
-  const rows = parseComposePs(ps.stdout).filter((row) => wanted.has(row.Service))
-  const handles = [...new Set(rows.map((row) => row.ID ?? row.Name).filter(Boolean))]
+  let handles
+  let affected
+  try {
+    ;({ handles, affected } = await enumerateProjectServiceContainers({
+      compose,
+      composeEnv,
+      services: retired,
+    }))
+  } catch (error) {
+    error.pendingCleanup = {
+      services: retired,
+      handles: [],
+      label,
+      attempts: 1,
+      lastError: error instanceof Error ? error.message : String(error),
+      recordedAt: new Date().toISOString(),
+    }
+    throw error
+  }
   if (!handles.length) {
     await log(`${label}: no leftover containers for retired services: ${retired.join(', ')}`)
     return []
   }
-  const affected = [...new Set(rows.map((row) => row.Service))]
   await log(`${label}: stopping and removing retired service containers: ${affected.join(', ')}`)
-  await execTextImpl('docker', ['stop', ...handles], {
-    env: composeEnv,
-    timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
-  })
-  await execTextImpl('docker', ['rm', ...handles], {
-    env: composeEnv,
-    timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
-  })
-  return affected
+  let lastError = null
+  for (let attempt = 1; attempt <= CONTAINER_CLEANUP_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      await stopAndRemoveContainers(handles, { env: composeEnv, execTextImpl })
+      return affected
+    } catch (error) {
+      lastError = error
+      if (attempt < CONTAINER_CLEANUP_MAX_ATTEMPTS) {
+        await sleepImpl(CONTAINER_CLEANUP_RETRY_DELAYS_MS[attempt - 1] ?? 500)
+      }
+    }
+  }
+  lastError.pendingCleanup = {
+    services: affected,
+    handles,
+    label,
+    attempts: CONTAINER_CLEANUP_MAX_ATTEMPTS,
+    lastError: lastError instanceof Error ? lastError.message : String(lastError),
+    recordedAt: new Date().toISOString(),
+  }
+  throw lastError
+}
+
+/** Retry every persisted pending removal once. Entries whose containers are
+ *  gone are dropped; entries that still fail stay recorded (attempts and
+ *  last error updated) for the next job. Never throws: a cleanup retry must
+ *  not block the job that offers the chance to perform it. Returns the
+ *  number of entries still pending. */
+export async function retryPendingContainerCleanups({
+  store,
+  compose,
+  composeEnv,
+  execTextImpl,
+  log = async () => {},
+}) {
+  const safeLog = async (line) => {
+    try {
+      await log(line)
+    } catch {
+      // Logging must not abort the retry sweep.
+    }
+  }
+  if (!store?.root) return 0
+  let entries
+  try {
+    entries = await readPendingContainerCleanups(store)
+  } catch (error) {
+    await safeLog(
+      `pending cleanup: WARNING — could not read pending container cleanups (${
+        error instanceof Error ? error.message : String(error)
+      }); continuing`
+    )
+    return 0
+  }
+  if (!entries.length) return 0
+  const remaining = []
+  for (const entry of entries) {
+    try {
+      if (entry.handles?.length) {
+        await stopAndRemoveContainers(entry.handles, { env: composeEnv, execTextImpl })
+      } else if (compose && entry.services?.length) {
+        const retired = entry.services.filter((service) => service !== UPDATER_SERVICE)
+        const { handles } = await enumerateProjectServiceContainers({
+          compose,
+          composeEnv,
+          services: retired,
+        })
+        if (handles.length) {
+          await stopAndRemoveContainers(handles, { env: composeEnv, execTextImpl })
+        }
+      } else {
+        throw new Error('pending cleanup entry names no containers or services')
+      }
+      await safeLog(
+        `pending cleanup: removed retired service containers (${
+          entry.label ?? 'container cleanup'
+        }: ${(entry.services ?? []).join(', ') || 'recorded handles'})`
+      )
+    } catch (error) {
+      remaining.push({
+        ...entry,
+        attempts: (entry.attempts ?? 0) + 1,
+        lastError: error instanceof Error ? error.message : String(error),
+        updatedAt: new Date().toISOString(),
+      })
+      await safeLog(
+        `pending cleanup: WARNING — retry for (${entry.label ?? 'container cleanup'}: ${(
+          entry.services ?? []
+        ).join(', ')}) still failing (${
+          error instanceof Error ? error.message : String(error)
+        }); it stays recorded for the next job`
+      )
+    }
+  }
+  try {
+    await writePendingContainerCleanups(store, remaining)
+  } catch (error) {
+    console.error(
+      '[openflare-updater] pending container cleanup persistence failed (non-fatal):',
+      error instanceof Error ? error.message : error
+    )
+  }
+  return remaining.length
 }
 
 /** Restore an already-local release tag. Shared by the automatic rollback
@@ -736,6 +976,7 @@ async function restoreRelease({
   activeProfiles,
   verifyTimeoutMs,
   pollIntervalMs,
+  sleepImpl = sleep,
 }) {
   const log = (line) => store.appendLog(job, line)
   const git = (args) =>
@@ -815,12 +1056,27 @@ async function restoreRelease({
       execTextImpl,
       log,
       label: 'rollback cleanup',
+      sleepImpl,
     })
   } catch (cleanupError) {
+    let recordedNote = ''
+    try {
+      if (
+        cleanupError?.pendingCleanup &&
+        (await recordPendingContainerCleanup(store, {
+          ...cleanupError.pendingCleanup,
+          sourceJobId: job.id,
+        }))
+      ) {
+        recordedNote = '; recorded for retry at the start of the next update or rollback job'
+      }
+    } catch {
+      // The warning below still records the failure in the job log.
+    }
     await log(
       `rollback cleanup: WARNING — could not remove target-only service containers (${
         cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-      }); continuing rollback`
+      }); continuing rollback${recordedNote}`
     )
   }
   const rollbackRollout = await executeRolloutStages({
@@ -888,6 +1144,7 @@ export async function performUpdate(job, store, config) {
     pollIntervalMs = 2_000,
     updateChannel = 'stable',
     sigstore = sigstoreConfigFromEnv(),
+    sleepImpl = sleep,
   } = config
   const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
@@ -1102,6 +1359,12 @@ export async function performUpdate(job, store, config) {
       ...composeArgs(repo, composeFile, envFile, overlays),
       ...args,
     ]
+
+    // A previous job may have left a retired-container removal pending
+    // after a transient docker failure. Retry it now — by container handle,
+    // so it still works when the current compose file no longer lists the
+    // retired service — before this job mutates anything.
+    await retryPendingContainerCleanups({ store, compose, composeEnv, execTextImpl, log })
 
     await log('preflight: checking git deployment checkout')
     // The updater runs as root inside its container while the bind-mounted
@@ -1816,6 +2079,7 @@ export async function performUpdate(job, store, config) {
           activeProfiles: profiles,
           verifyTimeoutMs,
           pollIntervalMs,
+          sleepImpl,
         })
         digestEvidence.rollback = {
           version: previousVersion,
@@ -1870,12 +2134,27 @@ export async function performUpdate(job, store, config) {
         execTextImpl,
         log: async (line) => store.appendLog(job, line),
         label: 'post-update cleanup',
+        sleepImpl,
       })
     } catch (error) {
+      let recordedNote = ''
+      try {
+        if (
+          error?.pendingCleanup &&
+          (await recordPendingContainerCleanup(store, {
+            ...error.pendingCleanup,
+            sourceJobId: job.id,
+          }))
+        ) {
+          recordedNote = '; recorded for retry at the start of the next update or rollback job'
+        }
+      } catch {
+        // The warning below still records the failure in the job log.
+      }
       await store
         .appendLog(
           job,
-          `post-update cleanup: WARNING — could not remove retired service containers (${error instanceof Error ? error.message : String(error)})`
+          `post-update cleanup: WARNING — could not remove retired service containers (${error instanceof Error ? error.message : String(error)})${recordedNote}`
         )
         .catch(() => {})
     }
@@ -2047,6 +2326,7 @@ export async function performRollback(job, store, config) {
     pollIntervalMs = 2_000,
     updateChannel = 'stable',
     sourceJob = null,
+    sleepImpl = sleep,
   } = config
   const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
@@ -2163,6 +2443,11 @@ export async function performRollback(job, store, config) {
       execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args], {
         timeoutMs: GIT_OPERATION_TIMEOUT_MS,
       })
+
+    // Same pending-cleanup retry as the upgrade job, before any rollback
+    // mutation: a leaked target-only daemon from an earlier failure must
+    // not keep running against the rolled-back plane.
+    await retryPendingContainerCleanups({ store, compose, composeEnv, execTextImpl, log })
 
     await log('preflight: checking git deployment checkout')
     const inside = await git(['rev-parse', '--is-inside-work-tree'])
@@ -2283,6 +2568,7 @@ export async function performRollback(job, store, config) {
       activeProfiles: profiles,
       verifyTimeoutMs,
       pollIntervalMs,
+      sleepImpl,
     })
     const completedAt = new Date().toISOString()
     job.rollback = {
