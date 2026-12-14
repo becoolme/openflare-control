@@ -193,6 +193,73 @@ maybe('domain lifecycle and takeover review', () => {
       expect((await createWorker(teamA, name)).status).toBe(201)
     })
 
+    it('does not let same-team reclaim-and-release cycles extend the cooldown', async () => {
+      // A dedicated long-lived team: the same-team exemption does not apply
+      // to a team created after the release, so the artificial backdating
+      // below must keep created_at ahead of the aged tombstone.
+      const team = `dl-c-${suffix}`
+      await pool.query(`insert into plane_teams (team_id, name) values ($1,'C')`, [team])
+      await pool.query(
+        "update plane_teams set created_at=now()-interval '2 days' where team_id=$1",
+        [team]
+      )
+      const name = `cycle${suffix}`
+      const host = `${name}.lifecycle.example.com`
+      const releasedAt = async () => {
+        const { rows } = await pool.query(
+          'select released_at from plane_hostname_releases where hostname=$1',
+          [host]
+        )
+        return rows[0]?.released_at as Date | undefined
+      }
+
+      expect((await createWorker(team, name)).status).toBe(201)
+      expect((await deleteWorker(team, name)).status).toBe(200)
+      // Age the first release to one hour before the cooldown expires.
+      await pool.query(
+        "update plane_hostname_releases set released_at=now()-interval '23 hours' where hostname=$1",
+        [host]
+      )
+      const aged = await releasedAt()
+      expect(aged).toBeDefined()
+
+      // The owning team reclaims inside its cooldown exemption and releases
+      // again. Without the preserving conflict clause this second release
+      // would overwrite released_at with now() and restart the window —
+      // repeated forever, the name never becomes claimable by anyone else.
+      expect((await createWorker(team, name)).status).toBe(201)
+      expect((await deleteWorker(team, name)).status).toBe(200)
+      const after = await releasedAt()
+      expect(after).toBeDefined()
+      expect(Math.abs(after!.getTime() - aged!.getTime())).toBeLessThan(5_000)
+
+      // Because the cycle did not refresh the timestamp, the original
+      // cooldown expiry still governs: one more simulated ninety minutes
+      // puts the release past the window and another team can claim.
+      await pool.query(
+        "update plane_hostname_releases set released_at=released_at-interval '90 minutes' where hostname=$1",
+        [host]
+      )
+      expect((await createWorker(teamB, name)).status).toBe(201)
+    })
+
+    it('starts a fresh cooldown when a different team re-releases the name', async () => {
+      const name = `relay${suffix}`
+      const host = `${name}.lifecycle.example.com`
+      expect((await createWorker(teamA, name)).status).toBe(201)
+      expect((await deleteWorker(teamA, name)).status).toBe(200)
+      await expireRelease(host)
+      expect((await createWorker(teamB, name)).status).toBe(201)
+      expect((await deleteWorker(teamB, name)).status).toBe(200)
+
+      // The releasing team changed hands, so the tombstone must restart:
+      // the previous owner's team is not exempt, and the new owner is.
+      const stolen = await createWorker(teamA, name)
+      expect(stolen.status).toBe(409)
+      expect(stolen.body.error.code).toBe('OF_HOSTNAME_COOLDOWN')
+      expect((await createWorker(teamB, name)).status).toBe(201)
+    })
+
     it('treats a team recreated after the release as a different team', async () => {
       const name = `reborn${suffix}`
       const team = `dl-r-${suffix}`
