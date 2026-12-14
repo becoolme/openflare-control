@@ -257,10 +257,17 @@ describe('image digest resolution over the registry protocol', () => {
         }
         return { status, headers: {} }
       }
-      await expect(resolver()(IMAGE, { credential })).rejects.toMatchObject({
+      const error = await resolver()(IMAGE, { credential }).then(
+        () => null,
+        (reason) => reason
+      )
+      expect(error).toMatchObject({
         errorCode: 'OF_IMAGE_UNRESOLVED',
         message: expect.stringContaining('registry rejected the credential'),
       })
+      const basic = `Basic ${Buffer.from(`${credential.username}:${credential.password}`, 'utf8').toString('base64')}`
+      expect((error as Error).message).not.toContain(credential.password)
+      expect((error as Error).message).not.toContain(basic)
     }
   })
 
@@ -463,6 +470,23 @@ describe('build registry tag deletion', () => {
     }
   })
 
+  const expectCredentialFreeDeleteFailure = async (
+    operation: Promise<unknown>,
+    pattern: RegExp
+  ) => {
+    const error = await operation.then(
+      () => null,
+      (reason) => reason
+    )
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toMatch(pattern)
+    const basicPayload = Buffer.from(`${input.username}:${input.password}`, 'utf8').toString(
+      'base64'
+    )
+    expect((error as Error).message).not.toContain(input.password)
+    expect((error as Error).message).not.toContain(basicPayload)
+  }
+
   it('reports bearer token and final status failures without leaking credentials', async () => {
     const challenge = {
       'www-authenticate': 'Bearer realm="https://auth.example.test/token"',
@@ -481,21 +505,24 @@ describe('build registry tag deletion', () => {
     }
 
     for (const status of [401, 403]) {
-      await expect(runWithTokenAnswer({ status, body: '{}' })).rejects.toThrow(
+      await expectCredentialFreeDeleteFailure(
+        runWithTokenAnswer({ status, body: '{}' }),
         /registry rejected the credential/
       )
     }
-    await expect(runWithTokenAnswer({ status: 500, body: '{}' })).rejects.toThrow(
+    await expectCredentialFreeDeleteFailure(
+      runWithTokenAnswer({ status: 500, body: '{}' }),
       /registry token request failed/
     )
-    await expect(runWithTokenAnswer({ status: 200, body: '{}' })).rejects.toThrow(
+    await expectCredentialFreeDeleteFailure(
+      runWithTokenAnswer({ status: 200, body: '{}' }),
       /registry token missing/
     )
 
     responder = () => ({ status: 401, headers: {} })
-    await expect(deleter()(input)).rejects.toThrow(/registry rejected the credential/)
+    await expectCredentialFreeDeleteFailure(deleter()(input), /registry rejected the credential/)
 
     responder = () => ({ status: 500, headers: {} })
-    await expect(deleter()(input)).rejects.toThrow(/registry status 500/)
+    await expectCredentialFreeDeleteFailure(deleter()(input), /registry status 500/)
   })
 })

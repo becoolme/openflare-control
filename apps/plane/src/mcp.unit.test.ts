@@ -429,9 +429,15 @@ describe('MCP operation access policy', () => {
     for (const key of fixtureKeys) expect(allKeys.has(key), `fixture route ${key}`).toBe(true)
 
     const filterFor = async (rows: Record<string, unknown>[]) => {
+      let memberLookupValues: unknown[] | undefined
       const pool = {
-        query: async (text: string) =>
-          text.includes('plane_team_members') ? { rows } : { rows: [] },
+        query: async (text: string, values?: unknown[]) => {
+          if (text.includes('plane_team_members')) {
+            memberLookupValues = values
+            return { rows }
+          }
+          return { rows: [] }
+        },
       }
       const filtered = await filterManagementCatalogForPrincipal(
         catalog,
@@ -439,6 +445,7 @@ describe('MCP operation access policy', () => {
         { pool: pool as never },
         policy
       )
+      expect(memberLookupValues).toEqual(['member-login'])
       return new Set(
         filtered.operations.map((operation) => `${operation.method} ${operation.path}`)
       )
