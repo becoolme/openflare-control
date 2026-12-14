@@ -31,6 +31,8 @@ const migration = (): ContainerMigrationRecord => ({
   callerKey: 'caller',
   publicTcpPlan: {},
   confirmationDigest: null,
+  cutoverMode: 'manual',
+  sourceRetentionHours: 24,
   sourceRetainUntil: null,
   sourceCleanupState: 'pending',
   errorCode: null,

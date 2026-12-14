@@ -77,6 +77,7 @@ const fakeRegistryRequest: RequestImplementation = (target, options, callback) =
       try {
         answer = responder(target, method, headers)
       } catch (error) {
+        // ignore: a throwing responder is forwarded as the fake request's error event
         req.emit('error', error instanceof Error ? error : new Error(String(error)))
         return
       }
