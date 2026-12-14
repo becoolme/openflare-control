@@ -396,6 +396,31 @@ test('a failing initial transition is handled by the same guarded failure path',
   })
 })
 
+test('a failing completion log line does not fail a succeeded switch', async () => {
+  const { envFile, configRoot } = await makeDeployment()
+  await writeFile(
+    envFile,
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n'
+  )
+  const fx = fixtures()
+  const baseAppendLog = fx.store.appendLog
+  fx.store.appendLog = async (job, line) => {
+    if (line.startsWith('done:')) throw new Error('ENOSPC: no space left on device')
+    return baseAppendLog(job, line)
+  }
+  await performEdgeModeSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetMode: 'proxied',
+    fetchImpl: fx.fetchImpl,
+    execTextImpl: fx.execTextImpl,
+  })
+  assert.equal(fx.job.status, 'SUCCEEDED')
+  assert.match(await readFile(envFile, 'utf8'), /OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied/)
+})
+
 test('timedFetch aborts an in-flight body read at the overall deadline', async () => {
   // The peer controls body timing independently of the header phase: headers
   // arrive promptly, then the body stalls forever. The fetch deadline must

@@ -2042,11 +2042,25 @@ export async function performUpdate(job, store, config) {
         verifiedServices: rollout.verifiedServices,
       },
     })
-    await log(`done: updated to ${target}`)
+    // The update has already succeeded and been recorded; a failing final
+    // log line must not convert it into a failure (and a spurious rollback).
+    await log(`done: updated to ${target}`).catch((logError) => {
+      console.error(
+        '[openflare-updater] update completion log persistence failed (non-fatal):',
+        logError instanceof Error ? logError.message : logError
+      )
+    })
     completed = true
   } catch (error) {
     const failure = fail(step, error)
-    await store.appendLog(job, `failed: ${failure.message}`)
+    // This job runs fire-and-forget: persistence failures in the failure
+    // path degrade to stderr records, never an unhandled rejection.
+    await store.appendLog(job, `failed: ${failure.message}`).catch((logError) => {
+      console.error(
+        '[openflare-updater] update job log persistence failed (non-fatal):',
+        logError instanceof Error ? logError.message : logError
+      )
+    })
 
     // Best-effort automatic rollback. The old images are immutable local tags
     // (never pruned by this workflow) and the old compose/templates are
@@ -2062,7 +2076,12 @@ export async function performUpdate(job, store, config) {
     let rollbackNote = 'no rollback needed (nothing was modified yet)'
     if (checkoutDone && previousVersion && compose) {
       step = 'rollback'
-      await store.transition(job, 'RUNNING', step)
+      await store.transition(job, 'RUNNING', step).catch((transitionError) => {
+        console.error(
+          '[openflare-updater] rollback transition persistence failed (non-fatal):',
+          transitionError instanceof Error ? transitionError.message : transitionError
+        )
+      })
       try {
         const rollback = await restoreRelease({
           store,
@@ -2113,9 +2132,16 @@ export async function performUpdate(job, store, config) {
         await store.appendLog(job, `rollback: ${rollbackNote}`).catch(() => {})
       }
     }
-    await store.transition(job, 'FAILED', failure.step, {
-      error: `${failure.message} (${rollbackNote})`,
-    })
+    await store
+      .transition(job, 'FAILED', failure.step, {
+        error: `${failure.message} (${rollbackNote})`,
+      })
+      .catch((transitionError) => {
+        console.error(
+          '[openflare-updater] update job failure recording failed (non-fatal):',
+          transitionError instanceof Error ? transitionError.message : transitionError
+        )
+      })
   }
 
   // Inverse cleanup direction: services the target release removed no longer
@@ -2598,7 +2624,14 @@ export async function performRollback(job, store, config) {
         verifiedServices: rollback.verifiedServices,
       },
     })
-    await log(`done: rolled back to ${target}`)
+    // The rollback has already succeeded and been recorded; a failing final
+    // log line must not convert it into a FAILED job via the catch below.
+    await log(`done: rolled back to ${target}`).catch((logError) => {
+      console.error(
+        '[openflare-updater] rollback completion log persistence failed (non-fatal):',
+        logError instanceof Error ? logError.message : logError
+      )
+    })
   } catch (error) {
     const failure = fail(step, error)
     await store.appendLog(job, `failed: ${failure.message}`).catch(() => {})
@@ -2618,8 +2651,15 @@ export async function performRollback(job, store, config) {
       step === 'rollback'
         ? `ROLLBACK FAILED — operator-triggered rollback did not complete; manual intervention required; ${backupHint}`
         : 'no rollback was attempted (nothing was modified yet)'
-    await store.transition(job, 'FAILED', failure.step, {
-      error: `${failure.message} (${rollbackNote})`,
-    })
+    await store
+      .transition(job, 'FAILED', failure.step, {
+        error: `${failure.message} (${rollbackNote})`,
+      })
+      .catch((transitionError) => {
+        console.error(
+          '[openflare-updater] rollback job failure recording failed (non-fatal):',
+          transitionError instanceof Error ? transitionError.message : transitionError
+        )
+      })
   }
 }

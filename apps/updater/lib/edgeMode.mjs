@@ -254,7 +254,14 @@ export async function performEdgeModeSwitch(job, store, options) {
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: { mode: targetMode, changed: true },
     })
-    await log(`done: edge mode is now ${targetMode}`)
+    // The switch has already succeeded and been recorded; a failing final
+    // log line must not convert it into a FAILED job via the catch below.
+    await log(`done: edge mode is now ${targetMode}`).catch((logError) => {
+      console.error(
+        '[openflare-updater] edge-mode completion log persistence failed (non-fatal):',
+        logError instanceof Error ? logError.message : logError
+      )
+    })
   } catch (error) {
     const message = redactSecrets(error instanceof Error ? error.message : String(error))
     // The failure path must never throw: this job runs fire-and-forget, so a

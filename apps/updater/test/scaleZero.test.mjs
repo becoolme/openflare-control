@@ -208,6 +208,30 @@ test('a failed reconcile restores the previous env policy', async () => {
   assert.match(await readFile(envFile, 'utf8'), /^OPENFLARE_SCALE_TO_ZERO=1$/m)
 })
 
+test('a failing completion log line does not roll back a succeeded switch', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
+  const envFile = join(dir, '.env')
+  await writeFile(envFile, 'OPENFLARE_SCALE_TO_ZERO=1\nCOMPOSE_PROFILES=tls,update\n')
+  const fx = fixtures()
+  const baseAppendLog = fx.store.appendLog
+  fx.store.appendLog = async (job, line) => {
+    if (line.startsWith('done:')) throw new Error('ENOSPC: no space left on device')
+    return baseAppendLog(job, line)
+  }
+
+  await performScaleZeroSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot: join(dir, 'config'),
+    targetEnabled: false,
+    execTextImpl: fx.execTextImpl,
+  })
+
+  assert.equal(fx.job.status, 'SUCCEEDED')
+  assert.match(await readFile(envFile, 'utf8'), /^OPENFLARE_SCALE_TO_ZERO=0$/m)
+})
+
 test('performScaleZeroSwitch is a no-op when the effective state already matches', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
   const envFile = join(dir, '.env')

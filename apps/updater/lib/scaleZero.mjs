@@ -210,7 +210,16 @@ export async function performScaleZeroSwitch(job, store, options) {
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: { enabled: targetEnabled, changed: true },
     })
-    await log(`done: scale-to-zero is now ${targetEnabled ? 'enabled' : 'disabled'}`)
+    // The switch has already succeeded and been recorded; a failing final
+    // log line must not drop into the catch below and roll the policy back.
+    await log(`done: scale-to-zero is now ${targetEnabled ? 'enabled' : 'disabled'}`).catch(
+      (logError) => {
+        console.error(
+          '[openflare-updater] scale-to-zero completion log persistence failed (non-fatal):',
+          logError instanceof Error ? logError.message : logError
+        )
+      }
+    )
   } catch (error) {
     const message = redactSecrets(error instanceof Error ? error.message : String(error))
     const failedStep = step
