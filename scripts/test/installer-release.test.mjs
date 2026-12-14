@@ -1108,6 +1108,11 @@ test('release publication is blocked by release-quality checks and green main CI
   )
 
   const cutRelease = readFileSync(join(root, 'scripts', 'cut-release.mjs'), 'utf8')
+  assert.match(
+    cutRelease,
+    /'workflow', 'run', 'release-images\.yml', '--ref', 'main', '-f', `tag=\$\{tag\}`/,
+    'cut-release must dispatch the image release from main with the tag input (a tag push alone publishes nothing)'
+  )
   assert.match(cutRelease, /--workflow[\s\S]*ci\.yml/, 'cut-release must query the CI workflow')
   assert.match(
     cutRelease,

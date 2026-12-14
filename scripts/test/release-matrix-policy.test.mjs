@@ -64,9 +64,29 @@ function checkPolicy(workflows) {
   assert.ok(sourceCheckout, 'source checkout required')
   assert.equal(
     sourceCheckout.with?.ref,
-    '${{ inputs.source_sha }}',
+    '${{ inputs.source_sha || github.sha }}',
     'checkout must use the validated source commit threaded from the caller (empty for standalone dispatch)'
   )
+  // Every first-party checkout in the gate and the matrix must test the
+  // threaded source commit; the only exception is the pinned Runtime
+  // checkout, which names its own repository and revision file.
+  for (const [fileLabel, fileWorkflow] of [
+    ['release-security', workflows['release-security']],
+    ['release-matrix', matrix],
+  ]) {
+    for (const [jobName, job] of Object.entries(fileWorkflow.jobs)) {
+      if (job.uses) continue
+      for (const step of job.steps ?? []) {
+        if (!step.uses?.startsWith('actions/checkout@')) continue
+        if (step.with?.repository === 'becoolme/openflare') continue
+        assert.match(
+          step.with?.ref ?? '',
+          /inputs\.source_sha/,
+          `${fileLabel}.${jobName} checkout must use the threaded source commit`
+        )
+      }
+    }
+  }
   assert.equal(sourceCheckout.with?.repository, undefined, 'checkout must use caller repository')
   assert.doesNotMatch(
     JSON.stringify(matrix),
@@ -263,6 +283,20 @@ for (const [name, mutate, message] of [
       w['release-matrix'].jobs['e2e-all-in-one'].steps[0].with = { ref: 'main' }
     },
     /validated source commit/,
+  ],
+  [
+    'matrix lane checkout not pinned to the source commit',
+    (w) => {
+      delete w['release-matrix'].jobs['e2e-build-network'].steps[0].with.ref
+    },
+    /checkout must use the threaded source commit/,
+  ],
+  [
+    'security lane checkout not pinned to the source commit',
+    (w) => {
+      delete w['release-security'].jobs['static-invariants'].steps[0].with.ref
+    },
+    /checkout must use the threaded source commit/,
   ],
   [
     'publishing permissions added',
