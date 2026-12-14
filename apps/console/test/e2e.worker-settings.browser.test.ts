@@ -229,7 +229,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
   }, 60_000)
 
   /* ------------------------------------------------------------------ */
-  it('variables: add/remove secret, paste .env, copy as .env, remove var', async () => {
+  it('variables: add/remove/replace secret, paste .env, copy as .env, edit/remove var', async () => {
     const name = `var-${suffix}`
     await createWorker(name)
     const page = await openPage(`/workers/${name}/variables?team=${team}`)
@@ -313,6 +313,38 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       await expect
         .poll(async () => (await varList()).map((v) => v.key).sort())
         .toEqual(['QUOTED', 'REGION'])
+
+      // Edit var in place: Esc cancels, Enter/Save writes the same key
+      const regionRow = vars.getByRole('row').filter({ hasText: 'REGION' })
+      await regionRow.getByRole('button', { name: 'Edit' }).click()
+      const regionInput = regionRow.getByLabel('New value for REGION')
+      expect(await regionInput.inputValue()).toBe('eu')
+      await regionInput.fill('discarded')
+      await regionInput.press('Escape')
+      await regionRow.getByRole('cell', { name: 'eu', exact: true }).waitFor()
+      await regionRow.getByRole('button', { name: 'Edit' }).click()
+      await regionRow.getByLabel('New value for REGION').fill('us-east')
+      await regionRow.getByRole('button', { name: 'Save' }).click()
+      await regionRow.getByRole('cell', { name: 'us-east', exact: true }).waitFor()
+      await expect.poll(varList).toEqual(
+        expect.arrayContaining([
+          { key: 'QUOTED', value: 'a "b"' },
+          { key: 'REGION', value: 'us-east' },
+        ])
+      )
+      expect((await varList()).length).toBe(2)
+
+      // Replace secret: empty value is refused, a new value keeps the key set
+      const bulkRow = secrets.getByRole('row').filter({ hasText: 'BULK_ONE' })
+      await bulkRow.getByRole('button', { name: 'Replace' }).click()
+      await bulkRow.getByRole('button', { name: 'Save' }).click()
+      await page.getByText('Secret value is empty.').waitFor()
+      await bulkRow.getByLabel('New value for secret BULK_ONE').fill('rotated')
+      await bulkRow.getByLabel('New value for secret BULK_ONE').press('Enter')
+      await bulkRow.getByRole('button', { name: 'Replace' }).waitFor()
+      await expect
+        .poll(async () => (await detail(name)).secretKeys)
+        .toEqual(['BULK_ONE', 'BULK_TWO'])
     } finally {
       await page.context().close()
     }
