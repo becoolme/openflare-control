@@ -504,19 +504,22 @@ const server = createServer(async (req, res) => {
         )
         return
       }
-      const activeJob = await store.active()
-      if (starting || activeJob) {
+      if (starting) {
         fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
         return
       }
       // Hold the same start mutex while doing the read-modify-write: the env
       // file is atomic per replacement, but a concurrent update pin write
-      // could otherwise be lost between this read and rename. `starting` is
-      // re-read after the await above and set synchronously here — reading
-      // it in the condition before the await would let two concurrent
-      // requests both pass on the same stale snapshot.
+      // could otherwise be lost between this read and rename.
       starting = true
       try {
+        // Re-check under the mutex. Reading the job store before taking
+        // `starting` lets a request whose read raced another start resume
+        // after that start released the mutex, holding a stale empty snapshot.
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
+          return
+        }
         const envText = await readFile(envFile, 'utf8')
         await writeEnvAtomic(
           envFile,
@@ -556,13 +559,19 @@ const server = createServer(async (req, res) => {
         fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmMode must exactly match mode')
         return
       }
-      const activeJob = await store.active()
-      if (starting || activeJob) {
+      if (starting) {
         fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
         return
       }
       starting = true
       try {
+        // Re-check under the mutex. Reading the job store before taking
+        // `starting` lets a request whose read raced another start resume
+        // after that start released the mutex, holding a stale empty snapshot.
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
+          return
+        }
         const versionInfo = await currentVersionInfo()
         const job = await store.create(versionInfo.version ?? 'unknown')
         job.kind = 'edge-mode'
@@ -608,13 +617,19 @@ const server = createServer(async (req, res) => {
         fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmEnabled must exactly match enabled')
         return
       }
-      const activeJob = await store.active()
-      if (starting || activeJob) {
+      if (starting) {
         fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or configuration job is already active')
         return
       }
       starting = true
       try {
+        // Re-check under the mutex. Reading the job store before taking
+        // `starting` lets a request whose read raced another start resume
+        // after that start released the mutex, holding a stale empty snapshot.
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or configuration job is already active')
+          return
+        }
         const versionInfo = await currentVersionInfo()
         const job = await store.create(versionInfo.version ?? 'unknown')
         job.kind = 'scale-zero'
@@ -707,18 +722,19 @@ const server = createServer(async (req, res) => {
         )
         return
       }
-      const activeJob = await store.active()
-      if (activeJob || starting) {
-        fail(
-          res,
-          409,
-          'JOB_ALREADY_RUNNING',
-          `an update, rollback or configuration job is already active (${activeJob?.id ?? 'starting'})`
-        )
-        return
-      }
       starting = true
       try {
+        // Re-check under the mutex (see /v1/update-channel).
+        const activeJob = await store.active()
+        if (activeJob) {
+          fail(
+            res,
+            409,
+            'JOB_ALREADY_RUNNING',
+            `an update, rollback or configuration job is already active (${activeJob.id})`
+          )
+          return
+        }
         const plan = await evaluateRollbackOpportunity({
           requestedTarget: typeof body.targetVersion === 'string' ? body.targetVersion : null,
         })
@@ -778,17 +794,23 @@ const server = createServer(async (req, res) => {
         fail(res, 409, 'UPDATE_UNSUPPORTED', support.reason)
         return
       }
-      const activeJob = await store.active()
-      if (starting || activeJob) {
+      if (starting) {
         fail(res, 409, 'UPDATE_ALREADY_RUNNING', 'an update job is already active')
         return
       }
-      // Acquire the start mutex synchronously right after the re-read above
-      // and hold it until the job row exists. Otherwise two concurrent
+      // Acquire the start mutex synchronously and hold it until the job row
+      // exists. Otherwise two concurrent
       // requests both pass the check, both await the registry, and both
       // mutate the same checkout/env/containers.
       starting = true
       try {
+        // Re-check under the mutex. Reading the job store before taking
+        // `starting` lets a request whose read raced another start resume
+        // after that start released the mutex, holding a stale empty snapshot.
+        if (await store.active()) {
+          fail(res, 409, 'UPDATE_ALREADY_RUNNING', 'an update job is already active')
+          return
+        }
         let target = typeof body.targetVersion === 'string' ? body.targetVersion : null
         const previousCheck = usableLastCheck(await readLastCheck(), channelState.channel)
         if (!target) {

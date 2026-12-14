@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore, jobSummary, serializeJob } from '../lib/jobs.mjs'
@@ -209,13 +209,23 @@ test('pruneArtifacts removes orphaned staging files but keeps the active job sta
   const orphan = `someoldjob.json.999999-deadbeef.tmp`
   const deadJobOrphan = `anotheroldjob.json.424242-cafe.tmp`
   const activeStaging = `${active.id}.json.${process.pid}-inflight.tmp`
-  await writeFile(join(store.jobsDir, orphan), '{"partial"')
-  await writeFile(join(store.jobsDir, deadJobOrphan), '{"partial"')
+  // In a container the updater is pid 1 after every restart, so an orphan
+  // can share this process's pid; age, not pid, marks it reclaimable.
+  const samePidOrphan = `deadjob.json.${process.pid}-0ld.tmp`
+  const recentStaging = `otherjob.json.${process.pid}-fresh.tmp`
+  const old = new Date(Date.now() - 60 * 60 * 1000)
+  for (const name of [orphan, deadJobOrphan, samePidOrphan]) {
+    await writeFile(join(store.jobsDir, name), '{"partial"')
+    await utimes(join(store.jobsDir, name), old, old)
+  }
   await writeFile(join(store.jobsDir, activeStaging), '{"partial"')
+  await writeFile(join(store.jobsDir, recentStaging), '{"partial"')
   await store.pruneArtifacts()
   const names = await readdir(store.jobsDir)
   assert.equal(names.includes(orphan), false, 'crash orphan staging file reclaimed')
   assert.equal(names.includes(deadJobOrphan), false, 'orphan of a terminal job reclaimed')
+  assert.equal(names.includes(samePidOrphan), false, 'orphan sharing the current pid reclaimed')
+  assert.ok(names.includes(recentStaging), 'a recent staging file may be in flight and is kept')
   assert.ok(names.includes(activeStaging), 'in-flight staging file of the active job is kept')
   assert.ok(names.includes(`${active.id}.json`), 'the active job record itself is kept')
 })

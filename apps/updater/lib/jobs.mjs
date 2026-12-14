@@ -1,6 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+
+/** A job staging file untouched this long is an orphan, not an in-flight save. */
+const STAGING_FILE_STALE_MS = 10 * 60 * 1000
 
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'INTERRUPTED'])
 
@@ -118,13 +121,18 @@ export class JobStore {
       // Orphaned staging files from saves killed mid-write (SIGKILL, OOM,
       // container kill) never reached their rename and are invisible to the
       // .json sweep above; without this they accumulate on every crash-loop
-      // restart. A staging file belonging to the active job (or written by
-      // this very process) may still be an in-flight save, so it is kept.
+      // restart. A staging file belonging to the active job, or a recent one,
+      // may still be an in-flight save, so it is kept. Age rather than pid
+      // decides "recent": in a container the updater is usually pid 1 on every
+      // restart, so a pid match would keep every orphan forever.
+      const staleBefore = Date.now() - STAGING_FILE_STALE_MS
       for (const name of await readdir(this.jobsDir)) {
         if (!name.endsWith('.tmp')) continue
         if (active && name.startsWith(`${active.id}.json.`)) continue
-        if (name.includes(`.${process.pid}-`)) continue
-        await rm(join(this.jobsDir, name), { force: true })
+        const file = join(this.jobsDir, name)
+        const info = await stat(file).catch(() => null)
+        if (!info || info.mtimeMs > staleBefore) continue
+        await rm(file, { force: true })
       }
     } catch (error) {
       console.error('[openflare-updater] artifact pruning failed (non-fatal):', error)

@@ -2262,6 +2262,86 @@ test('a removal that exhausts its retries is persisted and retried by the next j
   assert.deepEqual(await readPendingContainerCleanups(store), [])
 })
 
+test('a pending cleanup never touches a service the compose file declares again', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  // A rollback recorded a target-only daemon without handles; a later update
+  // back to that target re-declared it, so its containers are live now.
+  await recordPendingContainerCleanup(store, {
+    services: ['edge-daemon'],
+    handles: [],
+    label: 'rollback cleanup',
+  })
+  // Mixed entry: one service is live again, the other is still retired, so
+  // the recorded handles (which may include the live container) are not used.
+  await recordPendingContainerCleanup(store, {
+    services: ['edge-daemon', 'legacy-daemon'],
+    handles: ['id-edge-daemon', 'id-legacy-daemon'],
+    label: 'post-update cleanup',
+  })
+  const composeCalls = []
+  const compose = async (args) => {
+    composeCalls.push(args)
+    if (args[0] === 'config') return { stdout: 'plane\nconsole\nedge-daemon\n', stderr: '' }
+    return {
+      stdout: JSON.stringify([
+        { ID: 'id-edge-daemon', Service: 'edge-daemon', Name: 'edge-1', Project: 'p' },
+        { ID: 'id-legacy-daemon', Service: 'legacy-daemon', Name: 'legacy-1', Project: 'p' },
+      ]),
+      stderr: '',
+    }
+  }
+  const removed = []
+  const remaining = await retryPendingContainerCleanups({
+    store,
+    compose,
+    composeEnv: {},
+    execTextImpl: async (cmd, args) => {
+      removed.push(args)
+      return { stdout: '', stderr: '' }
+    },
+    log: async () => {},
+  })
+  assert.equal(remaining, 0)
+  assert.deepEqual(removed, [
+    ['stop', 'id-legacy-daemon'],
+    ['rm', 'id-legacy-daemon'],
+  ])
+  assert.equal(
+    composeCalls.filter((args) => args[0] === 'config').length,
+    1,
+    'the declared service list is read once per sweep'
+  )
+  assert.deepEqual(await readPendingContainerCleanups(store), [])
+})
+
+test('a pending cleanup stays recorded when the declared services cannot be read', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  await recordPendingContainerCleanup(store, {
+    services: ['legacy-daemon'],
+    handles: ['id-legacy-daemon'],
+    label: 'post-update cleanup',
+  })
+  const removed = []
+  const remaining = await retryPendingContainerCleanups({
+    store,
+    compose: async () => {
+      throw new Error('compose config failed')
+    },
+    composeEnv: {},
+    execTextImpl: async (cmd, args) => {
+      removed.push(args)
+      return { stdout: '', stderr: '' }
+    },
+    log: async () => {},
+  })
+  assert.equal(remaining, 1)
+  assert.deepEqual(removed, [], 'nothing is removed without knowing which services are live')
+})
+
 test('a pending cleanup that still fails stays recorded with its attempt count', async () => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
   const store = new JobStore(state)

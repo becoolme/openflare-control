@@ -906,13 +906,46 @@ export async function retryPendingContainerCleanups({
     return 0
   }
   if (!entries.length) return 0
+  // A recorded service can be live again by the time the retry runs: a
+  // rollback records target-only services, and a later update back to that
+  // target re-declares them (compose may even reuse the recorded container).
+  // Only services absent from the compose file in effect now are retired.
+  let declared = null
+  const declaredServices = async () => {
+    if (!declared) {
+      const out = await compose(['config', '--services'], {
+        env: composeEnv,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+      declared = new Set(lines(out.stdout))
+    }
+    return declared
+  }
   const remaining = []
   for (const entry of entries) {
     try {
-      if (entry.handles?.length) {
+      const recorded = entry.services ?? []
+      const liveServices = []
+      if (compose && recorded.length) {
+        const set = await declaredServices()
+        for (const service of recorded) if (set.has(service)) liveServices.push(service)
+      }
+      if (liveServices.length && liveServices.length === recorded.length) {
+        await safeLog(
+          `pending cleanup: dropped (${entry.label ?? 'container cleanup'}: ${recorded.join(
+            ', '
+          )}) — the compose file in effect declares these services again`
+        )
+        continue
+      }
+      if (entry.handles?.length && !liveServices.length) {
         await stopAndRemoveContainers(entry.handles, { env: composeEnv, execTextImpl })
-      } else if (compose && entry.services?.length) {
-        const retired = entry.services.filter((service) => service !== UPDATER_SERVICE)
+      } else if (compose && recorded.length) {
+        // With some recorded services live again the recorded handles may
+        // include their containers, so re-enumerate the still-retired ones.
+        const retired = recorded.filter(
+          (service) => service !== UPDATER_SERVICE && !liveServices.includes(service)
+        )
         const { handles } = await enumerateProjectServiceContainers({
           compose,
           composeEnv,
