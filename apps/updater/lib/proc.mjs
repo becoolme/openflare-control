@@ -183,6 +183,25 @@ export function execToFile(
       if (timer) clearTimeout(timer)
       fn(value)
     }
+    // pipe() does not forward destination errors: without this listener a
+    // full or unwritable output volume (ENOSPC/EIO mid-dump) is an uncaught
+    // 'error' event that kills the whole updater process instead of failing
+    // the backup step. Terminate the child (its output has nowhere to go)
+    // and settle as an ordinary rejection.
+    let streamError = null
+    out.on('error', (error) => {
+      if (streamError) return
+      streamError = error
+      try {
+        child.stdout.unpipe(out)
+      } catch {
+        // The pipe was already torn down by the stream failure.
+      }
+      terminateProcessGroup(child, killGraceMs)
+      out.destroy()
+      streamError.stderr = stderr
+      settle(reject, streamError)
+    })
     child.stdout.pipe(out)
     child.stderr.on('data', (chunk) => {
       stderr = cappedAppend(stderr, chunk, limit)
@@ -194,11 +213,12 @@ export function execToFile(
     })
     child.on('close', (code, signal) => {
       out.end(() => {
-        if (!spawnError && code === 0) {
+        if (!streamError && !spawnError && code === 0) {
           settle(resolve, { stderr })
           return
         }
         const error =
+          streamError ??
           spawnError ??
           new Error(`${command} ${args.join(' ')} failed (${signal ?? `exit ${code}`}): ${stderr}`)
         error.stderr = stderr
