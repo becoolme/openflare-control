@@ -91,6 +91,11 @@ maybe('queue publish e2e', () => {
     expect(row.payload.messages[0].body).toBe(Buffer.from('hello queue', 'utf8').toString('hex'))
     expect(row.payload.messages[0].delaySecs).toBe(0)
     expect(row.status).toBe('PENDING')
+    // No client expiry: bounded default, or a lost op never reaps.
+    expect(row.expires_at).not.toBeNull()
+    const ttlMs = new Date(row.expires_at).getTime() - Date.now()
+    expect(ttlMs).toBeGreaterThan(50 * 60_000)
+    expect(ttlMs).toBeLessThanOrEqual(61 * 60_000)
   })
 
   it('decodes base64 bodies for bytes messages and rejects bad base64', async () => {
@@ -136,6 +141,45 @@ maybe('queue publish e2e', () => {
       body: JSON.stringify({ messages: [{ body: 'x' }] }),
     })
     expect(missing.status).toBe(404)
+  })
+
+  it('replays the original op for a retried keyed send', async () => {
+    const body = { messages: [{ body: 'pay once' }], idempotencyKey: `send-${suffix}` }
+    const first = await publish(body)
+    expect(first.status).toBe(202)
+    const firstBody = await first.json()
+    // The response was "lost": the client retries the identical POST.
+    const retry = await publish(body)
+    expect(retry.status).toBe(202)
+    const retryBody = await retry.json()
+    expect(retryBody.data.opId).toBe(firstBody.data.opId)
+    const ops = await pool.query('select count(*)::int as n from plane_cell_ops where id=$1', [
+      firstBody.data.opId,
+    ])
+    expect(ops.rows[0].n).toBe(1)
+
+    // The header form is the same key space.
+    const headerRetry = await app.request(`/api/v1/cells/${cell}/queues/${queueId}/messages`, {
+      method: 'POST',
+      headers: { ...json, 'idempotency-key': `send-${suffix}` },
+      body: JSON.stringify({ messages: [{ body: 'pay once' }] }),
+    })
+    expect(headerRetry.status).toBe(202)
+    expect((await headerRetry.json()).data.opId).toBe(firstBody.data.opId)
+
+    // Same key, different payload: a client bug, not a retry — refuse
+    // rather than silently dropping the new messages or duplicating.
+    const conflict = await publish({
+      messages: [{ body: 'different' }],
+      idempotencyKey: `send-${suffix}`,
+    })
+    expect(conflict.status).toBe(409)
+    const mismatch = await app.request(`/api/v1/cells/${cell}/queues/${queueId}/messages`, {
+      method: 'POST',
+      headers: { ...json, 'idempotency-key': 'one-key' },
+      body: JSON.stringify({ messages: [{ body: 'pay once' }], idempotencyKey: 'other-key' }),
+    })
+    expect(mismatch.status).toBe(400)
   })
 
   it('requires admin auth', async () => {

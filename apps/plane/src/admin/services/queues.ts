@@ -1,4 +1,5 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
@@ -54,8 +55,31 @@ export const sendQueueMessagesInput = z
       .min(1)
       .max(100),
     expiresAt: opExpiresAt,
+    /** Client idempotency key (or the `Idempotency-Key` header): retried
+     *  POSTs with the same key replay the original op instead of
+     *  delivering the messages twice. */
+    idempotencyKey: z.string().min(1).max(256).optional(),
   })
   .strict()
+
+/** UUID-shaped id derived from a hex digest — the same shape as
+ *  containerMigrationOperationIds, kept local to this module. */
+function uuidFromHashHex(hex: string): string {
+  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16)
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(
+    17,
+    20
+  )}-${hex.slice(20, 32)}`
+}
+
+/** Deterministic QUEUE_SEND op id for a client idempotency key, scoped to
+ *  the owning team and queue so one team's key cannot replay another's op. */
+export function queueSendOpId(teamId: string, queueId: string, idempotencyKey: string): string {
+  const hex = createHash('sha256')
+    .update(`queue-send:${teamId}:${queueId}:${idempotencyKey}`)
+    .digest('hex')
+  return uuidFromHashHex(hex)
+}
 
 export function registerQueueService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/queues', async (c) => {
@@ -148,24 +172,59 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     if (totalBytes > 256 * 1024) {
       throw new OfControlError(400, 'Aggregate payload exceeds 256 KiB')
     }
-    const opId = randomUUID()
-    await deps.pool.query(
+    // Idempotency: a send whose 202 response was lost (timeout, reset) is
+    // retried verbatim by the client. Without a key the retry would mint a
+    // fresh op and deliver duplicate messages, so a client key — header or
+    // body — derives the op id deterministically and the insert dedupes on
+    // it. The same key with a different payload is a client bug, not a
+    // retry: refuse it instead of silently dropping the new messages.
+    const headerKey = c.req.header('idempotency-key')
+    if (headerKey !== undefined && (headerKey.length < 1 || headerKey.length > 256)) {
+      throw new OfControlError(400, 'Idempotency-Key must be 1-256 characters')
+    }
+    if (
+      headerKey !== undefined &&
+      body.idempotencyKey !== undefined &&
+      headerKey !== body.idempotencyKey
+    ) {
+      throw new OfControlError(400, 'Idempotency-Key header and body idempotencyKey differ')
+    }
+    const idempotencyKey = headerKey ?? body.idempotencyKey
+    const payload = {
+      tenantId: queue.team_id,
+      queueId: queue.queue_id,
+      messages,
+    }
+    const opId = idempotencyKey
+      ? queueSendOpId(String(queue.team_id), String(queue.queue_id), idempotencyKey)
+      : randomUUID()
+    const inserted = await deps.pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-       values ($1,$2,null,$3,'QUEUE_SEND',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
+       values ($1,$2,null,$3,'QUEUE_SEND',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'),$6,$7,$8,$9)
+       on conflict (id) do nothing
+       returning id`,
       [
         opId,
         cell,
         queue.queue_id,
-        {
-          tenantId: queue.team_id,
-          queueId: queue.queue_id,
-          messages,
-        },
+        payload,
         body.expiresAt ?? null,
         queue.team_id,
         ...opSubmitterValues(opSubmitter(c)),
       ]
     )
+    if ((inserted.rowCount ?? 0) === 0) {
+      // Keyed replay: the derived id already exists. Return the original
+      // op only when it carries the identical payload for this queue.
+      const [existing] = await rows(
+        deps,
+        'select payload from plane_cell_ops where id=$1 and cell_id=$2 and kind=$3 and resource_key=$4',
+        [opId, cell, 'QUEUE_SEND', queue.queue_id]
+      )
+      if (!existing || !isDeepStrictEqual(existing.payload, payload)) {
+        throw new OfControlError(409, 'Idempotency-Key reused with a different payload')
+      }
+    }
     return c.json({ data: { opId, channel: 'cell', messages: messages.length } }, 202)
   })
 
@@ -226,9 +285,15 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
       const client = await deps.pool.connect()
       try {
         await client.query('begin')
-        // Same cell lock as deployment, so enabling pull and installing a
-        // Worker consumer cannot both pass their conflict checks.
-        await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+        // Only enabling/disabling a consumer needs the cell lock: it must
+        // serialize against installing a Worker consumer (the same lock
+        // deployment takes). Pull/ack run on the hot path and only need
+        // the queue row lock below, against that same consumer toggle —
+        // taking the exclusive cell lock there would serialize every poll
+        // against unrelated deployments on the cell.
+        if (operation === 'consumer/http') {
+          await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+        }
         const {
           rows: [queue],
         } = await client.query(
