@@ -98,6 +98,61 @@ test('a bare :8082 probe rule fails (arbitrary pod reaches the D1 data plane)', 
   assert.match(out, /admits :8082 without a `from:`/)
 })
 
+test('a bare named-port or range rule covering :8082 fails', () => {
+  for (const port of [
+    { port: 'data', protocol: 'TCP' },
+    { port: 8000, endPort: 8100, protocol: 'TCP' },
+  ]) {
+    const out = ofSqlDataPlaneNetpolFailures(
+      rendered(
+        sqlPolicy([hostRule, { ports: [port] }]),
+        sqlDeployment({ startupProbe: execProbe, livenessProbe: execProbe })
+      )
+    ).join('\n')
+    assert.match(out, /admits :8082 without a `from:`/, JSON.stringify(port))
+  }
+})
+
+test('of-host access through the named data port or a covering range is recognized', () => {
+  for (const port of [
+    { port: 'data', protocol: 'TCP' },
+    { port: 8000, endPort: 8100, protocol: 'TCP' },
+  ]) {
+    const out = ofSqlDataPlaneNetpolFailures(
+      rendered(
+        sqlPolicy([{ from: [hostPeer], ports: [port] }]),
+        sqlDeployment({
+          startupProbe: execProbe,
+          livenessProbe: execProbe,
+          readinessProbe: execProbe,
+        })
+      )
+    )
+    assert.deepEqual(out, [], JSON.stringify(port))
+  }
+})
+
+test('a node probe rule through the named data port or a covering range is recognized', () => {
+  for (const port of [
+    { port: 'data', protocol: 'TCP' },
+    { port: 8000, endPort: 8100, protocol: 'TCP' },
+  ]) {
+    const out = ofSqlDataPlaneNetpolFailures(
+      rendered(
+        sqlPolicy([
+          hostRule,
+          {
+            from: [{ ipBlock: { cidr: '192.0.2.10/32' } }],
+            ports: [port],
+          },
+        ]),
+        sqlDeployment({ startupProbe: networkProbe })
+      )
+    )
+    assert.deepEqual(out, [], JSON.stringify(port))
+  }
+})
+
 test('a broad pod-CIDR ipBlock fails even with a valid of-host rule present', () => {
   const out = ofSqlDataPlaneNetpolFailures(
     rendered(

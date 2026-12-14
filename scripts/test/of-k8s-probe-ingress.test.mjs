@@ -108,6 +108,33 @@ test('the health port is recognized by its containerPort name too', () => {
   assert.match(probeIngressNetpolFailures(rendered).join('\n'), /has no `from:`/)
 })
 
+test('a named containerPort resolving to 9090 is recognized beside a valid numeric rule', () => {
+  const workload = `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: of-host}
+spec:
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: of-host}
+    spec:
+      containers:
+        - name: cell-controller
+          ports:
+            - {name: cell-health, containerPort: 9090}
+---
+`
+  const rendered =
+    workload +
+    netpol([
+      {
+        from: [{ ipBlock: { cidr: '192.0.2.10/32' } }],
+        ports: [{ port: 9090, protocol: 'TCP' }],
+      },
+      { ports: [{ port: 'cell-health', protocol: 'TCP' }] },
+    ])
+  assert.match(probeIngressNetpolFailures(rendered).join('\n'), /has no `from:`/)
+})
+
 test('a numeric port range that contains 9090 is treated as the probe rule', () => {
   const rendered = netpol([{ ports: [{ port: 9000, endPort: 9100, protocol: 'TCP' }] }])
   assert.match(probeIngressNetpolFailures(rendered).join('\n'), /has no `from:`/)

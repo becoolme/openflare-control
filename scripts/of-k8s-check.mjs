@@ -272,6 +272,75 @@ function labelSelectorMatches(selector, labels) {
   return true
 }
 
+function selectedPodPortNames(np, docs) {
+  const ports = new Map()
+  const add = (name, port) => {
+    if (!ports.has(name)) ports.set(name, new Set())
+    ports.get(name).add(port)
+  }
+  const namespace = String(np.metadata?.namespace ?? 'default')
+  for (const d of docs) {
+    let template
+    if (d.kind === 'Pod') {
+      template = { metadata: d.metadata, spec: d.spec }
+    } else if (d.kind === 'CronJob') {
+      template = d.spec?.jobTemplate?.spec?.template
+    } else if (
+      [
+        'Deployment',
+        'StatefulSet',
+        'DaemonSet',
+        'ReplicaSet',
+        'ReplicationController',
+        'Job',
+      ].includes(d.kind)
+    ) {
+      template = d.spec?.template
+    } else {
+      continue
+    }
+    const workloadNamespace = d.metadata?.namespace
+    if (
+      workloadNamespace !== undefined &&
+      np.metadata?.namespace !== undefined &&
+      String(workloadNamespace) !== namespace
+    ) {
+      continue
+    }
+    if (!labelSelectorMatches(np.spec?.podSelector, template?.metadata?.labels ?? {})) continue
+    const spec = template?.spec ?? {}
+    for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
+      for (const p of c?.ports ?? []) {
+        if (p?.name === undefined || p?.name === null) continue
+        const port = Number(p.containerPort)
+        if (Number.isInteger(port)) add(String(p.name), port)
+      }
+    }
+  }
+  return ports
+}
+
+function networkPolicyPortCovers(spec, target, namedPorts) {
+  const raw = spec?.port
+  if (raw === undefined || raw === null) return true
+  if (typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw.trim()))) {
+    const start = Number(raw)
+    const end = spec?.endPort === undefined || spec?.endPort === null ? start : Number(spec.endPort)
+    return Number.isFinite(start) && Number.isFinite(end) && start <= target && target <= end
+  }
+  if (typeof raw !== 'string') return false
+  return (
+    namedPorts.get(raw)?.has(target) === true ||
+    (target === 8082 && raw === 'data') ||
+    (target === 9090 && raw === 'health')
+  )
+}
+
+function networkPolicyRuleCoversPort(rule, target, namedPorts) {
+  if (!Array.isArray(rule?.ports) || rule.ports.length === 0) return true
+  return rule.ports.some((p) => networkPolicyPortCovers(p, target, namedPorts))
+}
+
 /// True only for a structurally empty podSelector — the one form that
 /// selects every pod in the namespace.
 function selectorSelectsAllPods(selector) {
@@ -1775,13 +1844,8 @@ export function probeIngressNetpolFailures(rendered, { template = false } = {}) 
   // exactly like the numeric form. `endPort` ranges (9xxx) also reach 9090
   // even when the range starts elsewhere — a rule is scoped or it is not,
   // whatever shape identifies it.
-  const coversProbe = (p) => {
-    if (p?.port === 'health') return true
-    const port = Number(p?.port)
-    if (!Number.isFinite(port)) return false
-    const end = p?.endPort === undefined ? port : Number(p.endPort)
-    return port <= 9090 && 9090 <= end
-  }
+  const namedPorts = selectedPodPortNames(np, docs)
+  const coversProbe = (p) => networkPolicyPortCovers(p, 9090, namedPorts)
   const covering = (np.spec?.ingress ?? []).filter(
     (r) => !Array.isArray(r?.ports) || !r.ports.length || r.ports.some(coversProbe)
   )
@@ -2287,27 +2351,27 @@ export function dataPlaneProbeIngressNetpolFailures(rendered, { template = false
   } catch {
     return out // unparsable text is reported by the other checks
   }
-  const probePorts = new Set([9090, 8082])
-  // Same coverage notion as probeIngressNetpolFailures (named `health`
-  // port, endPort ranges): those of-host rules are already its findings.
-  const reachesHostProbe = (p) => {
-    if (p?.port === 'health') return true
-    const port = Number(p?.port)
-    if (!Number.isFinite(port)) return false
-    const end = p?.endPort === undefined ? port : Number(p.endPort)
-    return port <= 9090 && 9090 <= end
-  }
   for (const np of docs.filter((d) => d.kind === 'NetworkPolicy')) {
     const name = np.metadata?.name
     const tag = `NetworkPolicy ${name}`
+    const namedPorts = selectedPodPortNames(np, docs)
     for (const r of np.spec?.ingress ?? []) {
-      const rulePorts = Array.isArray(r?.ports) ? r.ports : []
-      if (name === 'of-host' && rulePorts.some(reachesHostProbe)) continue
-      const ports = new Set(rulePorts.map((p) => Number(p?.port)))
-      if (![...ports].some((p) => probePorts.has(p))) continue
+      const coversProbePort = [8082, 9090].some((target) =>
+        networkPolicyRuleCoversPort(r, target, namedPorts)
+      )
+      if (!coversProbePort) continue
+      if (name === 'of-host' && networkPolicyRuleCoversPort(r, 9090, namedPorts)) continue
       if (!Array.isArray(r.from) || !r.from.length) {
+        const rulePorts = Array.isArray(r?.ports) ? r.ports : []
+        const portText = rulePorts.length
+          ? rulePorts
+              .map((p) =>
+                p?.endPort === undefined ? String(p?.port) : `${String(p?.port)}-${p.endPort}`
+              )
+              .join(',')
+          : 'all'
         out.push(
-          `${tag} probe ingress rule on ports {${[...ports].join(',')}} has no \`from:\` — kubelet probes arrive from node IPs, so any pod can reach the health port; scope it with an ipBlock for the node/pod CIDR (docs/kubernetes.md "Probe ingress")`
+          `${tag} probe ingress rule on ports {${portText}} has no \`from:\` — kubelet probes arrive from node IPs, so any pod can reach the health port; scope it with an ipBlock for the node/pod CIDR (docs/kubernetes.md "Probe ingress")`
         )
       }
       // A rule whose peers are only pod/namespace selectors is ordinary
@@ -2372,12 +2436,11 @@ export function ofSqlDataPlaneNetpolFailures(rendered) {
     const types = np.spec?.policyTypes ?? ['Ingress', 'Egress']
     if (!types.includes('Ingress')) continue
     const tag = `NetworkPolicy ${np.metadata?.name ?? '?'}`
+    const namedPorts = selectedPodPortNames(np, docs)
     for (const r of np.spec?.ingress ?? []) {
-      const specs = r?.ports
       // An omitted or empty `ports:` matches every port, including the
       // data plane — never let it bypass the check.
-      const coversData =
-        !Array.isArray(specs) || specs.length === 0 || specs.some((p) => Number(p?.port) === 8082)
+      const coversData = networkPolicyRuleCoversPort(r, 8082, namedPorts)
       if (!coversData) continue
       if (!Array.isArray(r.from) || !r.from.length) {
         out.push(

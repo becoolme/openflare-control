@@ -24,6 +24,24 @@ metadata:
   name: of-host
 `
 
+function workloadDoc(name, ports) {
+  return `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+spec:
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ${name}
+    spec:
+      containers:
+        - name: ${name}
+          ports:
+${ports.map((p) => `            - { name: ${p[0]}, containerPort: ${p[1]} }`).join('\n')}
+`
+}
+
 function policyDoc({ name, selector, ingress = [], egress = [] }) {
   const dumpRules = (rules, indent) =>
     rules.length ? rules.map((r) => `${indent}- ${r}`).join('\n') : ''
@@ -132,6 +150,35 @@ ${policyDoc({
     failures.some((f) => /NetworkPolicy of-other probe ingress rule.*no `from:`/.test(f)),
     `expected a bare non-of-host :9090 finding, got: ${JSON.stringify(failures)}`
   )
+})
+
+test('deployable renders reject bare probe rules using ranges, named ports, or all ports', () => {
+  const cases = [
+    ['8082 range', 'of-sql', 'ports:\n        - { port: 8000, endPort: 8100, protocol: TCP }'],
+    ['8082 named port', 'of-sql', 'ports:\n        - { port: sql-data, protocol: TCP }'],
+    ['9090 range', 'of-other', 'ports:\n        - { port: 9000, endPort: 9100, protocol: TCP }'],
+    ['9090 named port', 'of-other', 'ports:\n        - { port: node-probe, protocol: TCP }'],
+    ['all ports', 'of-sql', 'ports: []'],
+    ['empty port item', 'of-sql', 'ports:\n        - { protocol: TCP }'],
+  ]
+  for (const [shape, selector, rule] of cases) {
+    const rendered = `${HOST_DEPLOYMENT}
+---
+${workloadDoc('of-sql', [['sql-data', 8082]])}
+---
+${workloadDoc('of-other', [['node-probe', 9090]])}
+---
+${policyDoc({
+  name: `probe-${shape.replaceAll(' ', '-')}`,
+  selector,
+  ingress: [rule],
+})}`
+    const failures = dataPlaneProbeIngressNetpolFailures(rendered)
+    assert.ok(
+      failures.some((f) => /probe ingress rule.*no `from:`/.test(f)),
+      `${shape}: expected a bare probe finding, got: ${JSON.stringify(failures)}`
+    )
+  }
 })
 
 test('a bare of-host :9090 rule is reported once, by the of-host probe check', () => {
