@@ -41,6 +41,9 @@ test('loads and orders the five migrated templates', () => {
     byId(templates, 'postgres').versions.map((version) => version.major),
     ['18', '19']
   )
+  const postgresPublicUrl = byId(templates, 'postgres').outputs.url.unverifiedPublic
+  assert.match(postgresPublicUrl, /[?&]sslmode=require(?:&|$)/)
+  assert.doesNotMatch(postgresPublicUrl, /sslmode=(disable|allow|prefer)(?:&|$)/)
 })
 
 test('generated artifacts are in sync with the template files', () => {
@@ -73,6 +76,143 @@ test('rejects a retirement cycle', () => {
     assert.throws(() => loadTemplates({ templatesDir: root }), /retirement cycle/)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('requires a non-downgrading sslmode in public PostgreSQL connection forms', () => {
+  const base = () => {
+    const template = structuredClone(byId(loadTemplates(), 'postgres'))
+    template.id = 'posslmode'
+    template.order = 99
+    template.outputs.url.unverifiedPublic =
+      'postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=require'
+    template.outputs.cli.unverifiedPublic = 'psql "${publicUrl}"'
+    return template
+  }
+  const writeCase = (template) => {
+    const root = mkdtempSync(join(tmpdir(), 'of-template-test-'))
+    mkdirSync(join(root, template.id))
+    writeFileSync(join(root, template.id, 'template.yaml'), YAML.stringify(template))
+    return root
+  }
+
+  const validCases = [
+    ['a public CLI inheriting the validated publicUrl', () => {}],
+    [
+      'a direct public CLI with verify-full',
+      (template) => {
+        template.outputs.cli.unverifiedPublic =
+          'psql "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=verify-full"'
+      },
+    ],
+  ]
+  for (const [name, mutate] of validCases) {
+    const template = base()
+    mutate(template)
+    const validRoot = writeCase(template)
+    try {
+      assert.doesNotThrow(() => loadTemplates({ templatesDir: validRoot }), undefined, name)
+    } finally {
+      rmSync(validRoot, { recursive: true, force: true })
+    }
+  }
+
+  const cases = [
+    [
+      'an explicit downgradable URL mode',
+      (template) => {
+        template.outputs.url.unverifiedPublic = template.outputs.url.unverifiedPublic.replace(
+          'sslmode=require',
+          'sslmode=prefer'
+        )
+      },
+    ],
+    [
+      'a downgradable sslmode in the ordinary public URL form',
+      (template) => {
+        template.outputs.url.public =
+          'postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer'
+      },
+    ],
+    [
+      'a URL without sslmode',
+      (template) => {
+        template.outputs.url.unverifiedPublic = template.outputs.url.unverifiedPublic.replace(
+          '?sslmode=require',
+          ''
+        )
+      },
+    ],
+    [
+      'a downgradable sslmode in the public CLI',
+      (template) => {
+        template.outputs.cli.unverifiedPublic =
+          'psql "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=allow"'
+      },
+    ],
+    [
+      'a public CLI that relies on the libpq default',
+      (template) => {
+        template.outputs.cli.unverifiedPublic =
+          'psql -h ${publicHost} -p ${publicPort} -U ${user} ${database}'
+      },
+    ],
+  ]
+  for (const [name, mutate] of cases) {
+    const template = base()
+    mutate(template)
+    const root = writeCase(template)
+    try {
+      assert.throws(() => loadTemplates({ templatesDir: root }), /sslmode/, name)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('requires server TLS when a PostgreSQL template offers a public form', () => {
+  const postgres = byId(loadTemplates(), 'postgres')
+  assert.match(postgres.command.persistent.join(' '), /-c ssl=on/)
+  assert.match(postgres.command.persistent.join(' '), /openssl req -x509/)
+  assert.match(postgres.command.persistent.join(' '), /chmod 600 "\$tls_dir\/server\.key"/)
+  const cases = [
+    [
+      'a start command without ssl',
+      (template) => {
+        template.command.persistent = template.command.persistent.map((part) =>
+          part.replace(/ \\\n\s*-c ssl=on[\s\S]*$/, '\n')
+        )
+      },
+      /command\.persistent must start PostgreSQL with -c ssl=on/,
+    ],
+    [
+      'an ephemeral variant without ssl',
+      (template) => {
+        template.command.ephemeral = ['docker-entrypoint.sh', 'postgres']
+      },
+      /command\.ephemeral must start PostgreSQL with -c ssl=on/,
+    ],
+    [
+      'no command at all',
+      (template) => {
+        delete template.command
+      },
+      /require a command that enables -c ssl=on/,
+    ],
+  ]
+  for (const [name, mutate, expected] of cases) {
+    const template = structuredClone(postgres)
+    template.id = 'potls'
+    template.order = 99
+    mutate(template)
+    const root = mkdtempSync(join(tmpdir(), 'of-template-test-'))
+    try {
+      mkdirSync(join(root, template.id))
+      writeFileSync(join(root, template.id, 'template.yaml'), YAML.stringify(template))
+      assert.throws(() => loadTemplates({ templatesDir: root }), expected, name)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   }
 })
 
@@ -254,7 +394,7 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.equal(plan.health, 'pg_isready -U app -d app')
   assert.equal(
     plan.check,
-    'test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -Atc \'SELECT rolsuper FROM pg_roles WHERE rolname=current_user\')" = f && PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -c \'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke\' >/dev/null && ! PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U postgres -d app -c \'SELECT 1\' >/dev/null 2>&1'
+    'test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -Atc \'SELECT rolsuper FROM pg_roles WHERE rolname=current_user\')" = f && PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -c \'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke\' >/dev/null && ! PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U postgres -d app -c \'SELECT 1\' >/dev/null 2>&1 && test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql "host=$(hostname -i) user=app dbname=app sslmode=require" -Atc \'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()\')" = t'
   )
   const args = dockerRunArgs(plan)
   assert.ok(args.includes('postgres:18'))
@@ -267,6 +407,7 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.match(plan.command?.[2] ?? '', /PG_VERSION.*openflare-application-role/s)
   assert.match(plan.command?.[2] ?? '', /touch "\$PGDATA\/\.openflare-application-role"/)
   assert.match(plan.command?.[2] ?? '', /exec docker-entrypoint\.sh postgres/)
+  assert.match(plan.check, /sslmode=require.*pg_stat_ssl.*= t$/s)
 
   const mysql = byId(templates, 'mysql')
   const mysqlPlan = smokePlan(mysql, mysql.versions[0], { suffix: 'sql', password: 'pw' })

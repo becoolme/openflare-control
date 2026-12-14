@@ -293,7 +293,7 @@ describe('container templates', () => {
       cli: 'mysql -h 2001:db8::1 -P 20003 -u app -p app',
     })
     expect(templateConnection('postgres', 'db', spec, endpoint, undefined, true)?.public).toBe(
-      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=prefer'
+      'postgres://app:***@[2001:db8::1]:20003/shop?sslmode=require'
     )
     const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
     expect(
@@ -325,6 +325,36 @@ describe('container templates', () => {
       internal: 'postgres://postgres:***@db.internal:5432/shop',
       public: null,
       cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
+    })
+    const endpoint = { address: '203.0.113.10', hostPort: 20003 }
+    expect(templateConnection('postgres', 'db', legacySpec, endpoint, 'pw', true)).toEqual({
+      internal: 'postgres://postgres:pw@db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://postgres:pw@db.internal:5432/shop"',
+    })
+  })
+
+  it('withholds the PostgreSQL public form from containers started without TLS', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    expect(body.command?.[2]).toMatch(/-c ssl=on/)
+    // Same hardened role setup, but created before the template generated a
+    // server certificate: `sslmode=require` could never connect to it.
+    const plaintextSpec = {
+      env: body.env!,
+      command: body.command!.map((part) => part.replace(/ \\\n\s*-c ssl=on[\s\S]*$/, '\n')),
+      ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(plaintextSpec.command[2]).toMatch(/exec docker-entrypoint\.sh postgres\n$/)
+    expect(plaintextSpec.command[2]).toMatch(/openflare-application-role/)
+    const endpoint = { address: '203.0.113.10', hostPort: 20003 }
+    expect(templateConnection('postgres', 'db', plaintextSpec, endpoint, 'pw', true)).toEqual({
+      internal: 'postgres://app:pw@db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://app:pw@db.internal:5432/shop"',
     })
   })
 

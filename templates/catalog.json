@@ -67,7 +67,7 @@
         "url": {
           "kind": "url",
           "internal": "postgres://${user}:${password}@${host}:${port}/${database}",
-          "unverifiedPublic": "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer"
+          "unverifiedPublic": "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=require"
         },
         "cli": {
           "kind": "command",
@@ -92,7 +92,7 @@
         "persistent": [
           "sh",
           "-c",
-          "set -eu\nif [ -f \"$PGDATA/PG_VERSION\" ] && [ ! -f \"$PGDATA/.openflare-application-role\" ]; then\n  echo \"PostgreSQL data is not hardened for the application role; refusing to start\" >&2\n  exit 1\nfi\ncat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'\n#!/bin/sh\nset -eu\npsql -v ON_ERROR_STOP=1 \\\n  -v app_password=\"$POSTGRES_PASSWORD\" \\\n  -v app_database=\"$POSTGRES_DB\" \\\n  --username \"$POSTGRES_USER\" \\\n  --dbname \"$POSTGRES_DB\" <<'SQL'\nCREATE ROLE app LOGIN NOSUPERUSER PASSWORD :'app_password';\nALTER DATABASE :\"app_database\" OWNER TO app;\nALTER ROLE postgres PASSWORD NULL;\nSQL\ntouch \"$PGDATA/.openflare-application-role\"\nOPENFLARE_INIT\nchmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh\nexec docker-entrypoint.sh postgres\n"
+          "set -eu\nif [ -f \"$PGDATA/PG_VERSION\" ] && [ ! -f \"$PGDATA/.openflare-application-role\" ]; then\n  echo \"PostgreSQL data is not hardened for the application role; refusing to start\" >&2\n  exit 1\nfi\n# Self-signed server certificate so clients can require TLS. It lives\n# on the data volume beside (not inside) PGDATA and is generated once.\n# A new pair is written to .new files; the old certificate is dropped\n# before the key moves, so an interrupted start leaves a missing file\n# (regenerated next start), never a mismatched key and certificate.\ntls_dir=/var/lib/postgresql/openflare-tls\nmkdir -p -m 700 \"$tls_dir\"\nif [ ! -s \"$tls_dir/server.crt\" ] || [ ! -s \"$tls_dir/server.key\" ]; then\n  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \\\n    -nodes -days 36500 -subj /CN=openflare-postgres \\\n    -keyout \"$tls_dir/server.key.new\" -out \"$tls_dir/server.crt.new\" 2>/dev/null\n  rm -f \"$tls_dir/server.crt\"\n  mv \"$tls_dir/server.key.new\" \"$tls_dir/server.key\"\n  mv \"$tls_dir/server.crt.new\" \"$tls_dir/server.crt\"\nfi\nif [ \"$(id -u)\" = 0 ]; then\n  chown -R postgres:postgres \"$tls_dir\"\nfi\nchmod 700 \"$tls_dir\"\nchmod 600 \"$tls_dir/server.key\"\ncat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'\n#!/bin/sh\nset -eu\npsql -v ON_ERROR_STOP=1 \\\n  -v app_password=\"$POSTGRES_PASSWORD\" \\\n  -v app_database=\"$POSTGRES_DB\" \\\n  --username \"$POSTGRES_USER\" \\\n  --dbname \"$POSTGRES_DB\" <<'SQL'\nCREATE ROLE app LOGIN NOSUPERUSER PASSWORD :'app_password';\nALTER DATABASE :\"app_database\" OWNER TO app;\nALTER ROLE postgres PASSWORD NULL;\nSQL\ntouch \"$PGDATA/.openflare-application-role\"\nOPENFLARE_INIT\nchmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh\nexec docker-entrypoint.sh postgres \\\n  -c ssl=on \\\n  -c ssl_cert_file=\"$tls_dir/server.crt\" \\\n  -c ssl_key_file=\"$tls_dir/server.key\"\n"
         ]
       },
       "volume": {
@@ -101,7 +101,7 @@
       },
       "smoke": {
         "health": "pg_isready -U app -d ${database}",
-        "check": "test \"$(PGPASSWORD=\"$POSTGRES_PASSWORD\" psql -h \"$(hostname -i)\" -U app -d ${database} -Atc 'SELECT rolsuper FROM pg_roles WHERE rolname=current_user')\" = f && PGPASSWORD=\"$POSTGRES_PASSWORD\" psql -h \"$(hostname -i)\" -U app -d ${database} -c 'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke' >/dev/null && ! PGPASSWORD=\"$POSTGRES_PASSWORD\" psql -h \"$(hostname -i)\" -U postgres -d ${database} -c 'SELECT 1' >/dev/null 2>&1",
+        "check": "test \"$(PGPASSWORD=\"$POSTGRES_PASSWORD\" psql -h \"$(hostname -i)\" -U app -d ${database} -Atc 'SELECT rolsuper FROM pg_roles WHERE rolname=current_user')\" = f && PGPASSWORD=\"$POSTGRES_PASSWORD\" psql -h \"$(hostname -i)\" -U app -d ${database} -c 'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke' >/dev/null && ! PGPASSWORD=\"$POSTGRES_PASSWORD\" psql -h \"$(hostname -i)\" -U postgres -d ${database} -c 'SELECT 1' >/dev/null 2>&1 && test \"$(PGPASSWORD=\"$POSTGRES_PASSWORD\" psql \"host=$(hostname -i) user=app dbname=${database} sslmode=require\" -Atc 'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()')\" = t",
         "timeoutSecs": 180
       },
       "versions": [

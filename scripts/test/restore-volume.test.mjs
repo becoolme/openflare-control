@@ -279,7 +279,7 @@ test('prepare stages and validates the payload without touching the target', () 
     const r = f.run(f.prepareArgs())
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stderr, /prepared/)
-    assert.match(r.calls, /docker volume create .*openflare\.restore\.of=vol_1/)
+    assert.match(r.calls, /docker volume create .*openflare\.restore\.of=ofv-t-vol_1/)
     assert.doesNotMatch(r.calls, new RegExp(`-v ${f.target}:/dst`))
     const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
     assert.equal(plan.version, 1)
@@ -289,6 +289,35 @@ test('prepare stages and validates the payload without touching the target', () 
     assert.equal(plan.files, 1)
     assert.ok(readFileSync(join(f.state, f.target, 'previous.txt'), 'utf8').includes('old'))
     assert.equal(existsSync(join(f.state, plan.stageVolume, 'payload.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('prepare and apply with --docker-volume bind the stage by docker volume name', () => {
+  const f = fixture()
+  try {
+    const prepared = f.run([
+      f.archive,
+      '--sha256',
+      f.sha,
+      '--identity',
+      f.identity,
+      '--docker-volume',
+      f.target,
+      '--prepare',
+      '--plan-out',
+      f.plan,
+    ])
+    assert.equal(prepared.status, 0, prepared.stderr)
+    assert.match(prepared.calls, /docker volume create .*openflare\.restore\.of=ofv-t-vol_1/)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    assert.equal(plan.volumeId, '')
+    assert.equal(plan.dockerVolume, f.target)
+    const applied = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.equal(applied.status, 0, applied.stderr)
+    assert.equal(existsSync(join(f.state, f.target, 'payload.txt')), true)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), false)
   } finally {
     f.cleanup()
   }
@@ -377,7 +406,7 @@ test('apply refuses a plan whose staging volume lacks the matching sha256 label 
   }
 })
 
-test('apply refuses a plan whose staging volume targets a different volume identity (#993)', () => {
+test('apply refuses a plan whose staging volume targets a different docker volume (#993)', () => {
   const f = fixture()
   try {
     assert.equal(f.run(f.prepareArgs()).status, 0)
@@ -392,6 +421,64 @@ test('apply refuses a plan whose staging volume targets a different volume ident
   }
 })
 
+test('apply refuses a plan whose docker volume was substituted away from the console volume id (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    const victim = 'ofv-t-vol_2'
+    mkdirSync(join(f.state, victim))
+    writeFileSync(join(f.state, victim, 'victim.txt'), 'victim data')
+    writeFileSync(f.plan, JSON.stringify({ ...plan, dockerVolume: victim }))
+    chmodSync(f.plan, 0o600)
+    let r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /does not match the volume labelled openflare\.volume=vol_1/)
+    assert.equal(readFileSync(join(f.state, victim, 'victim.txt'), 'utf8'), 'victim data')
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+
+    writeFileSync(f.plan, JSON.stringify({ ...plan, dockerVolume: victim, volumeId: '' }))
+    chmodSync(f.plan, 0o600)
+    r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, new RegExp(`labelled for '${f.target}', not '${victim}'`))
+    assert.equal(readFileSync(join(f.state, victim, 'victim.txt'), 'utf8'), 'victim data')
+    assert.equal(existsSync(join(f.state, victim, 'payload.txt')), false)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+    assert.equal(
+      readdirSync(f.state).some((name) => name.startsWith('openflare-prerestore-')),
+      false
+    )
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a volume-id stage rebound to a same-named docker volume (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    const victim = 'vol_1'
+    mkdirSync(join(f.state, victim))
+    writeFileSync(join(f.state, victim, 'victim.txt'), 'victim data')
+    writeFileSync(f.plan, JSON.stringify({ ...plan, dockerVolume: victim, volumeId: '' }))
+    chmodSync(f.plan, 0o600)
+    const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, new RegExp(`labelled for '${f.target}', not '${victim}'`))
+    assert.equal(readFileSync(join(f.state, victim, 'victim.txt'), 'utf8'), 'victim data')
+    assert.equal(existsSync(join(f.state, victim, 'payload.txt')), false)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+    assert.equal(
+      readdirSync(f.state).some((name) => name.startsWith('openflare-prerestore-')),
+      false
+    )
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('apply refuses a plan another user could have written or read (#993)', () => {
   const f = fixture()
   try {
@@ -401,6 +488,26 @@ test('apply refuses a plan another user could have written or read (#993)', () =
     assert.notEqual(r.status, 0)
     assert.match(r.stderr, /grant group\/other access/)
     assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply rejects a non-string volume identity instead of ignoring it (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    writeFileSync(f.plan, JSON.stringify({ ...plan, volumeId: { unexpected: true } }))
+    chmodSync(f.plan, 0o600)
+    const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /invalid volumeId|not a string/)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+    assert.equal(
+      readdirSync(f.state).some((name) => name.startsWith('openflare-prerestore-')),
+      false
+    )
   } finally {
     f.cleanup()
   }

@@ -56,6 +56,77 @@ export function parseTemplateFile(templatePath) {
   return parsed
 }
 
+const SAFE_POSTGRES_SSLMODES = new Set(['require', 'verify-ca', 'verify-full'])
+
+function sslmodeAssignments(text) {
+  const modes = []
+  for (const match of text.matchAll(/(?:^|[?&\s])sslmode=([^&\s"']+)/gi)) modes.push(match[1])
+  return modes
+}
+
+/**
+ * PostgreSQL's libpq default is `prefer`, which silently falls back to
+ * plaintext. Every public PostgreSQL connection form therefore has to carry
+ * an explicit non-downgrading sslmode; a command may instead indirect through
+ * `${publicUrl}`, whose URL form is validated itself.
+ */
+function validatePostgresPublicConnection(template, outputName, output, form, errors) {
+  if (template.engine !== 'postgres') return
+  const text = output[form]
+  if (!text) return
+  const label = `outputs.${outputName}.${form}`
+  const modes = sslmodeAssignments(text)
+  const invalid = modes.filter((mode) => !SAFE_POSTGRES_SSLMODES.has(mode))
+  if (invalid.length > 0) {
+    errors.push(
+      `${template.id}: ${label} must use sslmode=require, verify-ca or verify-full ` +
+        `(found '${invalid[0]}')`
+    )
+    return
+  }
+  if (output.kind === 'url' && modes.length !== 1) {
+    errors.push(
+      `${template.id}: ${label} must carry exactly one sslmode=require, verify-ca or verify-full ` +
+        'parameter; without it libpq defaults to the downgradable prefer mode'
+    )
+  }
+  if (output.kind === 'command' && modes.length === 0 && !text.includes('${publicUrl}')) {
+    errors.push(
+      `${template.id}: ${label} must use \${publicUrl} or carry sslmode=require, verify-ca ` +
+        'or verify-full; without it libpq defaults to the downgradable prefer mode'
+    )
+  }
+}
+
+/**
+ * A public PostgreSQL form demands TLS from the client, so the server has to
+ * offer it: every start command must enable `ssl`. Without it the hint could
+ * never connect (and plane hides public forms from containers whose stored
+ * command lacks `-c ssl=on`).
+ */
+function validatePostgresServerTls(template, errors) {
+  if (template.engine !== 'postgres') return
+  const hasPublicForm = Object.entries(template.outputs).some(
+    ([name, output]) =>
+      name !== 'environment' &&
+      output &&
+      typeof output === 'object' &&
+      (output.public || output.unverifiedPublic)
+  )
+  if (!hasPublicForm) return
+  const variants = Object.entries(template.command ?? {})
+  if (variants.length === 0) {
+    errors.push(`${template.id}: public PostgreSQL forms require a command that enables -c ssl=on`)
+    return
+  }
+  for (const [variant, argv] of variants)
+    if (!argv.some((part) => part.includes('-c ssl=on')))
+      errors.push(
+        `${template.id}: command.${variant} must start PostgreSQL with -c ssl=on because ` +
+          'public connection forms require TLS'
+      )
+}
+
 /**
  * Validate every template file with the JSON Schema plus the cross-template
  * invariants that a per-file schema cannot express.
@@ -138,6 +209,12 @@ export function loadTemplates({ templatesDir } = {}) {
 
     if (template.inputs.password.env !== template.password.env)
       errors.push(`${template.id}: inputs.password.env must equal password.env`)
+    for (const [outputName, output] of Object.entries(template.outputs)) {
+      if (!output || typeof output !== 'object' || outputName === 'environment') continue
+      for (const form of ['public', 'unverifiedPublic'])
+        validatePostgresPublicConnection(template, outputName, output, form, errors)
+    }
+    validatePostgresServerTls(template, errors)
     for (const [name, target] of Object.entries(template.outputs.environment ?? {})) {
       if (!Object.hasOwn(template.outputs, target))
         errors.push(
