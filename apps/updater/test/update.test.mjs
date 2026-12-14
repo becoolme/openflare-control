@@ -343,7 +343,7 @@ artifact="$1"
 [ -s "$bundle" ] || { echo "fixture cosign: missing bundle" >&2; exit 9; }
 [ -f "$artifact" ] || { echo "fixture cosign: missing artifact file" >&2; exit 9; }
 case "$identity" in
-  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/*) ;;
+  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main) ;;
   *) echo "fixture cosign: unexpected identity $identity" >&2; exit 9 ;;
 esac
 [ "$issuer" = "https://token.actions.githubusercontent.com" ] || { echo "fixture cosign: unexpected issuer" >&2; exit 9; }

@@ -72,7 +72,7 @@ test('verified ofctl asset atomically replaces the installed CLI', async () => {
       assert.equal(args[0], 'verify-blob')
       assert.ok(
         args.includes(
-          'https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/v1.2.3'
+          'https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main'
         )
       )
       return { stdout: 'Verified OK\n', stderr: '' }

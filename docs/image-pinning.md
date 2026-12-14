@@ -271,7 +271,7 @@ implemented end to end:
    binary never executes before the pin comparison passes), and verifies
    the bundle requiring certificate issuer
    `https://token.actions.githubusercontent.com` and the exact identity
-   `https://github.com/<repo>/.github/workflows/release-images.yml@refs/tags/<tag>`
+   `https://github.com/<repo>/.github/workflows/release-images.yml@refs/heads/main`
    for the repository slug the bootstrap downloads from. A missing bundle,
    an undownloadable or pin-mismatched verifier, or a failed verification
    is fatal before anything is installed or executed; the explicit
@@ -284,20 +284,27 @@ implemented end to end:
    ```sh
    cosign verify-blob --bundle ofctl.sigstore.json \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag> \
+     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
      ofctl
    ```
 
-   Exactness is the replay/downgrade defense: a bundle legitimately signed
-   for a different tag — even by the genuine release workflow — never
-   satisfies the tag being installed.
+   The workflow signs only when dispatched from the default branch after
+   verifying the named tag resolves to a commit on `main` (see
+   docs/security/release-authorization.md), and the signed digest record
+   binds that exact commit separately. A bundle signed by a same-named
+   workflow file carried by a tag or branch ref never satisfies the
+   identity above. Releases published before this change were signed
+   with the previous tag-ref identity, which current verifiers no longer
+   accept; install or upgrade across that boundary manually with the new
+   bootstrap (see docs/security/release-authorization.md).
 
 3. After that bootstrap the installer is trusted, and everything it downloads
    is verified before use. The installer acquires a cosign binary whose
    sha256 must match the pin embedded in the installer source
    (`scripts/release/cosign-pin.env`); the binary never executes before the
    pin comparison passes. With it the installer verifies the
-   `image-digests.txt` bundle against the exact per-tag identity above, then
+   `image-digests.txt` bundle against the exact release-workflow identity
+   above, then
    verifies the signed commit binding against the commit the release tag
    actually resolves to — so a moved/clobbered tag cannot pair genuine signed
    evidence with different checkout content. This verification runs
@@ -315,7 +322,7 @@ implemented end to end:
 5. After the platform converges, the updater also verifies and replaces the
    installed host `ofctl` from the target tag. The published `ofctl.sha256`
    is checked first, then the `ofctl.sigstore.json` bundle with the same
-   pinned verifier and exact tag identity. Only after both pass are the bytes
+   pinned verifier and exact release-workflow identity. Only after both pass are the bytes
    atomically renamed over the CLI path from the deployment env
    (`OPENFLARE_OFCTL_PATH`). The unsigned-evidence escape hatch does not
    apply to this replacement because the CLI executes as root on the host;
@@ -342,7 +349,7 @@ questions and are not interchangeable:
 
 | Evidence          | Question it answers                                                   | Where it lives                                                                  |
 | ----------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| cosign signature  | Did the release workflow at this exact tag sign these bytes?          | `*.sigstore.json` assets and registry signatures                                |
+| cosign signature  | Did the default-branch release workflow sign these bytes?             | `*.sigstore.json` assets and registry signatures                                |
 | SPDX SBOM         | What packages and files are inside this image?                        | `sboms/*.spdx.json` release assets and a BuildKit SBOM attestation on the image |
 | Build provenance  | Which repository, commit, workflow and inputs produced this artifact? | GitHub attestation store                                                        |
 | OpenSSF Scorecard | How does the repository's supply-chain posture look?                  | Code scanning and the public badge                                              |
@@ -350,12 +357,12 @@ questions and are not interchangeable:
 The workflow generates an SPDX SBOM for every release-train image on every
 release platform (`<image>-amd64.spdx.json`, `<image>-arm64.spdx.json`) and
 writes `sboms.manifest.txt` listing the set. Each SBOM and the manifest are keyless
-signed with the same exact-tag identity as the rest of the release evidence, so
+signed with the same release-workflow identity as the rest of the release evidence, so
 a replaced SBOM is detectable:
 
 ```sh
 cosign verify-blob --bundle openflare-plane-amd64.spdx.json.sigstore.json \
-  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag> \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   openflare-plane-amd64.spdx.json
 ```

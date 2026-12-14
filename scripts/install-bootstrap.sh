@@ -210,7 +210,7 @@ if [ "$DRY_RUN" = 1 ]; then
   info "dry-run: release $TAG"
   info "dry-run: would download $ASSET_URL"
   info "dry-run: would verify $SHA_URL"
-  info "dry-run: would download ${ASSET_URL}.sigstore.json and verify it with the pinned cosign verifier (identity https://github.com/${REPO_SLUG}/.github/workflows/release-images.yml@refs/tags/${TAG})"
+  info "dry-run: would download ${ASSET_URL}.sigstore.json and verify it with the pinned cosign verifier (identity https://github.com/${REPO_SLUG}/.github/workflows/release-images.yml@refs/heads/main)"
   info "dry-run: would install $INSTALL_DIR/ofctl and run: ofctl install"
   exit 0
 fi
@@ -237,7 +237,7 @@ COSIGN_VERSION='v3.1.6'
 COSIGN_LINUX_AMD64_SHA256='318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6'
 COSIGN_LINUX_ARM64_SHA256='bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334'
 SIGSTORE_ISSUER='https://token.actions.githubusercontent.com'
-SIGSTORE_IDENTITY="https://github.com/${REPO_SLUG}/.github/workflows/release-images.yml@refs/tags/${TAG}"
+SIGSTORE_IDENTITY="https://github.com/${REPO_SLUG}/.github/workflows/release-images.yml@refs/heads/main"
 
 cosign_arch_or_die() {
   case $(uname -m 2>/dev/null || printf unknown) in
@@ -300,7 +300,7 @@ verify_ofctl_signature() {
       --certificate-oidc-issuer "$SIGSTORE_ISSUER" "$TMP/ofctl" || \
       die "ofctl sigstore verification failed: the bundle does not verify for identity $SIGSTORE_IDENTITY; refusing to execute the download"
   fi
-  info "verified ofctl sigstore bundle for $TAG (signer: release-images.yml@refs/tags/$TAG)"
+  info "verified ofctl sigstore bundle for $TAG (signer: release-images.yml@refs/heads/main)"
 }
 
 verify_ofctl_signature

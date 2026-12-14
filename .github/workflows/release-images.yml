@@ -1,13 +1,15 @@
 name: Release images
 
 on:
-  push:
-    # Cutting a v* tag starts the matching image train:
-    # ghcr.io/<owner>/openflare-{host,provider,sql,
-    # cell-controller,container-agent,plane,console,updater,git-runner,git-builder,cell-router,backup-runner,build-runner}:<tag>.
-    # Nothing is published until the protected `release-publish`
-    # environment approves the run (see the release-authorization job).
-    tags: ['v*']
+  # Manual dispatch from main only. Pushing a v* tag alone publishes
+  # nothing: this workflow file is taken from the default branch when it
+  # is dispatched from main, so its authorization checks cannot be
+  # replaced by pointing a tag at a commit that lacks them. The
+  # release-authorization job verifies that the named tag exists and
+  # resolves to a commit on main, and every downstream job checks out
+  # that exact commit. Cutting a release: push the tag at a main commit,
+  # then dispatch this workflow from main with the tag input
+  # (scripts/cut-release.mjs does both).
   workflow_dispatch:
     inputs:
       registry:
@@ -15,8 +17,8 @@ on:
         required: false
         default: 'ghcr.io/becoolme'
       tag:
-        description: 'Image tag (empty = the git ref name, e.g. v0.7.4)'
-        required: false
+        description: 'Release tag to publish (required, e.g. v0.7.4; must point at a commit on main)'
+        required: true
         default: ''
       rust_image:
         description: 'Pinned Rust builder image (name@sha256:...)'
@@ -58,60 +60,46 @@ concurrency:
 jobs:
   # Release authorization is a separate, read-only gate job by design: it
   # runs before the security workflow checks out or executes any code from
-  # the tag/dispatch ref, and it holds no publishing credential. Approval
-  # of the deployment to the protected `release-publish` environment
-  # (required reviewers, deployment refs restricted to `main` and `v*`
-  # tags — see docs/security/release-authorization.md) is the release
-  # approval; the step below re-checks the triggering actor and ref
-  # in-workflow as defense in depth and fails closed. Every publishing
-  # job needs this job directly or transitively (security -> prepare ->
-  # images/manifests -> release-assets), so no chain in this workflow can
-  # publish without the approval. Because the gate job signs and
-  # publishes nothing, the OIDC identity of the signing jobs is unchanged.
+  # the release tag, and it holds no publishing credential. This workflow
+  # is dispatched from main, so this gate is the default-branch copy; a
+  # tag that points at a commit which never carried these checks cannot
+  # substitute its own copy. Approval of the deployment to the protected
+  # `release-publish` environment (required reviewers, deployment refs
+  # restricted to the `main` branch — see
+  # docs/security/release-authorization.md) is the release approval; the
+  # step below re-checks the triggering actor, verifies the named tag
+  # exists, resolves it to its exact commit, and verifies that commit is
+  # on main. Every publishing job needs this job directly or transitively
+  # (security -> prepare -> images/manifests -> release-assets) and checks
+  # out the validated commit this job outputs, so no chain in this
+  # workflow can publish unapproved or unreviewed content.
   release-authorization:
     runs-on: ubuntu-24.04
     environment: release-publish
     permissions:
       contents: read
+    outputs:
+      tag: ${{ steps.authorize.outputs.tag }}
+      release_sha: ${{ steps.authorize.outputs.release_sha }}
     steps:
       - name: Verify the release actor and ref
+        id: authorize
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
           ACTOR: ${{ github.actor }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          case "$EVENT_NAME" in
-            push)
-              if [ "$REF_TYPE" != 'tag' ]; then
-                echo "::error::release images publish only from a tag push, got ref '$REF'"
-                exit 1
-              fi
-              case "$REF_NAME" in
-                v*) ;;
-                *)
-                  echo "::error::release tag must match v*, got '$REF_NAME'"
-                  exit 1
-                  ;;
-              esac
-              ;;
-            workflow_dispatch)
-              case "$REF" in
-                refs/heads/main|refs/tags/v*) ;;
-                *)
-                  echo "::error::manual release-image runs must come from main or a v* tag, got '$REF'"
-                  exit 1
-                  ;;
-              esac
-              ;;
-            *)
-              echo "::error::refusing to authorize release images for event '$EVENT_NAME'"
-              exit 1
-              ;;
-          esac
+          if [ "$EVENT_NAME" != 'workflow_dispatch' ] || [ "$REF" != 'refs/heads/main' ]; then
+            echo "::error::release images publish only from a manual dispatch on main, got event '$EVENT_NAME' ref '$REF'"
+            exit 1
+          fi
+          if ! printf '%s' "$RELEASE_TAG" | grep -Eq '^v[A-Za-z0-9._-]+$'; then
+            echo "::error::release tag input must be a v* tag name, got '$RELEASE_TAG'"
+            exit 1
+          fi
           if ! printf '%s' "$ACTOR" | grep -Eq '^[A-Za-z0-9-]+$'; then
             echo "::error::refusing to authorize release images for actor '$ACTOR'"
             exit 1
@@ -127,7 +115,51 @@ jobs:
               exit 1
               ;;
           esac
-          echo "release authorized for actor $ACTOR from $REF"
+          # The named tag must exist as a tag ref, and it must resolve to
+          # an exact commit (annotated tags are dereferenced).
+          if ! tag_object_type=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.type'); then
+            echo "::error::cannot read tag '$RELEASE_TAG'; refusing to authorize"
+            exit 1
+          fi
+          case "$tag_object_type" in
+            commit|tag) ;;
+            *)
+              echo "::error::ref '$RELEASE_TAG' is a $tag_object_type, not a tag pointing at a commit; refusing to authorize"
+              exit 1
+              ;;
+          esac
+          if ! release_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha'); then
+            echo "::error::cannot resolve tag '$RELEASE_TAG' to a commit; refusing to authorize"
+            exit 1
+          fi
+          if ! printf '%s' "$release_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::tag '$RELEASE_TAG' resolved to a malformed commit '$release_sha'; refusing to authorize"
+            exit 1
+          fi
+          # The tagged commit must be on main: compare main...<commit>
+          # reports 'behind' when the commit is a strict ancestor of main
+          # and 'equal' when it is main's HEAD. 'ahead' and 'diverged'
+          # mean the commit carries history main does not have.
+          if ! compare_status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$release_sha" --jq '.status'); then
+            echo "::error::cannot verify that tag '$RELEASE_TAG' commit $release_sha is on main; refusing to authorize"
+            exit 1
+          fi
+          case "$compare_status" in
+            behind|equal) ;;
+            ahead|diverged)
+              echo "::error::tag '$RELEASE_TAG' commit $release_sha is not on main (compare status $compare_status); refusing to authorize"
+              exit 1
+              ;;
+            *)
+              echo "::error::unexpected compare status '$compare_status' for tag '$RELEASE_TAG' commit $release_sha; refusing to authorize"
+              exit 1
+              ;;
+          esac
+          {
+            echo "tag=$RELEASE_TAG"
+            echo "release_sha=$release_sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "release authorized for actor $ACTOR from $REF: tag $RELEASE_TAG at $release_sha on main"
 
   # Security is a release precondition, not a parallel advisory scan:
   # no release coordinate is resolved and no image is published unless the
@@ -137,15 +169,18 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/release-security.yml
+    with:
+      source_sha: ${{ needs.release-authorization.outputs.release_sha }}
 
   # Coordinates are resolved once here and fan out to the parallel image legs:
   # every leg builds with byte-identical pins because they read the same job
   # outputs, not independently re-resolved state.
   prepare:
-    needs: security
+    needs: [security, release-authorization]
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.coords.outputs.tag }}
+      release_sha: ${{ needs.release-authorization.outputs.release_sha }}
       platforms: ${{ steps.coords.outputs.platforms }}
       registry: ${{ steps.coords.outputs.registry }}
       rust_image: ${{ steps.coords.outputs.rust_image }}
@@ -157,11 +192,13 @@ jobs:
       cli_repository: ${{ steps.cli.outputs.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-authorization.outputs.release_sha }}
       - name: Resolve release coordinates
         id: coords
         env:
           IN_REGISTRY: ${{ inputs.registry }}
-          IN_TAG: ${{ inputs.tag }}
+          IN_TAG: ${{ needs.release-authorization.outputs.tag }}
           IN_RUST: ${{ inputs.rust_image }}
           IN_DEBIAN: ${{ inputs.debian_image }}
           IN_DOCKER: ${{ inputs.docker_image }}
@@ -186,8 +223,12 @@ jobs:
               exit 1
               ;;
           esac
+          if [ -z "${IN_TAG:-}" ]; then
+            echo "::error::no validated release tag from the release-authorization job"
+            exit 1
+          fi
           {
-            echo "tag=${IN_TAG:-$GITHUB_REF_NAME}"
+            echo "tag=${IN_TAG}"
             echo "platforms=${platforms}"
             echo "registry=${IN_REGISTRY:-ghcr.io/becoolme}"
             echo "rust_image=${IN_RUST:-rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6}"
@@ -260,9 +301,12 @@ jobs:
       OF_DOCKER_IMAGE: ${{ needs.prepare.outputs.docker_image }}
       OF_BUILDKIT_IMAGE: ${{ needs.prepare.outputs.buildkit_image }}
       CONTRACT_REV: ${{ needs.prepare.outputs.contract_rev }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
       CACHE_REF: ${{ needs.prepare.outputs.registry }}/openflare-buildcache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.leg == 'cells'
         with:
@@ -322,7 +366,7 @@ jobs:
             --platform "$OF_PLATFORM"
             -f "$dockerfile"
             --build-arg "OPENFLARE_VERSION=${OF_IMAGE_TAG}"
-            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}"
+            --build-arg "OPENFLARE_REVISION=${RELEASE_SHA}"
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}"
             --cache-from "type=registry,ref=${CACHE_REF}:${{ matrix.leg }}-${OF_ARCH}"
             --cache-to "type=registry,ref=${CACHE_REF}:${{ matrix.leg }}-${OF_ARCH},mode=max"
@@ -461,6 +505,8 @@ jobs:
           - build-runner
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -517,6 +563,8 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -565,6 +613,8 @@ jobs:
       record: ${{ steps.assemble.outputs.record }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: manifests-*
@@ -576,6 +626,7 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           PLATFORMS: ${{ needs.prepare.outputs.platforms }}
           REGISTRY: ${{ needs.prepare.outputs.registry }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
         run: |
           # Thirteen images make up the release train: four cell images, the
           # opt-in container-agent, plus plane, console, updater,
@@ -594,14 +645,14 @@ jobs:
             --parts digest-parts \
             --tag "$TAG" \
             --registry "$REGISTRY" \
-            --commit "$GITHUB_SHA" \
+            --commit "$RELEASE_SHA" \
             --out /tmp/image-digests.txt
           count=$(grep -c '^[^#[:space:]][^[:space:]]*@sha256:' /tmp/image-digests.txt || true)
           if [ "$count" != 13 ]; then
             echo "FATAL: expected 13 recorded image digests, found $count" >&2
             exit 1
           fi
-          # The generated record carries the signed "# commit: ${GITHUB_SHA}"
+          # The generated record carries the signed "# commit: ${RELEASE_SHA}"
           # binding line. Installer/updater compare the tag's resolved commit
           # against it after verifying the record's sigstore bundle, so a
           # clobbered tag that was never re-released cannot smuggle unverified
@@ -631,21 +682,23 @@ jobs:
     permissions:
       contents: write
       # Keyless blob signing: install.sh and image-digests.txt are signed
-      # with this workflow's exact tag-ref OIDC identity; the installer and
-      # updater require exactly that certificate identity when verifying.
+      # with this workflow's default-branch OIDC identity; the installer
+      # and updater require exactly that certificate identity when
+      # verifying.
       id-token: write
       # Build provenance for the release evidence and installer assets.
       attestations: write
-    # Only a tag-triggered build whose image tag IS the checked-out tag can
-    # publish aligned assets: a dispatch with an overridden tag would embed
-    # one tag into another tag's installer content. The canonical multi-arch
+    # Only a dispatch from main whose validated tag resolved to an exact
+    # commit can publish aligned assets. The canonical multi-arch
     # manifest list must exist for both supported platforms, and publishing is
     # limited to the canonical registry: the installer/compose/updater contract
     # is defined against the canonical release train, so a fork-registry digest
     # record must never clobber it.
-    if: github.ref_type == 'tag' && needs.prepare.outputs.tag == github.ref_name && needs.prepare.outputs.platforms == 'linux/amd64,linux/arm64' && needs.prepare.outputs.registry == 'ghcr.io/becoolme'
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.tag != '' && needs.prepare.outputs.release_sha != '' && needs.prepare.outputs.platforms == 'linux/amd64,linux/arm64' && needs.prepare.outputs.registry == 'ghcr.io/becoolme'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
       - name: Gate on the release asset channel contract
         id: gate
         env:
@@ -690,10 +743,11 @@ jobs:
         if: steps.gate.outputs.stable == 'true'
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
         run: |
           # --git-ref reads the installer sources from the tagged git blobs,
           # so the bundle is provably built from the tag's own content.
-          node scripts/release/package-installer.mjs --tag "$TAG" --git-ref "$GITHUB_SHA" --out dist/release-assets
+          node scripts/release/package-installer.mjs --tag "$TAG" --git-ref "$RELEASE_SHA" --out dist/release-assets
       - name: Collect the build digest record
         if: steps.gate.outputs.digests == 'true'
         env:
@@ -728,7 +782,7 @@ jobs:
         run: |
           # The bundles below are the entire authentication of the release
           # evidence chain: the installer/updater require the certificate
-          # identity of exactly this workflow at exactly this tag ref, so a
+          # identity of exactly this workflow on the default branch, so a
           # re-uploaded or replaced asset can never validate. Signing happens
           # before publication so an unsigned or half-signed asset set fails
           # the job instead of reaching the release page.
@@ -796,7 +850,7 @@ jobs:
               echo ''
               echo '  ```sh'
               echo '  cosign verify-blob --bundle ofctl.sigstore.json \'
-              echo '    --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/'"$TAG"' \'
+              echo '    --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \'
               echo '    --certificate-oidc-issuer https://token.actions.githubusercontent.com \'
               echo '    ofctl'
               echo '  ```'

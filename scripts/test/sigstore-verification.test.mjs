@@ -223,7 +223,7 @@ test('real cosign rejects the fixture bundle under the release identity', async 
     artifact: join(fixtureDir, 'image-digests.fixture.txt'),
     bundle: join(fixtureDir, 'image-digests.fixture.sigstore.json'),
     identity:
-      'https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/v0.0.0',
+      'https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main',
   })
   assert.equal(result.ok, false, 'wrong-identity bundle must never verify')
   assert.match(
@@ -279,15 +279,31 @@ test('the installer and updater enforce the identical exact-identity constructio
   assert.ok(pinMjs.includes(workflow), 'updater release workflow identity missing')
   assert.ok(sigstoreSh.includes(issuer), 'installer OIDC issuer missing')
   assert.ok(pinMjs.includes(issuer), 'updater OIDC issuer missing')
-  // both sides construct the identity at the exact tag ref, never a prefix
-  assert.ok(sigstoreSh.includes('@refs/tags/'), 'installer identity must pin the exact tag ref')
-  assert.ok(pinMjs.includes('@refs/tags/'), 'updater identity must pin the exact tag ref')
+  // both sides construct the identity at the default-branch ref, never
+  // a tag or branch ref a workflow copy could be carried by
+  assert.ok(
+    sigstoreSh.includes('@refs/heads/main'),
+    'installer identity must pin the default-branch workflow ref'
+  )
+  assert.ok(
+    pinMjs.includes('@refs/heads/main'),
+    'updater identity must pin the default-branch workflow ref'
+  )
+  assert.ok(
+    !sigstoreSh.includes('@refs/tags/'),
+    'installer must not trust a tag-ref signer identity'
+  )
+  assert.ok(!pinMjs.includes('@refs/tags/'), 'updater must not trust a tag-ref signer identity')
   // the one-line bootstrap constructs the same exact identity (from the
   // repository slug it downloads from) and honors the same escape hatch
   const bootstrap = await readFile(join(repoRoot, 'scripts/install-bootstrap.sh'), 'utf8')
   assert.ok(
-    bootstrap.includes('.github/workflows/release-images.yml@refs/tags/'),
-    'bootstrap identity must pin the exact tag ref'
+    bootstrap.includes('.github/workflows/release-images.yml@refs/heads/main'),
+    'bootstrap identity must pin the default-branch workflow ref'
+  )
+  assert.ok(
+    !bootstrap.includes('@refs/tags/'),
+    'bootstrap must not trust a tag-ref signer identity'
   )
   assert.ok(bootstrap.includes(issuer), 'bootstrap OIDC issuer missing')
   // the escape hatch key is identical on both sides
