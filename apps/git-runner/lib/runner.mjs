@@ -17,6 +17,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { resolveContainedArtifactRoot } from './artifactRoot.mjs'
 import { packRepositoryContext } from './buildContext.mjs'
 import { isPreviewFetchRef } from './gitClone.mjs'
 import { GitHubProvider } from './providers/github.mjs'
@@ -676,7 +677,10 @@ export class GitRunnerService {
       // The build container writes the artifact tree to /out/artifact (the
       // job artifact mount plus the fixed nested output directory), so the
       // artifact root is the nested path — never the mount root itself.
-      const artifactRoot = join(workspace.artifactDir, 'artifact')
+      const artifactRoot = await resolveContainedArtifactRoot(
+        join(workspace.artifactDir, 'artifact'),
+        { boundaryDir: workspace.artifactDir, step: 'artifact' }
+      )
       const validated = await this.artifactPipeline.validateArtifact({
         recordOutput,
         job,
