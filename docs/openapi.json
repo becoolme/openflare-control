@@ -9145,12 +9145,12 @@
           },
           {
             "apiKey": [
-              "cells:read"
+              "observability:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "cells:read"
+          "observability:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false

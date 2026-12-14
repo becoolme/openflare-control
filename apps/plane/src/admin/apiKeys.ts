@@ -446,6 +446,18 @@ export function staticScopeRequirement(
     if (method === 'GET' || method === 'HEAD') return anyOf(CELL_OP_LEDGER_SCOPES)
   }
 
+  // The legacy cell log route serves the same tenant log data as the
+  // observability API. Without this override the path fallback treats `cells`
+  // as the operative resource because `logs` is not an API-key resource.
+  if (
+    cellPath &&
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 5 &&
+    segments[4] === 'logs'
+  ) {
+    return anyOf(['observability:read'])
+  }
+
   // The low-level D1 channel accepts only mutating kinds. Unlike `/d1-ops`'s
   // accidental path classification as `cells`, the object of the operation is
   // unambiguously the database identified in the validated request body.
