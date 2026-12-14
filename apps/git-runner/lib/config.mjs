@@ -427,10 +427,11 @@ export function loadConfig(env = process.env) {
         1024,
         4 * 1024 * 1024
       ),
-      // A failed budget terminates the job with BUILD_LIMIT_EXCEEDED. Bounds
-      // are wide enough for a large monorepo but always finite: docker bind
-      // mounts have no quota of their own, and an unbounded workspace lets an
-      // untrusted build fill the shared runner disk.
+      // Bounds are wide enough for a large monorepo but always finite. They
+      // size the per-job tmpfs workspace volume; unlike a bind mount, that
+      // kernel filesystem accounts bytes and inodes even while an unlinked
+      // file remains open. Because tmpfs is memory-backed, large values also
+      // reserve memory/swap headroom rather than ordinary runner disk space.
       workspaceLimitBytes: integerInRange(
         env.GIT_BUILDER_WORKSPACE_LIMIT_BYTES,
         'GIT_BUILDER_WORKSPACE_LIMIT_BYTES',

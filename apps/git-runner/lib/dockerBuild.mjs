@@ -8,8 +8,6 @@ import {
   redactedLogTail,
   hasControlCharacters,
   chownTree,
-  FileSystemSpaceUsageTracker,
-  sampleFileSystemSpace,
 } from 'openflare-runner-core'
 import { isAbsolute } from 'node:path'
 import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
@@ -17,15 +15,42 @@ import {
   DEFAULT_WORKSPACE_LIMIT_BYTES,
   measureWorkspaceUsage,
   workspaceBudgetFailure,
-  workspaceUsageWithFileSystemSpace,
-  WorkspaceBudgetWatcher,
-  WORKSPACE_MONITOR_INTERVAL_MS,
 } from './workspaceBudget.mjs'
 /** `uid:gid`, both numeric — never a name the image could resolve to root. */
 const BUILD_USER = /^([0-9]{1,10}):([0-9]{1,10})$/
 
 /** `ulimit -f` units in non-POSIX bash are 1024-byte blocks; dash uses 512. */
 const ULIMIT_BLOCK_BYTES = 1024
+const CONTAINER_ARTIFACT_PATH = '/work/out/artifact'
+const CONTAINER_OUTPUT_PATH = '/work/out'
+const SCANNER_TMP_INODES = 16
+const SCANNER_IDLE_COMMAND = 'while :; do sleep 3600; done'
+
+/** Artifact scan result when no real output directory exists to copy. */
+export const ARTIFACT_SCAN_EXIT_MISSING = 3
+/** Artifact scan result when the output cannot safely cross docker cp. */
+export const ARTIFACT_SCAN_EXIT_INVALID = 4
+
+/**
+ * Trusted artifact measurement executed inside the scanner image after the
+ * untrusted build container has exited. It counts logical bytes as well as
+ * allocated blocks so a sparse artifact cannot expand beyond the budget while
+ * docker cp materialises it on the host. The scan also confines the copy to a
+ * plain directory tree: links, hard links and special files never enter the
+ * host extraction path. Exit code 3 means the artifact root is absent or is
+ * not a directory; ordinary artifact validation reports that shape instead of
+ * hiding it behind an infrastructure error. Exit code 4 means the tree shape
+ * cannot cross the trusted copy boundary.
+ */
+export const ARTIFACT_SCAN_SCRIPT = [
+  'const {readdir,lstat}=require("node:fs/promises")',
+  'const {join}=require("node:path")',
+  `const root=${JSON.stringify(CONTAINER_ARTIFACT_PATH)}`,
+  'let bytes=0,entries=1,invalid=false',
+  'function shapeError(){const error=new Error("artifact shape");error.code="ARTIFACT_SHAPE";return error}',
+  'async function walk(dir){for(const name of await readdir(dir)){entries+=1;const path=join(dir,name);const info=await lstat(path);if(info.isDirectory()){await walk(path);continue}if(info.isFile()){if(info.nlink!==1)invalid=true;const allocated=info.blocks*512;bytes+=Math.max(info.size,Number.isFinite(allocated)?allocated:0);continue}invalid=true}}',
+  `(async()=>{for(const path of [${JSON.stringify(CONTAINER_OUTPUT_PATH)},root]){const info=await lstat(path);if(!info.isDirectory()||info.isSymbolicLink())throw shapeError()}await walk(root)})().then(()=>{if(invalid)process.exit(${ARTIFACT_SCAN_EXIT_INVALID});console.log(bytes+" "+entries)},(error)=>process.exit(error&&(error.code==="ENOENT"||error.code==="ENOTDIR")?${ARTIFACT_SCAN_EXIT_MISSING}:error&&error.code==="ARTIFACT_SHAPE"?${ARTIFACT_SCAN_EXIT_INVALID}:1))`,
+].join('\n')
 
 /**
  * @typedef {object} DockerBuildResources
@@ -44,6 +69,10 @@ const ULIMIT_BLOCK_BYTES = 1024
  * @typedef {object} DockerBuildSpec
  * @property {string} containerName
  * @property {string} networkName
+ * @property {string} scannerName
+ * @property {string} volumeName
+ * @property {string} repoDir
+ * @property {string} artifactDir
  * @property {string} image
  * @property {Record<string, string>} env
  * @property {{ source: string, target: string, readOnly: boolean }[]} mounts
@@ -97,10 +126,10 @@ export function containerWorkdir(job) {
  * are intentionally shell fragments controlled by repository binding
  * configuration; they never execute through a host shell.
  *
- * The leading `RLIMIT_FSIZE` hard limit is a kernel-side backstop for the
- * single-file flood that bypasses sampling-based workspace budgets: a process
- * cannot raise its hard limit again, so no install/build child can write one
- * file larger than the job workspace budget. `ulimit -f` counts 1024-byte
+ * The leading `RLIMIT_FSIZE` hard limit is a kernel-side backstop behind the
+ * per-job volume quota: a process cannot raise its hard limit again, so no
+ * install/build child can write one file larger than the job workspace budget.
+ * `ulimit -f` counts 1024-byte
  * blocks in non-POSIX shells and 512-byte blocks in POSIX shells, so using
  * 1024-byte blocks keeps the effective cap between half and all of the budget.
  *
@@ -116,14 +145,16 @@ export function buildScriptForJob(job, options = {}) {
   )
   const lines = [
     'set -eu',
-    `ulimit -H -f ${fileSizeLimitBlocks} || { echo 'build workspace file-size limit could not be applied' >&2; exit 125; }`,
+    // Lower the soft limit first: leaving the inherited unlimited soft limit
+    // in place while lowering the hard limit is rejected as invalid by setrlimit.
     `ulimit -S -f ${fileSizeLimitBlocks} || { echo 'build workspace file-size limit could not be applied' >&2; exit 125; }`,
+    `ulimit -H -f ${fileSizeLimitBlocks} || { echo 'build workspace file-size limit could not be applied' >&2; exit 125; }`,
     `cd ${shellQuote(workdir)}`,
   ]
   if (job.installCommand !== null) lines.push(job.installCommand, `cd ${shellQuote(workdir)}`)
   if (job.buildCommand !== null) lines.push(job.buildCommand, `cd ${shellQuote(workdir)}`)
-  lines.push('mkdir -p /out/artifact')
-  lines.push('of build --format openflare-artifact --output /out/artifact .')
+  lines.push(`mkdir -p ${shellQuote(CONTAINER_ARTIFACT_PATH)}`)
+  lines.push(`of build --format openflare-artifact --output ${CONTAINER_ARTIFACT_PATH} .`)
   return `${lines.join('\n')}\n`
 }
 
@@ -174,6 +205,7 @@ export function createDockerBuildSpec(options, request) {
     resources.workspaceLimitBytes < 1 ||
     !Number.isSafeInteger(resources.workspaceLimitEntries) ||
     resources.workspaceLimitEntries < 1 ||
+    resources.workspaceLimitEntries > Number.MAX_SAFE_INTEGER - SCANNER_TMP_INODES ||
     typeof resources.user !== 'string' ||
     !BUILD_USER.test(resources.user)
   ) {
@@ -191,6 +223,10 @@ export function createDockerBuildSpec(options, request) {
   return {
     containerName: `ofgb-${deploymentId}`,
     networkName: `ofgb-net-${deploymentId}`,
+    scannerName: `ofgb-scan-${deploymentId}`,
+    volumeName: `ofgb-vol-${deploymentId}`,
+    repoDir: request.repoDir,
+    artifactDir: request.artifactDir,
     image: options.image,
     deploymentId,
     env: {
@@ -198,10 +234,9 @@ export function createDockerBuildSpec(options, request) {
       HOME: '/tmp',
       OPENFLARE_ROOT_DIRECTORY: request.job.rootDirectory,
     },
-    mounts: [
-      { source: request.repoDir, target: '/work/repo', readOnly: false },
-      { source: request.artifactDir, target: '/out', readOnly: false },
-    ],
+    // The host workspace is copied into and out of the bounded volume by the
+    // trusted runner. No host path is mounted into the untrusted container.
+    mounts: [],
     script,
     resources: options.resources,
   }
@@ -219,11 +254,10 @@ export function assertBuildContainerSpecIsolated(spec) {
     throw new RunnerError('BUILD_CONTAINER_BOUNDARY_INVALID', message, { step: 'build' })
   }
   const forbiddenSources = ['/var/run/docker.sock', '/opt/openflare', '/var/lib/openflare']
-  const targets = spec.mounts.map((mount) => mount.target).sort()
-  if (targets.length !== 2 || targets[0] !== '/out' || targets[1] !== '/work/repo') {
-    fail('build container must mount exactly the job repo and artifact directories')
+  if (!Array.isArray(spec.mounts) || spec.mounts.length !== 0) {
+    fail('build container must not mount host paths into the writable workspace')
   }
-  for (const mount of spec.mounts) {
+  for (const mount of spec.mounts ?? []) {
     if (
       forbiddenSources.some(
         (forbidden) => mount.source === forbidden || mount.source.startsWith(`${forbidden}/`)
@@ -249,17 +283,19 @@ export function assertBuildContainerSpecIsolated(spec) {
 }
 
 /**
- * Docker CLI argv for the spec. argv construction is shell-free and includes
- * runtime resource constraints; wall-clock timeout is enforced by the runner.
+ * Docker CLI argv for the idle build container. The container itself runs only
+ * this trusted wait loop; untrusted install/build commands enter later through
+ * a bounded docker exec. Keeping the container alive lets the scanner mount
+ * the same tmpfs volume before every untrusted process is force-removed.
  *
  * @param {DockerBuildSpec} spec
- * @param {{hasInput?:boolean, privateOutput?:boolean}} [mode]
  * @returns {string[]}
  */
-export function dockerRunArguments(spec, mode = {}) {
+export function dockerRunArguments(spec) {
   assertBuildContainerSpecIsolated(spec)
   const args = [
     'run',
+    '--detach',
     '--rm',
     `--name=${spec.containerName}`,
     `--network=${spec.networkName}`,
@@ -277,24 +313,148 @@ export function dockerRunArguments(spec, mode = {}) {
     // HOME=/tmp: world-writable sticky tmpfs so the unprivileged build user
     // can write caches (corepack, npm, pnpm) despite the read-only rootfs.
     '--tmpfs=/tmp:rw,nosuid,nodev,size=134217728,mode=1777',
-    ...(mode.privateOutput
-      ? ['--log-driver=none']
-      : ['--log-driver=json-file', '--log-opt=max-size=8m', '--log-opt=max-file=1']),
-    ...(mode.hasInput ? ['--interactive'] : []),
+    // Build output is captured by docker exec. Container logs are not needed,
+    // and disabling them avoids a second host-side copy.
+    '--log-driver=none',
     '--stop-timeout=5',
+    `--mount=type=volume,source=${spec.volumeName},target=/work`,
   ]
-  for (const mount of spec.mounts) {
-    args.push(
-      `--mount=type=bind,source=${mount.source},target=${mount.target}${mount.readOnly ? ',readonly' : ''}`
-    )
-  }
-  args.push('--workdir=/work/repo')
+  for (const [key, value] of Object.entries(spec.env)) args.push(`--env=${key}=${value}`)
+  args.push('--entrypoint=/bin/sh', spec.image, '-c', SCANNER_IDLE_COMMAND)
+  return args
+}
+
+/**
+ * Execute the untrusted build in the already-running workspace container.
+ * Secrets still travel only through stdin; the build script is one argv entry
+ * and never passes through a host shell.
+ *
+ * @param {DockerBuildSpec} spec
+ * @param {{hasInput?:boolean}} [mode]
+ * @returns {string[]}
+ */
+export function dockerBuildExecArguments(spec, mode = {}) {
+  assertBuildContainerSpecIsolated(spec)
+  const args = [
+    'exec',
+    `--user=${spec.resources.user}`,
+    ...(mode.hasInput ? ['--interactive'] : []),
+    '--workdir=/work/repo',
+  ]
   for (const [key, value] of Object.entries(spec.env)) args.push(`--env=${key}=${value}`)
   const initialize = mode.hasInput
     ? 'unset OPENFLARE_ENV_READY; . /dev/stdin && [ "$OPENFLARE_ENV_READY" = 1 ] || exit 125; unset OPENFLARE_ENV_READY\n'
     : ''
-  args.push('--entrypoint=/bin/sh', spec.image, '-lc', initialize + spec.script)
+  args.push(spec.containerName, '/bin/sh', '-lc', initialize + spec.script)
   return args
+}
+
+/** @param {DockerBuildSpec} spec */
+export function tmpfsInodeLimit(spec) {
+  return spec.resources.workspaceLimitEntries + SCANNER_TMP_INODES
+}
+
+/**
+ * Create the kernel-enforced writable workspace. tmpfs size accounting
+ * includes data in unlinked files still held open, and inode accounting
+ * includes their entries, so neither sampling nor visibility is part of the
+ * hard boundary even when the writer hides them from every directory walk.
+ *
+ * @param {DockerBuildSpec} spec
+ * @returns {string[]}
+ */
+export function dockerVolumeCreateArguments(spec) {
+  return [
+    'volume',
+    'create',
+    '--driver',
+    'local',
+    '--opt',
+    'type=tmpfs',
+    '--opt',
+    'device=tmpfs',
+    '--opt',
+    `o=size=${spec.resources.workspaceLimitBytes},nr_inodes=${tmpfsInodeLimit(spec)},mode=1777`,
+    '--label',
+    'openflare.component=git-build',
+    '--label',
+    `openflare.deployment=${spec.deploymentId}`,
+    spec.volumeName,
+  ]
+}
+
+/**
+ * A short-lived trusted container keeps the volume mounted after the untrusted
+ * build has exited. The volume is read-only here; this container exists only
+ * so artifact measurement and docker cp read a quiescent filesystem.
+ *
+ * @param {DockerBuildSpec} spec
+ * @returns {string[]}
+ */
+export function dockerScannerRunArguments(spec) {
+  assertBuildContainerSpecIsolated(spec)
+  return [
+    'run',
+    '--detach',
+    '--rm',
+    `--name=${spec.scannerName}`,
+    '--network=none',
+    '--label',
+    'openflare.component=git-build',
+    '--label',
+    `openflare.deployment=${spec.deploymentId}`,
+    `--user=${spec.resources.user}`,
+    '--read-only',
+    '--cap-drop=ALL',
+    '--security-opt=no-new-privileges',
+    `--pids-limit=${spec.resources.pidsLimit}`,
+    `--memory=${spec.resources.memory}`,
+    `--cpus=${spec.resources.cpus}`,
+    '--log-driver=none',
+    '--stop-timeout=5',
+    `--mount=type=volume,source=${spec.volumeName},target=/work,readonly`,
+    '--entrypoint=/bin/sh',
+    spec.image,
+    '-c',
+    SCANNER_IDLE_COMMAND,
+  ]
+}
+
+/** @param {DockerBuildSpec} spec @returns {string[]} */
+export function dockerArtifactScanArguments(spec) {
+  return [
+    'exec',
+    `--user=${spec.resources.user}`,
+    spec.scannerName,
+    'node',
+    '-e',
+    ARTIFACT_SCAN_SCRIPT,
+  ]
+}
+
+/** @param {string} path */
+function directoryContentsSource(path) {
+  return `${path.replace(/\/+$/, '')}/.`
+}
+
+/** @param {DockerBuildSpec} spec @returns {string[]} */
+export function dockerCopyInputArguments(spec) {
+  return ['cp', directoryContentsSource(spec.repoDir), `${spec.containerName}:/work/repo`]
+}
+
+/** @param {DockerBuildSpec} spec @returns {string[]} */
+export function dockerCopyArtifactArguments(spec) {
+  return ['cp', `${spec.scannerName}:${CONTAINER_ARTIFACT_PATH}`, spec.artifactDir]
+}
+
+/** @param {string} stdout */
+export function parseArtifactScanUsage(stdout) {
+  const match = /^([0-9]+) ([0-9]+)$/.exec(stdout.trim())
+  if (!match) return null
+  const bytes = Number(match[1])
+  const entries = Number(match[2])
+  if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(entries)) return null
+  return { bytes, entries }
 }
 
 /** @param {DockerBuildSpec} spec @returns {string[]} */
@@ -339,14 +499,14 @@ export function dockerHostEnvironment(env = process.env) {
 }
 
 /**
- * Give the two bind-mount sources to the build identity before the container
- * starts. The clone is written by the runner (root), so without this an
- * unprivileged build could not install dependencies or write /out.
+ * Give the cloned repository to the build identity before it is copied into
+ * the container volume. The artifact directory is not copied in and therefore
+ * does not need to change ownership.
  *
  * @param {DockerBuildSpec} spec
  * @param {(path: string, uid: number, gid: number) => Promise<void>} [chown]
  */
-export async function prepareBuildMounts(spec, chown = chownTree) {
+export async function prepareBuildInput(spec, chown = chownTree) {
   const match = BUILD_USER.exec(spec.resources.user)
   if (!match) {
     throw new RunnerError('BUILD_CONTAINER_BOUNDARY_INVALID', 'build user is invalid', {
@@ -355,28 +515,28 @@ export async function prepareBuildMounts(spec, chown = chownTree) {
   }
   const uid = Number(match[1])
   const gid = Number(match[2])
-  for (const mount of spec.mounts) {
-    try {
-      await chown(mount.source, uid, gid)
-    } catch (cause) {
-      throw new RunnerError(
-        'BUILD_INFRASTRUCTURE_FAILED',
-        `build workspace could not be handed to build user ${uid}:${gid} (the runner must run as root, or GIT_BUILDER_USER must match the runner uid)`,
-        { cause, step: 'build' }
-      )
-    }
+  try {
+    await chown(spec.repoDir, uid, gid)
+  } catch (cause) {
+    throw new RunnerError(
+      'BUILD_INFRASTRUCTURE_FAILED',
+      `build workspace could not be handed to build user ${uid}:${gid} (the runner must run as root, or GIT_BUILDER_USER must match the runner uid)`,
+      { cause, step: 'build' }
+    )
   }
 }
 
 /**
- * The writable bind-mount sources and their shared per-job budget.
+ * The host-side input/output directories and their shared per-job budget.
+ * These roots are measured before the untrusted build starts; after that the
+ * tmpfs volume itself is the hard byte and inode boundary.
  *
  * @param {DockerBuildSpec} spec
  * @returns {{ roots: readonly string[], limits: import('./workspaceBudget.mjs').WorkspaceBudgetLimits }}
  */
 export function buildWorkspaceBudget(spec) {
   return {
-    roots: spec.mounts.map((mount) => mount.source),
+    roots: [spec.repoDir, spec.artifactDir],
     limits: {
       maxBytes: spec.resources.workspaceLimitBytes,
       maxEntries: spec.resources.workspaceLimitEntries,
@@ -387,7 +547,7 @@ export function buildWorkspaceBudget(spec) {
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace, workspaceMonitorIntervalMs?: number }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -398,9 +558,6 @@ export class DockerBuildExecutor {
     this.hostEnv = options.hostEnv
     this.chown = options.chown ?? chownTree
     this.measureWorkspace = options.measureWorkspace ?? measureWorkspaceUsage
-    this.sampleFilesystem = options.sampleFilesystem ?? sampleFileSystemSpace
-    this.workspaceMonitorIntervalMs =
-      options.workspaceMonitorIntervalMs ?? WORKSPACE_MONITOR_INTERVAL_MS
   }
 
   /**
@@ -427,6 +584,45 @@ export class DockerBuildExecutor {
   }
 
   /**
+   * Run one fixed Docker operation and translate process, cancellation,
+   * timeout, and nonzero-exit failures into build error types.
+   *
+   * @param {readonly string[]} args
+   * @param {string} operation
+   * @param {number} timeoutMs
+   * @param {AbortSignal} [signal]
+   * @param {{stdin?:string}} [input]
+   */
+  async requiredDocker(args, operation, timeoutMs, signal, input = {}) {
+    /** @type {import('openflare-runner-core').ProcessResult} */
+    let result
+    try {
+      result = await this.runDocker(args, timeoutMs, signal, input)
+    } catch (cause) {
+      throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', `${operation} could not be executed`, {
+        cause,
+        step: 'build',
+      })
+    }
+    if (result.aborted) {
+      throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
+        step: 'build',
+      })
+    }
+    if (result.timedOut) {
+      throw new RunnerError('BUILD_INFRASTRUCTURE_TIMEOUT', `${operation} timed out`, {
+        step: 'build',
+      })
+    }
+    if (result.code !== 0) {
+      throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', this.failureDetail(result, operation), {
+        step: 'build',
+      })
+    }
+    return result
+  }
+
+  /**
    * Bounded redacted genuine tails of the build process output. These are
    * never a complete log: the process capture itself is byte-capped (and may
    * already be truncated, as flagged), ANSI/control sequences are
@@ -446,9 +642,8 @@ export class DockerBuildExecutor {
   }
 
   /**
-   * Measure the writable workspace mounts. An unreadable workspace is a
-   * boundary failure, not a warning: the budget cannot be proven while a
-   * hostile build may be writing.
+   * Measure the host-side input/output workspace before the untrusted build
+   * starts. An unreadable workspace is a boundary failure, not a warning.
    *
    * @param {readonly string[]} roots
    * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
@@ -467,148 +662,150 @@ export class DockerBuildExecutor {
   }
 
   /**
-   * Sample filesystem-level free-space counters for the workspace filesystem. This is
-   * part of the enforcement boundary, so unsupported or unreadable counters
-   * fail the build closed rather than silently re-enabling the gap they close.
+   * Force-remove the untrusted build container after the scanner has taken a
+   * reference to the workspace volume. Removal kills every background process
+   * in the container cgroup, so the artifact cannot mutate between measurement
+   * and copy-out.
    *
-   * @param {readonly string[]} roots
-   * @returns {Promise<import('openflare-runner-core').FileSystemSpace>}
+   * @param {DockerBuildSpec} spec
+   * @param {AbortSignal} [signal]
    */
-  async measureFilesystem(roots) {
+  async removeBuildContainer(spec, signal) {
+    /** @type {import('openflare-runner-core').ProcessResult} */
+    let result
     try {
-      return await this.sampleFilesystem(roots)
+      result = await this.runDocker(['rm', '--force', spec.containerName], 15_000, signal)
     } catch (cause) {
       throw new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
-        'build workspace filesystem usage could not be measured',
+        'docker build container removal could not be executed',
         { cause, step: 'build' }
       )
     }
-  }
-
-  /**
-   * Measure visible workspace usage first and filesystem free space
-   * immediately after it. That order reduces the rename race in the sampling
-   * itself: bytes written to an unlinked-but-open file before or during the
-   * walk are still charged in the later kernel counters.
-   *
-   * The returned filesystem sample is exposed so the executor can retain the
-   * pre-write baseline. When no tracker is supplied the usage delta is zero
-   * and the absolute free-space floor is the filesystem preflight check.
-   *
-   * @param {readonly string[]} roots
-   * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
-   * @param {FileSystemSpaceUsageTracker | null} [usageTracker]
-   * @param {{ bytes: number, entries: number } | null} [baselineVisible] visible usage captured with the filesystem baseline
-   * @returns {Promise<{ usage: import('./workspaceBudget.mjs').WorkspaceUsage, filesystem: import('openflare-runner-core').FileSystemSpace | null }>}
-   */
-  async measureBudgetWithFileSystemSpace(
-    roots,
-    limits,
-    usageTracker = null,
-    baselineVisible = null
-  ) {
-    const visible = await this.measureBudget(roots, limits)
-    if (visible.exceeded !== null) return { usage: visible, filesystem: null }
-    const filesystem = await this.measureFilesystem(roots)
-    if (filesystem.filesystems !== 1) {
+    if (result.code !== 0 && missingDockerResource.test(result.stderr)) return
+    if (result.aborted) {
+      throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
+        step: 'build',
+      })
+    }
+    if (result.timedOut) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_TIMEOUT',
+        'docker build container removal timed out',
+        {
+          step: 'build',
+        }
+      )
+    }
+    if (result.code !== 0) {
       throw new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
-        'build workspace filesystem usage could not be measured',
+        this.failureDetail(result, 'docker build container removal'),
         { step: 'build' }
       )
     }
-    /** @type {import('openflare-runner-core').FileSystemSpaceUsage} */
-    let filesystemUsage
+  }
+
+  /**
+   * Measure and copy the artifact from a quiescent read-only view of the
+   * workspace volume. The scan is part of the hard boundary because tmpfs
+   * accounts allocated blocks rather than the logical length of sparse files.
+   * Copying only after the scan prevents a sparse artifact from expanding on
+   * the runner filesystem beyond the workspace budget.
+   *
+   * @param {DockerBuildSpec} spec
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<boolean>} whether artifact content existed to copy
+   */
+  async scanAndCopyArtifact(spec, signal) {
+    await this.requiredDocker(
+      dockerScannerRunArguments(spec),
+      'docker artifact scanner startup',
+      15_000,
+      signal
+    )
+    await this.removeBuildContainer(spec, signal)
+    /** @type {import('openflare-runner-core').ProcessResult} */
+    let scan
     try {
-      filesystemUsage = usageTracker?.observe(filesystem) ?? { usedBytes: 0, usedInodes: null }
+      scan = await this.runDocker(
+        dockerArtifactScanArguments(spec),
+        this.resources.timeoutMs,
+        signal
+      )
     } catch (cause) {
       throw new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
-        'build workspace filesystem usage could not be measured',
+        'docker artifact measurement could not be executed',
         { cause, step: 'build' }
       )
     }
-    return {
-      usage: workspaceUsageWithFileSystemSpace(
-        visible,
-        filesystemUsage,
-        filesystem,
-        limits,
-        baselineVisible
-      ),
-      filesystem,
+    if (scan.aborted) {
+      throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
+        step: 'build',
+      })
     }
-  }
-
-  /**
-   * Stop the untrusted container once its workspace crosses the budget. The
-   * `docker run` client then exits; the typed limit failure is raised by
-   * `execute` after the watcher state and final measurement are known.
-   *
-   * @param {string} containerName
-   */
-  async killBuildContainer(containerName) {
-    const missing = /no such container|not found/i
-    let stopNeeded = false
-    try {
-      const killed = await this.runDocker(['kill', containerName], 15_000)
-      if (missing.test(killed.stderr)) return
-      stopNeeded = killed.code !== 0 || killed.timedOut || killed.aborted
-    } catch {
-      stopNeeded = true
-    }
-    if (!stopNeeded) return
-    /** @type {unknown} */
-    let lastError = null
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const removed = await this.runDocker(['rm', '--force', containerName], 15_000)
-        if (
-          (removed.code === 0 && !removed.timedOut && !removed.aborted) ||
-          missing.test(removed.stderr)
-        ) {
-          return
+    if (scan.timedOut) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_TIMEOUT',
+        'docker artifact measurement timed out',
+        {
+          step: 'build',
         }
-        lastError = new Error('docker rm --force did not stop the build container')
-      } catch (error) {
-        lastError = error
-      }
+      )
     }
-    throw new RunnerError(
-      'BUILD_INFRASTRUCTURE_FAILED',
-      'build container could not be stopped after workspace enforcement',
-      { cause: lastError, step: 'build' }
+    if (scan.code === ARTIFACT_SCAN_EXIT_MISSING) return false
+    if (scan.code === ARTIFACT_SCAN_EXIT_INVALID) {
+      throw new RunnerError(
+        'BUILD_OUTPUT_INVALID',
+        'build artifact contains a link or special file that cannot cross the trusted copy boundary',
+        { step: 'build' }
+      )
+    }
+    if (scan.code !== 0) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        this.failureDetail(scan, 'docker artifact measurement'),
+        { step: 'build' }
+      )
+    }
+    const usage = parseArtifactScanUsage(scan.stdout)
+    if (usage === null) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'docker artifact measurement returned invalid data',
+        { step: 'build' }
+      )
+    }
+    const limits = {
+      maxBytes: spec.resources.workspaceLimitBytes,
+      maxEntries: spec.resources.workspaceLimitEntries,
+    }
+    if (usage.bytes > limits.maxBytes || usage.entries > limits.maxEntries) {
+      throw workspaceBudgetFailure(
+        {
+          bytes: usage.bytes,
+          entries: usage.entries,
+          exceeded: usage.bytes > limits.maxBytes ? 'bytes' : 'entries',
+        },
+        limits
+      )
+    }
+    await this.requiredDocker(
+      dockerCopyArtifactArguments(spec),
+      'docker artifact copy',
+      this.resources.timeoutMs,
+      signal
     )
+    return true
   }
 
   /**
-   * @param {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown, actionError?: unknown }} watch
-   * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
-   * @returns {RunnerError | null}
-   */
-  budgetFailureFrom(watch, limits) {
-    if (watch.actionError !== null && watch.actionError !== undefined) {
-      return new RunnerError(
-        'BUILD_INFRASTRUCTURE_FAILED',
-        'build container could not be stopped after workspace enforcement',
-        { cause: watch.actionError, step: 'build' }
-      )
-    }
-    if (watch.measurementError) {
-      return new RunnerError(
-        'BUILD_INFRASTRUCTURE_FAILED',
-        'build workspace usage could not be measured',
-        { cause: watch.measurementError, step: 'build' }
-      )
-    }
-    if (watch.breach) return workspaceBudgetFailure(watch.breach, limits)
-    return null
-  }
-
-  /**
-   * Execute one untrusted build inside a one-shot container on a per-job
-   * network. Cleanup of both container and network is unconditional.
+   * Execute one untrusted build inside an isolated container on a per-job
+   * network. The only writable build workspace is a sized per-job tmpfs
+   * volume. Trusted docker cp operations copy the clone in before the build
+   * exec starts and the artifact out after every untrusted process has been
+   * force-removed. Cleanup of containers, network and volume is unconditional.
    *
    * @param {{ job: import('openflare-runner-core').GitDeploymentJob, repoDir: string, artifactDir: string, signal?: AbortSignal, recordOutput?: import('openflare-runner-core').RecordOutput, buildEnvironment?: import('openflare-runner-core').BuildVariable[] }} request
    * @returns {Promise<{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }>}
@@ -616,15 +813,19 @@ export class DockerBuildExecutor {
   async execute(request) {
     const spec = createDockerBuildSpec({ image: this.image, resources: this.resources }, request)
     const networkArgs = dockerNetworkCreateArguments(spec)
+    const volumeArgs = dockerVolumeCreateArguments(spec)
+    const copyInputArgs = dockerCopyInputArguments(spec)
     const env = request.buildEnvironment ?? []
     const stdin = buildEnvironmentInput(env)
+    const hasInput = stdin !== undefined
     const privateOutput = env.some((item) => item.secret)
-    const runArgs = dockerRunArguments(spec, { hasInput: stdin !== undefined, privateOutput })
+    const runArgs = dockerRunArguments(spec)
+    const execArgs = dockerBuildExecArguments(spec, { hasInput })
     // Defense in depth: the plane-supplied build commands must never smuggle a
     // known control-plane/GitHub secret into the untrusted container, including
     // through a shell command line or environment assignment.
     if (
-      this.redactor?.containsRegisteredSecret?.(runArgs.join('\n')) ||
+      this.redactor?.containsRegisteredSecret?.(execArgs.join('\n')) ||
       env.some((item) => this.redactor?.containsRegisteredSecret?.(item.value))
     ) {
       throw new RunnerError(
@@ -633,33 +834,29 @@ export class DockerBuildExecutor {
         { step: 'build' }
       )
     }
-    await prepareBuildMounts(spec, this.chown)
+    await prepareBuildInput(spec, this.chown)
     // Baseline before the container starts: a clone already past the budget
     // (for example a pathological repository) must not proceed to a build that
     // can write even more.
     const budget = buildWorkspaceBudget(spec)
-    const preflight = await this.measureBudgetWithFileSystemSpace(budget.roots, budget.limits)
-    if (preflight.usage.exceeded) throw workspaceBudgetFailure(preflight.usage, budget.limits)
+    const preflight = await this.measureBudget(budget.roots, budget.limits)
+    if (preflight.exceeded) throw workspaceBudgetFailure(preflight, budget.limits)
     /** @type {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean } | null} */
     let outcome = null
     /** @type {unknown} */
     let primaryError = null
 
     // Pre-attempt reconciliation: a crashed runner can leak the fixed-name
-    // container/network, and a hung build container survives the process that
-    // owned its timeout. Remove leftovers before creating; genuine removal
-    // failures fail the attempt honestly instead of colliding later.
-    for (const args of [
-      ['rm', '--force', spec.containerName],
-      ['network', 'rm', spec.networkName],
-    ]) {
+    // containers, network or volume. Remove leftovers before creating; genuine
+    // removal failures fail the attempt honestly instead of colliding later.
+    const cleanupOperations = dockerCleanupOperations(spec)
+    for (const cleanup of cleanupOperations) {
       try {
-        const pre = await this.runDocker(args, 15_000)
-        const missing = /no such container|not found|no such network/i.test(pre.stderr)
-        if ((pre.code !== 0 || pre.timedOut) && !missing) {
+        const pre = await this.runDocker(cleanup.args, 15_000)
+        if ((pre.code !== 0 || pre.timedOut) && !missingDockerResource.test(pre.stderr)) {
           throw new RunnerError(
             'BUILD_INFRASTRUCTURE_FAILED',
-            `stale build ${args[0] === 'rm' ? 'container' : 'network'} could not be removed before retry`,
+            `stale build ${cleanup.resource} could not be removed before retry`,
             { step: 'build' }
           )
         }
@@ -674,108 +871,43 @@ export class DockerBuildExecutor {
     }
 
     try {
-      let network
-      try {
-        network = await this.runDocker(networkArgs, 15_000, request.signal)
-      } catch (cause) {
-        throw new RunnerError(
-          'BUILD_INFRASTRUCTURE_FAILED',
-          'docker network creation could not be executed',
-          {
-            cause,
-            step: 'build',
-          }
-        )
-      }
-      if (network.aborted) {
-        throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
-          step: 'build',
-        })
-      }
-      if (network.code !== 0 || network.timedOut) {
-        throw new RunnerError(
-          network.timedOut ? 'BUILD_INFRASTRUCTURE_TIMEOUT' : 'BUILD_INFRASTRUCTURE_FAILED',
-          network.timedOut
-            ? 'docker network creation timed out'
-            : this.failureDetail(network, 'docker network creation'),
-          { step: 'build' }
-        )
-      }
-
-      // Rebase the filesystem counters immediately before the untrusted
-      // writer starts. The first preflight keeps an already-over-budget clone
-      // from creating Docker resources; this second sample minimises trusted
-      // setup noise inside the allocation window without allowing the
-      // untrusted container to start when the safety margin is gone.
-      const baselineMeasurement = await this.measureBudgetWithFileSystemSpace(
-        budget.roots,
-        budget.limits
+      await this.requiredDocker(networkArgs, 'docker network creation', 15_000, request.signal)
+      await this.requiredDocker(
+        volumeArgs,
+        'docker workspace volume creation',
+        15_000,
+        request.signal
       )
-      if (baselineMeasurement.usage.exceeded) {
-        throw workspaceBudgetFailure(baselineMeasurement.usage, budget.limits)
-      }
-      if (baselineMeasurement.filesystem === null) {
-        throw new RunnerError(
-          'BUILD_INFRASTRUCTURE_FAILED',
-          'build workspace filesystem usage could not be measured',
-          { step: 'build' }
-        )
-      }
-      const filesystemUsageTracker = new FileSystemSpaceUsageTracker(baselineMeasurement.filesystem)
-      // Filesystem deltas begin after the clone and context pack, while the
-      // workspace budget is a total per-job budget. Carry the baseline's
-      // visible usage into the filesystem-accounted total so a build cannot
-      // spend the same budget once in checked-out content and again in writes
-      // hidden from the directory walk.
-      const baselineVisible = {
-        bytes: baselineMeasurement.usage.bytes,
-        entries: baselineMeasurement.usage.entries,
-      }
-      const measureWithFileSystemSpace = async () =>
-        (
-          await this.measureBudgetWithFileSystemSpace(
-            budget.roots,
-            budget.limits,
-            filesystemUsageTracker,
-            baselineVisible
-          )
-        ).usage
+      // Image startup can include a first local pull on a freshly installed
+      // runner, so it shares the bounded build timeout rather than the small
+      // control-plane operation timeout used for network/volume management.
+      await this.requiredDocker(
+        runArgs,
+        'docker build container startup',
+        this.resources.timeoutMs,
+        request.signal
+      )
+      await this.requiredDocker(
+        copyInputArgs,
+        'docker workspace copy',
+        this.resources.timeoutMs,
+        request.signal
+      )
 
+      /** @type {import('openflare-runner-core').ProcessResult} */
       let result
-      const watcher = new WorkspaceBudgetWatcher({
-        roots: budget.roots,
-        limits: budget.limits,
-        intervalMs: this.workspaceMonitorIntervalMs,
-        measure: measureWithFileSystemSpace,
-        onExceeded: () => this.killBuildContainer(spec.containerName),
-      }).start()
-      /** @type {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown, actionError: unknown } | null} */
-      let watch = null
       try {
-        result = await this.runDocker(runArgs, this.resources.timeoutMs, request.signal, {
+        result = await this.runDocker(execArgs, this.resources.timeoutMs, request.signal, {
           stdin,
         })
       } catch (cause) {
-        watch = await watcher.stop()
-        const limited = this.budgetFailureFrom(watch, budget.limits)
-        if (limited) throw limited
         throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', 'docker build could not be executed', {
           cause,
           step: 'build',
         })
       }
-      watch = await watcher.stop()
       await request.recordOutput?.('build', result)
       if (privateOutput) result = maskBuildOutput(result, env)
-      // A breach the sampler saw kills the container, but a build can also
-      // finish (or be killed) before the next sample. The final measurement
-      // rejects visible allocation the polling loop did not observe plus any
-      // filesystem allocation still charged at that point; transient writes
-      // already released by container exit are why the live watcher is primary.
-      const watchedFailure = this.budgetFailureFrom(watch, budget.limits)
-      if (watchedFailure) throw watchedFailure
-      const finalUsage = await measureWithFileSystemSpace()
-      if (finalUsage.exceeded) throw workspaceBudgetFailure(finalUsage, budget.limits)
       if (result.aborted) {
         throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
           step: 'build',
@@ -793,6 +925,12 @@ export class DockerBuildExecutor {
           metadata: { buildLogTail: buildLogTailMetadata(this.logTails(result)) },
         })
       }
+
+      // Start the scanner while the idle workspace container still holds the
+      // tmpfs mount, then remove that container. Scanner startup therefore
+      // cannot lose the tmpfs contents, and removal kills every untrusted
+      // background writer before measurement and copy-out.
+      await this.scanAndCopyArtifact(spec, request.signal)
       outcome = this.logTails(result)
     } catch (error) {
       primaryError = error
@@ -800,20 +938,14 @@ export class DockerBuildExecutor {
 
     /** @type {string[]} */
     const cleanupFailures = []
-    const cleanupCommands = [
-      ['rm', '--force', spec.containerName],
-      ['network', 'rm', spec.networkName],
-    ]
-    for (const args of cleanupCommands) {
+    for (const cleanup of cleanupOperations) {
       try {
-        const cleanup = await this.runDocker(args, 15_000)
-        const missingContainer =
-          args[0] === 'rm' && /no such container|not found/i.test(cleanup.stderr)
-        if ((cleanup.code !== 0 || cleanup.timedOut) && !missingContainer) {
-          cleanupFailures.push(args[0] === 'rm' ? 'container' : 'network')
+        const result = await this.runDocker(cleanup.args, 15_000)
+        if ((result.code !== 0 || result.timedOut) && !missingDockerResource.test(result.stderr)) {
+          cleanupFailures.push(cleanup.resource)
         }
       } catch {
-        cleanupFailures.push(args[0] === 'rm' ? 'container' : 'network')
+        cleanupFailures.push(cleanup.resource)
       }
     }
 
@@ -844,4 +976,16 @@ export class DockerBuildExecutor {
     }
     return outcome
   }
+}
+
+const missingDockerResource = /no such container|no such network|no such volume|not found/i
+
+/** @param {DockerBuildSpec} spec */
+function dockerCleanupOperations(spec) {
+  return [
+    { args: ['rm', '--force', spec.containerName], resource: 'container' },
+    { args: ['rm', '--force', spec.scannerName], resource: 'scanner container' },
+    { args: ['network', 'rm', spec.networkName], resource: 'network' },
+    { args: ['volume', 'rm', '--force', spec.volumeName], resource: 'workspace volume' },
+  ]
 }

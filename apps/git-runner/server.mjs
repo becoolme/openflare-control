@@ -50,9 +50,10 @@ try {
   const workspaceManager = new WorkspaceManager({ rootDir: config.workspaceRoot })
   await workspaceManager.cleanupStale()
   // Sweep docker resources leaked by a previous crashed runner: labels mark
-  // every build container/network, and at startup none can legitimately be
-  // in flight. Best-effort — a sweep failure is logged, not fatal, because
-  // pre-attempt cleanup still reconciles per-job leftovers before building.
+  // every build container, network and workspace volume, and at startup none
+  // can legitimately be in flight. Best-effort — a sweep failure is logged,
+  // not fatal, because pre-attempt cleanup still reconciles per-job leftovers
+  // before building.
   try {
     const containers = await processRunner.run(config.dockerBinary, [
       'ps',
@@ -78,6 +79,19 @@ try {
       .map((v) => v.trim())
       .filter(Boolean)) {
       await processRunner.run(config.dockerBinary, ['network', 'rm', id]).catch(() => {})
+    }
+    const volumes = await processRunner.run(config.dockerBinary, [
+      'volume',
+      'ls',
+      '-q',
+      '--filter',
+      'label=openflare.component=git-build',
+    ])
+    for (const id of volumes.stdout
+      .split('\n')
+      .map((v) => v.trim())
+      .filter(Boolean)) {
+      await processRunner.run(config.dockerBinary, ['volume', 'rm', '--force', id]).catch(() => {})
     }
   } catch (error) {
     console.error('[openflare-git-runner] stale docker resource sweep failed (non-fatal):', error)

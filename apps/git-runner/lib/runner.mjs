@@ -674,9 +674,9 @@ export class GitRunnerService {
         step: 'artifact',
         message: 'artifact validation started',
       })
-      // The build container writes the artifact tree to /out/artifact (the
-      // job artifact mount plus the fixed nested output directory), so the
-      // artifact root is the nested path — never the mount root itself.
+      // The build executor copies the artifact tree back as the fixed nested
+      // output directory below the job artifact directory, so the artifact
+      // root is the nested path — never the job output directory itself.
       const artifactRoot = await resolveContainedArtifactRoot(
         join(workspace.artifactDir, 'artifact'),
         { boundaryDir: workspace.artifactDir, step: 'artifact' }
