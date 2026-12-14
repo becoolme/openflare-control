@@ -296,13 +296,17 @@ describe('evaluateUserRules', () => {
     const bad = rule({ ruleId: 'ar_bad', metric: 'cpu_seconds', denominatorMetric: null })
     const failing = new Proxy(store, {
       get(target, prop) {
-        if (prop !== 'query') {
+        if (prop !== 'queryDetailed') {
           const value = Reflect.get(target, prop) as unknown
           return typeof value === 'function' ? value.bind(target) : value
         }
-        return (bucket: BucketName, q: { metric: string }) => {
+        return (
+          bucket: BucketName,
+          q: Parameters<MetricsStore['queryDetailed']>[1],
+          execution?: Parameters<MetricsStore['queryDetailed']>[2]
+        ) => {
           if (q.metric === 'cpu_seconds') throw new Error('corrupt bucket')
-          return target.query(bucket, q as Parameters<MetricsStore['query']>[1])
+          return target.queryDetailed(bucket, q, execution)
         }
       },
     })
@@ -340,6 +344,22 @@ describe('evaluateUserRules', () => {
     expect(logs).toEqual(['alert rule truncated'])
   })
 
+  it('emits no partial aggregate when input series exceed the rule room', async () => {
+    for (const id of ['ctr-1', 'ctr-2', 'ctr-3', 'ctr-4']) {
+      writeMemRatio(6, 0.95, { ...ctrLabels, container_id: id })
+    }
+    const logs: Array<[string, object | undefined]> = []
+    const out = await evaluateUserRules(store, rulesPool([rule()]), ROUND, {
+      limits: { candidatesPerRule: 2 },
+      log: (msg, extra) => logs.push([msg, extra]),
+    })
+    expect(out.candidates).toEqual([])
+    expect([...out.held]).toEqual(['user:ar_test'])
+    expect(logs).toEqual([
+      ['alert rule truncated', { ruleId: 'ar_test', inputTruncated: true, seriesLimit: 3 }],
+    ])
+  })
+
   it('stops at the per-round subject budget and holds the rules it skipped', async () => {
     writeMemRatio(6, 0.95)
     writeMemRatio(6, 0.95, { ...ctrLabels, container_id: 'ctr-2' })
@@ -352,25 +372,38 @@ describe('evaluateUserRules', () => {
     expect([...out.held]).toEqual(['user:ar_b'])
   })
 
-  it('stops at the per-round time budget and rotates the starting rule', async () => {
+  it('stops inside a query at the per-round time budget without logging a rule error', async () => {
     writeMemRatio(6, 0.95)
     const rules = [rule({ ruleId: 'ar_a' }), rule({ ruleId: 'ar_b' })]
-    // Every clock read advances 10 ms; the budget admits only the first rule.
+    // Every clock read advances 10 ms, including the checks inside the
+    // synchronous metrics scan. The first rule is interrupted rather than
+    // being allowed to consume the whole round in one store query.
     const ticking = () => {
       let t = 0
       return () => (t += 10)
     }
-    const first = await evaluateUserRules(store, rulesPool(rules), ROUND, {
+    const logs: string[] = []
+    const out = await evaluateUserRules(store, rulesPool(rules), ROUND, {
       limits: { roundBudgetMs: 15 },
       clock: ticking(),
+      log: (msg) => logs.push(msg),
+    })
+    expect(out.candidates).toEqual([])
+    expect([...out.held].sort()).toEqual(['user:ar_a', 'user:ar_b'])
+    expect(logs).toEqual(['alert rule round budget exhausted'])
+  })
+
+  it('rotates the starting rule so skipped rules are not starved', async () => {
+    writeMemRatio(6, 0.95)
+    const rules = [rule({ ruleId: 'ar_a' }), rule({ ruleId: 'ar_b' })]
+    const first = await evaluateUserRules(store, rulesPool(rules), ROUND, {
+      limits: { candidatesPerRound: 1 },
       log: () => {},
     })
     expect(first.candidates.map((c) => c.rule)).toEqual(['user:ar_a'])
     expect([...first.held]).toEqual(['user:ar_b'])
-    // The next round starts one rule further, so ar_b is not starved.
     const next = await evaluateUserRules(store, rulesPool(rules), ROUND + MIN, {
-      limits: { roundBudgetMs: 15 },
-      clock: ticking(),
+      limits: { candidatesPerRound: 1 },
       log: () => {},
     })
     expect(next.candidates.map((c) => c.rule)).toEqual(['user:ar_b'])

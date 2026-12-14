@@ -161,7 +161,9 @@ collector stays off. Installs that predate the key get it from
 range defaults to the last 24 hours. Minute and hour granularity read the
 48-hour minute retention and are limited to a 48-hour range. Day granularity
 reads daily rollups and can cover 400 days; today is answered from the
-current minute buckets. Ranges are aligned outward to whole buckets.
+current minute buckets. Ranges are aligned outward to whole buckets. When
+`hostname` is omitted, the fan-out is limited to 100 attached hostnames;
+above that cap the request is rejected and a hostname must be selected.
 
 `data.totals` contains `requests`, `bytesIn`, `bytesOut`, `visitors`,
 `requestsByStatus` and `requestsByMethod`. `points`, `hosts`, `topPaths` and

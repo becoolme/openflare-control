@@ -4405,6 +4405,20 @@ create table if not exists plane_traffic_visitor_minute (
 create index if not exists plane_traffic_visitor_minute_host_bucket
   on plane_traffic_visitor_minute (hostname, bucket);
 
+-- Host-days with newly ingested minute rows that the daily rollup has not yet
+-- absorbed. Ingest writes the marker in the same transaction as the bucket;
+-- the rollup deletes it before reaggregating in the same transaction, so a
+-- concurrent ingest either joins that rollup or leaves a marker for the next.
+create table if not exists plane_traffic_rollup_dirty (
+  cell_id text not null,
+  hostname text not null,
+  day date not null,
+  claim_id text not null references plane_hostnames(id) on delete cascade,
+  primary key (cell_id, hostname, day)
+);
+create index if not exists plane_traffic_rollup_dirty_day
+  on plane_traffic_rollup_dirty (day);
+
 -- Daily rollups. They are overwritten from the complete minute buckets of a
 -- finished UTC day, so re-running a collection never adds to an existing
 -- value. `visitors` stays the exact distinct count for that host-day; the

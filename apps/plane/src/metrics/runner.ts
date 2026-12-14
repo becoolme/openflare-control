@@ -61,7 +61,12 @@ export function startMetricsRunner(deps: MetricsRunnerDeps): {
       const last = readStamp(deps.store)
       const seriesCleanup = last === null || now - last >= DAY_MS
       reports = await maintainStore(deps.store, { seriesCleanup, signal: abort.signal })
-      if (seriesCleanup) writeStamp(deps.store, now)
+      // A bucket that failed maintenance has no report. Do not stamp cleanup
+      // for that round: its orphan series would otherwise wait a full day for
+      // a retry while still counting against the bucket's series cap.
+      if (seriesCleanup && reports.length === deps.store.bucketNames().length) {
+        writeStamp(deps.store, now)
+      }
       deps.log('metrics maintain', {
         buckets: Object.fromEntries(
           reports.map((r) => [

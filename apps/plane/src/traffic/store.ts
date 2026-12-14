@@ -126,16 +126,37 @@ async function hostSettings(
 }
 
 /** Hostnames currently attached to a team (worker or standalone container). */
-export async function teamHostnames(client: Pool | PoolClient, teamId: string): Promise<string[]> {
-  const { rows } = await client.query(
-    `select distinct h.hostname as hostname
+export async function teamHostnames(
+  client: Pool | PoolClient,
+  teamId: string,
+  limit?: number
+): Promise<string[]> {
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit <= 0)) {
+    throw new Error('teamHostnames limit must be a positive integer')
+  }
+  const sql = `select distinct h.hostname as hostname
        from plane_hostnames h
        ${HOST_OWNER_JOINS}
       where coalesce(w.team_id, c.team_id, h.team_id) = $1
-      order by h.hostname`,
-    [teamId]
-  )
+      order by h.hostname${limit === undefined ? '' : ' limit $2'}`
+  const { rows } = await client.query(sql, limit === undefined ? [teamId] : [teamId, limit])
   return (rows as HostOwnerRow[]).map((row) => row.hostname)
+}
+
+async function teamHasHostname(
+  client: Pool | PoolClient,
+  teamId: string,
+  hostname: string
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `select 1
+       from plane_hostnames h
+       ${HOST_OWNER_JOINS}
+      where coalesce(w.team_id, c.team_id, h.team_id) = $1 and h.hostname = $2
+      limit 1`,
+    [teamId, hostname]
+  )
+  return (rowCount ?? 0) > 0
 }
 
 /** Delete every stored path dimension for a project. Called when Top Paths
@@ -198,12 +219,24 @@ export interface IngestResult {
   visitors: number
 }
 
-/** Apply one cell snapshot. Runs as a single transaction so a retry observes
- * either the previous complete snapshot or the new complete one. */
+export const TRAFFIC_INGEST_BATCH_SIZE = 100
+export const TRAFFIC_INGEST_STATEMENT_TIMEOUT_MS = 30_000
+export const TRAFFIC_INGEST_LOCK_TIMEOUT_MS = 10_000
+
+export interface IngestTrafficOptions {
+  batchSize?: number
+  statementTimeoutMs?: number
+  lockTimeoutMs?: number
+}
+
+/** Apply one cell snapshot in bounded per-window batches. A failure rejects
+ * the report and the cell replays it; bucket replacement makes that retry
+ * idempotent for the batches already committed. */
 export async function ingestTraffic(
   pool: Pool,
   cellId: string,
-  report: TrafficReport
+  report: TrafficReport,
+  opts: IngestTrafficOptions = {}
 ): Promise<IngestResult> {
   if (report.cellId !== cellId) {
     throw new OfControlError(
@@ -212,9 +245,20 @@ export async function ingestTraffic(
       'OF_CELL_MISMATCH'
     )
   }
+  const batchSize = opts.batchSize ?? TRAFFIC_INGEST_BATCH_SIZE
+  if (!Number.isSafeInteger(batchSize) || batchSize <= 0) {
+    throw new Error('traffic ingest batchSize must be a positive integer')
+  }
+  const statementTimeoutMs = opts.statementTimeoutMs ?? TRAFFIC_INGEST_STATEMENT_TIMEOUT_MS
+  const lockTimeoutMs = opts.lockTimeoutMs ?? TRAFFIC_INGEST_LOCK_TIMEOUT_MS
+  if (!Number.isSafeInteger(statementTimeoutMs) || statementTimeoutMs < 0) {
+    throw new Error('traffic ingest statementTimeoutMs must be a non-negative integer')
+  }
+  if (!Number.isSafeInteger(lockTimeoutMs) || lockTimeoutMs < 0) {
+    throw new Error('traffic ingest lockTimeoutMs must be a non-negative integer')
+  }
   const client = await pool.connect()
   try {
-    await client.query('begin')
     const distinctHosts = [...new Set(report.windows.map((window) => window.hostname))]
     const [settings, ownerCells] = await Promise.all([
       hostSettings(client, distinctHosts),
@@ -230,24 +274,32 @@ export async function ingestTraffic(
     let pathsStored = 0
     let pathsDropped = 0
     let visitors = 0
-    for (const window of owned) {
-      const setting = settings.get(window.hostname)
-      if (
-        !setting ||
-        setting.status !== 'VERIFIED' ||
-        window.bucketStartMs < setting.trafficStartMs
-      ) {
-        windowsDropped += 1
-        continue
-      }
-      windows += 1
-      const bucket = new Date(window.bucketStartMs)
-      const hashes = [...new Set(window.visitors)]
-      visitors += hashes.length
-      const status = window.status
-      const methods = window.methods
-      await client.query(
-        `insert into plane_traffic_minute
+    for (let offset = 0; offset < owned.length; offset += batchSize) {
+      const batch = owned.slice(offset, offset + batchSize)
+      await client.query('begin')
+      await client.query("select set_config('statement_timeout', $1, true)", [
+        String(statementTimeoutMs),
+      ])
+      await client.query("select set_config('lock_timeout', $1, true)", [String(lockTimeoutMs)])
+      for (const window of batch) {
+        const setting = settings.get(window.hostname)
+        if (
+          !setting ||
+          setting.status !== 'VERIFIED' ||
+          window.bucketStartMs < setting.trafficStartMs
+        ) {
+          windowsDropped += 1
+          continue
+        }
+        windows += 1
+        const bucket = new Date(window.bucketStartMs)
+        const rollupDay = new Date(utcDayStart(window.bucketStartMs)).toISOString().slice(0, 10)
+        const hashes = [...new Set(window.visitors)]
+        visitors += hashes.length
+        const status = window.status
+        const methods = window.methods
+        await client.query(
+          `insert into plane_traffic_minute
            (cell_id, hostname, bucket, requests, bytes_in, bytes_out,
             status_1xx, status_2xx, status_3xx, status_4xx, status_5xx,
             method_get, method_head, method_post, method_put, method_patch,
@@ -265,101 +317,107 @@ export async function ingestTraffic(
            method_options=excluded.method_options, method_other=excluded.method_other,
            visitors=excluded.visitors, approximate=excluded.approximate,
            claim_id=excluded.claim_id, received_at=now()`,
-        [
-          cellId,
-          window.hostname,
-          bucket,
-          window.requests,
-          window.bytesIn,
-          window.bytesOut,
-          status['1xx'],
-          status['2xx'],
-          status['3xx'],
-          status['4xx'],
-          status['5xx'],
-          methods.GET,
-          methods.HEAD,
-          methods.POST,
-          methods.PUT,
-          methods.PATCH,
-          methods.DELETE,
-          methods.OPTIONS,
-          methods.OTHER,
-          hashes.length,
-          window.approximate,
-          setting.claimId,
-        ]
-      )
-      // Replace the optional dimensions, not append: the snapshot is the
-      // complete bucket and a retry must not double-count.
-      await client.query(
-        'delete from plane_traffic_visitor_minute where cell_id=$1 and hostname=$2 and bucket=$3',
-        [cellId, window.hostname, bucket]
-      )
-      if (hashes.length > 0) {
-        await client.query(
-          `insert into plane_traffic_visitor_minute (cell_id, hostname, bucket, visitor_hash)
-           select $1,$2,$3,hash from unnest($4::text[]) as hash`,
-          [cellId, window.hostname, bucket, hashes]
-        )
-      }
-      await client.query(
-        'delete from plane_traffic_country_minute where cell_id=$1 and hostname=$2 and bucket=$3',
-        [cellId, window.hostname, bucket]
-      )
-      const countries = dedupeCountries(window)
-      if (countries.length > 0) {
-        await client.query(
-          `insert into plane_traffic_country_minute (cell_id, hostname, bucket, country, requests)
-           select $1,$2,$3,c.country,c.requests
-             from unnest($4::text[], $5::bigint[]) as c(country, requests)`,
           [
             cellId,
             window.hostname,
             bucket,
-            countries.map((row) => row.country),
-            countries.map((row) => row.requests),
+            window.requests,
+            window.bytesIn,
+            window.bytesOut,
+            status['1xx'],
+            status['2xx'],
+            status['3xx'],
+            status['4xx'],
+            status['5xx'],
+            methods.GET,
+            methods.HEAD,
+            methods.POST,
+            methods.PUT,
+            methods.PATCH,
+            methods.DELETE,
+            methods.OPTIONS,
+            methods.OTHER,
+            hashes.length,
+            window.approximate,
+            setting.claimId,
           ]
         )
-      }
-
-      const enabled = setting.topPathsEnabled
-      if (!enabled) {
-        // A setting may have been turned off between ingest requests. Delete
-        // any path rows previously collected for this host so "off" cannot
-        // leave old data queryable.
-        const deleted = await client.query(
-          'delete from plane_traffic_path_minute where cell_id=$1 and hostname=$2',
-          [cellId, window.hostname]
-        )
-        pathsDropped += deleted.rowCount ?? 0
-        continue
-      }
-      await client.query(
-        'delete from plane_traffic_path_minute where cell_id=$1 and hostname=$2 and bucket=$3',
-        [cellId, window.hostname, bucket]
-      )
-      const paths = dedupePaths(window)
-      if (paths.length > 0) {
         await client.query(
-          `insert into plane_traffic_path_minute
+          `insert into plane_traffic_rollup_dirty (cell_id, hostname, day, claim_id)
+         values ($1,$2,$3::date,$4) on conflict do nothing`,
+          [cellId, window.hostname, rollupDay, setting.claimId]
+        )
+        // Replace the optional dimensions, not append: the snapshot is the
+        // complete bucket and a retry must not double-count.
+        await client.query(
+          'delete from plane_traffic_visitor_minute where cell_id=$1 and hostname=$2 and bucket=$3',
+          [cellId, window.hostname, bucket]
+        )
+        if (hashes.length > 0) {
+          await client.query(
+            `insert into plane_traffic_visitor_minute (cell_id, hostname, bucket, visitor_hash)
+           select $1,$2,$3,hash from unnest($4::text[]) as hash`,
+            [cellId, window.hostname, bucket, hashes]
+          )
+        }
+        await client.query(
+          'delete from plane_traffic_country_minute where cell_id=$1 and hostname=$2 and bucket=$3',
+          [cellId, window.hostname, bucket]
+        )
+        const countries = dedupeCountries(window)
+        if (countries.length > 0) {
+          await client.query(
+            `insert into plane_traffic_country_minute (cell_id, hostname, bucket, country, requests)
+           select $1,$2,$3,c.country,c.requests
+             from unnest($4::text[], $5::bigint[]) as c(country, requests)`,
+            [
+              cellId,
+              window.hostname,
+              bucket,
+              countries.map((row) => row.country),
+              countries.map((row) => row.requests),
+            ]
+          )
+        }
+
+        const enabled = setting.topPathsEnabled
+        if (!enabled) {
+          // A setting may have been turned off between ingest requests. Delete
+          // any path rows previously collected for this host so "off" cannot
+          // leave old data queryable.
+          const deleted = await client.query(
+            'delete from plane_traffic_path_minute where cell_id=$1 and hostname=$2',
+            [cellId, window.hostname]
+          )
+          pathsDropped += deleted.rowCount ?? 0
+          continue
+        }
+        await client.query(
+          'delete from plane_traffic_path_minute where cell_id=$1 and hostname=$2 and bucket=$3',
+          [cellId, window.hostname, bucket]
+        )
+        const paths = dedupePaths(window)
+        if (paths.length > 0) {
+          await client.query(
+            `insert into plane_traffic_path_minute
              (cell_id, hostname, bucket, path, requests, bytes_out)
            select $1,$2,$3,p.path,p.requests,p.bytes_out
              from unnest($4::text[], $5::bigint[], $6::bigint[])
                as p(path, requests, bytes_out)`,
-          [
-            cellId,
-            window.hostname,
-            bucket,
-            paths.map((row) => row.path),
-            paths.map((row) => row.requests),
-            paths.map((row) => row.bytesOut),
-          ]
-        )
-        pathsStored += paths.length
+            [
+              cellId,
+              window.hostname,
+              bucket,
+              paths.map((row) => row.path),
+              paths.map((row) => row.requests),
+              paths.map((row) => row.bytesOut),
+            ]
+          )
+          pathsStored += paths.length
+        }
       }
+      await client.query('commit')
     }
-    await client.query('commit')
     return { windows, windowsDropped, pathsStored, pathsDropped, visitors }
   } catch (error) {
     await client.query('rollback').catch(() => {})
@@ -397,18 +455,18 @@ export interface RollupTrafficDayResult {
 }
 
 /**
- * Recompute the previous UTC day's rollups from complete minute buckets.
- * Runs on every maintenance sweep and overwrites the day; running it twice
- * yields identical rows. Only yesterday is touched, so partial days are
- * never rolled up and partially pruned buckets never overwrite a complete
- * rollup.
+ * Recompute complete UTC host-days that need it: the previous day (the
+ * historical sweep), every day marked dirty by ingest, and older days whose
+ * minutes have no rollup row at all. Runs on every maintenance sweep and
+ * overwrites each selected day; running it twice yields identical rows.
+ * Partial current days are never rolled up.
  *
  * Coordination and transaction shape (issue #679): a session advisory
  * try-lock serializes rollups across replicas without blocking — a loser
- * skips this pass and the next sweep retries. Hosts commit in batches of
- * `batchSize`, so a failure mid-day keeps the batches already committed
- * (each host's delete+insert stays atomic) instead of rolling back the
- * whole day after one long transaction.
+ * skips this pass and the next sweep retries. Host-days commit in batches of
+ * `batchSize`, so a failure mid-pass keeps the batches already committed
+ * (each host-day's delete+insert stays atomic) instead of rolling back the
+ * whole pass after one long transaction.
  */
 export async function rollupTrafficDay(
   pool: Pool,
@@ -420,9 +478,8 @@ export async function rollupTrafficDay(
     throw new Error('traffic rollup batchSize must be a positive integer')
   }
   const today = utcDayStart(now.getTime())
-  const start = new Date(today - DAY_MS)
-  const end = new Date(today)
-  const day = start.toISOString().slice(0, 10)
+  const yesterday = new Date(today - DAY_MS)
+  const endOfYesterday = new Date(today)
   const client = await pool.connect()
   let locked: boolean
   try {
@@ -442,20 +499,51 @@ export async function rollupTrafficDay(
   }
   try {
     const { rows } = await client.query(
-      `select distinct cell_id, hostname, claim_id
+      `select cell_id, hostname, claim_id, day from plane_traffic_rollup_dirty
+        where day < $3::date
+       union
+       select distinct cell_id, hostname, claim_id, (bucket at time zone 'UTC')::date as day
          from plane_traffic_minute
-        where bucket >= $1 and bucket < $2`,
-      [start, end]
+        where bucket >= $1 and bucket < $2
+       union
+       select distinct m.cell_id, m.hostname, m.claim_id, (m.bucket at time zone 'UTC')::date as day
+         from plane_traffic_minute m
+        where m.bucket < $1
+          and not exists (
+            select 1 from plane_traffic_day d
+             where d.cell_id = m.cell_id and d.hostname = m.hostname
+               and d.day = (m.bucket at time zone 'UTC')::date
+          )
+       order by day, hostname, cell_id`,
+      [yesterday, endOfYesterday, endOfYesterday.toISOString().slice(0, 10)]
     )
-    const hosts = rows as Array<{ cell_id: string; hostname: string; claim_id: string }>
+    const hosts = rows as Array<{
+      cell_id: string
+      hostname: string
+      claim_id: string
+      day: string | Date
+    }>
     let paths = 0
     let countries = 0
     for (let offset = 0; offset < hosts.length; offset += batchSize) {
       await client.query('begin')
       try {
         for (const row of hosts.slice(offset, offset + batchSize)) {
+          const day = utcDateString(row.day)
+          const startMs = Date.parse(`${day}T00:00:00.000Z`)
+          const start = new Date(startMs)
+          const end = new Date(startMs + DAY_MS)
+          // Delete the marker before aggregating, in the same transaction.
+          // Because ingest writes the marker and minute rows atomically, a
+          // marker visible here means its rows are visible to the aggregate.
+          // A concurrent ingest after this delete recreates the marker and
+          // is therefore retried by the next sweep.
           await client.query(
-            'delete from plane_traffic_day where cell_id=$1 and hostname=$2 and day=$3',
+            'delete from plane_traffic_rollup_dirty where cell_id=$1 and hostname=$2 and day=$3::date',
+            [row.cell_id, row.hostname, day]
+          )
+          await client.query(
+            'delete from plane_traffic_day where cell_id=$1 and hostname=$2 and day=$3::date',
             [row.cell_id, row.hostname, day]
           )
           await client.query(
@@ -475,11 +563,12 @@ export async function rollupTrafficDay(
                   where v.cell_id=$1 and v.hostname=$2 and v.bucket >= $4 and v.bucket < $5),
                 bool_or(approximate), $6
            from plane_traffic_minute
-          where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5`,
+          where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5
+          having count(*) > 0`,
             [row.cell_id, row.hostname, day, start, end, row.claim_id]
           )
           await client.query(
-            'delete from plane_traffic_path_day where cell_id=$1 and hostname=$2 and day=$3',
+            'delete from plane_traffic_path_day where cell_id=$1 and hostname=$2 and day=$3::date',
             [row.cell_id, row.hostname, day]
           )
           const pathRows = await client.query(
@@ -493,7 +582,7 @@ export async function rollupTrafficDay(
           )
           paths += pathRows.rowCount ?? 0
           await client.query(
-            'delete from plane_traffic_country_day where cell_id=$1 and hostname=$2 and day=$3',
+            'delete from plane_traffic_country_day where cell_id=$1 and hostname=$2 and day=$3::date',
             [row.cell_id, row.hostname, day]
           )
           const countryRows = await client.query(
@@ -529,6 +618,15 @@ export async function rollupTrafficDay(
     }
     client.release(destroy ? true : undefined)
   }
+}
+
+function utcDateString(value: string | Date): string {
+  if (value instanceof Date) {
+    return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()))
+      .toISOString()
+      .slice(0, 10)
+  }
+  return value.slice(0, 10)
 }
 
 export interface TrafficPruneOptions {
@@ -615,8 +713,21 @@ export async function pruneTraffic(
       pool,
       (limit) => ({
         text: `delete from plane_traffic_minute where (cell_id, hostname, bucket) in (
-           select cell_id, hostname, bucket from plane_traffic_minute
+           select cell_id, hostname, bucket from plane_traffic_minute m
             where bucket < now() - ($1::int * interval '1 hour')
+              and not exists (
+                select 1 from plane_traffic_rollup_dirty dirty
+                 where dirty.cell_id = m.cell_id and dirty.hostname = m.hostname
+                   and dirty.day = (m.bucket at time zone 'UTC')::date
+              )
+              and (
+                (m.bucket at time zone 'UTC')::date >= ((now() at time zone 'UTC')::date - 1)
+                or exists (
+                  select 1 from plane_traffic_day d
+                   where d.cell_id = m.cell_id and d.hostname = m.hostname
+                     and d.day = (m.bucket at time zone 'UTC')::date
+                )
+              )
             order by bucket limit $2)`,
         values: [minuteHours, limit],
       }),
@@ -785,7 +896,7 @@ function aggregateKey(row: MinuteAggregateRow, granularity: Granularity): number
 }
 
 async function queryMinuteSeries(
-  client: Pool,
+  client: Pool | PoolClient,
   hosts: string[],
   from: number,
   to: number,
@@ -826,7 +937,7 @@ async function queryMinuteSeries(
 }
 
 async function queryDaySeries(
-  client: Pool,
+  client: Pool | PoolClient,
   hosts: string[],
   from: number,
   to: number
@@ -901,7 +1012,7 @@ async function queryDaySeries(
  * hash cannot match across days, so summing day-level counts is the exact
  * "one visitor per UTC day" answer. */
 async function queryVisitors(
-  client: Pool,
+  client: Pool | PoolClient,
   hosts: string[],
   from: number,
   to: number
@@ -931,7 +1042,7 @@ async function queryVisitors(
 }
 
 async function queryHosts(
-  client: Pool,
+  client: Pool | PoolClient,
   hosts: string[],
   from: number,
   to: number
@@ -997,7 +1108,7 @@ async function queryHosts(
 }
 
 async function queryPaths(
-  client: Pool,
+  client: Pool | PoolClient,
   hosts: string[],
   from: number,
   to: number,
@@ -1041,7 +1152,7 @@ async function queryPaths(
 }
 
 async function queryCountries(
-  client: Pool,
+  client: Pool | PoolClient,
   hosts: string[],
   from: number,
   to: number,
@@ -1083,28 +1194,33 @@ async function queryCountries(
   }))
 }
 
-async function enabledTopPathHosts(client: Pool, hosts: string[]): Promise<string[]> {
+async function enabledTopPathHosts(client: Pool | PoolClient, hosts: string[]): Promise<string[]> {
   if (hosts.length === 0) return []
   const settings = await hostSettings(client, hosts)
   return hosts.filter((host) => settings.get(host)?.topPathsEnabled === true)
 }
 
+export const TRAFFIC_ANALYTICS_MAX_HOSTS = 100
+export const TRAFFIC_ANALYTICS_STATEMENT_TIMEOUT_MS = 5_000
+
+export interface QueryTrafficOptions {
+  maxHosts?: number
+  statementTimeoutMs?: number
+}
+
 export async function queryTraffic(
   pool: Pool,
-  query: TrafficQuery
+  query: TrafficQuery,
+  opts: QueryTrafficOptions = {}
 ): Promise<TrafficAnalyticsResult> {
-  const allHosts = await teamHostnames(pool, query.teamId)
-  if (allHosts.length === 0) {
-    throw new OfControlError(404, 'No hostnames are attached to this team', 'OF_TRAFFIC_NO_HOSTS')
+  const maxHosts = opts.maxHosts ?? TRAFFIC_ANALYTICS_MAX_HOSTS
+  if (!Number.isSafeInteger(maxHosts) || maxHosts <= 0) {
+    throw new Error('traffic analytics maxHosts must be a positive integer')
   }
-  if (query.hostname && !allHosts.includes(query.hostname)) {
-    throw new OfControlError(
-      404,
-      'Hostname is not attached to this team',
-      'OF_TRAFFIC_HOST_NOT_FOUND'
-    )
+  const statementTimeoutMs = opts.statementTimeoutMs ?? TRAFFIC_ANALYTICS_STATEMENT_TIMEOUT_MS
+  if (!Number.isSafeInteger(statementTimeoutMs) || statementTimeoutMs < 0) {
+    throw new Error('traffic analytics statementTimeoutMs must be a non-negative integer')
   }
-  const hosts = query.hostname ? [query.hostname] : allHosts
   const range = alignRange(query.from, query.to, query.granularity)
   if (range.to - range.from > 400 * DAY_MS) {
     throw new OfControlError(400, 'Invalid request: analytics range is limited to 400 days')
@@ -1115,55 +1231,108 @@ export async function queryTraffic(
       'Invalid request: minute and hour granularity are limited to 48 hours; use day'
     )
   }
-  const points =
-    query.granularity === 'day'
-      ? await queryDaySeries(pool, hosts, range.from, range.to)
-      : await queryMinuteSeries(
-          pool,
-          hosts,
-          range.from,
-          range.to,
-          query.granularity === 'minute' ? 'minute' : 'hour'
+
+  const client = await pool.connect()
+  try {
+    await client.query('begin read only')
+    await client.query("select set_config('statement_timeout', $1, true)", [
+      String(statementTimeoutMs),
+    ])
+
+    let hosts: string[]
+    if (query.hostname) {
+      const anyHost = await teamHostnames(client, query.teamId, 1)
+      if (anyHost.length === 0) {
+        throw new OfControlError(
+          404,
+          'No hostnames are attached to this team',
+          'OF_TRAFFIC_NO_HOSTS'
         )
-  const totals = {
-    requests: 0,
-    bytesIn: 0,
-    bytesOut: 0,
-    visitors: await queryVisitors(pool, hosts, range.from, range.to),
-    requestsByStatus: EMPTY_STATUS(),
-    requestsByMethod: EMPTY_METHODS(),
-  }
-  let approximate = false
-  for (const point of points) {
-    totals.requests += point.requests
-    totals.bytesIn += point.bytesIn
-    totals.bytesOut += point.bytesOut
-    for (const key of STATUS_CLASSES) totals.requestsByStatus[key] += point.status[key]
-    for (const key of METHODS) totals.requestsByMethod[key] += point.methods[key]
-    approximate = approximate || point.approximate
-  }
-  const [hostRows, topPathHosts] = await Promise.all([
-    queryHosts(pool, hosts, range.from, range.to),
-    enabledTopPathHosts(pool, hosts),
-  ])
-  const topPathsEnabled = topPathHosts.length > 0
-  const [topPaths, topCountries] = await Promise.all([
-    topPathsEnabled ? queryPaths(pool, topPathHosts, range.from, range.to, query.top) : [],
-    queryCountries(pool, hosts, range.from, range.to, query.top),
-  ])
-  return {
-    teamId: query.teamId,
-    hostname: query.hostname ?? null,
-    from: range.from,
-    to: range.to,
-    granularity: query.granularity,
-    approximate: approximate || hostRows.some((row) => row.approximate),
-    topPathsEnabled,
-    totals,
-    points,
-    hosts: hostRows,
-    topPaths,
-    topCountries,
+      }
+      if (!(await teamHasHostname(client, query.teamId, query.hostname))) {
+        throw new OfControlError(
+          404,
+          'Hostname is not attached to this team',
+          'OF_TRAFFIC_HOST_NOT_FOUND'
+        )
+      }
+      hosts = [query.hostname]
+    } else {
+      const allHosts = await teamHostnames(client, query.teamId, maxHosts + 1)
+      if (allHosts.length === 0) {
+        throw new OfControlError(
+          404,
+          'No hostnames are attached to this team',
+          'OF_TRAFFIC_NO_HOSTS'
+        )
+      }
+      if (allHosts.length > maxHosts) {
+        throw new OfControlError(
+          400,
+          `Invalid request: analytics across more than ${maxHosts} hostnames requires a hostname`,
+          'OF_TRAFFIC_TOO_MANY_HOSTS'
+        )
+      }
+      hosts = allHosts
+    }
+
+    const points =
+      query.granularity === 'day'
+        ? await queryDaySeries(client, hosts, range.from, range.to)
+        : await queryMinuteSeries(
+            client,
+            hosts,
+            range.from,
+            range.to,
+            query.granularity === 'minute' ? 'minute' : 'hour'
+          )
+    const totals = {
+      requests: 0,
+      bytesIn: 0,
+      bytesOut: 0,
+      visitors: await queryVisitors(client, hosts, range.from, range.to),
+      requestsByStatus: EMPTY_STATUS(),
+      requestsByMethod: EMPTY_METHODS(),
+    }
+    let approximate = false
+    for (const point of points) {
+      totals.requests += point.requests
+      totals.bytesIn += point.bytesIn
+      totals.bytesOut += point.bytesOut
+      for (const key of STATUS_CLASSES) totals.requestsByStatus[key] += point.status[key]
+      for (const key of METHODS) totals.requestsByMethod[key] += point.methods[key]
+      approximate = approximate || point.approximate
+    }
+    const [hostRows, topPathHosts] = await Promise.all([
+      queryHosts(client, hosts, range.from, range.to),
+      enabledTopPathHosts(client, hosts),
+    ])
+    const topPathsEnabled = topPathHosts.length > 0
+    const [topPaths, topCountries] = await Promise.all([
+      topPathsEnabled ? queryPaths(client, topPathHosts, range.from, range.to, query.top) : [],
+      queryCountries(client, hosts, range.from, range.to, query.top),
+    ])
+    const result = {
+      teamId: query.teamId,
+      hostname: query.hostname ?? null,
+      from: range.from,
+      to: range.to,
+      granularity: query.granularity,
+      approximate: approximate || hostRows.some((row) => row.approximate),
+      topPathsEnabled,
+      totals,
+      points,
+      hosts: hostRows,
+      topPaths,
+      topCountries,
+    }
+    await client.query('commit')
+    return result
+  } catch (error) {
+    await client.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    client.release()
   }
 }
 

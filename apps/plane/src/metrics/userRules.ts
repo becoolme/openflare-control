@@ -28,7 +28,7 @@
 import type { Pool } from 'pg'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import type { MetricsStore } from './store.js'
+import { MetricsQueryAbortedError, type MetricsStore, type QueryExecution } from './store.js'
 import type { Series } from './types.js'
 
 export const RULE_BUCKETS = ['host', 'cell', 'container', 'worker', 'tenant', 'resource'] as const
@@ -364,8 +364,29 @@ export function effectiveMatch(rule: AlertRule): Record<string, string> {
   return { ...rule.match, [teamLabel]: teamId }
 }
 
+export interface EvaluateRuleOptions {
+  /** Maximum stored series each metric query may read. */
+  seriesLimit?: number
+  /** Round-clock check enforced inside the store's bounded row chunks. */
+  shouldStop?: () => boolean
+}
+
+export interface RuleEvaluationResult {
+  candidates: RuleCandidate[]
+  inputTruncated: boolean
+}
+
 /** Evaluate one rule into at most one candidate per subject group. */
 export function evaluateRule(store: MetricsStore, rule: AlertRule, now: number): RuleCandidate[] {
+  return evaluateRuleDetailed(store, rule, now).candidates
+}
+
+export function evaluateRuleDetailed(
+  store: MetricsStore,
+  rule: AlertRule,
+  now: number,
+  options: EvaluateRuleOptions = {}
+): RuleEvaluationResult {
   const from = now - rule.forMs
   const worst = rule.comparison === 'gt' ? 'max' : 'min'
   // Rate mode reads one extra slot before the window: the first in-window
@@ -373,15 +394,26 @@ export function evaluateRule(store: MetricsStore, rule: AlertRule, now: number):
   // window edge and the rule would silently never fire.
   const queryFrom = rule.rate ? from - SLOT_MS : from
   const match = effectiveMatch(rule)
-  const read = (metric: string, agg: 'last' | 'min' | 'max') =>
-    store.query(rule.bucket, {
-      metric,
-      match,
-      from: queryFrom,
-      to: now + 1,
-      agg,
-      groupBy: rule.groupBy,
-    })
+  const execution: QueryExecution = {}
+  if (options.shouldStop) execution.shouldStop = options.shouldStop
+  let inputTruncated = false
+  const read = (metric: string, agg: 'last' | 'min' | 'max') => {
+    const result = store.queryDetailed(
+      rule.bucket,
+      {
+        metric,
+        match,
+        from: queryFrom,
+        to: now + 1,
+        agg,
+        groupBy: rule.groupBy,
+        ...(options.seriesLimit !== undefined ? { seriesLimit: options.seriesLimit } : {}),
+      },
+      execution
+    )
+    inputTruncated ||= result.inputTruncated
+    return result.series
+  }
   const primaries = seriesSlots(read(rule.metric, worst as 'min' | 'max'))
   const denominators = rule.denominatorMetric
     ? seriesSlots(read(rule.denominatorMetric, 'last'))
@@ -436,7 +468,7 @@ export function evaluateRule(store: MetricsStore, rule: AlertRule, now: number):
       },
     })
   }
-  return out
+  return { candidates: out, inputTruncated }
 }
 
 export interface UserRuleEvaluation {
@@ -490,18 +522,45 @@ export async function evaluateUserRules(
       skipped.push(rule.ruleId)
       continue
     }
-    let out: RuleCandidate[]
+    const room = Math.min(limits.candidatesPerRule, limits.candidatesPerRound - candidates.length)
+    if (room <= 0) {
+      held.add(id)
+      skipped.push(rule.ruleId)
+      continue
+    }
+    let evaluation: RuleEvaluationResult
     try {
-      out = evaluateRule(store, rule, now)
+      evaluation = evaluateRuleDetailed(store, rule, now, {
+        // One probe beyond the output room proves whether this rule exceeds
+        // its cap while accumulation itself stays bounded.
+        seriesLimit: room + 1,
+        shouldStop: () => clock() - started >= limits.roundBudgetMs,
+      })
     } catch (error) {
       held.add(id)
-      log('alert rule evaluation failed', {
+      if (error instanceof MetricsQueryAbortedError) {
+        skipped.push(rule.ruleId)
+      } else {
+        log('alert rule evaluation failed', {
+          ruleId: rule.ruleId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+      continue
+    }
+    if (evaluation.inputTruncated) {
+      // A partial aggregate can be wrong rather than merely incomplete, so a
+      // series-truncated rule emits no candidates this round; `held` keeps
+      // every previous alert state instead of resolving or refiring it.
+      held.add(id)
+      log('alert rule truncated', {
         ruleId: rule.ruleId,
-        error: error instanceof Error ? error.message : String(error),
+        inputTruncated: true,
+        seriesLimit: room + 1,
       })
       continue
     }
-    const room = Math.min(limits.candidatesPerRule, limits.candidatesPerRound - candidates.length)
+    let out = evaluation.candidates
     if (out.length > room) {
       held.add(id)
       log('alert rule truncated', { ruleId: rule.ruleId, subjects: out.length, kept: room })

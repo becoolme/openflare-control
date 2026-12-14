@@ -185,6 +185,18 @@ describe('startMetricsRunner', () => {
     runner.stop()
   })
 
+  it('does not stamp daily series cleanup when a bucket has no maintenance report', async () => {
+    maintainSpy.mockResolvedValueOnce([])
+    const runner = startMetricsRunner({ store, pool, intervalMs: H, log })
+    await settle()
+    await advance(H, H)
+    expect(maintainSpy.mock.calls.map(([, opts]) => opts?.seriesCleanup).slice(0, 2)).toEqual([
+      true,
+      true,
+    ])
+    runner.stop()
+  })
+
   it('remembers the last cleanup across restarts', async () => {
     const first = startMetricsRunner({ store, pool, intervalMs: H, log })
     await settle()

@@ -306,6 +306,56 @@ maybe('traffic analytics e2e', () => {
     expect((data.topPaths as unknown[]).length).toBe(2)
   })
 
+  it('re-rolls a complete day after late buckets and keeps dirty minutes through pruning', async () => {
+    const rollupNow = new Date()
+    const utcToday = Date.UTC(
+      rollupNow.getUTCFullYear(),
+      rollupNow.getUTCMonth(),
+      rollupNow.getUTCDate()
+    )
+    const dayStart = utcToday - 3 * 86_400_000 + 12 * 3_600_000
+    const day = new Date(utcToday - 3 * 86_400_000).toISOString().slice(0, 10)
+    const firstStart = Math.floor(dayStart / 60_000) * 60_000
+    const lateStart = firstStart + 60_000
+    expect((await ingest([windowSnapshot(firstStart)])).status).toBe(200)
+    await rollupTrafficDay(pool, rollupNow)
+    const rolled = await pool.query(
+      'select requests from plane_traffic_day where hostname=$1 and day=$2',
+      [hostname, day]
+    )
+    expect(rolled.rowCount).toBe(1)
+
+    // This minute arrives after the first rollup. Until the dirty marker is
+    // consumed by a second rollup, pruning must not delete the only copy.
+    expect((await ingest([windowSnapshot(lateStart, { visitors: ['c3'] })])).status).toBe(200)
+    await pruneTraffic(pool, 48, 400)
+    const beforeRollup = await pool.query(
+      'select count(*)::int as n from plane_traffic_minute where hostname=$1 and bucket = any($2::timestamptz[])',
+      [hostname, [new Date(firstStart), new Date(lateStart)]]
+    )
+    expect(beforeRollup.rows[0].n).toBe(2)
+
+    await rollupTrafficDay(pool, rollupNow)
+    const updated = await pool.query(
+      'select requests, visitors from plane_traffic_day where hostname=$1 and day=$2',
+      [hostname, day]
+    )
+    expect(updated.rows[0].requests).toBe('20')
+    expect(updated.rows[0].visitors).toBe('3')
+
+    await pruneTraffic(pool, 48, 400)
+    const afterPrune = await pool.query(
+      'select count(*)::int as n from plane_traffic_minute where hostname=$1 and bucket = any($2::timestamptz[])',
+      [hostname, [new Date(firstStart), new Date(lateStart)]]
+    )
+    expect(afterPrune.rows[0].n).toBe(0)
+    const durable = await pool.query(
+      'select requests from plane_traffic_day where hostname=$1 and day=$2',
+      [hostname, day]
+    )
+    expect(durable.rows[0].requests).toBe('20')
+  })
+
   it('deletes analytics on release and fences them from the next claimant', async () => {
     const transferHost = `transfer-${suffix}.example.com`
     await verifyCustomHostname(team, workerName, transferHost)
@@ -362,7 +412,8 @@ maybe('traffic analytics e2e', () => {
          (select count(*)::int from plane_traffic_country_minute where hostname=$1) as countries,
          (select count(*)::int from plane_traffic_day where hostname=$1) as day,
          (select count(*)::int from plane_traffic_path_day where hostname=$1) as path_days,
-         (select count(*)::int from plane_traffic_country_day where hostname=$1) as country_days`,
+         (select count(*)::int from plane_traffic_country_day where hostname=$1) as country_days,
+         (select count(*)::int from plane_traffic_rollup_dirty where hostname=$1) as dirty`,
       [transferHost]
     )
     expect(leftover.rows[0]).toEqual({
@@ -373,6 +424,7 @@ maybe('traffic analytics e2e', () => {
       day: 0,
       path_days: 0,
       country_days: 0,
+      dirty: 0,
     })
 
     // Another team may only claim the name once the release cooldown has
@@ -420,6 +472,7 @@ maybe('traffic analytics e2e', () => {
        values ($1,$2,'2020-01-01',1,1,1,1,$3)`,
       [cell, hostname, `hst_${suffix}`]
     )
+    await rollupTrafficDay(pool, new Date())
     await pruneTraffic(pool, 48, 400)
     const minuteLeft = await pool.query(
       'select count(*)::int as n from plane_traffic_minute where hostname=$1 and bucket=$2',
@@ -432,6 +485,26 @@ maybe('traffic analytics e2e', () => {
     )
     expect(dayLeft.rows[0].n).toBe(0)
   })
+  it('rejects hostname-less analytics fan-out above the host cap', async () => {
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id, claimed_at)
+       select 'hst_cap_' || i || '_${suffix}',
+              'cap-' || i || '-${suffix}.example.com',
+              $1, 'VERIFIED', 'CUSTOM', $2, '2020-01-01T00:00:00Z'
+         from generate_series(1, 101) as i`,
+      [workerBId, teamB]
+    )
+    const res = await call('GET', `/api/v1/teams/${teamB}/analytics?granularity=day`)
+    expect(res.status).toBe(400)
+    expect(res.body!.error).toMatchObject({ code: 'OF_TRAFFIC_TOO_MANY_HOSTS' })
+    const oneHost = `cap-1-${suffix}.example.com`
+    const resOne = await call(
+      'GET',
+      `/api/v1/teams/${teamB}/analytics?hostname=${oneHost}&granularity=day`
+    )
+    expect(resOne.status).toBe(200)
+  })
+
   it('drops windows for hostnames the reporting cell does not own', async () => {
     // A second cell owns its own worker+hostname; a third hostname exists in
     // no plane_hostnames row at all. All three windows ride in one report.
