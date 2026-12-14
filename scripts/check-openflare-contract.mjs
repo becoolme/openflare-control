@@ -6,9 +6,15 @@
  *
  *   OPENFLARE_DIR=../openflare node scripts/check-openflare-contract.mjs
  *   OPENFLARE_DIR=../openflare node scripts/check-openflare-contract.mjs --write
+ *   OPENFLARE_DIR=../openflare node scripts/check-openflare-contract.mjs --report
  *
- * CI checks out becoolme/openflare and runs this gate against its latest
- * `main`, so a runtime contract change cannot silently diverge here.
+ * CI runs two separate modes against two separate checkouts: the default
+ * (blocking) mode against the revision pinned in OPENFLARE_CONTRACT_REV, so
+ * the vendored fixtures must match the runtime this control plane ships
+ * with; and `--report` against runtime `main`, which prints the main-vs-main
+ * drift (fixtures, limits, capabilities) without failing and without the
+ * pin assertion, so an upstream contract change is visible before the pin
+ * moves instead of silently diverging.
  */
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,6 +35,11 @@ if (!upstream) {
   process.exit(2)
 }
 const write = process.argv.includes('--write')
+const report = process.argv.includes('--report')
+if (write && report) {
+  console.error('--write and --report are mutually exclusive')
+  process.exit(2)
+}
 
 /** Files the control package actually validates against. Keep this list explicit:
  * adding a new fixture here is how a new cross-language contract becomes a
@@ -213,7 +224,9 @@ const pinFile = join(root, 'OPENFLARE_CONTRACT_REV')
 if (write && rev) {
   writeFileSync(pinFile, `${rev}\n`)
   console.log(`pinned OpenFlare contract at ${rev}`)
-} else if (rev && existsSync(pinFile)) {
+} else if (!report && rev && existsSync(pinFile)) {
+  // Report mode deliberately skips the pin assertion: it runs against
+  // runtime main, which differs from the pin by definition.
   const pin = readFileSync(pinFile, 'utf8').trim()
   if (pin !== rev) {
     problems.push(`upstream checkout ${rev} does not match OPENFLARE_CONTRACT_REV ${pin}`)
@@ -221,11 +234,25 @@ if (write && rev) {
 }
 
 if (problems.length) {
+  if (report) {
+    console.log(
+      `runtime-main contract report: ${problems.length} difference(s) between this ` +
+        `repository and OpenFlare main ${rev.slice(0, 12) || 'unknown'} ` +
+        `(pin assertion skipped; pinned compatibility is gated separately)`
+    )
+    for (const problem of problems) console.log(`- ${problem}`)
+    process.exit(0)
+  }
   console.error(problems.join('\n'))
   console.error(
     'run with --write against the intended OpenFlare revision to update the fixtures and the pin'
   )
   process.exit(1)
+}
+if (report) {
+  console.log(
+    `runtime-main contract report: no differences from OpenFlare main ${rev.slice(0, 12) || 'unknown'}`
+  )
 }
 console.log(
   `OK: ${FILES.length + generated.length} wire contract files match OpenFlare ${rev.slice(0, 12) || 'unknown'}`

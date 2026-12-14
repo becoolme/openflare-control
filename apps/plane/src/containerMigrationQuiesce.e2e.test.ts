@@ -145,7 +145,9 @@ maybe('container migration quiesce e2e', () => {
     expect(pushed.body.data.accepted).toBe(1)
   }
 
-  async function createFixture(name: string) {
+  const disabledDestinationId = `migq-ddest-${suffix}`
+
+  async function createFixture(name: string, opts: { volumes?: boolean } = {}) {
     const created = await call('POST', `/api/v1/cells/${source}/teams/${team}/containers`, {
       name,
       image: 'ghcr.io/acme/api:1.2.3',
@@ -153,10 +155,13 @@ maybe('container migration quiesce e2e', () => {
       instance: 'basic',
       env: [{ name: 'MODE', value: 'prod' }],
       secrets: [{ name: 'DB_PASSWORD', value: 'quiesce-secret-value-0001', asFile: true }],
-      volumes: [
-        { name: 'data', mountPath: '/data', sizeGb: 1 },
-        { name: 'cache', mountPath: '/cache', sizeGb: 1 },
-      ],
+      volumes:
+        opts.volumes === false
+          ? []
+          : [
+              { name: 'data', mountPath: '/data', sizeGb: 1 },
+              { name: 'cache', mountPath: '/cache', sizeGb: 1 },
+            ],
       healthCheck: { kind: 'http', portName: 'http', path: '/healthz' },
       autoDomain: true,
     })
@@ -271,6 +276,7 @@ maybe('container migration quiesce e2e', () => {
             containerStoppedState: true,
             containerVolumeBackup: true,
             containerStoppedVolumeArchive: true,
+            containerVolumeRestore: true,
           }),
         ]
       )
@@ -291,6 +297,13 @@ maybe('container migration quiesce e2e', () => {
        on conflict (id) do nothing`,
       [destinationId, cipher.encrypt('migration-quiesce-s3-secret')]
     )
+    await pool.query(
+      `insert into plane_backup_destinations
+         (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
+       values ($1,$1,'https://s3.example.test','migq','key',$2,'auto',false)
+       on conflict (id) do nothing`,
+      [disabledDestinationId, cipher.encrypt('migration-quiesce-s3-secret')]
+    )
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
     migrationStore = createPostgresContainerMigrationStore(pool)
     const deps = {
@@ -310,7 +323,9 @@ maybe('container migration quiesce e2e', () => {
   afterAll(async () => {
     // The destination list is global state that other e2e suites assert on.
     await pool
-      .query('delete from plane_backup_destinations where id=$1', [destinationId])
+      .query('delete from plane_backup_destinations where id = any($1::text[])', [
+        [destinationId, disabledDestinationId],
+      ])
       .catch(() => undefined)
     await pool.end()
   })
@@ -350,6 +365,221 @@ maybe('container migration quiesce e2e', () => {
         `update plane_cells set capabilities=capabilities || '{"containerStoppedVolumeArchive":true}'::jsonb
           where cell_id=$1`,
         [source]
+      )
+    }
+  })
+
+  async function expectSourceUntouched(fixture: { containerId: string; migrationId: string }) {
+    expect(
+      (
+        await pool.query('select status from plane_containers where container_id=$1', [
+          fixture.containerId,
+        ])
+      ).rows[0].status
+    ).toBe('ACTIVE')
+    expect(
+      await publicationByCausePrefix(source, `CONTAINER_MIGRATION_QUIESCE:${fixture.migrationId}:`)
+    ).toHaveLength(0)
+    expect(await migrationBackups(fixture.migrationId)).toHaveLength(0)
+    const volumeRows = await pool.query(
+      'select 1 from plane_container_migration_volumes where migration_id=$1',
+      [fixture.migrationId]
+    )
+    expect(volumeRows.rows).toHaveLength(0)
+  }
+
+  it('refuses to stop the source when the target lacks the restore capability', async () => {
+    const fixture = await createFixture(`qnorestore${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    await pool.query(
+      `update plane_cells set capabilities=capabilities - 'containerVolumeRestore'
+        where cell_id=$1`,
+      [target]
+    )
+    try {
+      const refused = await drive(fixture.migrationId)
+      expect(refused).toMatchObject({
+        kind: 'conflict',
+        state: 'quiescing',
+        stepKey: 'quiescing',
+        code: 'MIGRATION_TARGET_INCAPABLE',
+      })
+      await expectSourceUntouched(fixture)
+    } finally {
+      await pool.query(
+        `update plane_cells set capabilities=capabilities || '{"containerVolumeRestore":true}'::jsonb
+          where cell_id=$1`,
+        [target]
+      )
+    }
+  })
+
+  it('refuses to stop the source without an enabled backup destination', async () => {
+    const fixture = await createFixture(`qnodest${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    const volumes = await pool.query(
+      'select volume_id from plane_container_volumes where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(volumes.rows).toHaveLength(2)
+    for (const volume of volumes.rows) {
+      await pool.query(
+        `insert into plane_volume_backup_policies (volume_id, interval_hours, destination_id, updated_by)
+         values ($1,24,$2,'migration-test')`,
+        [volume.volume_id, disabledDestinationId]
+      )
+    }
+    try {
+      const refused = await drive(fixture.migrationId)
+      expect(refused).toMatchObject({
+        kind: 'conflict',
+        state: 'quiescing',
+        stepKey: 'quiescing',
+        code: 'MIGRATION_BACKUP_DESTINATION_UNSUPPORTED',
+      })
+      await expectSourceUntouched(fixture)
+    } finally {
+      await pool.query(
+        'delete from plane_volume_backup_policies where volume_id = any($1::text[])',
+        [volumes.rows.map((volume: any) => volume.volume_id)]
+      )
+    }
+  })
+
+  it('refuses to stop the source without backup encryption configuration', async () => {
+    const fixture = await createFixture(`qnoenc${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    const unencrypted = {
+      ...executors,
+      ...createContainerMigrationQuiesceExecutors({ pool, store, secrets: cipher, signing }),
+    }
+    const refused = await driveContainerMigrationOnce(
+      migrationStore,
+      fixture.migrationId,
+      unencrypted,
+      {
+        retryBackoffMs: 0,
+      }
+    )
+    expect(refused).toMatchObject({
+      kind: 'conflict',
+      state: 'quiescing',
+      stepKey: 'quiescing',
+      code: 'MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED',
+    })
+    await expectSourceUntouched(fixture)
+  })
+
+  it('refuses to stop the source when the restore recipient is not a valid age recipient', async () => {
+    const fixture = await createFixture(`qbadrecipient${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    const badRecipient = {
+      ...executors,
+      ...createContainerMigrationQuiesceExecutors({
+        pool,
+        store,
+        secrets: cipher,
+        signing,
+        backupAgeRecipients: [RECIPIENT],
+        restoreRecipientPublicKey: 'not-an-age-recipient',
+      }),
+    }
+    const refused = await driveContainerMigrationOnce(
+      migrationStore,
+      fixture.migrationId,
+      badRecipient,
+      { retryBackoffMs: 0 }
+    )
+    expect(refused).toMatchObject({
+      kind: 'conflict',
+      state: 'quiescing',
+      stepKey: 'quiescing',
+      code: 'MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED',
+    })
+    await expectSourceUntouched(fixture)
+  })
+
+  it('refuses to stop the source when the backup destination secret cannot be opened', async () => {
+    const fixture = await createFixture(`qcorruptdest${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    const corruptDestinationId = `migq-baddest-${suffix}`
+    await pool.query(
+      `insert into plane_backup_destinations
+         (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
+       values ($1,$1,'https://s3.example.test','migq','key','enc:v1:not-sealed','auto',true)`,
+      [corruptDestinationId]
+    )
+    const volumes = await pool.query(
+      'select volume_id from plane_container_volumes where container_id=$1',
+      [fixture.containerId]
+    )
+    for (const volume of volumes.rows) {
+      await pool.query(
+        `insert into plane_volume_backup_policies (volume_id, interval_hours, destination_id, updated_by)
+         values ($1,24,$2,'migration-test')`,
+        [volume.volume_id, corruptDestinationId]
+      )
+    }
+    try {
+      const refused = await drive(fixture.migrationId)
+      expect(refused).toMatchObject({
+        kind: 'conflict',
+        state: 'quiescing',
+        stepKey: 'quiescing',
+        code: 'MIGRATION_BACKUP_DESTINATION_UNSUPPORTED',
+      })
+      await expectSourceUntouched(fixture)
+    } finally {
+      await pool.query(
+        'delete from plane_volume_backup_policies where volume_id = any($1::text[])',
+        [volumes.rows.map((volume: any) => volume.volume_id)]
+      )
+      await pool.query('delete from plane_backup_destinations where id=$1', [corruptDestinationId])
+    }
+  })
+
+  it('quiesces a container without volumes even when the restore capability and encryption configuration are absent', async () => {
+    const fixture = await createFixture(`qnovol${suffix}`, { volumes: false })
+    await advanceToQuiescing(fixture.migrationId)
+    await pool.query(
+      `update plane_cells set capabilities=capabilities - 'containerVolumeRestore'
+        where cell_id=$1`,
+      [target]
+    )
+    try {
+      const unencrypted = {
+        ...executors,
+        ...createContainerMigrationQuiesceExecutors({ pool, store, secrets: cipher, signing }),
+      }
+      const driveBare = () =>
+        driveContainerMigrationOnce(migrationStore, fixture.migrationId, unencrypted, {
+          retryBackoffMs: 0,
+        })
+      expect(await driveBare()).toMatchObject({ kind: 'pending', stepKey: 'quiescing' })
+      expect(
+        (
+          await pool.query('select status from plane_containers where container_id=$1', [
+            fixture.containerId,
+          ])
+        ).rows[0].status
+      ).toBe('STOPPED')
+      const [publication] = await publicationByCausePrefix(
+        source,
+        `CONTAINER_MIGRATION_QUIESCE:${fixture.migrationId}:`
+      )
+      expect(publication).toBeTruthy()
+      await ackPublication(source, publication)
+      await pushRuntime(source, fixture.containerId, fixture.deploymentId, { stopped: true })
+      expect(await driveBare()).toMatchObject({
+        kind: 'advanced',
+        from: 'quiescing',
+        to: 'moving-data',
+      })
+    } finally {
+      await pool.query(
+        `update plane_cells set capabilities=capabilities || '{"containerVolumeRestore":true}'::jsonb
+          where cell_id=$1`,
+        [target]
       )
     }
   })

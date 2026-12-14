@@ -430,8 +430,13 @@ after success returns the recorded result; it never executes the side effect aga
 
 1. Validate target cell existence, `ACTIVE` status, capabilities, and compatibility. If the
    container has verified route-enabled hostnames, the target must already have at least one
-   registered edge endpoint. A container with volumes is planned only when the source cell reports
-   `containerStoppedVolumeArchive`; otherwise creation is refused before a migration row exists.
+   registered edge endpoint. A container with volumes is planned only when the whole volume path
+   is ready: the source cell reports `containerStoppedVolumeArchive` and `containerVolumeBackup`,
+   the target cell reports `containerVolumeRestore`, age backup recipients are configured, and
+   every volume resolves to an enabled backup destination. Otherwise creation is refused with the
+   specific reason before a migration row exists, and the same readiness gate runs again in
+   `quiescing` immediately before the source is stopped — never only at `moving-data`, where the
+   source would already be down. Containers without volumes skip the gate.
 2. Prove with the rollback planner that the frozen version can still run where it is about to
    go — a cached redeploy, a registry re-pull of the pinned digest, or a rebuild from the
    recorded source commit — and that the source container is still present for the in-place
