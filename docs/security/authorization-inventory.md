@@ -1043,10 +1043,19 @@ when the frozen spec has tcp ports, `containerExec` when it has volumes, a
 public TCP pool when the container exposes ports, a registered edge endpoint
 when verified hostnames exist, a free team/cell/name allocation, and no
 source-cell service-binding consumers). A frozen spec with volumes also
-requires the source cell's `containerStoppedVolumeArchive` capability; without
-it, the request is refused with
-`409 OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED` before a
-migration row exists. It also runs the rollback planner: the frozen image must
+requires the full volume path to be ready before anything is frozen: the
+source cell's `containerStoppedVolumeArchive` and `containerVolumeBackup`
+capabilities, the target cell's `containerVolumeRestore` capability,
+configured age backup recipients, and an enabled backup destination per
+volume. A missing piece refuses the request with its specific 409
+(`OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`,
+`OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED`,
+`OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED`,
+`OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` or
+`OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before a migration
+row exists, and the quiesce executor re-checks the same readiness
+immediately before stopping the source so the source keeps serving when a
+capability or destination disappeared after planning. It also runs the rollback planner: the frozen image must
 be re-pullable or rebuildable for the target and the source container must
 still be present for an in-place restore, otherwise the request answers
 `409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The

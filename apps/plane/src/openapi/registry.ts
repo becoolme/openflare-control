@@ -3672,8 +3672,14 @@ export const contracts: Record<string, OperationContract> = {
       '`containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and ' +
       '`containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified ' +
       'hostnames exist, and have no same-name container or source service-binding consumer. When the ' +
-      'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive`; otherwise ' +
-      'the request answers 409 `OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`. The rollback ' +
+      'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and ' +
+      '`containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup ' +
+      'recipients must be configured, and every volume must resolve to an enabled backup destination; ' +
+      'otherwise the request answers the matching 409 (`OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`, ' +
+      '`OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED`, ' +
+      '`OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` or ' +
+      '`OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before anything is frozen. The same ' +
+      'volume readiness is re-checked immediately before the source is stopped. The rollback ' +
       'planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source ' +
       'container is still present for an in-place restore; otherwise the request answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +

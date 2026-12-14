@@ -31,6 +31,7 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'migration-admin-token-0123456789abcdef01'
 const DIGEST_HEX = 'a'.repeat(64)
+const RECIPIENT = 'age1' + 'q'.repeat(58)
 
 class NoBundles implements BundleStore {
   async put() {
@@ -47,6 +48,7 @@ interface Fixture {
   deploymentId: string
   spec: ContainerSpec
   snapshotId: string
+  volumeId: string | null
   path: string
 }
 
@@ -63,6 +65,9 @@ maybe('container migration management API e2e', () => {
   const target = `mig538-tgt-${suffix}`
   const otherTarget = `mig538-other-${suffix}`
   const noArchive = `mig538-noarchive-${suffix}`
+  const noRestore = `mig538-norestore-${suffix}`
+  const destinationId = `mig538-dest-${suffix}`
+  const disabledDestinationId = `mig538-ddest-${suffix}`
   const bare = `mig538-bare-${suffix}`
   const noTcp = `mig538-notcp-${suffix}`
   const noPublic = `mig538-nopub-${suffix}`
@@ -162,6 +167,15 @@ maybe('container migration management API e2e', () => {
        values ($1,$2,$3,1,1,now())`,
       [containerId, sourceCell, deploymentId]
     )
+    const volumeId = opts.volume ? `vol_mig538_${suffix}_${counter}` : null
+    if (volumeId) {
+      await pool.query(
+        `insert into plane_container_volumes
+           (volume_id, container_id, team_id, cluster_id, name, size_gb)
+         values ($1,$2,$3,$4,'data',1)`,
+        [volumeId, containerId, team, sourceCell]
+      )
+    }
     if (opts.publicPort) {
       await pool.query(
         `insert into plane_container_public_ports
@@ -188,6 +202,7 @@ maybe('container migration management API e2e', () => {
       deploymentId,
       spec,
       snapshotId,
+      volumeId,
       path: `/api/v1/cells/${sourceCell}/teams/${team}/containers/${name}`,
     }
   }
@@ -239,6 +254,7 @@ maybe('container migration management API e2e', () => {
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
       containerUploadStore: new MemoryContainerUploadStore(),
+      backupAgeRecipients: [RECIPIENT],
     })
     await pool.query(
       'insert into plane_teams (team_id, name) values ($1,$2) on conflict do nothing',
@@ -268,7 +284,14 @@ maybe('container migration management API e2e', () => {
       standaloneContainers: true,
       containerTcpPorts: true,
       containerExec: true,
+      containerVolumeRestore: true,
       ...publicTcp('192.0.2.20'),
+    })
+    await addCell(noRestore, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      containerExec: true,
+      ...publicTcp('192.0.2.25'),
     })
     await addCell(otherTarget, {
       standaloneContainers: true,
@@ -295,9 +318,32 @@ maybe('container migration management API e2e', () => {
         'insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2::jsonb) on conflict do nothing',
         [cell, JSON.stringify(['192.0.2.99:443'])]
       )
+    // One enabled destination so volume fixtures pass the readiness gate's
+    // destination check (and reach the fail-closed 501) unless a test points
+    // a volume policy at the disabled destination instead.
+    await pool.query(
+      `insert into plane_backup_destinations
+         (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
+       values ($1,$1,'https://s3.example.test','mig538','key',$2,'auto',true)
+       on conflict (id) do nothing`,
+      [destinationId, cipher.encrypt('migration-s3-secret')]
+    )
+    await pool.query(
+      `insert into plane_backup_destinations
+         (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
+       values ($1,$1,'https://s3.example.test','mig538','key',$2,'auto',false)
+       on conflict (id) do nothing`,
+      [disabledDestinationId, cipher.encrypt('migration-s3-secret')]
+    )
   }, 60_000)
 
   afterAll(async () => {
+    // The destination list is global state that other e2e suites assert on.
+    await pool
+      .query('delete from plane_backup_destinations where id = any($1::text[])', [
+        [destinationId, disabledDestinationId],
+      ])
+      .catch(() => undefined)
     await pool.end()
   })
 
@@ -544,6 +590,110 @@ maybe('container migration management API e2e', () => {
     const accepted = await createMigration(capable, target, 't-stopped-archive-capable')
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(501)
     expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+  })
+
+  it('refuses volume migration creation when the target lacks the restore capability', async () => {
+    const volumeFixture = await makeContainer({ volume: true })
+    const refused = await createMigration(volumeFixture, noRestore, 't-no-restore')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED')
+    expect(refused.body.error.message).toContain('containerVolumeRestore')
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [volumeFixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+
+    // Nothing was frozen: ordinary container writes still work.
+    const patch = await call('PATCH', volumeFixture.path, { stopTimeoutSecs: 30 })
+    expect(patch.status, JSON.stringify(patch.body)).toBe(200)
+
+    // The no-volume path is unaffected by the missing restore capability.
+    const noVolume = await makeContainer()
+    const noVolumeRes = await createMigration(noVolume, noRestore, 't-norestore-no-volume')
+    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(501)
+    expect(noVolumeRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+  })
+
+  it('refuses volume migration creation without an enabled backup destination', async () => {
+    const volumeFixture = await makeContainer({ volume: true })
+    expect(volumeFixture.volumeId).toBeTruthy()
+    await pool.query(
+      `insert into plane_volume_backup_policies (volume_id, interval_hours, destination_id, updated_by)
+       values ($1,24,$2,'migration-test')`,
+      [volumeFixture.volumeId, disabledDestinationId]
+    )
+    try {
+      const refused = await createMigration(volumeFixture, target, 't-bad-destination')
+      expect(refused.status).toBe(409)
+      expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED')
+      expect(refused.body.error.message).toContain('data')
+      const count = await pool.query(
+        'select count(*)::int as n from plane_container_migrations where container_id=$1',
+        [volumeFixture.containerId]
+      )
+      expect(count.rows[0].n).toBe(0)
+    } finally {
+      await pool.query('delete from plane_volume_backup_policies where volume_id=$1', [
+        volumeFixture.volumeId,
+      ])
+    }
+
+    // With the policy gone the enabled destination resolves again.
+    const accepted = await createMigration(volumeFixture, target, 't-bad-destination')
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(501)
+    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+  })
+
+  it('refuses volume migration creation without backup encryption configuration', async () => {
+    const volumeFixture = await makeContainer({ volume: true })
+    const signing = resolvePlaneSigningKey('migration-signing-secret-test-00001')
+    const callAs = async (instance: ReturnType<typeof createApp>, body: unknown) => {
+      const res = await instance.request(`${volumeFixture.path}/migrations`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const text = await res.text()
+      return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+    }
+    const base = {
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      signing,
+      secrets: cipher,
+      bundleStore: new NoBundles(),
+      metrics: testMetricsStore(),
+      containerUploadStore: new MemoryContainerUploadStore(),
+    }
+
+    const unencrypted = createApp(base)
+    const missing = await callAs(unencrypted, { targetCellId: target, callerKey: 't-noencrypt' })
+    expect(missing.status).toBe(409)
+    expect(missing.body.error.code).toBe('OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED')
+    expect(missing.body.error.message).toContain('OPENFLARE_BACKUP_AGE_RECIPIENTS')
+
+    const invalid = createApp({ ...base, backupAgeRecipients: ['not-an-age-recipient'] })
+    const invalidRes = await callAs(invalid, { targetCellId: target, callerKey: 't-badencrypt' })
+    expect(invalidRes.status).toBe(409)
+    expect(invalidRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED')
+    expect(invalidRes.body.error.message).toContain('age1')
+
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [volumeFixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+
+    // The no-volume path needs no encryption configuration.
+    const noVolume = await makeContainer()
+    const res = await unencrypted.request(`${noVolume.path}/migrations`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ targetCellId: target, callerKey: 't-noencrypt-no-volume' }),
+    })
+    expect(res.status).toBe(501)
   })
 
   it('requires an edge endpoint when verified hostnames exist, and a free target name', async () => {

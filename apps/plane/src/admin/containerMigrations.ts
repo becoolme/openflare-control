@@ -57,7 +57,10 @@ import {
 import type { ContainerSpec } from '../containerSpec.js'
 import { decryptEnvSnapshot, specWithFrozenEnv } from '../containerRollbackState.js'
 import { migrationEnvSecretMetaFromSnapshot } from '../containerMigrationShadow.js'
-import { VOLUME_BACKUP_STOPPED_CAPABILITY } from '../volumeBackups.js'
+import {
+  checkMigrationVolumeReadiness,
+  type MigrationVolumeReadinessRefusal,
+} from '../containerMigrationVolumeReadiness.js'
 
 export const createContainerMigrationInput = z
   .object({
@@ -98,6 +101,57 @@ const notFrozen = (detail: string) =>
     `Active deployment is not fully frozen and cannot be migrated: ${detail}`,
     'OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN'
   )
+
+/** Map a volume-readiness refusal to the creation route's specific 409. */
+function volumeReadinessError(refusal: MigrationVolumeReadinessRefusal): OfControlError {
+  switch (refusal.reason) {
+    case 'volume-missing':
+      return new OfControlError(
+        409,
+        `Frozen volume ${refusal.volumeName} has no live volume row; ` +
+          'volume migration cannot plan its final backup without one',
+        'OF_CONTAINER_MIGRATION_VOLUME_MISSING'
+      )
+    case 'source-stopped-volume-archive-unsupported':
+      return new OfControlError(
+        409,
+        'Source cell lacks capability: containerStoppedVolumeArchive; ' +
+          'volume migration requires archiving volumes while the source container is stopped',
+        'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
+      )
+    case 'source-volume-backup-unsupported':
+      return new OfControlError(
+        409,
+        'Source cell lacks capability: containerVolumeBackup; ' +
+          'volume migration requires taking the final backup on the source cell',
+        'OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED'
+      )
+    case 'target-volume-restore-unsupported':
+      return new OfControlError(
+        409,
+        'Target cell lacks capability: containerVolumeRestore; ' +
+          'volume migration requires restoring the final backup on the target cell',
+        'OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED'
+      )
+    case 'backup-encryption-unsupported':
+      return new OfControlError(
+        409,
+        refusal.detail === 'missing-recipients' || refusal.detail === 'missing-restore-recipient'
+          ? 'Volume migration has no backup encryption configuration: configure ' +
+              'OPENFLARE_BACKUP_AGE_RECIPIENTS so the final backup is sealed to an age recipient'
+          : 'Volume migration backup encryption configuration is invalid: recipients must be ' +
+              'age X25519 public keys (age1…)',
+        'OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED'
+      )
+    case 'backup-destination-unsupported':
+      return new OfControlError(
+        409,
+        `No enabled backup destination is configured for the final backup of volume ` +
+          `${refusal.volumeName}; volume migration requires a valid backup destination`,
+        'OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED'
+      )
+  }
+}
 
 /** Digest of the exact planned public-TCP endpoint diff a cutover
  * confirmation must bind to. Recomputed from the stored plan, so a change
@@ -636,18 +690,37 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
     )
     const sourceCapabilities = (sourceCell?.capabilities as OfCellCapabilities | null) ?? null
     // The quiesce step archives every volume only after the source writer is
-    // stopped. Refuse the plan before persisting it when this cell's runtime
-    // still needs a running business instance to read a volume.
-    if (
-      frozen.spec.volumes.length > 0 &&
-      sourceCapabilities?.[VOLUME_BACKUP_STOPPED_CAPABILITY] !== true
+    // stopped and the data move restores it on the target. Prove the whole
+    // volume path — source stopped-volume archive and backup capabilities,
+    // target restore capability, backup encryption recipients and an enabled
+    // backup destination per volume — before persisting anything, so a
+    // migration is never frozen around a source that will be stopped for a
+    // backup that cannot be taken or restored. Containers without volumes
+    // skip the gate. The quiesce executor repeats it before stopping.
+    const liveVolumes =
+      frozen.spec.volumes.length > 0
+        ? await rows(
+            deps,
+            `select volume_id, name from plane_container_volumes
+              where container_id=$1 and deleted_at is null`,
+            [container.container_id]
+          )
+        : []
+    const volumeIdByName = new Map(
+      liveVolumes.map((volume) => [s(volume.name), s(volume.volume_id)])
     )
-      throw new OfControlError(
-        409,
-        `Source cell lacks capability: ${VOLUME_BACKUP_STOPPED_CAPABILITY}; ` +
-          'volume migration requires archiving volumes while the source container is stopped',
-        'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
-      )
+    const readiness = await checkMigrationVolumeReadiness({
+      pool: deps.pool,
+      secrets: deps.secrets,
+      volumes: frozen.spec.volumes.map((volume) => ({
+        volumeId: volumeIdByName.get(volume.name) ?? null,
+        volumeName: volume.name,
+      })),
+      sourceCapabilities,
+      targetCapabilities: target.capabilities,
+      backupAgeRecipients: deps.backupAgeRecipients,
+    })
+    if (!readiness.ok) throw volumeReadinessError(readiness)
     const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
     const publicTcpPlan: ContainerMigrationJsonObject = {
       ports: target.publicPorts.map((p) => ({
@@ -684,9 +757,10 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
 
     // The persisted state machine is ahead of the runtime capabilities it
     // needs: target preparation (ephemeral migration key material and image
-    // pre-pull) is not implemented, and volume migration additionally lacks
-    // the cell-side staged-restore executor (the stopped-volume archive is
-    // gated by its own source capability above).
+    // pre-pull) is not implemented, and volume migration additionally depends
+    // on the cell-side staged-restore executor (the volume readiness gate
+    // above already requires the target restore capability, the source
+    // stopped-volume archive capability, backup encryption and destinations).
     // Creating a row here would freeze every container mutation while the
     // production reconciler could never advance `planned`. Validate and
     // preflight above so the caller still gets the more specific input or

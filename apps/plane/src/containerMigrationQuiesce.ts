@@ -1,9 +1,11 @@
 /**
  * Quiesce executor for cross-cell standalone container migration.
  *
- * The step has one ordering that must not be reordered: stop the source,
- * prove the cell applied the stopped desired state and no writer remains,
- * and only then mint one final backup per frozen volume. The backups reuse
+ * The step has one ordering that must not be reordered: prove the whole
+ * volume path (source archive capabilities, target restore capability,
+ * backup destination and encryption) while the source still serves, then
+ * stop the source, prove the cell applied the stopped desired state and no
+ * writer remains, and only then mint one final backup per frozen volume. The backups reuse
  * the pre-deploy mint/wait path with `kind = 'migration'` and a deterministic
  * backup id per saga attempt, so a crash between the backup row commit and
  * the migration row update resumes instead of taking a second backup.
@@ -33,6 +35,10 @@ import {
   type MigrationShadowEvidence,
   type PublicationRow,
 } from './containerMigrationTarget.js'
+import {
+  checkMigrationVolumeReadiness,
+  type MigrationVolumeReadinessRefusal,
+} from './containerMigrationVolumeReadiness.js'
 import { waitForVolumeBackupRows } from './preDeployBackups.js'
 import type { Row } from './storeRows.js'
 import {
@@ -48,6 +54,9 @@ const TERMINAL_BACKUP_STATUSES = new Set(['DONE', 'FAILED', 'EXPIRED'])
 export interface ContainerMigrationQuiesceExecutorDeps extends ContainerMigrationTargetExecutorDeps {
   /** age X25519 recipients every volume archive is sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** age recipient the target cell opens the final backup with; defaults to
+   * the first backup recipient, mirroring the data-move executor. */
+  restoreRecipientPublicKey?: string
 }
 
 interface FrozenQuiesceVolume {
@@ -101,6 +110,52 @@ function permanentFailure(
   details: ContainerMigrationJsonObject = {}
 ): ContainerMigrationStepResult {
   return { status: 'FAILED', error: { code, message, retryable: false, details } }
+}
+
+/** Map a volume-readiness refusal to the conflict the quiesce step reports.
+ * Every refusal here happens before the source is stopped, so the workload
+ * keeps serving and the operator (or a later retry once fixed) can proceed. */
+function volumeReadinessResult(
+  refusal: MigrationVolumeReadinessRefusal
+): ContainerMigrationStepResult {
+  switch (refusal.reason) {
+    case 'volume-missing':
+      return conflictResult(
+        'MIGRATION_VOLUME_MISSING',
+        `the frozen volume ${refusal.volumeName} has no live volume row`,
+        { volumeName: refusal.volumeName }
+      )
+    case 'source-stopped-volume-archive-unsupported':
+      return conflictResult(
+        'MIGRATION_SOURCE_INCAPABLE',
+        'the source cell lacks capability: containerStoppedVolumeArchive'
+      )
+    case 'source-volume-backup-unsupported':
+      return conflictResult(
+        'MIGRATION_SOURCE_INCAPABLE',
+        'the source cell lacks capability: containerVolumeBackup'
+      )
+    case 'target-volume-restore-unsupported':
+      return conflictResult(
+        'MIGRATION_TARGET_INCAPABLE',
+        'the target cell lacks capability: containerVolumeRestore'
+      )
+    case 'backup-encryption-unsupported':
+      return conflictResult(
+        'MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED',
+        refusal.detail === 'missing-recipients' || refusal.detail === 'missing-restore-recipient'
+          ? 'volume backups have no configured age encryption recipients; ' +
+              'configure OPENFLARE_BACKUP_AGE_RECIPIENTS before quiescing'
+          : 'the configured backup age recipients are not valid age X25519 recipients',
+        { detail: refusal.detail }
+      )
+    case 'backup-destination-unsupported':
+      return conflictResult(
+        'MIGRATION_BACKUP_DESTINATION_UNSUPPORTED',
+        `no enabled backup destination is configured for the final backup of ${refusal.volumeName}`,
+        { volumeId: refusal.volumeId, volumeName: refusal.volumeName }
+      )
+  }
 }
 
 function quiesceOutput(
@@ -608,16 +663,25 @@ async function executeQuiesce(
       'MIGRATION_SOURCE_INCAPABLE',
       'the source cell lacks capability: containerStoppedState'
     )
-  if (evidence.volumes.length > 0 && caps.containerVolumeBackup !== true)
-    return conflictResult(
-      'MIGRATION_SOURCE_INCAPABLE',
-      'the source cell lacks capability: containerVolumeBackup'
-    )
-  if (evidence.volumes.length > 0 && caps.containerStoppedVolumeArchive !== true)
-    return conflictResult(
-      'MIGRATION_SOURCE_INCAPABLE',
-      'the source cell lacks capability: containerStoppedVolumeArchive'
-    )
+  // Prove the whole volume path before stopping the source: source
+  // stopped-volume archive and backup capabilities, the target restore
+  // capability, backup encryption recipients and an enabled backup
+  // destination per volume. Discovering any of these missing only at
+  // `moving-data` would leave the source stopped for a restore that can
+  // never run. Containers without volumes skip the gate.
+  const readiness = await checkMigrationVolumeReadiness({
+    pool: deps.pool,
+    secrets: deps.secrets,
+    volumes: evidence.volumes.map((volume) => ({
+      volumeId: volume.volumeId,
+      volumeName: volume.name,
+    })),
+    sourceCapabilities: caps,
+    targetCapabilities: evidence.targetCapabilities,
+    backupAgeRecipients: deps.backupAgeRecipients,
+    restoreRecipientPublicKey: deps.restoreRecipientPublicKey,
+  })
+  if (!readiness.ok) return volumeReadinessResult(readiness)
 
   const stopped = await ensureSourceStopped(deps.pool, migration)
   if (stopped.kind === 'result') return stopped.result
