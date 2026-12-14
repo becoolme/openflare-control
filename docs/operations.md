@@ -512,6 +512,9 @@ packing a context.
 - `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
   platform-default upload-storage quota. A team's `uploadStorageBytes` quota
   overrides it; `null` means this default and `0` disables uploads for the team.
+  Each stream reserves its bytes before it starts, so concurrent uploads cannot
+  overshoot the quota and a declared body that cannot fit is refused before it
+  is read.
 - `PLANE_IMAGE_STORAGE_BYTES` (default `10737418240`, 10 GiB): platform-default
   image-storage quota. A team's `imageStorageBytes` quota overrides it; `null`
   means this default and `0` disables the plane-side completion check for the
