@@ -94,9 +94,9 @@ export async function performEdgeModeSwitch(job, store, options) {
   // as the update job does.
   const redactSecrets = createEnvSecretRedactor(envFile)
   let step = 'inspect'
-  await store.transition(job, 'RUNNING', step)
 
   try {
+    await store.transition(job, 'RUNNING', step)
     if (!VALID_MODES.has(targetMode)) {
       fail(step, `target mode must be proxied or dns-only (got ${targetMode})`)
     }
@@ -254,10 +254,32 @@ export async function performEdgeModeSwitch(job, store, options) {
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: { mode: targetMode, changed: true },
     })
-    await log(`done: edge mode is now ${targetMode}`)
+    // The switch has already succeeded and been recorded; a failing final
+    // log line must not convert it into a FAILED job via the catch below.
+    await log(`done: edge mode is now ${targetMode}`).catch((logError) => {
+      console.error(
+        '[openflare-updater] edge-mode completion log persistence failed (non-fatal):',
+        logError instanceof Error ? logError.message : logError
+      )
+    })
   } catch (error) {
     const message = redactSecrets(error instanceof Error ? error.message : String(error))
-    await log(`error: ${message}`)
-    await store.transition(job, 'FAILED', step, { error: message })
+    // The failure path must never throw: this job runs fire-and-forget, so a
+    // persistence failure here (full state volume, EIO) would otherwise
+    // become an unhandled rejection that terminates the whole updater
+    // process instead of merely failing the job. Log to stderr as the
+    // fallback record, mirroring update.mjs self-refresh bookkeeping.
+    await log(`error: ${message}`).catch((logError) => {
+      console.error(
+        '[openflare-updater] edge-mode job log persistence failed (non-fatal):',
+        logError instanceof Error ? logError.message : logError
+      )
+    })
+    await store.transition(job, 'FAILED', step, { error: message }).catch((transitionError) => {
+      console.error(
+        '[openflare-updater] edge-mode job failure recording failed (non-fatal):',
+        transitionError instanceof Error ? transitionError.message : transitionError
+      )
+    })
   }
 }

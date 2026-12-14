@@ -6,8 +6,8 @@
  * volume so a restart cannot be walked back to a correctly signed older feed.
  */
 import { randomUUID } from 'node:crypto'
-import { link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { link, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import {
   BUNDLED_ADVISORY_KEYS,
   OFFICIAL_ADVISORY_FEED_URL,
@@ -59,6 +59,18 @@ function statePayloadDigest(state) {
     }
   }
   return typeof state?.payloadDigest === 'string' ? state.payloadDigest : null
+}
+
+async function fsyncDirectory(path) {
+  let handle
+  try {
+    handle = await open(path, 'r')
+    await handle.sync()
+  } catch {
+    // Some virtualized Docker filesystems do not support directory fsync.
+  } finally {
+    await handle?.close().catch(() => {})
+  }
 }
 
 function advisoryStateError(code, condition, cause = undefined) {
@@ -210,8 +222,29 @@ export class AdvisoryFeedStore {
   }
 
   async readState() {
-    const current = await this.readCurrentState()
+    let current = null
+    let currentError = null
+    try {
+      current = await this.readCurrentState()
+    } catch (error) {
+      // A corrupt cache pointer (torn write from a crashed rename) must not
+      // brick the feed when a valid floor record exists: the floor already
+      // pins the highest accepted revision and payload digest, so refresh
+      // can verify against it and rewrite the pointer. Without a floor the
+      // corruption stays fatal — the revision floor would be unknown.
+      if (error?.code !== 'ADVISORY_STATE_CORRUPT') throw error
+      currentError = error
+    }
     const floor = await this.readFloor()
+    if (currentError) {
+      if (!floor) throw currentError
+      return {
+        revision: floor.revision,
+        envelope: null,
+        fetchedAt: null,
+        payloadDigest: floor.payloadDigest,
+      }
+    }
     if (!floor) {
       if (!current) return null
       return { ...current, payloadDigest: statePayloadDigest(current) }
@@ -237,11 +270,18 @@ export class AdvisoryFeedStore {
     await mkdir(this.floorDirectory(), { recursive: true, mode: 0o700 })
     const file = this.floorFile(revision)
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
+    let handle
     try {
-      await writeFile(tmp, `${JSON.stringify({ schemaVersion: 1, revision, payloadDigest })}\n`, {
-        mode: 0o600,
-        flag: 'wx',
-      })
+      // Crash-durable like writeState below: this record is the rollback
+      // floor, so its bytes and directory entry must survive power loss.
+      handle = await open(tmp, 'wx', 0o600)
+      await handle.writeFile(
+        `${JSON.stringify({ schemaVersion: 1, revision, payloadDigest })}\n`,
+        'utf8'
+      )
+      await handle.sync()
+      await handle.close()
+      handle = undefined
       try {
         await link(tmp, file)
       } catch (error) {
@@ -254,19 +294,33 @@ export class AdvisoryFeedStore {
           )
         }
       }
+      await fsyncDirectory(this.floorDirectory())
     } finally {
+      await handle?.close().catch(() => {})
       await rm(tmp, { force: true }).catch(() => {})
     }
   }
 
   async writeState(state) {
     const tmp = `${this.stateFile}.${process.pid}.${randomUUID()}.tmp`
+    let handle
     try {
-      await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 })
+      // Crash-durable like writeEnvAtomic: without syncing the file data
+      // and the directory entry, a power loss after the rename can leave
+      // the renamed state file zero-length or truncated while its entry
+      // persists — and a torn pointer bricks every later refresh.
+      handle = await open(tmp, 'wx', 0o600)
+      await handle.writeFile(`${JSON.stringify(state, null, 2)}\n`, 'utf8')
+      await handle.sync()
+      await handle.close()
+      handle = undefined
       await rename(tmp, this.stateFile)
+      await fsyncDirectory(dirname(this.stateFile))
     } catch (error) {
       await rm(tmp, { force: true }).catch(() => {})
       throw error
+    } finally {
+      await handle?.close().catch(() => {})
     }
   }
 

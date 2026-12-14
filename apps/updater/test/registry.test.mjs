@@ -643,6 +643,78 @@ test('the unsigned-evidence hatch restores legacy digest-only discovery', async 
   assert.equal(result.updateAvailable, true)
 })
 
+test('evidence probing stops at the candidate cap and keeps incompleteVersion', async () => {
+  const evidenceRequests = []
+  const base = mockRegistry(
+    reposFor({ default: ['v0.1.0', 'v0.1.1', 'v0.1.2', 'v0.1.3', 'v0.1.4'] }),
+    {
+      evidence: {
+        'v0.1.4': { status: 404 },
+        'v0.1.3': { status: 404 },
+        'v0.1.2': { status: 404 },
+        default: {},
+      },
+    }
+  )
+  const fetchImpl = async (url, options) => {
+    if (evidenceTagFromUrl(url)) evidenceRequests.push(evidenceTagFromUrl(url))
+    return base(url, options)
+  }
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.1.0',
+    fetchImpl,
+    maxEvidenceProbeCandidates: 2,
+  })
+  assert.deepEqual(
+    evidenceRequests,
+    ['v0.1.4', 'v0.1.3'],
+    'only the capped newest candidates were probed'
+  )
+  assert.equal(result.latestVersion, null)
+  assert.equal(result.incompleteVersion, 'v0.1.4')
+})
+
+test('evidence probing stops at the overall deadline on a degraded asset host', async () => {
+  const evidenceRequests = []
+  const base = mockRegistry(
+    reposFor({ default: ['v0.2.0', 'v0.2.1', 'v0.2.2', 'v0.2.3', 'v0.2.4'] }),
+    {
+      evidence: {
+        'v0.2.4': { status: 404 },
+        'v0.2.3': { status: 404 },
+        'v0.2.2': { status: 404 },
+        'v0.2.1': { status: 404 },
+        default: {},
+      },
+    }
+  )
+  const fetchImpl = async (url, options) => {
+    if (evidenceTagFromUrl(url)) {
+      evidenceRequests.push(evidenceTagFromUrl(url))
+      // Each stalled evidence download burns ~60ms before failing; without
+      // a phase deadline five candidates cost five stalls on every check.
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    }
+    return base(url, options)
+  }
+  const startedAt = Date.now()
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.2.0',
+    fetchImpl,
+    evidenceProbeBudgetMs: 100,
+  })
+  const elapsed = Date.now() - startedAt
+  assert.ok(elapsed < 1_000, `probing stopped near the budget, took ${elapsed}ms`)
+  assert.ok(
+    evidenceRequests.length <= 2,
+    `at most two stalled probes fit the budget, saw ${evidenceRequests}`
+  )
+  assert.equal(result.latestVersion, null)
+  assert.equal(result.incompleteVersion, 'v0.2.4')
+})
+
 test('the evidence gate invalidates pre-signature cached checks', () => {
   assert.equal(RELEASE_EVIDENCE_GATE, 'image-digests-train-v2-sigstore')
   assert.notEqual(RELEASE_EVIDENCE_GATE, 'image-digests-train-v1')

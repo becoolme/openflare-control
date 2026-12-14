@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -388,6 +388,34 @@ test('state without a valid revision fails closed and is not replaced', async ()
     await assert.rejects(store.refresh(), /corrupt; refusing to replace it/)
     assert.equal(fetchCalls, 0)
   }
+})
+
+test('a torn cache pointer with a valid floor record self-heals on refresh', async () => {
+  // The crash-durability failure mode: the rename landed but the bytes did
+  // not survive, leaving a corrupt pointer next to a valid floor. The floor
+  // still pins the accepted revision/digest, so refresh must verify against
+  // it and rewrite the pointer instead of failing forever.
+  const stateFile = join(dir, 'torn-pointer.json')
+  await storeFor('torn-pointer', signed(feed({ revision: 5 }))).refresh()
+  await writeFile(stateFile, '{"revision":5,"envelope":')
+  const repair = storeFor('torn-pointer', signed(feed({ revision: 6 })))
+  const before = await repair.current({ version: '0.10.4' })
+  assert.equal(before.status, 'unavailable', 'the torn pointer serves nothing')
+  await repair.refresh()
+  const healed = await repair.current({ version: '0.10.4' })
+  assert.equal(healed.status, 'ok')
+  assert.equal(healed.feed.revision, 6)
+  // A rollback attempt against the floor is still refused after healing.
+  await assert.rejects(
+    storeFor('torn-pointer', signed(feed({ revision: 5 }))).refresh(),
+    (error) => error.code === 'ADVISORY_FEED_ROLLBACK'
+  )
+  const names = await readdir(dir)
+  assert.equal(
+    names.some((name) => name.endsWith('.tmp')),
+    false,
+    'durable writes leave no staging files behind'
+  )
 })
 
 test('unreadable state fails closed and is not replaced by a correctly signed feed', async () => {
