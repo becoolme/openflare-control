@@ -467,9 +467,10 @@ services:
       BUILD_RUNNER_ID: ${BUILD_RUNNER_ID:-all-in-one-builds}
       # Same absolute paths inside and outside the container: cache-mode
       # BuildKit workers bind-mount their state directory, and paths in
-      # that bind are interpreted by the host daemon.
-      BUILD_RUNNER_WORKSPACE_ROOT: /var/lib/openflare-buildrunner/workspace
-      BUILD_CACHE_ROOT: /var/lib/openflare-buildrunner/cache
+      # that bind are interpreted by the host daemon. A custom host source
+      # therefore moves the in-container root with it.
+      BUILD_RUNNER_WORKSPACE_ROOT: ${OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-buildrunner/workspace}
+      BUILD_CACHE_ROOT: ${OPENFLARE_BUILD_RUNNER_CACHE_SOURCE:-/var/lib/openflare-buildrunner/cache}
       BUILD_CACHE_MODE: ${BUILD_CACHE_MODE:-off}
       BUILD_RUNNER_SHUTDOWN_GRACE_MS: ${BUILD_RUNNER_SHUTDOWN_GRACE_MS:-30000}
       # Optional PEM CA bundle (same absolute host path bind-mounted read-only
@@ -481,8 +482,8 @@ services:
       - build_runner_token
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ${OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-buildrunner/workspace}:/var/lib/openflare-buildrunner/workspace
-      - ${OPENFLARE_BUILD_RUNNER_CACHE_SOURCE:-/var/lib/openflare-buildrunner/cache}:/var/lib/openflare-buildrunner/cache
+      - ${OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-buildrunner/workspace}:${OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-buildrunner/workspace}
+      - ${OPENFLARE_BUILD_RUNNER_CACHE_SOURCE:-/var/lib/openflare-buildrunner/cache}:${OPENFLARE_BUILD_RUNNER_CACHE_SOURCE:-/var/lib/openflare-buildrunner/cache}
     # The runner supervisor itself is unprivileged (node user); it reaches
     # the host engine through the socket group granted here, never as root.
     group_add: ['${OF_DOCKER_SOCKET_GID:-999}']

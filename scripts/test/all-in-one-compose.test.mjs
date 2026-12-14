@@ -752,6 +752,33 @@ test('builds profile stays absent from the default render', { skip: skipCompose 
 })
 
 test(
+  'custom build-runner host sources keep the same absolute paths inside the runner',
+  { skip: skipCompose },
+  () => {
+    // Cache-mode BuildKit workers bind-mount `<BUILD_CACHE_ROOT>/state/<id>`
+    // through the host engine, which resolves that path on the host. A
+    // custom host source must therefore move the in-container root with it,
+    // or the daemon is handed a path that only exists inside the runner.
+    const fixture = writeFixture({ builds: true })
+    const workspace = join(fixture.dir, 'runner-workspace')
+    const cache = join(fixture.dir, 'runner-cache')
+    writeFileSync(
+      fixture.envFile,
+      `${readFileSync(fixture.envFile, 'utf8')}OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=${workspace}\nOPENFLARE_BUILD_RUNNER_CACHE_SOURCE=${cache}\n`
+    )
+    const runner = renderCompose(fixture.envFile, ['tls', 'builds']).model.services['build-runner']
+    assert.equal(runner.environment?.BUILD_RUNNER_WORKSPACE_ROOT, workspace)
+    assert.equal(runner.environment?.BUILD_CACHE_ROOT, cache)
+    for (const path of [workspace, cache]) {
+      assert.ok(
+        (runner.volumes ?? []).some((volume) => volume.source === path && volume.target === path),
+        `${path} is bound at the same absolute path`
+      )
+    }
+  }
+)
+
+test(
   'builds profile starts the registry, auth shim and build-runner from fail-closed secrets',
   { skip: skipCompose },
   () => {
