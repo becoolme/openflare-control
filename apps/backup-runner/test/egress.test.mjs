@@ -11,6 +11,7 @@ import {
   privateNetworkOrPublicIp,
 } from '../lib/egress.mjs'
 import { createPinnedRequest } from '../lib/pinnedRequest.mjs'
+import { readResponseTextPrefix } from '../lib/httpResponse.mjs'
 import { deleteFromS3, uploadToS3 } from '../lib/s3.mjs'
 
 const target = {
@@ -275,5 +276,70 @@ test('every multipart request resolves the destination again at connect time', a
     server.closeAllConnections?.()
     await new Promise((resolve) => server.close(resolve))
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a pinned response body still dies at the absolute deadline while trickling', async () => {
+  const server = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(500, { 'content-type': 'text/plain' })
+      res.flushHeaders()
+      // Enough activity to reset any socket-idle watchdog, but not enough to
+      // finish before the absolute deadline. The eventual end keeps a
+      // regression finite instead of hanging the whole test file.
+      for (const delay of [30, 60, 90, 120, 150, 180, 210, 240, 270]) {
+        setTimeout(() => {
+          if (!res.destroyed) res.write('x')
+        }, delay).unref()
+      }
+      setTimeout(() => {
+        if (!res.destroyed) res.end('done')
+      }, 300).unref()
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const transport = createPinnedRequest({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    isAllowed: () => true,
+    isHostnameBlocked: () => false,
+    socketIdleTimeoutMaxMs: 1000,
+  })
+  try {
+    const started = Date.now()
+    const response = await transport(`http://127.0.0.1:${server.address().port}/`, {}, 100)
+    await assert.rejects(readResponseTextPrefix(response, 1024), /timed out after 100 ms/)
+    assert.ok(Date.now() - started < 1000, 'trickling body escaped the absolute deadline')
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('pinned socket inactivity is bounded before a much larger total deadline', async () => {
+  const server = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(500, { 'content-type': 'text/plain' })
+      res.flushHeaders()
+      // Never write or end the body: only the socket-idle watchdog may fire
+      // long before the five-second total request budget.
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const transport = createPinnedRequest({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    isAllowed: () => true,
+    isHostnameBlocked: () => false,
+    socketIdleTimeoutMaxMs: 80,
+  })
+  try {
+    const started = Date.now()
+    const response = await transport(`http://127.0.0.1:${server.address().port}/`, {}, 5000)
+    await assert.rejects(readResponseTextPrefix(response, 1024), /timed out after 80 ms/)
+    assert.ok(Date.now() - started < 1000, 'silent socket waited for the total deadline')
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
   }
 })
