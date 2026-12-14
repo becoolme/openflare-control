@@ -2343,12 +2343,72 @@ maybe('standalone containers e2e', () => {
       template: { id: 'mariadb', major: '11.4' },
     })
     expect(mariadb.status).toBe(201)
+    expect(mariadb.body.data.generatedSecrets[0].name).toBe('MARIADB_PASSWORD')
     expect(mariadb.body.data.container.spec.env).toEqual(
       expect.arrayContaining([
         { name: 'MARIADB_DATABASE', value: 'app' },
-        { name: 'MARIADB_ROOT_HOST', value: '%' },
+        { name: 'MARIADB_USER', value: 'app' },
+        { name: 'MARIADB_RANDOM_ROOT_PASSWORD', value: 'yes' },
+        { name: 'MARIADB_ROOT_HOST', value: 'localhost' },
       ])
     )
+    expect(mariadb.body.data.container.secrets).toEqual(['MARIADB_PASSWORD'])
+    const mariadbPw = mariadb.body.data.generatedSecrets[0].value
+    expect(mariadb.body.data.connection.internal).toBe(
+      `mysql://app:${mariadbPw}@tpl-mariadb.internal:3306/app`
+    )
+    expect(mariadb.body.data.container.template.connection.cli).toBe(
+      "mariadb -h tpl-mariadb.internal -P 3306 -u app -p'***' app"
+    )
+
+    // Rows written by the previous root-based template keep their root secret
+    // and user in connection metadata after an upgrade.
+    const mariadbId = mariadb.body.data.container.containerId
+    const mariadbDeploymentId = mariadb.body.data.container.activeDeploymentId
+    const currentSpec = (
+      await pool.query('select spec from plane_container_deployments where deployment_id=$1', [
+        mariadbDeploymentId,
+      ])
+    ).rows[0].spec
+    await pool.query('update plane_container_deployments set spec=$2 where deployment_id=$1', [
+      mariadbDeploymentId,
+      JSON.stringify({
+        ...currentSpec,
+        env: [
+          { name: 'MARIADB_DATABASE', value: 'app' },
+          { name: 'MARIADB_ROOT_HOST', value: '%' },
+        ],
+      }),
+    ])
+    await pool.query(
+      `update plane_container_secrets set key='MARIADB_ROOT_PASSWORD'
+       where container_id=$1 and key='MARIADB_PASSWORD'`,
+      [mariadbId]
+    )
+    const legacyMariaDb = (await call('GET', `${base}/tpl-mariadb`)).body.data.container
+    expect(legacyMariaDb.template).toMatchObject({
+      passwordEnv: 'MARIADB_ROOT_PASSWORD',
+      connection: {
+        internal: 'mysql://root:***@tpl-mariadb.internal:3306/app',
+        public: null,
+        cli: "mariadb -h tpl-mariadb.internal -P 3306 -u root -p'***' app",
+      },
+    })
+    expect((await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_PASSWORD/reveal`)).status).toBe(
+      404
+    )
+    const legacyReveal = await call(
+      'POST',
+      `${base}/tpl-mariadb/secrets/MARIADB_ROOT_PASSWORD/reveal`
+    )
+    expect(legacyReveal.status).toBe(200)
+    expect(legacyReveal.body.data).toMatchObject({
+      name: 'MARIADB_ROOT_PASSWORD',
+      value: mariadbPw,
+      connection: {
+        internal: `mysql://root:${mariadbPw}@tpl-mariadb.internal:3306/app`,
+      },
+    })
 
     const mongo = await call('POST', base, {
       name: 'tpl-mongo',

@@ -232,6 +232,12 @@ export const createFromTemplateInput = z
 export type CreateFromTemplateInput = z.infer<typeof createFromTemplateInput>
 
 const PASSWORD_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+const MYSQL_FAMILY_SYSTEM_DATABASES = new Set([
+  'information_schema',
+  'mysql',
+  'performance_schema',
+  'sys',
+])
 
 /** 32 URL-safe characters (~190 bits), safe inside connection strings. */
 export function generateTemplatePassword(): string {
@@ -291,6 +297,14 @@ export function expandTemplate(
   const persistent = persistenceInput?.supported === true ? opts.persistence !== false : true
   const volumeGb = opts.volumeGb ?? t.defaultVolumeGb
   const database = opts.database ?? String(databaseInput?.default ?? 'app')
+  if (
+    (t.engine === 'mysql' || t.engine === 'mariadb') &&
+    MYSQL_FAMILY_SYSTEM_DATABASES.has(database)
+  )
+    throw new OfControlError(
+      400,
+      `Invalid request: templateInput.database '${database}' is a ${t.name} system database`
+    )
   const port = { ...t.port, protocol: 'tcp' as const }
   const healthCheck = {
     kind: 'tcp' as const,
@@ -372,6 +386,58 @@ export interface TemplateConnection {
   readonly cli: string
 }
 
+const MARIADB_LEGACY_ROOT_SECRET = 'MARIADB_ROOT_PASSWORD'
+const MARIADB_APPLICATION_SECRET = 'MARIADB_PASSWORD'
+
+/**
+ * MariaDB templates created before the application-user hardening carry only
+ * the root secret. Secret names are authoritative when the plane has them;
+ * the env marker keeps direct rendering and freshly expanded specs simple.
+ */
+function legacyMariaDbRootCredential(
+  spec: Pick<ContainerSpec, 'env'>,
+  secretNames: readonly string[]
+): boolean {
+  const hasApplicationSecret = secretNames.includes(MARIADB_APPLICATION_SECRET)
+  if (secretNames.includes(MARIADB_LEGACY_ROOT_SECRET) && !hasApplicationSecret) return true
+  if (hasApplicationSecret) return false
+  return !spec.env.some((entry) => entry.name === 'MARIADB_USER' && entry.value === 'app')
+}
+
+function connectionUser(
+  templateId: string,
+  declaredUser: string,
+  spec: Pick<ContainerSpec, 'env' | 'command'>,
+  secretNames: readonly string[]
+): string {
+  if (
+    templateId === 'postgres' &&
+    declaredUser === 'app' &&
+    !(spec.command ?? []).some((part) => part.includes('.openflare-application-role'))
+  )
+    return 'postgres'
+  if (
+    templateId === 'mariadb' &&
+    declaredUser === 'app' &&
+    legacyMariaDbRootCredential(spec, secretNames)
+  )
+    return 'root'
+  return declaredUser
+}
+
+/** Secret key that holds the template password for this stored spec. */
+export function templatePasswordEnv(
+  templateId: string,
+  spec: Pick<ContainerSpec, 'env'>,
+  secretNames: readonly string[] = []
+): string | null {
+  const template = containerTemplate(templateId)
+  if (!template) return null
+  if (templateId === 'mariadb' && legacyMariaDbRootCredential(spec, secretNames))
+    return MARIADB_LEGACY_ROOT_SECRET
+  return template.passwordSecret
+}
+
 /** Connection strings for a template container; `password` defaults to a mask. */
 export function templateConnection(
   templateId: string,
@@ -379,7 +445,8 @@ export function templateConnection(
   spec: Pick<ContainerSpec, 'env' | 'ports' | 'command'>,
   publicEndpoint: { address: string; hostPort: number } | null,
   password = '***',
-  allowUnverified = false
+  allowUnverified = false,
+  secretNames: readonly string[] = []
 ): TemplateConnection | null {
   const t = containerTemplate(templateId)
   if (!t) return null
@@ -392,9 +459,6 @@ export function templateConnection(
       String(databaseInput.default ?? 'app'))
     : undefined
   const declaredUser = t.outputs.user?.value ?? ''
-  const hasApplicationRoleInit = (spec.command ?? []).some((part) =>
-    part.includes('.openflare-application-role')
-  )
   // PostgreSQL containers created before the template generated a server
   // certificate start without TLS, so a `sslmode=require` URL could never
   // connect to them; they get no public form until redeployed from the
@@ -403,10 +467,7 @@ export function templateConnection(
   const vars: Record<string, string> = {
     host,
     port: String(port),
-    user:
-      templateId === 'postgres' && declaredUser === 'app' && !hasApplicationRoleInit
-        ? 'postgres'
-        : declaredUser,
+    user: connectionUser(templateId, declaredUser, spec, secretNames),
     password,
     database: database ?? '',
   }
