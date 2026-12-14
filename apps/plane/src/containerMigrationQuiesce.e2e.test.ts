@@ -538,7 +538,7 @@ maybe('container migration quiesce e2e', () => {
     }
   })
 
-  it('quiesces a container without volumes even when restore, destination and encryption are absent', async () => {
+  it('quiesces a container without volumes even when the restore capability and encryption configuration are absent', async () => {
     const fixture = await createFixture(`qnovol${suffix}`, { volumes: false })
     await advanceToQuiescing(fixture.migrationId)
     await pool.query(
