@@ -268,6 +268,7 @@ test('clone bounds the preflight DNS lookup by the clone timeout', async () => {
   const runner = fakeGitRunner()
   const cloner = new GitCloner({
     processRunner: runner,
+    ...fakeCloneWorkspaceBudget(),
     timeoutMs: 5,
     readFileImpl: async () => '[core]\n',
     dnsLookup: async () => {
@@ -294,6 +295,7 @@ test('clone cancellation interrupts the preflight DNS lookup before git starts',
   const controller = new AbortController()
   const cloner = new GitCloner({
     processRunner: runner,
+    ...fakeCloneWorkspaceBudget(),
     timeoutMs: 1000,
     readFileImpl: async () => '[core]\n',
     dnsLookup: async () => {
