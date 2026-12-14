@@ -1705,125 +1705,288 @@ export function buildComputeDesiredPayload(input: {
     // dropping it may orphan acyclic referrers, hence the two checks
     // run in one fixpoint loop. Self-loops (length 1) are not cycles
     // here — deploy admission rejects them earlier (assertServiceTarget).
-    for (;;) {
-      const serving = new Set(workers.map((w) => w.workerId))
-      // (defining worker, workflow name) uniqueness in one linear pass per
-      // fixpoint iteration instead of rescanning every worker's workflows
-      // for every workflow: the defining worker's own declaration wins,
-      // else the lowest workerId — exactly the tie-break the probe below
-      // applies — so each lookup is constant time (#997).
-      const workflowWinners = new Map<string, string>()
-      {
-        const decls = new Map<string, { target: string; low: string; targetWins: boolean }>()
-        for (const o of workers) {
-          for (const ow of o.workflows ?? []) {
-            const target = typeof ow.serviceWorkerId === 'string' ? ow.serviceWorkerId : o.workerId
-            const key = `${target}\0${ow.name}`
-            const cur = decls.get(key)
-            if (cur) {
-              if (o.workerId === target) cur.targetWins = true
-              if (o.workerId < cur.low) cur.low = o.workerId
-            } else {
-              decls.set(key, { target, low: o.workerId, targetWins: o.workerId === target })
-            }
+    // Indexed worklist fixpoint (#1367, residual of #997): the per-pass
+    // winner map and the durable-object class index above make each probe
+    // constant time, but the old loop still rescanned every remaining
+    // worker to find the next drop and rebuilt both indexes on every pass,
+    // so a tenant with many drops paid quadratic work. Here the serving
+    // set, the (defining worker, workflow name) winners and each worker's
+    // drop reason are maintained incrementally: dropping a worker can
+    // only change the outcome for workers that reference it (service, DO,
+    // workflow-defining or tail target) or that co-declare one of its
+    // workflows (whose winner may change), so only those are re-probed.
+    // containerService targets are standalone containers, which never
+    // change during the fixpoint, so they contribute no such edge. A
+    // min-heap of bad worker indexes reproduces the old deterministic
+    // "first bad worker in list order" drop order exactly; stale heap
+    // entries (a worker promoted by a winner's drop, then bad again) are
+    // skipped against the cached reason and refreshed on re-probe.
+    const workerIndexById = new Map<string, number>()
+    workers.forEach((worker, index) => workerIndexById.set(worker.workerId, index))
+    const serving = new Set(workerIndexById.keys())
+
+    // containerService HTTP ports are immutable here: index them once
+    // instead of filtering the target's port list per binding per pass.
+    const containerHttpById = new Map<string, { networkId: unknown; httpNames: Set<string> }>()
+    for (const [containerId, container] of servingContainers) {
+      const ports = container.ports as { name: string; protocol?: string }[]
+      const httpNames = new Set<string>()
+      for (const port of ports) {
+        if (port.protocol === 'http') httpNames.add(port.name)
+      }
+      containerHttpById.set(containerId, { networkId: container.networkId, httpNames })
+    }
+
+    // (defining worker, workflow name) declarations: the defining
+    // worker's own declaration wins, else the lowest workerId — exactly
+    // the tie-break the old per-pass probe applied (#997).
+    type WorkflowDecl = { target: string; declarants: Set<string>; winner: string | null }
+    const workflowDecls = new Map<string, Map<string, WorkflowDecl>>()
+    const workflowRefsByIndex: Array<Array<{ target: string; decl: WorkflowDecl }>> = []
+    const tailTargetsByIndex: string[][] = []
+    const dependentsByTarget = new Map<string, Set<string>>()
+    const addDependent = (target: string, dependent: string): void => {
+      const deps = dependentsByTarget.get(target) ?? new Set<string>()
+      deps.add(dependent)
+      dependentsByTarget.set(target, deps)
+    }
+    const refreshWorkflowWinner = (decl: WorkflowDecl): void => {
+      if (decl.declarants.size === 0) {
+        decl.winner = null
+        return
+      }
+      if (decl.declarants.has(decl.target)) {
+        decl.winner = decl.target
+        return
+      }
+      let low: string | null = null
+      for (const id of decl.declarants) {
+        if (low === null || id < low) low = id
+      }
+      decl.winner = low
+    }
+    workers.forEach((worker, index) => {
+      const refs: Array<{ target: string; decl: WorkflowDecl }> = []
+      for (const ow of worker.workflows ?? []) {
+        const target = typeof ow.serviceWorkerId === 'string' ? ow.serviceWorkerId : worker.workerId
+        const name = ow.name as string
+        let byName = workflowDecls.get(target)
+        if (!byName) {
+          byName = new Map<string, WorkflowDecl>()
+          workflowDecls.set(target, byName)
+        }
+        let decl = byName.get(name)
+        if (!decl) {
+          decl = { target, declarants: new Set<string>(), winner: null }
+          byName.set(name, decl)
+        }
+        decl.declarants.add(worker.workerId)
+        refs.push({ target, decl })
+        addDependent(target, worker.workerId)
+      }
+      workflowRefsByIndex[index] = refs
+      const tailTargets: string[] = []
+      for (const tail of [
+        ...(worker.tailConsumers ?? []),
+        ...(worker.streamingTailConsumers ?? []),
+      ]) {
+        const targetId = tail.workerId as string
+        if (targetId === worker.workerId) continue
+        tailTargets.push(targetId)
+        addDependent(targetId, worker.workerId)
+      }
+      tailTargetsByIndex[index] = tailTargets
+      for (const binding of worker.bindings) {
+        if (binding.type === 'service' && typeof binding.workerId === 'string') {
+          addDependent(binding.workerId, worker.workerId)
+        } else if (binding.type === 'durableObject') {
+          const target =
+            typeof binding.serviceWorkerId === 'string' ? binding.serviceWorkerId : worker.workerId
+          addDependent(target, worker.workerId)
+        }
+      }
+    })
+    for (const byName of workflowDecls.values()) {
+      for (const decl of byName.values()) refreshWorkflowWinner(decl)
+    }
+
+    // Discriminated drop probe: the exclusion reason must name the real
+    // cause (a generic "service binding" reason on a workflow drop
+    // misleads diagnostics). Same checks and priority as the old probe.
+    const badReasonByIndex: (string | null)[] = workers.map(() => null)
+    const bad = (index: number): string | null => {
+      const worker = workers[index]!
+      for (const binding of worker.bindings) {
+        if (binding.type === 'containerService') {
+          // Worker must join a network; the container must serve in this
+          // tenant on the SAME network and expose the named port.
+          const target = containerHttpById.get(binding.containerId as string)
+          if (!target || worker.networkId === undefined) {
+            return 'service binding target is not serving in this tenant'
+          }
+          if (target.networkId !== worker.networkId) {
+            return 'service binding target is not serving in this tenant'
+          }
+          // The cell proxies containerService over HTTP: the target port
+          // (named, or any when unnamed) must be an `http` port.
+          const badPort =
+            binding.portName !== undefined
+              ? !target.httpNames.has(binding.portName as string)
+              : target.httpNames.size === 0
+          if (badPort) return 'service binding target is not serving in this tenant'
+          continue
+        }
+        if (binding.type === 'service') {
+          if (
+            typeof binding.workerId !== 'string' ||
+            !validOfIdentifier(binding.workerId, OF_MAX_IDENTIFIER_LEN) ||
+            !serving.has(binding.workerId)
+          ) {
+            return 'service binding target is not serving in this tenant'
+          }
+          continue
+        }
+        // P3c-1: a durableObject binding resolves only when its
+        // declaring worker serves AND declares the class — anything
+        // else poisons the referrer, same rule as service bindings.
+        if (binding.type === 'durableObject') {
+          const target =
+            typeof binding.serviceWorkerId === 'string' ? binding.serviceWorkerId : worker.workerId
+          if (!serving.has(target)) {
+            return 'service binding target is not serving in this tenant'
+          }
+          if (!durableObjectClassesByWorker.get(target)?.has(binding.className)) {
+            return 'service binding target is not serving in this tenant'
           }
         }
-        for (const [key, d] of decls) workflowWinners.set(key, d.targetWins ? d.target : d.low)
       }
-      // Discriminated drop: the exclusion reason must name the real
-      // cause (a generic "service binding" reason on a workflow drop
-      // misleads diagnostics).
-      const bad = (worker: (typeof workers)[number]): string | null =>
-        worker.bindings.some((binding) => {
-          if (binding.type === 'containerService') {
-            // Worker must join a network; the container must serve in this
-            // tenant on the SAME network and expose the named port.
-            const target = servingContainers.get(binding.containerId as string)
-            if (!target || worker.networkId === undefined) return true
-            if (target.networkId !== worker.networkId) return true
-            // The cell proxies containerService over HTTP: the target port
-            // (named, or any when unnamed) must be an `http` port.
-            const ports = target.ports as { name: string; protocol?: string }[]
-            const http = ports.filter((p) => p.protocol === 'http')
-            return binding.portName !== undefined
-              ? !http.some((p) => p.name === binding.portName)
-              : http.length === 0
-          }
-          if (binding.type === 'service') {
-            return (
-              typeof binding.workerId !== 'string' ||
-              !validOfIdentifier(binding.workerId, OF_MAX_IDENTIFIER_LEN) ||
-              !serving.has(binding.workerId)
-            )
-          }
-          // P3c-1: a durableObject binding resolves only when its
-          // declaring worker serves AND declares the class — anything
-          // else poisons the referrer, same rule as service bindings.
-          if (binding.type === 'durableObject') {
-            const target =
-              typeof binding.serviceWorkerId === 'string'
-                ? binding.serviceWorkerId
-                : worker.workerId
-            if (!serving.has(target)) return true
-            return !durableObjectClassesByWorker.get(target)?.has(binding.className)
-          }
-          return false
-        })
-          ? 'service binding target is not serving in this tenant'
-          : // W7: a cross-worker workflow binding resolves only when its
-            // DEFINING worker serves in this tenant. The class-declaration
-            // check itself is validated server-side at deploy (the row can
-            // only carry an id that resolved then); a target excluded here
-            // poisons the referrer, mirroring the service/DO rule above.
-            // (Rust-side tenant validation additionally enforces
-            // (defining-worker, name) uniqueness — the signing plane must
-            // never emit a spec the cell would reject whole.)
-            (worker.workflows ?? []).some((w) => {
-                const target =
-                  typeof w.serviceWorkerId === 'string' ? w.serviceWorkerId : worker.workerId
-                if (!serving.has(target)) return true
-                // same-tenant uniqueness on (defining worker, workflow name):
-                // the precomputed winner — the defining worker's own
-                // declaration, else the lowest workerId — either is this
-                // worker (no collision) or is not (collision). Deterministic,
-                // so fixpoint convergence stays bounded.
-                return workflowWinners.get(`${target}\0${w.name}`) !== worker.workerId
-              })
-            ? 'workflow defining worker is not serving or (worker, name) collides'
-            : // Tail Workers: a consumer that was excluded above or is
-              // dropped in this fixpoint leaves a dangling reference in the
-              // signed payload — the cell validator can fail the whole
-              // snapshot over it. Same poisoned-referrer rule as the
-              // service/DO/workflow siblings; a self-tail is legal and
-              // never poisons (#998).
-              (worker.tailConsumers ?? []).some(
-                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
-                ) ||
-                (worker.streamingTailConsumers ?? []).some(
-                  (t) => t.workerId !== worker.workerId && !serving.has(t.workerId as string)
-                )
-              ? 'tail consumer target is not serving in this tenant'
-              : null
-      const index = workers.findIndex((worker) => bad(worker) !== null)
-      if (index !== -1) {
-        const dropped = workers.splice(index, 1)[0]!
-        excludedHere.push({
-          workerId: dropped.workerId,
-          reason: bad(dropped) ?? 'excluded',
-        })
+      // W7: a cross-worker workflow binding resolves only when its
+      // DEFINING worker serves in this tenant. The class-declaration
+      // check itself is validated server-side at deploy (the row can
+      // only carry an id that resolved then); a target excluded here
+      // poisons the referrer, mirroring the service/DO rule above.
+      // (Rust-side tenant validation additionally enforces
+      // (defining-worker, name) uniqueness — the signing plane must
+      // never emit a spec the cell would reject whole.)
+      for (const ref of workflowRefsByIndex[index] ?? []) {
+        if (!serving.has(ref.target)) {
+          return 'workflow defining worker is not serving or (worker, name) collides'
+        }
+        // The maintained winner — the defining worker's own declaration,
+        // else the lowest workerId — either is this worker (no collision)
+        // or is not (collision).
+        if (ref.decl.winner !== worker.workerId) {
+          return 'workflow defining worker is not serving or (worker, name) collides'
+        }
+      }
+      // Tail Workers: a consumer that was excluded above or is dropped in
+      // this fixpoint leaves a dangling reference in the signed payload —
+      // the cell validator can fail the whole snapshot over it. Same
+      // poisoned-referrer rule as the service/DO/workflow siblings; a
+      // self-tail is legal and never poisons (#998), so self targets were
+      // left out of the precomputed list above.
+      for (const target of tailTargetsByIndex[index] ?? []) {
+        if (!serving.has(target)) return 'tail consumer target is not serving in this tenant'
+      }
+      return null
+    }
+
+    // Min-heap of bad worker indexes (lazy deletion against the cached
+    // reason): yields the first bad worker in list order each round
+    // without rescanning the tenant.
+    const badHeap: number[] = []
+    const heapSwap = (a: number, b: number): void => {
+      const tmp = badHeap[a]!
+      badHeap[a] = badHeap[b]!
+      badHeap[b] = tmp
+    }
+    const heapPush = (value: number): void => {
+      badHeap.push(value)
+      let i = badHeap.length - 1
+      while (i > 0) {
+        const parent = (i - 1) >> 1
+        if (badHeap[parent]! <= badHeap[i]!) break
+        heapSwap(parent, i)
+        i = parent
+      }
+    }
+    const heapPop = (): number | undefined => {
+      if (badHeap.length === 0) return undefined
+      const top = badHeap[0]
+      const last = badHeap.pop()!
+      if (badHeap.length > 0) {
+        badHeap[0] = last
+        let i = 0
+        for (;;) {
+          const left = 2 * i + 1
+          const right = left + 1
+          let smallest = i
+          if (left < badHeap.length && badHeap[left]! < badHeap[smallest]!) smallest = left
+          if (right < badHeap.length && badHeap[right]! < badHeap[smallest]!) smallest = right
+          if (smallest === i) break
+          heapSwap(i, smallest)
+          i = smallest
+        }
+      }
+      return top
+    }
+    const evaluateWorker = (index: number): void => {
+      const reason = bad(index)
+      badReasonByIndex[index] = reason
+      if (reason !== null) heapPush(index)
+    }
+    for (let i = 0; i < workers.length; i++) evaluateWorker(i)
+
+    const dropWorker = (index: number, reason: string): void => {
+      const droppedWorker = workers[index]!
+      serving.delete(droppedWorker.workerId)
+      badReasonByIndex[index] = null
+      excludedHere.push({ workerId: droppedWorker.workerId, reason })
+      const affected = new Set<number>()
+      for (const ref of workflowRefsByIndex[index] ?? []) {
+        ref.decl.declarants.delete(droppedWorker.workerId)
+        refreshWorkflowWinner(ref.decl)
+        for (const id of ref.decl.declarants) {
+          const affectedIndex = workerIndexById.get(id)
+          if (affectedIndex !== undefined) affected.add(affectedIndex)
+        }
+      }
+      for (const dependentId of dependentsByTarget.get(droppedWorker.workerId) ?? []) {
+        if (dependentId === droppedWorker.workerId) continue
+        const affectedIndex = workerIndexById.get(dependentId)
+        if (affectedIndex !== undefined && serving.has(dependentId)) affected.add(affectedIndex)
+      }
+      for (const affectedIndex of affected) {
+        if (serving.has(workers[affectedIndex]!.workerId)) evaluateWorker(affectedIndex)
+      }
+    }
+
+    for (;;) {
+      let dropIndex = -1
+      while (badHeap.length > 0) {
+        const candidate = heapPop()!
+        if (!serving.has(workers[candidate]!.workerId)) continue
+        if (badReasonByIndex[candidate] === null) continue
+        dropIndex = candidate
+        break
+      }
+      if (dropIndex !== -1) {
+        dropWorker(dropIndex, badReasonByIndex[dropIndex]!)
         continue
       }
-      const cyclic = serviceCycleMembers(workers)
+      const servingWorkers = workers.filter((worker) => serving.has(worker.workerId))
+      const cyclic = serviceCycleMembers(servingWorkers)
       if (cyclic.size === 0) break
-      for (let i = workers.length - 1; i >= 0; i--) {
-        if (cyclic.has(workers[i]!.workerId)) {
-          const dropped = workers.splice(i, 1)[0]!
-          excludedHere.push({
-            workerId: dropped.workerId,
-            reason: 'service bindings form a cycle',
-          })
-        }
+      for (let i = servingWorkers.length - 1; i >= 0; i--) {
+        const cyclicWorker = servingWorkers[i]!
+        if (!cyclic.has(cyclicWorker.workerId)) continue
+        const index = workerIndexById.get(cyclicWorker.workerId)!
+        if (!serving.has(cyclicWorker.workerId)) continue
+        dropWorker(index, 'service bindings form a cycle')
       }
+    }
+    for (let i = workers.length - 1; i >= 0; i--) {
+      if (!serving.has(workers[i]!.workerId)) workers.splice(i, 1)
     }
     excluded.push(...excludedHere)
     const tenantFlagshipApps = flagshipAppsByTenant.get(tenantId)
