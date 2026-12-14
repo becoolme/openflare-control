@@ -199,6 +199,27 @@ test('pruneArtifacts keeps the active job pipeline partial', async () => {
   assert.ok((await readdir(store.backupsDir)).includes(partial))
 })
 
+test('pruneArtifacts removes orphaned staging files but keeps the active job staging file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
+  const store = new JobStore(root)
+  await store.init()
+  const active = await store.create('v1.1.0')
+  // A save SIGKILLed between staging write and rename leaves this behind;
+  // a later process (different pid) must be able to reclaim it.
+  const orphan = `someoldjob.json.999999-deadbeef.tmp`
+  const deadJobOrphan = `anotheroldjob.json.424242-cafe.tmp`
+  const activeStaging = `${active.id}.json.${process.pid}-inflight.tmp`
+  await writeFile(join(store.jobsDir, orphan), '{"partial"')
+  await writeFile(join(store.jobsDir, deadJobOrphan), '{"partial"')
+  await writeFile(join(store.jobsDir, activeStaging), '{"partial"')
+  await store.pruneArtifacts()
+  const names = await readdir(store.jobsDir)
+  assert.equal(names.includes(orphan), false, 'crash orphan staging file reclaimed')
+  assert.equal(names.includes(deadJobOrphan), false, 'orphan of a terminal job reclaimed')
+  assert.ok(names.includes(activeStaging), 'in-flight staging file of the active job is kept')
+  assert.ok(names.includes(`${active.id}.json`), 'the active job record itself is kept')
+})
+
 test('pruneArtifacts never removes the active job', async () => {
   const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
   const store = new JobStore(root)
