@@ -4,6 +4,10 @@ import { OfControlError } from 'openflare-control'
 import { Pool, type PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type AdminDeps, withAdvisoryLocks } from './admin/context.js'
+import {
+  acquireAdvisoryXactLocks,
+  lockWorkerEnvAndKeysBeforeCell,
+} from './admin/workerVersionLocks.js'
 import { dbPoolConfigFromEnv, dbPoolOptions, isDatabaseBusyError } from './dbPool.js'
 import { errorResponse } from './routes.js'
 
@@ -144,6 +148,61 @@ maybe('plane pool and advisory-lock wait bounds', () => {
       expect(isDatabaseBusyError(failure)).toBe(true)
     } finally {
       busy.release()
+      await pool.end()
+    }
+  })
+
+  it('bounds a contended version-admission lock wait and maps it to a retryable 503', async () => {
+    const pool = lockPool()
+    const key = `${prefix}:admission`
+    await hold(key)
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      const started = Date.now()
+      const failure = await acquireAdvisoryXactLocks(client, [key], 250).catch(
+        (error: unknown) => error
+      )
+      const elapsed = Date.now() - started
+      expect(failure).toBeInstanceOf(OfControlError)
+      expect(failure).toMatchObject({ status: 503, errorCode: 'OF_RESOURCE_BUSY' })
+      expect(elapsed).toBeGreaterThanOrEqual(200)
+      expect(elapsed).toBeLessThan(5_000)
+      await client.query('rollback')
+      // The bound is transaction-local and never leaks back into the pool.
+      const { rows } = await client.query<{ lock_timeout: string }>(
+        "select current_setting('lock_timeout') as lock_timeout"
+      )
+      expect(rows[0]!.lock_timeout).toBe('0')
+    } finally {
+      client.release()
+      await unhold(key)
+      await pool.end()
+    }
+  })
+
+  it('bounds the per-worker env admission lock with the same timeout', async () => {
+    const pool = lockPool()
+    const worker = `${prefix}:worker`
+    const envKey = `plane-env:${worker}`
+    // The env lock is taken with hashtext, like publish.ts does.
+    await holder.query('select pg_advisory_lock(hashtext($1))', [envKey])
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      const started = Date.now()
+      const failure = await lockWorkerEnvAndKeysBeforeCell(
+        worker,
+        [],
+        200
+      )(client).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(OfControlError)
+      expect(failure).toMatchObject({ status: 503, errorCode: 'OF_RESOURCE_BUSY' })
+      expect(Date.now() - started).toBeLessThan(5_000)
+      await client.query('rollback')
+    } finally {
+      client.release()
+      await holder.query('select pg_advisory_unlock(hashtext($1))', [envKey])
       await pool.end()
     }
   })

@@ -344,6 +344,82 @@ maybe('d1 transfer management+internal API', () => {
     return { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
   }
 
+  class FailingStore extends MemoryD1TransferArtifactStore {
+    override async putStream(): Promise<{ sha256: string; bytes: number }> {
+      throw new Error('ENOSPC: no space left on device')
+    }
+  }
+
+  it('keeps a storage outage retryable while the byte cap stays a client error', async () => {
+    const queued = await call('POST', `${base}/d1/databases/${databaseId}/export`, { mode: 'full' })
+    expect(queued.status).toBe(202)
+    const { rows } = await pool.query(
+      `select id from plane_cell_ops
+        where cell_id=$1 and kind='EXPORT' and status='PENDING' order by seq desc limit 1`,
+      [cell]
+    )
+    const opId = rows[0]!.id as string
+    try {
+      const script = new TextEncoder().encode('CREATE TABLE t(id);\n')
+      const headers = {
+        ...cellAuth,
+        'content-type': 'application/octet-stream',
+        [D1_TRANSFER_SHA256_HEADER]: sha256(script),
+        [D1_TRANSFER_BYTES_HEADER]: String(script.byteLength),
+      }
+      const appDeps = {
+        metrics: testMetricsStore(),
+        store,
+        pool,
+        bundleStore: new MemoryBundles(),
+        adminToken: TOKEN,
+        signing: resolvePlaneSigningKey('d1-transfer-signing-0123456789abcdef'),
+        secrets: createSecretsCipher('d1-transfer-secrets-key-00000000001'),
+      }
+      const failing = createApp({ ...appDeps, d1TransferArtifactStore: new FailingStore() })
+      const failure = await failing.request(
+        `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
+        { method: 'PUT', headers, body: script.slice().buffer as ArrayBuffer }
+      )
+      expect(failure.status).toBe(503)
+      expect((await failure.json()).error.code).toBe('OF_D1_TRANSFER_STORAGE_UNAVAILABLE')
+      expect(
+        (
+          await pool.query('select artifact_id from plane_d1_transfer_artifacts where op_id=$1', [
+            opId,
+          ])
+        ).rowCount
+      ).toBe(0)
+
+      // Genuine overflow past the configured cap is still a 413: the store sees
+      // more bytes than maxBytes even though the declared count fits the cap.
+      const tiny = createApp({
+        ...appDeps,
+        d1TransferArtifactStore: artifactStore,
+        d1TransferArtifactMaxBytes: 8,
+      })
+      const big = new TextEncoder().encode('x'.repeat(16))
+      const overflow = await tiny.request(
+        `/api/internal/clusters/${cell}/of/d1-transfer-artifacts/${opId}`,
+        {
+          method: 'PUT',
+          headers: {
+            ...cellAuth,
+            'content-type': 'application/octet-stream',
+            [D1_TRANSFER_SHA256_HEADER]: sha256(big),
+            [D1_TRANSFER_BYTES_HEADER]: '4',
+          },
+          body: big.slice().buffer as ArrayBuffer,
+        }
+      )
+      expect(overflow.status).toBe(413)
+    } finally {
+      // The per-database export serialization would otherwise block the next
+      // test's import dispatch on this database.
+      await pool.query('delete from plane_cell_ops where id=$1', [opId])
+    }
+  })
+
   it('import asset upload, dispatch binding, and cell download verify end-to-end', async () => {
     const script = new TextEncoder().encode('INSERT INTO t VALUES (42);\n')
     const upload = await callBytes(

@@ -243,29 +243,40 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(409, 'Team still has containers', 'OF_TEAM_NOT_EMPTY')
     }
     // Asset rows are team-scoped across cells; their fs payloads are removed
-    // through the store after commit so an abort can't orphan row state.
-    const assetRows = deps.assetStore
-      ? {
-          manifests: (
-            await deps.pool.query('select digest from plane_asset_manifests where team_id=$1', [id])
-          ).rows as { digest: string }[],
-          objects: (
-            await deps.pool.query('select digest from plane_asset_objects where team_id=$1', [id])
-          ).rows as { digest: string }[],
-        }
-      : null
-    // D1 transfer artifacts are team-scoped too: collect their bytes before
-    // the rows go so the store copies can be removed after commit (the
-    // signed-download revocation itself is the row + live-catalog join).
-    const d1TransferArtifacts = (
-      await deps.pool.query(
-        'select cell_id, artifact_id from plane_d1_transfer_artifacts where team_id=$1',
-        [id]
-      )
-    ).rows as { cell_id: string; artifact_id: string }[]
+    // through the store after commit so an abort can't orphan row state. The
+    // digests are collected inside the transaction, under the same advisory
+    // lock every upload path takes, so an upload that commits cannot slip in
+    // between the collection and the row delete and leak its bytes.
+    let assetRows: { manifests: { digest: string }[]; objects: { digest: string }[] } | null = null
+    let d1TransferArtifacts: { cell_id: string; artifact_id: string }[] = []
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // The upload paths (admin object/manifest PUT and the version asset
+      // claim) hold this lock while they write rows and bytes, so holding it
+      // for the whole deletion orders the collection before the row delete and
+      // nothing can be stored for this team afterwards. It is taken first to
+      // match the order those paths use relative to the worker quota lock.
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-assets:${id}`])
+      if (deps.assetStore) {
+        assetRows = {
+          manifests: (
+            await client.query('select digest from plane_asset_manifests where team_id=$1', [id])
+          ).rows as { digest: string }[],
+          objects: (
+            await client.query('select digest from plane_asset_objects where team_id=$1', [id])
+          ).rows as { digest: string }[],
+        }
+      }
+      // D1 transfer artifacts are team-scoped too: collect their bytes before
+      // the rows go so the store copies can be removed after commit (the
+      // signed-download revocation itself is the row + live-catalog join).
+      d1TransferArtifacts = (
+        await client.query(
+          'select cell_id, artifact_id from plane_d1_transfer_artifacts where team_id=$1',
+          [id]
+        )
+      ).rows as { cell_id: string; artifact_id: string }[]
       // Serialize against in-flight creations before believing any count:
       // the pre-transaction reads above are only a fast path. Worker creation
       // inserts under the per-team quota advisory lock and container creation
@@ -394,20 +405,26 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       }
     }
     if (assetRows && deps.assetStore) {
+      // Best-effort, but never silent: with the row gone retention cannot see
+      // a leaked file either, so a failed delete is the only trace left.
       for (const row of assetRows.manifests) {
         try {
           await deps.assetStore.deleteManifest(id, row.digest)
-        } catch {
-          // Best-effort only — with the row gone, retention can't see a
-          // leaked file either; a failed delete leaves it on disk.
+        } catch (error) {
+          console.error(
+            `team ${id} deleted but asset manifest ${row.digest} survives: ` +
+              (error instanceof Error ? error.message : String(error))
+          )
         }
       }
       for (const row of assetRows.objects) {
         try {
           await deps.assetStore.deleteObject(id, row.digest)
-        } catch {
-          // Best-effort only — with the row gone, retention can't see a
-          // leaked file either; a failed delete leaves it on disk.
+        } catch (error) {
+          console.error(
+            `team ${id} deleted but asset object ${row.digest} survives: ` +
+              (error instanceof Error ? error.message : String(error))
+          )
         }
       }
     }

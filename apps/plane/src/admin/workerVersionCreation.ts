@@ -110,7 +110,11 @@ export async function createVersionInTransaction(
   // catalog write. Deploy callers normally pre-acquire the same keys before
   // the cell lock; reacquiring them here is harmless and keeps standalone
   // version creation and the git artifact transaction on the same contract.
-  await acquireAdvisoryXactLocks(client, versionAdmissionLockKeys(workerId, body))
+  await acquireAdvisoryXactLocks(
+    client,
+    versionAdmissionLockKeys(workerId, body),
+    deps.advisoryLockTimeoutMs
+  )
 
   const [bundle] = await qrows('select bytes from plane_bundle_objects where digest=$1', [
     body.bundleSha256,
