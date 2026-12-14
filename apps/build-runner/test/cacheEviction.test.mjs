@@ -139,7 +139,7 @@ function managerConfig(overrides = {}) {
 /**
  * @param {string} cacheRoot
  * @param {Record<string, unknown>} [overrides]
- * @param {{ slots?: object, clock?: ManualClock, logger?: { info(m: string): void, warn(m: string): void, error(m: string): void }, metrics?: BuildCacheMetrics | null }} [options]
+ * @param {{ slots?: object, clock?: ManualClock, logger?: { info(m: string): void, warn(m: string): void, error(m: string): void }, metrics?: BuildCacheMetrics | null, measureMaxEntries?: number, measureTimeoutMs?: number }} [options]
  */
 function manager(cacheRoot, overrides = {}, options = {}) {
   /** @type {string[]} */
@@ -153,6 +153,12 @@ function manager(cacheRoot, overrides = {}, options = {}) {
       metrics: options.metrics ?? null,
       clock: options.clock ?? new ManualClock(),
       leaseGraceMs: 0,
+      ...(options.measureMaxEntries === undefined
+        ? {}
+        : { measureMaxEntries: options.measureMaxEntries }),
+      ...(options.measureTimeoutMs === undefined
+        ? {}
+        : { measureTimeoutMs: options.measureTimeoutMs }),
       logger: options.logger ?? {
         info: (message) => messages.push(message),
         warn: (message) => messages.push(message),
@@ -537,6 +543,74 @@ test('eviction records §9.2 counters and a snapshot without corrupt-owner label
     assert.equal(text.includes(corrupt), false)
     assert.match(text, /openflare_build_cache_entries 1/)
     assert.match(text, /openflare_build_cache_protected_entries 1/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a rejected layout promise is retried by the next pass', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-layout-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    // A file at the cache root makes the first layout attempt fail.
+    await writeFile(cacheRoot, 'not a directory')
+    const { manager: eviction } = manager(cacheRoot)
+    await assert.rejects(() => eviction.run('manual'))
+    assert.equal(eviction.layoutPromise, null)
+
+    await rm(cacheRoot)
+    const result = await eviction.run('manual')
+    assert.deepEqual(result.plan.evictions, [])
+    assert.notEqual(eviction.layoutPromise, null)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('size measurement stops at the entry cap inside one large directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-measure-cap-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const id = storageId('a')
+    await writeState(cacheRoot, { storageId: id, bytes: 1 })
+    const stateDirectory = join(cacheRoot, 'state', id)
+    for (let index = 0; index < 19; index += 1) {
+      await writeFile(join(stateDirectory, `layer-${index}`), 'x')
+    }
+    const { manager: eviction } = manager(cacheRoot, {}, { measureMaxEntries: 5 })
+    const measurement = await eviction.measureState(
+      stateDirectory,
+      join(cacheRoot, 'meta', `${id}.json`)
+    )
+    // Five entries plus the metadata document; a truncated traversal is
+    // unmeasurable and eviction must never treat it as small.
+    assert.equal(measurement.entryCount, 6)
+    assert.equal(measurement.measurable, false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('size measurement stops when the deadline passes inside one large directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-measure-deadline-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const id = storageId('a')
+    await writeState(cacheRoot, { storageId: id, bytes: 1 })
+    const stateDirectory = join(cacheRoot, 'state', id)
+    for (let index = 0; index < 19; index += 1) {
+      await writeFile(join(stateDirectory, `layer-${index}`), 'x')
+    }
+    let tick = 0
+    const clock = new ManualClock()
+    clock.now = () => tick++
+    const { manager: eviction } = manager(cacheRoot, {}, { clock, measureTimeoutMs: 1 })
+    const measurement = await eviction.measureState(
+      stateDirectory,
+      join(cacheRoot, 'meta', `${id}.json`)
+    )
+    assert.ok(measurement.entryCount <= 2, `measured ${measurement.entryCount} entries`)
+    assert.equal(measurement.measurable, false)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
