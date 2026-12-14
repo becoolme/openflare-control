@@ -4,11 +4,15 @@ import { composeRevision, composeRevisionMatches } from './composeRevision.js'
 import { OF_MAX_CONTAINER_ENV, OF_MAX_CONTAINER_VOLUMES } from 'openflare-control'
 import {
   COMPOSE_ALLOWED_BIND_ROOT,
+  bindInsideAllowedRoot,
+  composeDuration,
   composeProjectSlug,
   composeServiceCreateInput,
+  diffComposeService,
   foldCompose,
   orderServices,
   publicComposeService,
+  splitCommand,
 } from './composeImport.js'
 
 const servicesOf = (yaml: string) => foldCompose(yaml).services
@@ -506,6 +510,50 @@ services:
     expect(body.ports).toEqual([{ name: 'tcp-5432', containerPort: 5432, protocol: 'tcp' }])
   })
 
+  it('projects optional command, healthcheck, instance and read-only fields when present', () => {
+    const [service] = servicesOf(`
+services:
+  api:
+    image: example/api:1
+    entrypoint: ["node"]
+    command: ["server.js"]
+    ports: ["8080"]
+    volumes: ["data:/data:ro"]
+    healthcheck:
+      test: "true"
+      interval: 2s
+      timeout: 1s
+      retries: 2
+      start_period: 3s
+    read_only: true
+`)
+    const publicService = publicComposeService(service!)
+    expect(publicService.command).toEqual(['node'])
+    expect(publicService.args).toEqual(['server.js'])
+    expect(publicService.healthcheck).toMatchObject({ intervalSecs: 2, timeoutSecs: 1 })
+
+    const body = composeServiceCreateInput(service!, {
+      project: 'shop',
+      environment: 'production',
+      instance: 'standard-1',
+    })
+    expect(body).toMatchObject({
+      instance: 'standard-1',
+      command: ['node'],
+      args: ['server.js'],
+      readonlyRootfs: true,
+      volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1, readOnly: true }],
+      healthCheck: {
+        kind: 'tcp',
+        portName: 'tcp-8080',
+        intervalSecs: 2,
+        timeoutSecs: 1,
+        retries: 2,
+        startPeriodSecs: 3,
+      },
+    })
+  })
+
   it('orders services by dependencies while keeping authored order otherwise', () => {
     const services = servicesOf(`
 services:
@@ -530,5 +578,549 @@ services:
   it('normalizes project names', () => {
     expect(composeProjectSlug('My Shop')).toBe('my-shop')
     expect(composeProjectSlug('***')).toBeNull()
+  })
+})
+
+describe('compose import parser edge cases', () => {
+  it('splits shell-form commands with quotes, escapes and empty arguments', () => {
+    expect(splitCommand('run "two words" \'single quoted\'')).toEqual([
+      'run',
+      'two words',
+      'single quoted',
+    ])
+    expect(splitCommand('a\\ b "c\\"d" \'e\\f\' ""')).toEqual(['a b', 'c"d', 'e\\f', ''])
+    expect(splitCommand('trailing\\')).toEqual(['trailing\\'])
+    expect(splitCommand(' \t ')).toEqual([])
+  })
+
+  it('parses compose durations only when the whole input is valid', () => {
+    expect(composeDuration(1500)).toBe(1.5)
+    expect(composeDuration(0)).toBe(0)
+    expect(composeDuration('1h30m')).toBe(5400)
+    expect(composeDuration('2m500ms')).toBe(120.5)
+    for (const value of [-1, Number.NaN, true, '', '   ', '1x', '1s2', 's1', '1s junk']) {
+      expect(composeDuration(value), String(value)).toBeNull()
+    }
+  })
+
+  it('accepts numeric and boolean scalar environment values and rejects structured ones', () => {
+    const yaml = `
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    environment:
+      PORT: 8080
+      DEBUG: true
+      OBJECT_VALUE:
+        nested: nope
+`
+    const [service] = servicesOf(yaml)
+    expect(service!.env).toEqual([
+      { name: 'PORT', value: '8080' },
+      { name: 'DEBUG', value: 'true' },
+    ])
+    expect(errorsOf(yaml).map((issue) => issue.code)).toContain('compose_env_entry_invalid')
+  })
+
+  it('reports invalid environment forms without reading the host environment', () => {
+    const cases: Array<[string, string]> = [
+      [
+        `services: { api: { image: "example/api:1", ports: ["8080"], environment: 42 } }`,
+        'compose_env_invalid',
+      ],
+      [
+        `services: { api: { image: "example/api:1", ports: ["8080"], environment: [{ nested: true }] } }`,
+        'compose_env_entry_invalid',
+      ],
+      [
+        `services: { api: { image: "example/api:1", ports: ["8080"], environment: ["HOST_VALUE"] } }`,
+        'compose_env_passthrough_unsupported',
+      ],
+      [
+        `services: { api: { image: "example/api:1", ports: ["8080"], environment: ["1BAD=value"] } }`,
+        'compose_env_name_invalid',
+      ],
+      [
+        `services: { api: { image: "example/api:1", ports: ["8080"], environment: { VALID: { nested: true } } } }`,
+        'compose_env_entry_invalid',
+      ],
+    ]
+    for (const [yaml, code] of cases) {
+      expect(
+        errorsOf(yaml).map((issue) => issue.code),
+        code
+      ).toContain(code)
+    }
+
+    const tooLarge = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    environment:\n      - SECRET=${'x'.repeat(33_000)}\n`
+    expect(errorsOf(tooLarge).map((issue) => issue.code)).toContain('compose_env_value_too_large')
+  })
+
+  it('validates short and long port forms entry by entry', () => {
+    const cases: Array<[string, string]> = [
+      [`ports: {}`, 'compose_ports_invalid'],
+      [`ports: ["8080/udp"]`, 'compose_udp_port_rejected'],
+      [`ports: ["8000-8001"]`, 'compose_port_invalid'],
+      [`ports: ["1:2:3:4"]`, 'compose_port_invalid'],
+      [`ports: ["8080:bad"]`, 'compose_port_invalid'],
+      [`ports: ["127.0.0.1:bad:8080"]`, 'compose_port_invalid'],
+      [`ports: [true]`, 'compose_port_invalid'],
+      [`ports: [{ target: "bad" }]`, 'compose_port_invalid'],
+      [`ports: [{ target: 8080, protocol: udp }]`, 'compose_udp_port_rejected'],
+      [`ports: [{ target: 8080, protocol: sctp }]`, 'compose_port_protocol_invalid'],
+      [`ports: [{ target: 8080, published: "bad" }]`, 'compose_port_invalid'],
+      [`ports: [{ target: 8080, mode: wrong }]`, 'compose_port_mode_invalid'],
+      [`ports: [{ target: 8080, app_protocol: http }]`, 'compose_port_app_protocol_unsupported'],
+      [`ports: [{ target: 8080, extra: true }]`, 'compose_key_unknown'],
+    ]
+    for (const [ports, code] of cases) {
+      const yaml = `services:\n  api:\n    image: example/api:1\n    ${ports}\n`
+      expect(
+        errorsOf(yaml).map((issue) => issue.code),
+        code
+      ).toContain(code)
+    }
+
+    const warnings = warningsOf(`
+services:
+  api:
+    image: example/api:1
+    ports:
+      - target: 8080
+        name: web
+        host_ip: 192.0.2.1
+        published: 18080
+        mode: host
+`)
+    expect(warnings.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining([
+        'compose_port_name_ignored',
+        'compose_port_host_ip_ignored',
+        'compose_port_mode_host',
+        'compose_port_published_ignored',
+      ])
+    )
+  })
+
+  it('validates expose entries and treats them as internal TCP ports', () => {
+    const cases: Array<[string, string]> = [
+      [`expose: {}`, 'compose_expose_invalid'],
+      [`expose: [true]`, 'compose_expose_invalid'],
+      [`expose: ["8080/udp"]`, 'compose_udp_port_rejected'],
+      [`expose: ["bad"]`, 'compose_expose_invalid'],
+      [`expose: ["8000-8001"]`, 'compose_expose_invalid'],
+    ]
+    for (const [expose, code] of cases) {
+      const yaml = `services:\n  api:\n    image: example/api:1\n    ${expose}\n`
+      expect(
+        errorsOf(yaml).map((issue) => issue.code),
+        code
+      ).toContain(code)
+    }
+    const [service] = servicesOf(`
+services:
+  api:
+    image: example/api:1
+    expose: [8080, "9090/tcp"]
+`)
+    expect(service!.ports.map((port) => port.target)).toEqual([8080, 9090])
+  })
+
+  it('validates volume forms and keeps unique generated volume names', () => {
+    const cases: Array<[string, string]> = [
+      [`volumes: {}`, 'compose_volumes_invalid'],
+      [`volumes: [42]`, 'compose_volume_invalid'],
+      [`volumes: [""]`, 'compose_volume_target_missing'],
+      [`volumes: ["data:relative"]`, 'compose_volume_target_invalid'],
+      [`volumes: [{ type: tmpfs, target: /tmp }]`, 'compose_volume_type_unsupported'],
+      [`volumes: [{ type: bind, target: /tmp }]`, 'compose_bind_source_missing'],
+      [`volumes: ["data:/data:nonsense"]`, 'compose_volume_mode_invalid'],
+    ]
+    for (const [volumes, code] of cases) {
+      const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    ${volumes}\n`
+      expect(
+        errorsOf(yaml).map((issue) => issue.code),
+        code
+      ).toContain(code)
+    }
+
+    const folded = foldCompose(`
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    volumes:
+      - team-data:/one
+      - team_data:/two
+      - /anonymous
+      - cache:/cached:ro
+`)
+    const [service] = folded.services
+    expect(service!.volumes.map((volume) => volume.name)).toEqual([
+      'team-data',
+      'team-data-2',
+      'data',
+      'cache',
+    ])
+    expect(service!.volumes[2]).toMatchObject({ source: 'anonymous', target: '/anonymous' })
+    expect(service!.volumes[3]).toMatchObject({ readOnly: true })
+    expect(folded.issues.some((issue) => issue.code === 'compose_volume_size_default')).toBe(true)
+  })
+
+  it('warns for long-form volume options the platform cannot represent', () => {
+    const warnings = warningsOf(`
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    volumes:
+      - type: bind
+        source: ${COMPOSE_ALLOWED_BIND_ROOT}/uploads
+        target: /uploads
+        read_only: true
+        consistency: cached
+        volume:
+          nocopy: true
+        bind:
+          propagation: rshared
+          selinux: z
+`)
+    expect(warnings.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining([
+        'compose_volume_consistency_ignored',
+        'compose_volume_nocopy_ignored',
+        'compose_bind_propagation_ignored',
+        'compose_bind_selinux_ignored',
+      ])
+    )
+  })
+
+  it('validates dependency forms and cross-service namespace references', () => {
+    const cases: Array<[string, string]> = [
+      [`depends_on: 42`, 'compose_depends_on_invalid'],
+      [`depends_on: [{}]`, 'compose_depends_on_invalid'],
+      [`depends_on: { db: true }`, 'compose_depends_on_invalid'],
+      [`depends_on: { db: { condition: wrong } }`, 'compose_depends_on_condition'],
+      [`depends_on: [missing]`, 'compose_depends_on_missing'],
+      [`network_mode: "service:missing"`, 'compose_network_mode_missing'],
+      [`pid: "service:missing"`, 'compose_pid_missing'],
+    ]
+    for (const [field, code] of cases) {
+      const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    ${field}\n`
+      expect(
+        errorsOf(yaml).map((issue) => issue.code),
+        code
+      ).toContain(code)
+    }
+
+    const warnings = warningsOf(`
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    depends_on:
+      db:
+        condition: service_completed_successfully
+        required: false
+        restart: true
+  db:
+    image: example/db:1
+    ports: ["5432"]
+`)
+    expect(warnings.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['compose_depends_on_restart_ignored', 'compose_depends_on_optional'])
+    )
+  })
+
+  it('validates healthchecks and normalizes their command forms', () => {
+    const cases: Array<[string, string]> = [
+      [`healthcheck: true`, 'compose_healthcheck_invalid'],
+      [`healthcheck: { test: 42 }`, 'compose_healthcheck_test_invalid'],
+      [`healthcheck: { test: [{}] }`, 'compose_healthcheck_test_invalid'],
+      [`healthcheck: { test: [] }`, 'compose_healthcheck_test_invalid'],
+      [`healthcheck: { test: "true", interval: nope }`, 'compose_healthcheck_duration_invalid'],
+      [`healthcheck: { test: "true", retries: 11 }`, 'compose_healthcheck_retries_invalid'],
+    ]
+    for (const [field, code] of cases) {
+      const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    ${field}\n`
+      expect(
+        errorsOf(yaml).map((issue) => issue.code),
+        code
+      ).toContain(code)
+    }
+
+    const folded = foldCompose(`
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    healthcheck:
+      test: curl -f http://localhost/
+      start_interval: 1s
+  disabled:
+    image: example/disabled:1
+    ports: ["8081"]
+    healthcheck:
+      test: ["CMD", "true"]
+      disable: true
+  none:
+    image: example/none:1
+    ports: ["8082"]
+    healthcheck:
+      test: ["NONE"]
+`)
+    expect(folded.services.find((service) => service.name === 'api')!.healthcheck?.test).toEqual([
+      'CMD-SHELL',
+      'curl -f http://localhost/',
+    ])
+    expect(
+      folded.services.find((service) => service.name === 'disabled')!.healthcheck
+    ).toBeUndefined()
+    expect(folded.services.find((service) => service.name === 'none')!.healthcheck).toBeUndefined()
+    expect(folded.issues.map((issue) => issue.code)).toContain(
+      'compose_healthcheck_start_interval_ignored'
+    )
+  })
+
+  it('validates restart and replica policy edge cases', () => {
+    for (const restart of ['no', 'none']) {
+      const warnings = warningsOf(
+        `services: { api: { image: "example/api:1", ports: ["8080"], restart: "${restart}" } }`
+      )
+      expect(warnings.map((issue) => issue.code)).toContain('compose_restart_no_approximated')
+    }
+    const invalid = errorsOf(
+      `services: { api: { image: "example/api:1", ports: ["8080"], restart: sometimes } }`
+    )
+    expect(invalid.map((issue) => issue.code)).toContain('compose_restart_invalid')
+
+    const deployWarnings = warningsOf(`
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+`)
+    expect(deployWarnings.map((issue) => issue.code)).toContain('compose_restart_retries_ignored')
+
+    const deployCases: Array<[string, string]> = [
+      ['deploy: nope', 'compose_deploy_invalid'],
+      ['deploy: { unknown_key: true }', 'compose_key_unknown'],
+      ['deploy: { replicas: 0 }', 'compose_replicas_invalid'],
+      ['scale: 1.5', 'compose_replicas_invalid'],
+    ]
+    for (const [field, code] of deployCases) {
+      const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    ${field}\n`
+      expect(errorsOf(yaml).map((issue) => issue.code)).toContain(code)
+    }
+    expect(
+      errorsOf(`
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    scale: 2
+    volumes: ["data:/data"]
+`).map((issue) => issue.code)
+    ).toContain('compose_replicas_with_volumes')
+  })
+
+  it('validates security and namespace fields without silently dropping them', () => {
+    const cases: Array<[string, string, 'error' | 'warning']> = [
+      ['read_only: yes', 'compose_read_only_invalid', 'error'],
+      ['privileged: yes', 'compose_privileged_invalid', 'error'],
+      ['cap_add: CHOWN', 'compose_cap_add_invalid', 'error'],
+      ['cap_add: [42]', 'compose_cap_add_invalid', 'error'],
+      ['ipc: "service:db"', 'compose_ipc_approximated', 'warning'],
+      ['ipc: private', 'compose_ipc_ignored', 'warning'],
+      ['ipc: strange', 'compose_ipc_unsupported', 'error'],
+      ['userns_mode: strange', 'compose_userns_unsupported', 'error'],
+      ['userns_mode: none', 'compose_userns_none', 'warning'],
+      ['configs: [{ source: app }]', 'compose_configs_unsupported', 'error'],
+      ['hostname: internal', 'compose_key_ignored', 'warning'],
+      ['user: root', 'compose_key_unsupported', 'error'],
+    ]
+    for (const [field, code, severity] of cases) {
+      const folded = foldCompose(
+        `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    ${field}\n  db:\n    image: example/db:1\n    ports: ["5432"]\n`
+      )
+      const issues = folded.issues.filter((issue) => issue.service === 'api')
+      expect(
+        issues.some((issue) => issue.code === code && issue.severity === severity),
+        `${code} ${severity}: ${JSON.stringify(issues)}`
+      ).toBe(true)
+    }
+
+    for (const field of ['devices: []', 'secrets: []', 'configs: []']) {
+      const yaml = `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    ${field}\n`
+      expect(errorsOf(yaml), field).toHaveLength(0)
+    }
+  })
+
+  it('validates top-level compose structure and volume definitions', () => {
+    expect(errorsOf('services: [').map((issue) => issue.code)).toContain('compose_yaml_invalid')
+    expect(errorsOf('just a scalar').map((issue) => issue.code)).toContain(
+      'compose_document_invalid'
+    )
+    expect(errorsOf('services: {}').map((issue) => issue.code)).toContain(
+      'compose_services_missing'
+    )
+
+    const folded = foldCompose(`
+name: "***"
+version:
+  nested: true
+include: other.yml
+mystery: true
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+volumes:
+  data:
+    labels: { owner: team }
+    external: true
+    driver: local
+    driver_opts: { type: none }
+    name: outside
+    unknown: true
+  broken: true
+networks: {}
+secrets: {}
+configs: {}
+`)
+    expect(folded.name).toBeNull()
+    expect(folded.issues.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining([
+        'compose_name_invalid',
+        'compose_version_ignored',
+        'compose_include_unsupported',
+        'compose_top_level_unknown',
+        'compose_volume_labels_ignored',
+        'compose_volume_external',
+        'compose_volume_driver_ignored',
+        'compose_volume_name_ignored',
+        'compose_key_unknown',
+        'compose_volume_definition_invalid',
+        'compose_networks_ignored',
+        'compose_secrets_defined',
+        'compose_configs_defined',
+      ])
+    )
+    expect(
+      errorsOf('volumes: []\nservices: { api: { image: "example/api:1", ports: ["8080"] } }').map(
+        (issue) => issue.code
+      )
+    ).toContain('compose_volumes_invalid')
+  })
+
+  it('rejects duplicate normalized service names', () => {
+    expect(
+      errorsOf(`
+services:
+  my service:
+    image: example/api:1
+    ports: ["8080"]
+  my_service:
+    image: example/api:2
+    ports: ["8081"]
+`).map((issue) => issue.code)
+    ).toContain('compose_service_name_duplicate')
+    expect(
+      errorsOf('services: { "!!!": { image: "example/api:1", ports: ["8080"] } }').map(
+        (issue) => issue.code
+      )
+    ).toContain('compose_service_name_invalid')
+    expect(errorsOf('services: { api: "not a mapping" }').map((issue) => issue.code)).toContain(
+      'compose_service_invalid'
+    )
+  })
+
+  it('keeps bind root checks lexical and blocks traversal escapes', () => {
+    expect(bindInsideAllowedRoot(COMPOSE_ALLOWED_BIND_ROOT)).toBe(true)
+    expect(bindInsideAllowedRoot(`${COMPOSE_ALLOWED_BIND_ROOT}/uploads/../data`)).toBe(true)
+    expect(bindInsideAllowedRoot(`${COMPOSE_ALLOWED_BIND_ROOT}/../outside`)).toBe(false)
+    expect(bindInsideAllowedRoot('relative/path')).toBe(false)
+    expect(bindInsideAllowedRoot('/../srv/openflare/compose')).toBe(false)
+  })
+
+  it('diffs a folded service against the deployed shape field by field', () => {
+    const [service] = servicesOf(`
+services:
+  api:
+    image: example/api:1
+    command: node server.js
+    environment:
+      API_TOKEN: secret
+      MODE: production
+    ports: ["8080"]
+    volumes: ["data:/data"]
+    healthcheck:
+      test: "true"
+    scale: 1
+    restart: on-failure
+    read_only: true
+`)
+    expect(diffComposeService(service!, { spec: null, secretKeys: [] })).toEqual([
+      { field: 'service', from: null, to: 'create' },
+    ])
+
+    const matching = {
+      spec: {
+        image: 'example/api:1',
+        command: undefined,
+        args: ['node', 'server.js'],
+        env: [{ name: 'MODE', value: 'production' }],
+        ports: [{ name: 'tcp-8080', containerPort: 8080, protocol: 'tcp' }],
+        volumes: [{ name: 'data', mountPath: '/data', readOnly: false, sizeGb: 1 }],
+        replicas: 1,
+        restartPolicy: 'onFailure',
+        readonlyRootfs: true,
+        healthCheck: {
+          kind: 'tcp',
+          portName: 'tcp-8080',
+          intervalSecs: 10,
+          timeoutSecs: 5,
+          retries: 3,
+          startPeriodSecs: 10,
+        },
+      },
+      secretKeys: ['API_TOKEN'],
+    }
+    expect(diffComposeService(service!, matching)).toEqual([])
+
+    const changed = diffComposeService(service!, {
+      spec: {
+        ...matching.spec,
+        imageRef: 'example/api@sha256:old',
+        args: ['node', 'worker.js'],
+        env: [],
+        ports: [],
+        volumes: [],
+        replicas: 2,
+        restartPolicy: 'always',
+        readonlyRootfs: false,
+        healthCheck: undefined,
+      },
+      secretKeys: [],
+    })
+    expect(changed.map((change) => change.field)).toEqual(
+      expect.arrayContaining([
+        'image',
+        'args',
+        'env',
+        'secrets',
+        'ports',
+        'volumes',
+        'healthCheck',
+        'replicas',
+        'restartPolicy',
+        'readonlyRootfs',
+      ])
+    )
   })
 })
