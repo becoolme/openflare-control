@@ -329,8 +329,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'logs.searchPlaceholder': '搜索消息',
   'logs.searchAria': '搜索消息',
   'logs.allLevels': '全部级别',
-  'logs.allKinds': '全部类型',
-  'logs.outcomePlaceholder': '结果',
   'logs.from': '从',
   'logs.to': '至',
   'logs.fromAria': '起始时间（UTC）',

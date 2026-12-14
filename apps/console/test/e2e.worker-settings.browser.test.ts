@@ -319,23 +319,34 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
   }, 60_000)
 
   /* ------------------------------------------------------------------ */
-  it('logs: level/kind/outcome filters, Older + Latest, Refresh', async () => {
+  it('logs: worker-locked explorer with level/kind/where filters, Load older, Refresh, invocations', async () => {
     const name = `log-${suffix}`
     await createWorker(name)
     const workerId = (await detail(name)).worker.workerId as string
-    const base = Date.now() - 3_600_000
+    // Inside the explorer's default one-hour window.
+    const base = Date.now() - 1_800_000
     let seq = 0
     const insert = async (
       n: number,
       level: string,
       kind: string,
       message: (i: number) => string,
-      outcome: string | null = null
+      outcome: string | null = null,
+      invocationId: string | null = null
     ) => {
       for (let i = 0; i < n; i++) {
         seq++
         h.seedLogs(cell, [
-          { workerId, seq, tsMs: base + seq * 10, level, kind, message: message(i), outcome },
+          {
+            workerId,
+            seq,
+            tsMs: base + seq * 10,
+            level,
+            kind,
+            message: message(i),
+            outcome,
+            invocationId,
+          },
         ])
       }
     }
@@ -343,27 +354,37 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     await insert(3, 'error', 'exception', (i) => `boom ${i}`)
     await insert(2, 'warn', 'log', (i) => `careful ${i}`)
     await insert(2, 'info', 'outcome', (i) => `cpu ${i}`, 'exceededCpu')
-    await insert(1, 'info', 'outcome', () => 'request ok', 'ok')
-    // total 208
+    await insert(1, 'info', 'outcome', () => 'request ok', 'ok', `inv-${suffix}`)
+    // total 208 for this worker; another worker's row must stay out
+    h.seedLogs(cell, [
+      { workerId: `${team}:other-${suffix}`, seq: 1, tsMs: base + 5, message: 'other worker' },
+    ])
 
     const page = await openPage(`/workers/${name}/logs?team=${team}`)
-    const count = page.locator('span.mono.dim', { hasText: / rows$/ })
-    const messages = () => page.locator('table.tbl tbody tr td:nth-child(4)').allTextContents()
-    const levels = () => page.locator('table.tbl tbody tr td:nth-child(2)').allTextContents()
+    const count = page.locator('section.card .sec-t + span.mono.dim')
+    const messages = async () =>
+      (
+        await page.locator('table.tbl tbody tr td:nth-child(4) > div:first-child').allTextContents()
+      ).map((s) => s.trim())
+    const levels = async () =>
+      (await page.locator('table.tbl tbody tr td:nth-child(2)').allTextContents()).map((s) =>
+        s.trim()
+      )
+    const apply = async () => {
+      await page.getByRole('button', { name: 'Apply', exact: true }).click()
+    }
     try {
-      await expect.poll(() => count.textContent()).toBe('200 rows')
-      // stop live tailing so Refresh is the only thing that fetches
-      await page.getByLabel('Live').uncheck()
+      await expect.poll(() => count.textContent()).toBe('200')
+      // the worker filter is fixed by the tab
+      expect(await page.getByLabel('Workers', { exact: true }).count()).toBe(0)
+      expect(await page.getByLabel('Apps', { exact: true }).count()).toBe(0)
 
-      const apply = async () => {
-        await page.getByRole('button', { name: 'Apply', exact: true }).click()
-      }
       // level
       await page.getByRole('combobox', { name: 'Level' }).selectOption('error')
       await apply()
       await expect.poll(() => new URL(page.url()).searchParams.get('level')).toBe('error')
-      await expect.poll(() => count.textContent()).toBe('3 rows')
-      expect((await levels()).map((s) => s.trim())).toEqual(['error', 'error', 'error'])
+      await expect.poll(() => count.textContent()).toBe('3')
+      expect(await levels()).toEqual(['error', 'error', 'error'])
       expect((await messages()).every((m) => m.startsWith('boom'))).toBe(true)
 
       // kind
@@ -373,43 +394,35 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       await expect
         .poll(async () => (await messages()).sort())
         .toEqual(['cpu 0', 'cpu 1', 'request ok'])
-      expect(await count.textContent()).toBe('3 rows')
       expect(new URL(page.url()).searchParams.get('kind')).toBe('outcome')
 
-      // outcome (combined with kind)
-      await page.getByLabel('Outcome').fill('exceededCpu')
+      // outcome (as a where clause, combined with kind)
+      await page.getByLabel('Where clause').fill('outcome = exceededCpu')
       await apply()
       await expect.poll(async () => (await messages()).sort()).toEqual(['cpu 0', 'cpu 1'])
-      expect(await count.textContent()).toBe('2 rows')
-      expect(new URL(page.url()).searchParams.get('outcome')).toBe('exceededCpu')
+      expect(new URL(page.url()).searchParams.get('where')).toBe('outcome = exceededCpu')
 
       // kind=exception
-      await page.getByLabel('Outcome').fill('')
+      await page.getByLabel('Where clause').fill('')
       await page.getByRole('combobox', { name: 'Kind' }).selectOption('exception')
       await apply()
       await expect
         .poll(async () => (await messages()).sort())
         .toEqual(['boom 0', 'boom 1', 'boom 2'])
-      expect(await count.textContent()).toBe('3 rows')
 
       // clear filters
       await page.getByRole('combobox', { name: 'Kind' }).selectOption('')
       await apply()
-      await expect.poll(() => count.textContent()).toBe('200 rows')
+      await expect.poll(() => count.textContent()).toBe('200')
       expect(page.url()).not.toContain('kind=')
-
-      // Older → historical page, then Latest returns to the newest page
-      expect(await page.getByRole('button', { name: 'Latest', exact: true }).count()).toBe(0)
-      await page.getByRole('button', { name: 'Older logs' }).click()
-      await expect.poll(() => count.textContent()).toBe('8 rows')
-      expect((await messages()).every((m) => m.startsWith('filler'))).toBe(true)
-      await page.getByRole('button', { name: 'Latest', exact: true }).click()
-      await expect.poll(() => count.textContent()).toBe('200 rows')
       expect((await messages())[0]).toBe('request ok')
-      await page.getByRole('button', { name: 'Latest', exact: true }).waitFor({ state: 'detached' })
 
-      // Refresh picks up a new row (live polling is off)
-      await page.getByLabel('Live').uncheck()
+      // Load older appends the rest of this worker's rows, and nothing else
+      await page.getByRole('button', { name: 'Load older' }).click()
+      await expect.poll(() => count.textContent()).toBe('208')
+      expect(await messages()).not.toContain('other worker')
+
+      // Refresh picks up a new row
       seq++
       h.seedLogs(cell, [
         { workerId, seq, tsMs: Date.now(), level: 'warn', kind: 'log', message: 'fresh row' },
@@ -417,8 +430,42 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       expect(await messages()).not.toContain('fresh row')
       await page.getByRole('button', { name: 'Refresh', exact: true }).click()
       await expect.poll(async () => (await messages())[0]).toBe('fresh row')
+
+      // Invocations view and drawer
+      await page.getByRole('button', { name: 'Invocations', exact: true }).click()
+      await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBe('invocations')
+      const invocation = page.locator('table.tbl tbody tr', { hasText: name })
+      await expect.poll(() => invocation.count()).toBe(1)
+      await invocation.click()
+      await page.locator('[aria-label="Invocation detail"]').waitFor({ state: 'visible' })
+      await expect
+        .poll(() => new URL(page.url()).searchParams.get('invocation'))
+        .toBe(`inv-${suffix}`)
+      expect(new URL(page.url()).searchParams.get('team')).toBe(team)
     } finally {
       await page.context().close()
+    }
+
+    // an older deep link's outcome= filter becomes the equivalent where clause
+    const legacy = await openPage(`/workers/${name}/logs?team=${team}&outcome=exceededCpu`)
+    try {
+      await expect
+        .poll(() => new URL(legacy.url()).searchParams.get('where'))
+        .toBe('outcome = exceededCpu')
+      expect(new URL(legacy.url()).searchParams.get('outcome')).toBeNull()
+      await expect
+        .poll(async () =>
+          (
+            await legacy
+              .locator('table.tbl tbody tr td:nth-child(4) > div:first-child')
+              .allTextContents()
+          )
+            .map((s) => s.trim())
+            .sort()
+        )
+        .toEqual(['cpu 0', 'cpu 1'])
+    } finally {
+      await legacy.context().close()
     }
   }, 60_000)
 
