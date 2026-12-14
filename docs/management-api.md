@@ -955,7 +955,9 @@ hostname. Only the automatic name is `VERIFIED` without a DNS proof: an
 operator-supplied name is claimed `PENDING/CUSTOM` and the response carries a
 `verification` object with the `_openflare.<host>` TXT record. It starts serving
 only after `POST /r2/buckets/{name}/domains/{hostname}/verify` finds that
-record.
+record. Claims recorded before this proof was required are downgraded to
+`PENDING/CUSTOM` by the control plane; re-post the same hostname to retrieve a
+fresh challenge, then verify it.
 
 New catalog KV namespaces and R2 buckets return `shared_storage: true`. Use
 the logical `namespace_id` or `bucket_name` in a Worker binding. Each new

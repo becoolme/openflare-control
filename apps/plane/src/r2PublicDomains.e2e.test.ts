@@ -9,7 +9,7 @@
  * `<bucket>.<worker base domain>` name is platform-managed, every other name
  * stays PENDING behind a TXT challenge, and verification is what promotes it.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { bundleKeyFor, type BundleStore } from 'openflare-control'
@@ -19,11 +19,15 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { publishCell } from './publish.js'
+import { r2PublicWorkerId, sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'r2-public-domain-token'
-const BASE_DOMAIN = 'r2-public.example.test'
+const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+const BASE_DOMAIN = `r2-public-${suffix}.example.test`
+const SIGNING_SECRET = 'r2-public-domain-signing-key-0123456789'
 
 class MemoryBundles implements BundleStore {
   readonly objects = new Map<string, Uint8Array>()
@@ -51,8 +55,8 @@ maybe('R2 public bucket domain ownership', () => {
   const dns = new Map<string, string[][]>()
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
+  let signing: ReturnType<typeof resolvePlaneSigningKey>
   let app: ReturnType<typeof createApp>
-  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `r2pub-${suffix}`
   const teamA = `r2pa-${suffix}`
   const teamB = `r2pb-${suffix}`
@@ -100,6 +104,7 @@ maybe('R2 public bucket domain ownership', () => {
     pool = new Pool({ connectionString: url })
     await applySchema(pool)
     store = createPlaneStore(pool)
+    signing = resolvePlaneSigningKey(SIGNING_SECRET)
     app = createApp({
       metrics: testMetricsStore(),
       store,
@@ -107,7 +112,7 @@ maybe('R2 public bucket domain ownership', () => {
       resolveHostnameTxt: async (host) => dns.get(host) ?? [],
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
-      signing: resolvePlaneSigningKey('r2-public-domain-signing-key-0123456789'),
+      signing,
       secrets: createSecretsCipher('r2-public-domain-secrets-01'),
       defaultWorkerDomain: BASE_DOMAIN,
     })
@@ -225,6 +230,83 @@ maybe('R2 public bucket domain ownership', () => {
       verification_token: null,
     })
     expect(await publishedHostnames()).toContain(hostname)
+  })
+
+  it('downgrades legacy verified claims and republishes the cell', async () => {
+    const bucket = `legacy-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    const {
+      rows: [bucketRow],
+    } = await pool.query('select bucket_id, team_id from plane_r2_buckets where bucket_name=$1', [
+      bucket,
+    ])
+    const workerId = r2PublicWorkerId(bucketRow as { bucket_id: string; team_id: string })
+    const legacy = `unproven-${suffix}.${BASE_DOMAIN}`
+    const reserved = `console.${BASE_DOMAIN}`
+    for (const hostname of [legacy, reserved]) {
+      await pool.query('insert into plane_r2_bucket_domains(bucket_name,hostname) values($1,$2)', [
+        bucket,
+        hostname,
+      ])
+      await pool.query(
+        `insert into plane_hostnames(id,hostname,worker_id,status,kind,team_id)
+         values($1,$2,$3,'VERIFIED','MANAGED',$4)`,
+        [randomUUID(), hostname, workerId, teamA]
+      )
+    }
+    await publishCell(store, { cellId: cell, signing, cause: 'TEST_LEGACY_R2_PUBLISH' })
+    const beforeSweep = await store.latestPublication(cell)
+    expect(await publishedHostnames()).toEqual(expect.arrayContaining([legacy, reserved]))
+
+    const report = await sweepLegacyR2PublicDomainClaims({
+      pool,
+      signing,
+      defaultWorkerDomain: BASE_DOMAIN,
+      cellId: cell,
+    })
+    expect(report).toEqual({ candidates: 2, cells: 1, downgraded: 2, published: 1, failed: 0 })
+    for (const hostname of [legacy, reserved]) {
+      expect(await claim(hostname)).toMatchObject({
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification_token: expect.any(String),
+      })
+    }
+    expect(await claim(`${bucket}.${BASE_DOMAIN}`)).toMatchObject({
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+    })
+    const afterSweep = await store.latestPublication(cell)
+    expect(afterSweep?.revision).toBeGreaterThan(Number(beforeSweep?.revision ?? 0))
+    expect(await publishedHostnames()).not.toContain(legacy)
+    expect(await publishedHostnames()).not.toContain(reserved)
+
+    const unchanged = await sweepLegacyR2PublicDomainClaims({
+      pool,
+      signing,
+      defaultWorkerDomain: BASE_DOMAIN,
+      cellId: cell,
+    })
+    expect(unchanged).toEqual({ candidates: 0, cells: 0, downgraded: 0, published: 0, failed: 0 })
+    expect((await store.latestPublication(cell))?.revision).toBe(afterSweep?.revision)
+
+    const legacyToken = (await claim(legacy))?.verification_token
+    dns.set(`_openflare.${legacy}`, [[legacyToken!]])
+    const verified = await verifyDomain(bucket, legacy)
+    expect(verified.status).toBe(200)
+    expect(await claim(legacy)).toMatchObject({ status: 'VERIFIED', kind: 'CUSTOM' })
+    expect(await publishedHostnames()).toContain(legacy)
+
+    const reservedToken = (await claim(reserved))?.verification_token
+    dns.set(`_openflare.${reserved}`, [[reservedToken!]])
+    const rejected = await verifyDomain(bucket, reserved)
+    expect(rejected.status).toBe(400)
+    expect(rejected.body.error.code).toBe('OF_WORKER_LABEL_RESERVED')
+    expect(await claim(reserved)).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
+    expect(await publishedHostnames()).not.toContain(reserved)
   })
 
   it("refuses another tenant's live hostname and leaves no domain behind", async () => {
