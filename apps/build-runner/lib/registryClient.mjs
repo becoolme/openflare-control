@@ -214,7 +214,11 @@ export class RegistryClient {
           `the pushed image configuration could not be read (registry status ${response.status})`
         )
       }
-      configText = await this.readBounded(response, 'image configuration', opened.timedOut)
+      configText = await this.readBounded(
+        response,
+        'the pushed image configuration',
+        opened.timedOut
+      )
     } finally {
       opened.release()
     }
@@ -296,7 +300,7 @@ export class RegistryClient {
         )
       }
       digestHeader = response.headers.get('docker-content-digest')
-      text = await this.readBounded(response, 'image manifest', opened.timedOut)
+      text = await this.readBounded(response, 'the pushed image manifest', opened.timedOut)
     } finally {
       opened.release()
     }
@@ -448,7 +452,7 @@ export class RegistryClient {
         await discardBody(opened.response)
         throw scanError(`the registry token request failed (status ${opened.response.status})`)
       }
-      text = await this.readBounded(opened.response, 'token response', opened.timedOut)
+      text = await this.readBounded(opened.response, 'the registry token response', opened.timedOut)
     } finally {
       opened.release()
     }
@@ -471,17 +475,18 @@ export class RegistryClient {
    * buffer an enormous manifest, config or token document in memory.
    *
    * @param {Response} response
-   * @param {string} label
+   * @param {string} label noun phrase used in the error, for example
+   *   `the pushed image manifest`
    * @param {() => boolean} [timedOut]
    * @returns {Promise<string>}
    */
   async readBounded(response, label, timedOut = () => false) {
     try {
-      const body = await readBoundedResponseBody(response, MAX_DOCUMENT_BYTES, `pushed ${label}`)
+      const body = await readBoundedResponseBody(response, MAX_DOCUMENT_BYTES, label)
       return body.toString('utf8')
     } catch (error) {
       if (error instanceof HttpResponseTooLargeError) {
-        throw scanError(`the pushed ${label} exceeds the scan size limit`)
+        throw scanError(`${label} exceeds the scan size limit`)
       }
       if (timedOut()) throw scanError('the registry response timed out')
       throw error
