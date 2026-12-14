@@ -766,8 +766,14 @@ export class LogStore {
     invocationId: string,
     q: Omit<LogQueryInput, 'invocationId' | 'limit'> & { limit?: number }
   ) {
+    // An id lookup carries no time range of its own. Look back as far as the
+    // invocations list can reach (MAX_AGGREGATION_WINDOW_MS), not the 24-hour
+    // page default, so an invocation opened from a 7-day list still resolves.
+    const until = q.until ?? this.opts.now?.() ?? Date.now()
     return this.query({
       ...q,
+      until,
+      since: q.since ?? until - MAX_AGGREGATION_WINDOW_MS,
       invocationId,
       limit: q.limit ?? 1000,
       after: undefined,

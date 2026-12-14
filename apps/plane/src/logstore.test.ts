@@ -159,6 +159,20 @@ describe('LogStore', () => {
     }
   })
 
+  it('resolves an invocation by id across the full list window, not the page default', () => {
+    const f = fixture({ retentionDays: 0 })
+    try {
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: now - 3 * DAY, invocationId: 'inv-old', message: 'old' }),
+      ])
+      expect(
+        f.store.invocationRecords('inv-old', { teamIds: ['team-a'] }).map((row) => row.seq)
+      ).toEqual([1])
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('summarizes invocations and produces stats buckets', () => {
     const f = fixture()
     try {
