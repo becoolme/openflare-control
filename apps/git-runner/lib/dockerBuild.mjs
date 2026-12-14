@@ -319,6 +319,33 @@ export function assertBuildContainerSpecIsolated(spec) {
   }
 }
 
+/** Size of the build container's `/tmp` scratch tmpfs (128 MiB). */
+const BUILD_TMP_TMPFS_BYTES = 128 * 1024 * 1024
+/** Size of the build container's `/dev/shm`; matches `--shm-size=64m`. */
+const BUILD_SHM_BYTES = 64 * 1024 * 1024
+
+/**
+ * Memory limit for the build container, in bytes. tmpfs pages are charged to
+ * the memory cgroup of the process that writes them, so every byte the build
+ * puts in its workspace volume, `/tmp` or `/dev/shm` counts against
+ * `--memory` and cannot be reclaimed. The limit therefore adds those sizes to
+ * `GIT_BUILDER_MEMORY`, which stays the budget for build processes alone; a
+ * build that fills its workspace hits the tmpfs size limit (ENOSPC), not the
+ * OOM killer. Host RAM is only used for bytes actually written.
+ *
+ * @param {DockerBuildResources} resources
+ * @returns {number}
+ */
+export function buildContainerMemoryBytes(resources) {
+  const processBytes = dockerMemoryBytesWithinCeiling(resources.memory)
+  if (processBytes === null) {
+    throw new RunnerError('BUILD_INPUT_INVALID', 'build resource constraints are invalid', {
+      step: 'build',
+    })
+  }
+  return processBytes + resources.workspaceLimitBytes + BUILD_TMP_TMPFS_BYTES + BUILD_SHM_BYTES
+}
+
 /**
  * Docker CLI argv for the idle build container. The container itself runs only
  * this trusted wait loop; untrusted install/build commands enter later through
@@ -345,11 +372,11 @@ export function dockerRunArguments(spec) {
     '--cap-drop=ALL',
     '--security-opt=no-new-privileges',
     `--pids-limit=${spec.resources.pidsLimit}`,
-    `--memory=${spec.resources.memory}`,
+    `--memory=${buildContainerMemoryBytes(spec.resources)}b`,
     `--cpus=${spec.resources.cpus}`,
     // HOME=/tmp: world-writable sticky tmpfs so the unprivileged build user
     // can write caches (corepack, npm, pnpm) despite the read-only rootfs.
-    '--tmpfs=/tmp:rw,nosuid,nodev,size=134217728,mode=1777',
+    `--tmpfs=/tmp:rw,nosuid,nodev,size=${BUILD_TMP_TMPFS_BYTES},mode=1777`,
     // Docker's inherited /dev/shm default is host-dependent and can be much
     // larger than the traditional 64 MiB. Pin every writable scratch tmpfs to
     // an explicit finite size rather than leaving a second filesystem outside
@@ -1055,7 +1082,16 @@ export class DockerBuildExecutor {
         })
       }
       if (result.code !== 0) {
-        throw new RunnerError('BUILD_FAILED', this.failureDetail(result, 'build'), {
+        // 137 is SIGKILL. With the workspace and scratch tmpfs already added
+        // to the container limit, an OOM kill means the build processes
+        // themselves outgrew GIT_BUILDER_MEMORY; say so instead of leaving a
+        // bare exit code.
+        const detail = this.failureDetail(result, 'build')
+        const message =
+          result.code === 137
+            ? `${detail} (killed, most often by the build memory limit; raise GIT_BUILDER_MEMORY if the build needs more process memory)`
+            : detail
+        throw new RunnerError('BUILD_FAILED', message, {
           step: 'build',
           metadata: { buildLogTail: buildLogTailMetadata(this.logTails(result)) },
         })

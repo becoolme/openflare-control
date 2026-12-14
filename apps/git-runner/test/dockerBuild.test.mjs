@@ -12,6 +12,7 @@ import {
   ARTIFACT_SCAN_EXIT_MISSING,
   artifactScanScript,
   assertBuildContainerSpecIsolated,
+  buildContainerMemoryBytes,
   buildScriptForJob,
   createDockerBuildSpec,
   DockerBuildExecutor,
@@ -113,7 +114,7 @@ test('docker construction uses a per-job sized tmpfs volume instead of writable 
     '--cap-drop=ALL',
     '--security-opt=no-new-privileges',
     '--pids-limit=128',
-    '--memory=512m',
+    `--memory=${512 * 1024 ** 2 + resources.workspaceLimitBytes + 192 * 1024 ** 2}b`,
     '--cpus=1',
     '--log-driver=none',
     '--stop-timeout=5',
@@ -254,8 +255,25 @@ test('build spec rejects memory beyond the 16g ceiling at the container boundary
       { image: 'openflare-git-builder:test', resources: { ...resources, memory } },
       { job: testJob(), repoDir: '/tmp/ofgit-job/repo', artifactDir: '/tmp/ofgit-job/artifact' }
     )
-    assert.ok(dockerRunArguments(spec).includes(`--memory=${memory}`))
+    assert.ok(
+      dockerRunArguments(spec).includes(
+        `--memory=${buildContainerMemoryBytes({ ...resources, memory })}b`
+      )
+    )
+    assert.ok(dockerScannerRunArguments(spec).includes(`--memory=${memory}`))
   }
+})
+
+test('build container memory limit adds the tmpfs workspace and scratch to process memory', () => {
+  const workspaceLimitBytes = 3 * 1024 ** 3
+  assert.equal(
+    buildContainerMemoryBytes({ ...resources, memory: '1g', workspaceLimitBytes }),
+    1024 ** 3 + workspaceLimitBytes + 128 * 1024 ** 2 + 64 * 1024 ** 2
+  )
+  assert.throws(
+    () => buildContainerMemoryBytes({ ...resources, memory: '17g' }),
+    /resource constraints are invalid/
+  )
 })
 
 test('untrusted job values reach docker only as discrete argv entries, never as flags', () => {
@@ -1046,6 +1064,23 @@ test('build timeout is typed and cleanup still runs', async () => {
   assert.equal(
     runner.calls.some((call) => call.args[0] === 'volume' && call.args[1] === 'rm'),
     true
+  )
+})
+
+test('a SIGKILLed build names the process memory limit in its failure', async () => {
+  const runner = fakeDockerRunner({ runResult: { code: 137, stderr: 'Killed' } })
+  await assert.rejects(
+    executorWith(runner).execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => {
+      assert.equal(/** @type {any} */ (error).code, 'BUILD_FAILED')
+      assert.match(/** @type {Error} */ (error).message, /exited with code 137/)
+      assert.match(/** @type {Error} */ (error).message, /GIT_BUILDER_MEMORY/)
+      return true
+    }
   )
 })
 
