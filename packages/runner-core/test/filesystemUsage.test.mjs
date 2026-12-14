@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, open, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,7 +40,7 @@ test('filesystem free space charges an unlinked file while it remains open', asy
   const handle = await open(path, 'w')
   try {
     const before = await sampleFileSystemSpace([root])
-    await handle.writeFile(Buffer.alloc(16 * 1024 * 1024, 1))
+    await handle.writeFile(randomBytes(16 * 1024 * 1024))
     await handle.sync()
     await unlink(path)
     const after = await sampleFileSystemSpace([root])

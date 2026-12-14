@@ -150,6 +150,16 @@ test('filesystem free-space floors still bound shared-filesystem noise', () => {
   assert.equal(
     workspaceUsageWithFileSystemSpace(
       { bytes: 0, entries: 0, exceeded: null },
+      { usedBytes: 1_000, usedInodes: 0 },
+      { freeBytes: 999, freeInodes: 300, filesystems: 1 },
+      { maxBytes: 1_000, maxEntries: 100 }
+    ).exceeded,
+    'filesystem-free-bytes',
+    'the byte floor still applies when the delta itself is within budget'
+  )
+  assert.equal(
+    workspaceUsageWithFileSystemSpace(
+      { bytes: 0, entries: 0, exceeded: null },
       { usedBytes: 1_000, usedInodes: 51 },
       { freeBytes: 2_000, freeInodes: 99, filesystems: 1 },
       { maxBytes: 1_000, maxEntries: 100 }

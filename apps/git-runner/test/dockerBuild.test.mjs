@@ -1,5 +1,8 @@
 import { stageCapture, GIT_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
 import { randomBytes } from 'node:crypto'
+import { mkdir, mkdtemp, open, rm, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { inspect } from 'node:util'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -360,6 +363,55 @@ test('executor rejects hidden workspace growth that only filesystem counters can
     ['rm', 'network', 'network', 'run', 'rm', 'network'],
     'cleanup still runs after the final accounting rejects the build'
   )
+})
+
+test('executor rejects a real unlinked file still charged through an open descriptor', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-hidden-open-'))
+  const repoDir = join(root, 'repo')
+  const artifactDir = join(root, 'artifact')
+  await mkdir(repoDir)
+  await mkdir(artifactDir)
+  const hiddenPath = join(repoDir, 'hidden-write')
+  const workspaceLimitBytes = 2 * 1024 * 1024
+  /** @type {{ handle: Awaited<ReturnType<typeof open>> | null }} */
+  const hidden = { handle: null }
+  const runner = fakeDockerRunner({
+    onRun: async () => {
+      hidden.handle = await open(hiddenPath, 'w')
+      await hidden.handle.writeFile(randomBytes(8 * 1024 * 1024))
+      await hidden.handle.sync()
+      await unlink(hiddenPath)
+      // Keep the descriptor open after the simulated build command exits. The
+      // directory walk can no longer see the file, but its blocks are still
+      // allocated on the shared filesystem.
+    },
+  })
+  const executor = new DockerBuildExecutor({
+    processRunner: runner,
+    image: 'openflare-git-builder:test',
+    resources: { ...resources, workspaceLimitBytes },
+    redactor: new Redactor(),
+    hostEnv: { PATH: '/usr/bin' },
+    chown: async () => {},
+    workspaceMonitorIntervalMs: 60_000,
+  })
+  try {
+    await assert.rejects(
+      executor.execute({
+        job: testJob(),
+        repoDir,
+        artifactDir,
+      }),
+      (error) =>
+        error instanceof Error &&
+        /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED' &&
+        /filesystem-accounted byte budget/.test(error.message)
+    )
+    assert.notEqual(hidden.handle, null, 'the fixture really holds the unlinked file open')
+  } finally {
+    await hidden.handle?.close().catch(() => {})
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('executor charges pre-build workspace and later filesystem growth against one budget', async () => {
