@@ -38,13 +38,32 @@ export class TailHub {
   constructor(private readonly opts: { now?: () => number; fastDrainTtlMs?: number } = {}) {}
 
   publish(records: readonly WrittenLogRecord[]): void {
+    let failures = 0
+    let lastError: unknown = null
     for (const record of records) {
       for (const subscription of this.subscriptions) {
         if (tailMatches(subscription, record)) {
           this.mark(record.workerId)
-          subscription.send(record)
+          try {
+            subscription.send(record)
+          } catch (error) {
+            // One dead subscriber (a closed SSE stream, a throwing sink) must
+            // not abort delivery to the rest or fail the ingest that already
+            // committed the batch. Keep the subscription: it may recover.
+            // ignore: counted here and reported once per publish batch below
+            failures++
+            lastError = error
+          }
         }
       }
+    }
+    // One line per batch: a subscriber that throws on every record would
+    // otherwise flood the log with one warning per record.
+    if (failures) {
+      console.warn('[openflare-plane] log tail subscriber failed', {
+        deliveries: failures,
+        error: lastError instanceof Error ? lastError.message : String(lastError),
+      })
     }
   }
 

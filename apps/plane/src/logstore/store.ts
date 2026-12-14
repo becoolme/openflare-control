@@ -86,6 +86,13 @@ export const LOG_CURSOR_PATTERN = /^\d{4}-\d{2}-\d{2}:\d+$/
  * distinct group values exceed the caps below.
  */
 export const MAX_AGGREGATION_WINDOW_MS = 7 * DAY_MS
+/**
+ * Look-back applied to a page query that carries no `since` bound. A missing
+ * bound used to mean "every retained day file", so one search with a rare
+ * term scanned the whole retention window synchronously on the event loop and
+ * stalled ingest for the duration of the scan.
+ */
+export const DEFAULT_LOG_QUERY_WINDOW_MS = DAY_MS
 export const MAX_STATS_BUCKETS = 10_000
 export const MAX_STATS_GROUPS = 1_000
 export const MAX_STATS_ROWS = 100_000
@@ -359,6 +366,26 @@ export class LogStore {
     }
   }
 
+  /**
+   * Bound a page query to a fixed look-back window before any day file is
+   * opened. A caller that omits `since` (the `/logs` handler used to pass it
+   * straight through) would otherwise scan every retained day synchronously
+   * and stall ingest; a window wider than MAX_AGGREGATION_WINDOW_MS is
+   * refused for the same reason. The window is measured from `until` so a
+   * caller paging back from an explicit upper bound keeps its width.
+   */
+  private boundQueryWindow(q: LogQueryInput): LogQueryInput {
+    const now = this.opts.now?.() ?? Date.now()
+    const until = q.until ?? now
+    const since = q.since ?? until - DEFAULT_LOG_QUERY_WINDOW_MS
+    if (until - since > MAX_AGGREGATION_WINDOW_MS) {
+      throw new LogWhereError(
+        `log query window exceeds the maximum of ${MAX_AGGREGATION_WINDOW_MS / DAY_MS} days`
+      )
+    }
+    return { ...q, since, until }
+  }
+
   updatePolicy(policy: {
     clientIpMode?: ClientIpMode
     requestBodyMode?: RequestBodyMode
@@ -551,7 +578,8 @@ export class LogStore {
     return row ? { ...parts, tsMs: row.ts_ms } : null
   }
 
-  query(q: LogQueryInput): LogPage {
+  query(input: LogQueryInput): LogPage {
+    const q = this.boundQueryWindow(input)
     const direction = q.after ? 'asc' : 'desc'
     const filter = compileFilters(q)
     const cursor = this.cursorRow(direction === 'asc' ? q.after : q.before)
@@ -838,8 +866,12 @@ export class LogStore {
 
   fieldKeys(q: Omit<LogQueryInput, 'limit'> & { hours: number; sample?: number }): string[] {
     const sample = Math.max(1, Math.min(q.sample ?? 10_000, 10_000))
-    const since = q.since ?? (this.opts.now?.() ?? Date.now()) - q.hours * 60 * 60 * 1000
-    const rows = this.query({ ...q, since, limit: sample }).logs
+    const now = this.opts.now?.() ?? Date.now()
+    const since = q.since ?? now - q.hours * 60 * 60 * 1000
+    // Pin `until` to the same clock reading as `since`: the default window is
+    // derived from it, and two separate `now()` calls would push a maximum
+    // `hours` look-back past the query window bound.
+    const rows = this.query({ ...q, since, until: q.until ?? now, limit: sample }).logs
     const keys = new Set<string>()
     const walk = (value: unknown, prefix: string, depth: number) => {
       if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 2) return
@@ -894,9 +926,16 @@ export class LogStore {
     }
     let after = kept.reduce((sum, file) => sum + file.bytes, 0)
     let trimmed = false
+    const currentDay = dayForTs(now)
     if (maxBytes > 0 && after > maxBytes) {
       for (const file of kept) {
         if (after <= maxBytes) break
+        // The current day holds every log ingested today, including batches
+        // the cell already saw acknowledged. Deleting it would erase live
+        // tenant data and let the next write recreate an empty file that
+        // maintenance deletes again. A single noisy day over the cap is
+        // reported instead of trimmed.
+        if (file.day === currentDay) continue
         remove(file.day)
         after -= file.bytes
         trimmed = true
@@ -907,6 +946,7 @@ export class LogStore {
       bytesBefore: before,
       bytesAfter: after,
       trimmedForSize: trimmed,
+      currentDayOverCap: maxBytes > 0 && after > maxBytes,
     }
   }
 

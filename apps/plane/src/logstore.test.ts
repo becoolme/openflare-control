@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { applyClientIpMode } from './logstore/clientIp.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
 import {
@@ -127,6 +127,33 @@ describe('LogStore', () => {
       expect(first.nextCursor).toMatch(/^\d{4}-\d{2}-\d{2}:\d+$/)
       const second = f.store.query({ teamIds: ['team-a'], limit: 10, before: first.nextCursor! })
       expect(second.logs.map((row) => row.seq)).toEqual([1])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('bounds a query without a since to the default window and refuses a wider one', () => {
+    const f = fixture({ retentionDays: 0 })
+    try {
+      f.store.writeBatch('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: now - 3 * DAY, message: 'old' }),
+        record({ seq: 2, tsMs: now, message: 'today' }),
+      ])
+      // No `since`: only the default 24-hour look-back is scanned, so one
+      // search cannot walk every retained day file on the event loop.
+      expect(f.store.query({ teamIds: ['team-a'], limit: 10 }).logs.map((row) => row.seq)).toEqual([
+        2,
+      ])
+      // An explicit narrow window still reaches an older day.
+      expect(
+        f.store
+          .query({ teamIds: ['team-a'], since: now - 4 * DAY, until: now - 2 * DAY, limit: 10 })
+          .logs.map((row) => row.seq)
+      ).toEqual([1])
+      // A window wider than the aggregation cap is refused before any scan.
+      expect(() => f.store.query({ teamIds: ['team-a'], since: now - 8 * DAY, limit: 10 })).toThrow(
+        LogWhereError
+      )
     } finally {
       f.cleanup()
     }
@@ -515,7 +542,7 @@ describe('LogStore', () => {
     }
   })
 
-  it('deletes expired and over-cap UTC day files', () => {
+  it('deletes expired day files but never size-trims the current day', () => {
     // Write with retention disabled, then maintain with a 7-day window: the
     // ingest bound now refuses records that are already expired, so the
     // expired file has to be seeded the way a pre-existing deployment would
@@ -531,18 +558,42 @@ describe('LogStore', () => {
       expect(report.deletedFiles).toBeGreaterThanOrEqual(1)
       expect(dayForTs(now - 9 * DAY) < dayForTs(now - 7 * DAY)).toBe(true)
       const remaining = f.store
-        .query({ teamIds: ['team-a'], limit: 10 })
+        .query({ teamIds: ['team-a'], since: now - 7 * DAY, limit: 10 })
         .logs.map((row) => row.seq)
         .sort()
       expect(remaining).toEqual([2, 3])
 
+      // A day file over the size cap is deleted, but the current day is
+      // spared: its rows include logs the plane already acknowledged.
       const capped = fixture({ retentionDays: 0, maxBytes: 1 })
       try {
         capped.store.writeBatch('cell-a', 'boot-1', [record({ seq: 1 })])
         const capReport = capped.store.maintain()
-        expect(capReport.trimmedForSize).toBe(true)
+        expect(capReport.trimmedForSize).toBe(false)
+        expect(capReport.currentDayOverCap).toBe(true)
+        expect(
+          capped.store.query({ teamIds: ['team-a'], limit: 10 }).logs.map((row) => row.seq)
+        ).toEqual([1])
       } finally {
         capped.cleanup()
+      }
+
+      const mixed = fixture({ retentionDays: 0, maxBytes: 1 })
+      try {
+        mixed.store.writeBatch('cell-a', 'boot-1', [
+          record({ seq: 1, tsMs: now - DAY, message: 'yesterday' }),
+          record({ seq: 2, tsMs: now, message: 'today' }),
+        ])
+        const mixedReport = mixed.store.maintain()
+        expect(mixedReport.trimmedForSize).toBe(true)
+        expect(mixedReport.currentDayOverCap).toBe(true)
+        expect(
+          mixed.store
+            .query({ teamIds: ['team-a'], since: now - 2 * DAY, limit: 10 })
+            .logs.map((row) => row.seq)
+        ).toEqual([2])
+      } finally {
+        mixed.cleanup()
       }
     } finally {
       f.cleanup()
@@ -834,6 +885,43 @@ describe('push parsing and tail hub', () => {
     unsubscribe()
     current += 1001
     expect(hub.fastDrain()).toEqual([])
+  })
+
+  it('isolates a failing tail subscriber from the rest of the fanout', () => {
+    const hub = new TailHub({ now: () => now })
+    const seen: string[] = []
+    hub.subscribe({ teamIds: ['team-a'] }, () => {
+      throw new Error('subscriber gone')
+    })
+    hub.subscribe({ teamIds: ['team-a'] }, (row) => seen.push(row.id))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      hub.publish([
+        {
+          ...record(),
+          id: '2026-01-10:1',
+          rowId: 1,
+          day: '2026-01-10',
+          cellId: 'cell-a',
+          trigger: null,
+          method: null,
+          url: null,
+          cpuMs: null,
+          wallMs: null,
+          scriptVersion: null,
+          clientIp: null,
+          country: null,
+          asn: null,
+        },
+      ])
+      expect(seen).toEqual(['2026-01-10:1'])
+      // One warning for the batch, not one per failed delivery.
+      expect(warn.mock.calls.filter((call) => String(call[0]).includes('subscriber'))).toHaveLength(
+        1
+      )
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('parses the request body kill switch from the environment', () => {
