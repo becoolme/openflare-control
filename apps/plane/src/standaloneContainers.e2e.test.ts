@@ -2394,6 +2394,21 @@ maybe('standalone containers e2e', () => {
         cli: "mariadb -h tpl-mariadb.internal -P 3306 -u root -p'***' app",
       },
     })
+    expect((await call('POST', `${base}/tpl-mariadb/secrets/MARIADB_PASSWORD/reveal`)).status).toBe(
+      404
+    )
+    const legacyReveal = await call(
+      'POST',
+      `${base}/tpl-mariadb/secrets/MARIADB_ROOT_PASSWORD/reveal`
+    )
+    expect(legacyReveal.status).toBe(200)
+    expect(legacyReveal.body.data).toMatchObject({
+      name: 'MARIADB_ROOT_PASSWORD',
+      value: mariadbPw,
+      connection: {
+        internal: `mysql://root:${mariadbPw}@tpl-mariadb.internal:3306/app`,
+      },
+    })
 
     const mongo = await call('POST', base, {
       name: 'tpl-mongo',
