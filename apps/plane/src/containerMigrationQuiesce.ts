@@ -613,6 +613,11 @@ async function executeQuiesce(
       'MIGRATION_SOURCE_INCAPABLE',
       'the source cell lacks capability: containerVolumeBackup'
     )
+  if (evidence.volumes.length > 0 && caps.containerStoppedVolumeArchive !== true)
+    return conflictResult(
+      'MIGRATION_SOURCE_INCAPABLE',
+      'the source cell lacks capability: containerStoppedVolumeArchive'
+    )
 
   const stopped = await ensureSourceStopped(deps.pool, migration)
   if (stopped.kind === 'result') return stopped.result

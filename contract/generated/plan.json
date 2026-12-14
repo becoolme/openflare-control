@@ -2605,7 +2605,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers)."
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest, and covers legacy-deployment refusal, target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers), and source-cell stopped-volume archive capability refusal for volume-bearing migrations."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
@@ -9934,7 +9934,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs), verifies that a stopped container on a cell without containerStoppedVolumeArchive is refused before a backup row or cell op exists, and verifies that the same backup is accepted once the cell reports that capability."
         },
         {
           "operation": "backups.volumes.history",
@@ -351814,6 +351814,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "bb8587ed00a8b0614e5a0525de88eb98afdceed40ad9fde4edcbf18a15f4e1a3",
-  "planDigest": "2fa6e455bcb861a3b644bb28e2e893045e5e2229460377ed2d793fe545e7b9c7"
+  "definitionsDigest": "75a28458019396d3dad49872d90898de06fb40da86f38947a76042b51404ebd1",
+  "planDigest": "b142e5b3ece888d2b4832e290abafe87fd6d9c8c18826fa50c1517f76fd4255a"
 }

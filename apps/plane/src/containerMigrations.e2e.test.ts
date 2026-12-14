@@ -62,6 +62,7 @@ maybe('container migration management API e2e', () => {
   const source = `mig538-src-${suffix}`
   const target = `mig538-tgt-${suffix}`
   const otherTarget = `mig538-other-${suffix}`
+  const noArchive = `mig538-noarchive-${suffix}`
   const bare = `mig538-bare-${suffix}`
   const noTcp = `mig538-notcp-${suffix}`
   const noPublic = `mig538-nopub-${suffix}`
@@ -97,9 +98,11 @@ maybe('container migration management API e2e', () => {
       volume?: boolean
       verifiedHostname?: boolean
       corruptSnapshot?: boolean
+      sourceCell?: string
     } = {}
   ): Promise<Fixture> {
     counter += 1
+    const sourceCell = opts.sourceCell ?? source
     const name = `migapp${counter}`
     const containerId = `ctr_mig538_${suffix}_${counter}`
     const deploymentId = `dep_mig538_${suffix}_${counter}`
@@ -125,7 +128,7 @@ maybe('container migration management API e2e', () => {
     await pool.query(
       `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, active_deployment_id)
        values ($1,$2,$3,$4,$5,$6)`,
-      [containerId, team, source, environment, name, deploymentId]
+      [containerId, team, sourceCell, environment, name, deploymentId]
     )
     if (frozen) {
       await pool.query(
@@ -157,14 +160,14 @@ maybe('container migration management API e2e', () => {
       `insert into plane_container_runtime
          (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, observed_at)
        values ($1,$2,$3,1,1,now())`,
-      [containerId, source, deploymentId]
+      [containerId, sourceCell, deploymentId]
     )
     if (opts.publicPort) {
       await pool.query(
         `insert into plane_container_public_ports
            (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by)
          values ($1,$2,$3,'db',$4,$5::jsonb,'migration-test')`,
-        [source, team, containerId, 21000 + counter, JSON.stringify(['203.0.113.0/24'])]
+        [sourceCell, team, containerId, 21000 + counter, JSON.stringify(['203.0.113.0/24'])]
       )
     }
     if (opts.verifiedHostname) {
@@ -185,7 +188,7 @@ maybe('container migration management API e2e', () => {
       deploymentId,
       spec,
       snapshotId,
-      path: `/api/v1/cells/${source}/teams/${team}/containers/${name}`,
+      path: `/api/v1/cells/${sourceCell}/teams/${team}/containers/${name}`,
     }
   }
 
@@ -235,17 +238,26 @@ maybe('container migration management API e2e', () => {
     await addCell(source, {
       standaloneContainers: true,
       containerTcpPorts: true,
+      containerVolumeBackup: true,
+      containerStoppedVolumeArchive: true,
       ...publicTcp('192.0.2.10'),
     })
     await addCell(target, {
       standaloneContainers: true,
       containerTcpPorts: true,
+      containerExec: true,
       ...publicTcp('192.0.2.20'),
     })
     await addCell(otherTarget, {
       standaloneContainers: true,
       containerTcpPorts: true,
       ...publicTcp('192.0.2.30'),
+    })
+    await addCell(noArchive, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      containerVolumeBackup: true,
+      ...publicTcp('192.0.2.35'),
     })
     await addCell(bare, { standaloneContainers: false })
     await addCell(noTcp, { standaloneContainers: true })
@@ -450,6 +462,30 @@ maybe('container migration management API e2e', () => {
     const volumeRes = await createMigration(volumeFixture, noPublic, 't-noexec')
     expect(volumeRes.status).toBe(409)
     expect(volumeRes.body.error.code).toBe('OF_CONTAINER_EXEC_UNSUPPORTED')
+  })
+
+  it('refuses volume migration creation without the stopped-volume archive capability', async () => {
+    const volumeFixture = await makeContainer({ volume: true, sourceCell: noArchive })
+    const refused = await createMigration(volumeFixture, target, 't-no-stopped-archive')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe(
+      'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
+    )
+    expect(refused.body.error.message).toContain('containerStoppedVolumeArchive')
+    expect(refused.body.error.message).toContain('while the source container is stopped')
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [volumeFixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+
+    const noVolume = await makeContainer({ sourceCell: noArchive })
+    const noVolumeRes = await createMigration(noVolume, target, 't-noarchive-no-volume')
+    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(201)
+
+    const capable = await makeContainer({ volume: true })
+    const accepted = await createMigration(capable, target, 't-stopped-archive-capable')
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
   })
 
   it('requires an edge endpoint when verified hostnames exist, and a free target name', async () => {

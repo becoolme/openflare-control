@@ -1955,7 +1955,9 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/backups/volumes/:volumeId/run': {
     summary: 'Back up a container volume now',
     description:
-      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / `_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
+      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / ' +
+      '`_STOPPED_UNSUPPORTED` (the container is stopped and the cell lacks containerStoppedVolumeArchive) / ' +
+      '`_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
     body: volumeBackupRunInput,
     bodyOptional: true,
     status: 202,
@@ -3588,7 +3590,10 @@ export const contracts: Record<string, OperationContract> = {
       '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
       'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
       'registered edge endpoint when verified hostnames exist, ' +
-      'and have no same-name container or source service-binding consumer. The rollback planner must ' +
+      'and have no same-name container or source service-binding consumer. When the frozen spec has ' +
+      'volumes, the source cell must report `containerStoppedVolumeArchive`; otherwise planning answers ' +
+      '409 `OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED` before a migration row exists. ' +
+      'The rollback planner must ' +
       'prove the frozen image can be re-pulled or rebuilt for the target and that the source container ' +
       'is still present for an in-place restore; otherwise planning answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +

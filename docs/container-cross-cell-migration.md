@@ -424,7 +424,8 @@ after success returns the recorded result; it never executes the side effect aga
 
 1. Validate target cell existence, `ACTIVE` status, capabilities, and compatibility. If the
    container has verified route-enabled hostnames, the target must already have at least one
-   registered edge endpoint.
+   registered edge endpoint. A container with volumes is planned only when the source cell reports
+   `containerStoppedVolumeArchive`; otherwise creation is refused before a migration row exists.
 2. Prove with the rollback planner that the frozen version can still run where it is about to
    go — a cached redeploy, a registry re-pull of the pinned digest, or a rebuild from the
    recorded source commit — and that the source container is still present for the in-place

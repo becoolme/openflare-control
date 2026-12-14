@@ -664,6 +664,39 @@ maybe('container volume backups e2e', () => {
     expect(busy.status).toBe(409)
     expect(busy.body.error.code).toBe('OF_VOLUME_BACKUP_BUSY')
 
+    await seedVolume({ containerId: 'ctr_stopped', volumeId: 'vol_stopped' })
+    await pool.query(
+      `update plane_containers set status='STOPPED' where container_id='ctr_stopped'`
+    )
+    const stopped = await call('POST', '/api/v1/backups/volumes/vol_stopped/run')
+    expect(stopped.status).toBe(409)
+    expect(stopped.body.error.code).toBe('OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED')
+    expect(stopped.body.error.message).toContain('stopped containers')
+    expect(stopped.body.error.message).toContain('containerStoppedVolumeArchive')
+    const notMinted = await pool.query(
+      `select
+         (select count(*)::int from plane_volume_backups where volume_id='vol_stopped') as backups,
+         (select count(*)::int from plane_cell_ops where resource_key='vol_stopped') as ops`
+    )
+    expect(notMinted.rows[0]).toEqual({ backups: 0, ops: 0 })
+
+    await pool.query(
+      `update plane_cells set capabilities=capabilities || '{"containerStoppedVolumeArchive":true}'::jsonb
+        where cell_id=$1`,
+      [CELL]
+    )
+    try {
+      const allowed = await call('POST', '/api/v1/backups/volumes/vol_stopped/run')
+      expect(allowed.status).toBe(202)
+      expect(allowed.body.data.backup).toMatchObject({ status: 'PENDING', kind: 'manual' })
+    } finally {
+      await pool.query(
+        `update plane_cells set capabilities=capabilities - 'containerStoppedVolumeArchive'
+          where cell_id=$1`,
+        [CELL]
+      )
+    }
+
     await pool.query(`update plane_backup_destinations set enabled=false`)
     const noDest = await call('POST', '/api/v1/backups/volumes/vol_app/run')
     expect(noDest.status).toBe(409)

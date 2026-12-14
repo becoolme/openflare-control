@@ -125,6 +125,12 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * both cell-controller and of-container-runner support it; the plane
    * refuses to mint a volume backup op onto a cell without it. */
   'containerVolumeBackup',
+  /** A `CONTAINER_VOLUME_BACKUP` op can archive a volume whose owning
+   * standalone container is stopped and has no business instance, without
+   * starting that business process. Until the runtime reports this bit the
+   * plane must refuse stopped-volume backups up front: the older archive
+   * path requires a running instance. */
+  'containerStoppedVolumeArchive',
   /** `CONTAINER_EXEC` mediated read-only fixed-template ops execute on this cell. */
   'containerExec',
   /** `CONTAINER_VOLUME_RESTORE` staged prepare/apply ops execute on this cell. */
