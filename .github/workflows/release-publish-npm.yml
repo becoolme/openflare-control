@@ -14,9 +14,15 @@ name: Release openflare-control publish
 # that does not pass the environment's protection rules.
 on:
   workflow_call:
+    # Optional on purpose. The publish job declares `environment:
+    # release-publish`, and GitHub resolves an environment secret in a
+    # reusable workflow's job ahead of any value the caller passes. The
+    # caller's own `secrets.NPM_TOKEN` is empty once the repository-level
+    # copy is deleted (the caller job has no environment), so `required:
+    # true` could reject the call before the environment secret is used.
     secrets:
       NPM_TOKEN:
-        required: true
+        required: false
 
 permissions:
   contents: read

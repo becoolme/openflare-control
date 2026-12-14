@@ -40,8 +40,8 @@ test('npm dispatcher calls the publish workflow pinned to main', () => {
   )
   assert.equal(
     workflow.on?.workflow_call?.secrets?.NPM_TOKEN?.required,
-    true,
-    'the reusable workflow must declare the NPM_TOKEN secret it receives'
+    false,
+    'the reusable workflow must declare NPM_TOKEN as optional: the release-publish environment secret supplies it, and the caller value is empty once the repository copy is deleted'
   )
 })
 

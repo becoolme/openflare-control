@@ -227,7 +227,7 @@ function checkNpm(npm, npmPublish) {
   assert.equal(
     npm.jobs.publish.secrets?.NPM_TOKEN,
     '${{ secrets.NPM_TOKEN }}',
-    'npm dispatcher must pass NPM_TOKEN by name to the reusable publish workflow (environment secrets resolve empty unless passed)'
+    'npm dispatcher must pass NPM_TOKEN by name to the reusable publish workflow, never secrets: inherit'
   )
   assert.notEqual(
     npm.jobs.publish.secrets,
