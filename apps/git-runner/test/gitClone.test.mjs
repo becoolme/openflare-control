@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   gitBaseEnvironment,
   GitCloner,
@@ -13,7 +16,7 @@ import {
   stageCapture,
   Redactor,
 } from 'openflare-runner-core'
-import { testCommitSha, testInstallationToken } from './helpers.mjs'
+import { fakeCloneWorkspaceBudget, testCommitSha, testInstallationToken } from './helpers.mjs'
 
 const publicDnsLookup = async () => [{ address: '93.184.216.34', family: 4 }]
 
@@ -78,6 +81,7 @@ function fakeGitRunner(options = {}) {
  * @param {import('openflare-runner-core').RecordOutput} [recordOutput] */
 async function cloneWith(runner, redactor = new Redactor(), recordOutput) {
   const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
     processRunner: runner,
     timeoutMs: 1000,
     redactor,
@@ -101,6 +105,23 @@ async function cloneWith(runner, redactor = new Redactor(), recordOutput) {
     },
   })
   return cloner
+}
+
+/**
+ * @param {string} [destination]
+ * @param {string} [homeDir]
+ * @returns {Parameters<GitCloner['cloneExactCommit']>[0]}
+ */
+function cloneInput(destination = '/tmp/job/repo', homeDir = '/tmp/job/home') {
+  return {
+    owner: 'octo-org',
+    repo: 'worker-repo',
+    commitSha: testCommitSha,
+    destination,
+    homeDir,
+    installationToken: testInstallationToken,
+    hostEnv: { PATH: '/usr/bin:/bin' },
+  }
 }
 
 test('clone uses exact-sha fetch, shell-free argv, ephemeral auth env, and no credential remote', async () => {
@@ -212,6 +233,7 @@ test('clone refuses a forge hostname resolving to loopback or metadata before gi
   for (const address of ['127.0.0.1', '169.254.169.254']) {
     const runner = fakeGitRunner()
     const cloner = new GitCloner({
+      ...fakeCloneWorkspaceBudget(),
       processRunner: runner,
       readFileImpl: async () => '[core]\n',
       dnsLookup: async () => [{ address, family: 4 }],
@@ -246,6 +268,7 @@ test('clone resolves the forge host once and pins the vetted address for connect
   const runner = fakeGitRunner()
   let lookups = 0
   const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
     processRunner: runner,
     readFileImpl: async () => '[core]\n',
     dnsLookup: async () => {
@@ -290,6 +313,7 @@ test('clone resolves the forge host once and pins the vetted address for connect
 test('a provider-supplied curloptResolve entry cannot override the vetted pin', async () => {
   const runner = fakeGitRunner()
   const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
     processRunner: runner,
     readFileImpl: async () => '[core]\n',
     dnsLookup: publicDnsLookup,
@@ -379,6 +403,309 @@ test('clone shutdown abort is typed distinctly from clone failure', async () => 
   }
 })
 
+test('runner shutdown propagates through the clone budget cancellation signal', async () => {
+  const inputAbort = new AbortController()
+  /** @type {() => void} */
+  let markFetchStarted = () => {}
+  const fetchStarted = new Promise((resolve) => {
+    markFetchStarted = () => resolve(undefined)
+  })
+  /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
+  const calls = []
+  const runner = {
+    calls,
+    /** @param {string} command @param {readonly string[]} args @param {Record<string, unknown>} [runOptions] */
+    async run(command, args, runOptions = {}) {
+      calls.push({ command, args, options: runOptions })
+      if (args.includes('fetch')) {
+        markFetchStarted()
+        return await new Promise((resolve) => {
+          const timer = setTimeout(
+            () =>
+              resolve({
+                code: 0,
+                signal: null,
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                aborted: false,
+                outputTruncated: false,
+              }),
+            100
+          )
+          const signal = /** @type {AbortSignal | undefined} */ (runOptions.signal)
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer)
+              resolve({
+                code: null,
+                signal: 'SIGTERM',
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                aborted: true,
+                outputTruncated: false,
+              })
+            },
+            { once: true }
+          )
+        })
+      }
+      return {
+        code: 0,
+        signal: null,
+        stdout: args.includes('rev-parse') ? `${testCommitSha}\n` : '',
+        stderr: '',
+        timedOut: false,
+        aborted: false,
+        outputTruncated: false,
+      }
+    },
+  }
+  const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+    workspaceMonitorIntervalMs: 500,
+  })
+
+  const pending = cloner.cloneExactCommit({ ...cloneInput(), signal: inputAbort.signal })
+  await fetchStarted
+  inputAbort.abort()
+  const error = await pending.then(
+    () => null,
+    (failure) => failure
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_CANCELED')
+  const fetchCall = calls.find((call) => call.args.includes('fetch'))
+  const fetchSignal = /** @type {AbortSignal | undefined} */ (fetchCall?.options.signal)
+  assert.equal(fetchSignal?.aborted, true)
+  assert.equal(
+    calls.some((call) => call.args.includes('checkout')),
+    false,
+    'cancellation stops the remaining clone steps'
+  )
+})
+
+test('clone budget preflight covers repo plus home before any git process runs', async () => {
+  const runner = fakeGitRunner()
+  const limits = { maxBytes: 1024, maxEntries: 20 }
+  /** @type {readonly string[] | null} */
+  let measuredRoots = null
+  const cloner = new GitCloner({
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+    workspaceLimits: limits,
+    measureWorkspace: async (roots) => {
+      measuredRoots ??= roots
+      return { bytes: limits.maxBytes + 1, entries: 2, exceeded: 'bytes' }
+    },
+  })
+
+  const error = await cloner.cloneExactCommit(cloneInput()).then(
+    () => null,
+    (failure) => failure
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_LIMIT_EXCEEDED')
+  assert.deepEqual(measuredRoots, ['/tmp/job/repo', '/tmp/job/home'])
+  assert.equal(runner.calls.length, 0, 'an over-budget workspace never starts git')
+  assert.equal(
+    String(/** @type {{ message?: string }} */ (error).message).includes('/tmp/job'),
+    false
+  )
+})
+
+test('clone filesystem measurement failure fails closed before any git process runs', async () => {
+  const runner = fakeGitRunner()
+  const cloner = new GitCloner({
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+    workspaceLimits: { maxBytes: 1024, maxEntries: 20 },
+    sampleFilesystem: async () => {
+      throw new Error('statfs unavailable')
+    },
+  })
+
+  const error = await cloner.cloneExactCommit(cloneInput()).then(
+    () => null,
+    (failure) => failure
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_INFRASTRUCTURE_FAILED')
+  assert.equal(runner.calls.length, 0)
+})
+
+test('clone workspace watcher aborts an in-flight git child on a budget breach', async () => {
+  const limits = { maxBytes: 1024, maxEntries: 20 }
+  /** @type {() => void} */
+  let markFetchStarted = () => {}
+  const fetchStarted = new Promise((resolve) => {
+    markFetchStarted = () => resolve(undefined)
+  })
+  /** @type {readonly string[] | null} */
+  let measuredRoots = null
+  let measurements = 0
+  /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
+  const calls = []
+  const runner = {
+    calls,
+    /** @param {string} command @param {readonly string[]} args @param {Record<string, unknown>} [runOptions] */
+    async run(command, args, runOptions = {}) {
+      calls.push({ command, args, options: runOptions })
+      if (args.includes('fetch')) {
+        markFetchStarted()
+        return await new Promise((resolve) => {
+          const success = {
+            code: 0,
+            signal: null,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            aborted: false,
+            outputTruncated: false,
+          }
+          const timer = setTimeout(() => resolve(success), 100)
+          const signal = /** @type {AbortSignal | undefined} */ (runOptions.signal)
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer)
+              resolve({
+                code: null,
+                signal: 'SIGTERM',
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                aborted: true,
+                outputTruncated: false,
+              })
+            },
+            { once: true }
+          )
+        })
+      }
+      return {
+        code: 0,
+        signal: null,
+        stdout: args.includes('rev-parse') ? `${testCommitSha}\n` : '',
+        stderr: '',
+        timedOut: false,
+        aborted: false,
+        outputTruncated: false,
+      }
+    },
+  }
+  const cloner = new GitCloner({
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+    workspaceLimits: limits,
+    workspaceMonitorIntervalMs: 1,
+    measureWorkspace: async (roots) => {
+      measuredRoots ??= roots
+      measurements += 1
+      if (measurements === 1) return { bytes: 0, entries: 0, exceeded: null }
+      await fetchStarted
+      return { bytes: limits.maxBytes + 1, entries: 1, exceeded: 'bytes' }
+    },
+    sampleFilesystem: async () => ({
+      freeBytes: limits.maxBytes * 3,
+      freeInodes: limits.maxEntries * 3,
+      filesystems: 1,
+    }),
+  })
+
+  const error = await cloner.cloneExactCommit(cloneInput()).then(
+    () => null,
+    (failure) => failure
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_LIMIT_EXCEEDED')
+  const fetchCall = calls.find((call) => call.args.includes('fetch'))
+  assert.ok(fetchCall)
+  const fetchSignal = /** @type {AbortSignal | undefined} */ (fetchCall.options.signal)
+  assert.equal(fetchSignal?.aborted, true, 'the budget breach aborts the git process group')
+  assert.equal(
+    calls.some((call) => call.args.includes('checkout')),
+    false,
+    'the budget breach stops the remaining clone steps'
+  )
+  assert.deepEqual(measuredRoots, ['/tmp/job/repo', '/tmp/job/home'])
+})
+
+test('clone budget uses filesystem allocation since the pre-clone baseline', async () => {
+  const limits = { maxBytes: 1024, maxEntries: 20 }
+  let filesystemSamples = 0
+  const cloner = new GitCloner({
+    processRunner: fakeGitRunner(),
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+    workspaceLimits: limits,
+    workspaceMonitorIntervalMs: 500,
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => {
+      filesystemSamples += 1
+      return {
+        freeBytes: filesystemSamples === 1 ? limits.maxBytes * 3 : limits.maxBytes,
+        freeInodes: limits.maxEntries * 3,
+        filesystems: 1,
+      }
+    },
+  })
+
+  const error = await cloner.cloneExactCommit(cloneInput()).then(
+    () => null,
+    (failure) => failure
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_LIMIT_EXCEEDED')
+  const metadata = /** @type {{ workspaceBudget?: { dimension?: string } }} */ (
+    /** @type {{ metadata?: Record<string, unknown> }} */ (error).metadata
+  )
+  assert.equal(
+    metadata.workspaceBudget?.dimension,
+    'filesystem-bytes',
+    'usage hidden from the directory walk is still charged'
+  )
+  assert.equal(filesystemSamples, 2, 'preflight and final measurement are the only samples')
+})
+
+test('clone final measurement rejects real checkout bytes written before the first sample', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-clone-budget-'))
+  t.after(async () => rm(root, { recursive: true, force: true }))
+  const repoDir = join(root, 'repo')
+  const homeDir = join(root, 'home')
+  await mkdir(repoDir)
+  await mkdir(homeDir)
+  const baseRunner = fakeGitRunner()
+  const runner = {
+    calls: baseRunner.calls,
+    /** @param {string} command @param {readonly string[]} args @param {Record<string, unknown>} [runOptions] */
+    async run(command, args, runOptions = {}) {
+      if (args.includes('fetch')) await writeFile(join(repoDir, 'large.bin'), 'x'.repeat(2048))
+      return baseRunner.run(command, args, runOptions)
+    },
+  }
+  const cloner = new GitCloner({
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+    workspaceLimits: { maxBytes: 1024, maxEntries: 100 },
+    workspaceMonitorIntervalMs: 500,
+  })
+
+  const error = await cloner.cloneExactCommit(cloneInput(repoDir, homeDir)).then(
+    () => null,
+    (failure) => failure
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_LIMIT_EXCEEDED')
+  const metadata = /** @type {{ workspaceBudget?: { dimension?: string } }} */ (
+    /** @type {{ metadata?: Record<string, unknown> }} */ (error).metadata
+  )
+  assert.equal(metadata.workspaceBudget?.dimension, 'bytes')
+})
+
 test('checkout verification requires the exact webhook commit', async () => {
   const runner = fakeGitRunner({ revParse: 'f'.repeat(40) })
   try {
@@ -392,6 +719,7 @@ test('checkout verification requires the exact webhook commit', async () => {
 test('credential material or extraheader persisted in .git/config fails closed', async () => {
   const runner = fakeGitRunner()
   const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
     processRunner: runner,
     readFileImpl: async () => '[http]\n\textraheader = AUTHORIZATION: bearer persisted\n',
     dnsLookup: publicDnsLookup,
@@ -439,6 +767,7 @@ test('retains command-specific clone output and masks ephemeral Git authenticati
 /** @param {ReturnType<typeof fakeGitRunner>} runner @param {unknown} fetchRef */
 async function cloneRef(runner, fetchRef) {
   const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
     processRunner: runner,
     timeoutMs: 1000,
     redactor: new Redactor(),

@@ -7,30 +7,32 @@ import {
 } from 'openflare-runner-core'
 
 /**
- * Per-job disk budget for the directories an untrusted build can write.
+ * Per-job disk budget for the directories an untrusted checkout or build can
+ * write.
  *
+ * `gitClone.mjs` lets host git write only the job repo and home directories;
  * `dockerBuild.mjs` bind-mounts the job repo and artifact directories
- * read-write into the build container. Docker bind mounts have no filesystem
- * quota of their own, so a hostile install/build command can otherwise fill
- * the shared runner filesystem and stop deployments for every tenant on that
- * runner. The executor measures these roots before, during and after the
- * container runs and aborts the job when either the byte or entry budget is
- * crossed.
+ * read-write into the build container. Neither plain host directories nor
+ * Docker bind mounts have a filesystem quota of their own, so a hostile
+ * repository or install/build command can otherwise fill the shared runner
+ * filesystem and stop deployments for every tenant on that runner. The
+ * executor measures these roots before, during and after the writer runs and
+ * aborts the job when either the byte or entry budget is crossed.
  *
- * A build runs concurrently with the measurement, so this is a bounded
+ * A writer runs concurrently with the measurement, so this is a bounded
  * overshoot control rather than an atomic quota: sampling stops a flood close
- * to the configured budget, and the final measurement after the container
- * exits rejects any allocation the sampler missed. The directory measurement
- * is paired with filesystem-level allocation deltas since the job baseline
- * and with free block and inode floors. The baseline's visible usage is
- * charged against the same total budget, since those files can also be
- * unlinked while held open. Kernel counters still charge space held through
- * an unlinked open file, which a directory walk cannot see, so the build is
- * stopped before the shared filesystem can be filled even when the writing
- * process hides its files. Filesystem counters are shared rather than
- * per-job, so unrelated writes during the same window are a conservative
- * failure rather than precise attribution; the free-space floor remains the
- * host backstop when unrelated frees move the counters in the other direction.
+ * to the configured budget, and the final measurement after the writer exits
+ * rejects any allocation the sampler missed. The directory measurement is
+ * paired with filesystem-level allocation deltas since the job baseline and
+ * with free block and inode floors. The baseline's visible usage is charged
+ * against the same total budget, since those files can also be unlinked while
+ * held open. Kernel counters still charge space held through an unlinked open
+ * file, which a directory walk cannot see, so the writer is stopped before
+ * the shared filesystem can be filled even when the writing process hides its
+ * files. Filesystem counters are shared rather than per-job, so unrelated
+ * writes during the same window are a conservative failure rather than
+ * precise attribution; the free-space floor remains the host backstop when
+ * unrelated frees move the counters in the other direction.
  *
  * The build script also applies a per-file `RLIMIT_FSIZE` hard limit, so the
  * single-file flood that the finding describes is stopped by the kernel
@@ -43,12 +45,12 @@ import {
  * @typedef {object} WorkspaceUsage
  * @property {number} bytes apparent or allocated bytes, whichever is larger
  * @property {number} entries directory entries seen (files, directories, links)
- * @property {number} [filesystemBytes] net filesystem-accounted workspace bytes at the sample, including the pre-build baseline charge
- * @property {number | null} [filesystemEntries] net filesystem-accounted workspace inodes at the sample, including the pre-build baseline charge
+ * @property {number} [filesystemBytes] net filesystem-accounted workspace bytes at the sample, including the baseline visible charge
+ * @property {number | null} [filesystemEntries] net filesystem-accounted workspace inodes at the sample, including the baseline visible charge
  * @property {'bytes' | 'entries' | import('openflare-runner-core').FileSystemSpaceDimension | null} exceeded dimension that crossed first
  */
 
-/** Default sampling period while an untrusted container runs. */
+/** Default sampling period while an untrusted writer runs. */
 export const WORKSPACE_MONITOR_INTERVAL_MS = 1000
 
 /**
@@ -136,7 +138,7 @@ export async function measureWorkspaceUsage(roots, limits) {
  * - net allocation since the job baseline, plus the baseline's
  *   visible workspace usage, must stay within the configured byte and entry
  *   budgets. The baseline charge is an upper bound on pre-existing files that
- *   the build later unlinks while keeping open; new writes are not counted
+ *   the writer later unlinks while keeping open; new writes are not counted
  *   twice because the visible walk is not added here.
  * - free space must also stay above those budget-sized floors, bounding the
  *   host impact even when unrelated filesystem noise makes the delta
@@ -190,9 +192,12 @@ export function workspaceUsageWithFileSystemSpace(
  *
  * @param {WorkspaceUsage} usage
  * @param {WorkspaceBudgetLimits} limits
+ * @param {{ code?: string, step?: string, workspace?: string, writer?: string }} [options]
  * @returns {RunnerError}
  */
-export function workspaceBudgetFailure(usage, limits) {
+export function workspaceBudgetFailure(usage, limits, options = {}) {
+  const workspace = options.workspace ?? 'build workspace'
+  const writer = options.writer ?? 'the untrusted build'
   const filesystemUsageDimension =
     usage.exceeded === 'filesystem-bytes' || usage.exceeded === 'filesystem-entries'
   const filesystemFloorDimension =
@@ -208,12 +213,12 @@ export function workspaceBudgetFailure(usage, limits) {
   const filesystemDetail =
     typeof filesystemCount === 'number' ? ` (${filesystemCount} of ${filesystemLimit})` : ''
   const message = filesystemUsageDimension
-    ? `build workspace exceeded its filesystem-accounted ${filesystemDimension} budget${filesystemDetail}; the untrusted build was stopped before it could fill the runner filesystem`
+    ? `${workspace} exceeded its filesystem-accounted ${filesystemDimension} budget${filesystemDetail}; ${writer} was stopped before it could fill the runner filesystem`
     : filesystemFloorDimension
-      ? 'build workspace exhausted the runner filesystem safety margin; the untrusted build was stopped before it could fill the runner filesystem'
-      : `build workspace exceeded its ${dimension} budget (${usage.bytes} of ${limits.maxBytes} bytes, ${usage.entries} of ${limits.maxEntries} entries); the untrusted build was stopped before it could fill the runner filesystem`
-  return new RunnerError('BUILD_LIMIT_EXCEEDED', message, {
-    step: 'build',
+      ? `${workspace} exhausted the runner filesystem safety margin; ${writer} was stopped before it could fill the runner filesystem`
+      : `${workspace} exceeded its ${dimension} budget (${usage.bytes} of ${limits.maxBytes} bytes, ${usage.entries} of ${limits.maxEntries} entries); ${writer} was stopped before it could fill the runner filesystem`
+  return new RunnerError(options.code ?? 'BUILD_LIMIT_EXCEEDED', message, {
+    step: options.step ?? 'build',
     metadata: {
       workspaceBudget: {
         dimension: usage.exceeded,
@@ -256,9 +261,9 @@ function delay(ms, signal) {
 }
 
 /**
- * Sample the job workspace while the untrusted container runs. The first
- * breach calls `onExceeded` exactly once (the executor kills the container)
- * and stops sampling; callers read the recorded state after stopping.
+ * Sample the job workspace while the untrusted writer runs. The first breach
+ * calls `onExceeded` exactly once (the executor stops the writer) and stops
+ * sampling; callers read the recorded state after stopping.
  */
 export class WorkspaceBudgetWatcher {
   /**

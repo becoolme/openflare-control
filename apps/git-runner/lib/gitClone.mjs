@@ -8,11 +8,20 @@ import {
 } from './egressGuard.mjs'
 import {
   conciseText,
+  FileSystemSpaceUsageTracker,
   RunnerError,
   isValidCommitSha,
   isValidGitHubOwner,
   isValidGitHubRepositoryName,
+  sampleFileSystemSpace,
 } from 'openflare-runner-core'
+import {
+  measureWorkspaceUsage,
+  workspaceBudgetFailure,
+  workspaceUsageWithFileSystemSpace,
+  WorkspaceBudgetWatcher,
+  WORKSPACE_MONITOR_INTERVAL_MS,
+} from './workspaceBudget.mjs'
 /**
  * Minimal host git environment. In particular, global/system credential
  * helpers are disabled and no runner control-plane environment is inherited.
@@ -282,12 +291,51 @@ export function gitHubCloneSource(owner, repo, installationToken) {
   }
 }
 
+/** @param {unknown} limits */
+function validWorkspaceBudgetLimits(limits) {
+  if (limits === null || typeof limits !== 'object') return false
+  const budget = /** @type {{ maxBytes?: unknown, maxEntries?: unknown }} */ (limits)
+  return (
+    Number.isSafeInteger(budget.maxBytes) &&
+    /** @type {number} */ (budget.maxBytes) > 0 &&
+    Number.isSafeInteger(budget.maxEntries) &&
+    /** @type {number} */ (budget.maxEntries) > 0
+  )
+}
+
+/**
+ * @param {import('./workspaceBudget.mjs').WorkspaceUsage} usage
+ * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
+ */
+function cloneWorkspaceBudgetFailure(usage, limits) {
+  return workspaceBudgetFailure(usage, limits, {
+    code: 'GIT_CLONE_LIMIT_EXCEEDED',
+    step: 'clone',
+    workspace: 'clone workspace',
+    writer: 'the git clone',
+  })
+}
+
+/**
+ * @param {string} message operator-safe concise failure
+ * @param {unknown} [cause]
+ */
+function cloneInfrastructureFailure(message, cause) {
+  return new RunnerError('GIT_CLONE_INFRASTRUCTURE_FAILED', message, {
+    ...(cause === undefined ? {} : { cause }),
+    step: 'clone',
+  })
+}
+
 /** Clone exact commits with shell-free git invocations. */
 export class GitCloner {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, gitBinary?: string, timeoutMs?: number, redactor?: { add(secret: unknown): void, redact(input: unknown): string }, readFileImpl?: (path: string) => Promise<string>, dnsLookup?: import('./egressGuard.mjs').DnsLookup }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, gitBinary?: string, timeoutMs?: number, redactor?: { add(secret: unknown): void, redact(input: unknown): string }, readFileImpl?: (path: string) => Promise<string>, dnsLookup?: import('./egressGuard.mjs').DnsLookup, workspaceLimits: import('./workspaceBudget.mjs').WorkspaceBudgetLimits, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace, workspaceMonitorIntervalMs?: number }} options
    */
   constructor(options) {
+    if (!validWorkspaceBudgetLimits(options.workspaceLimits)) {
+      throw new Error('git clone workspace limits are invalid')
+    }
     this.processRunner = options.processRunner
     this.gitBinary = options.gitBinary ?? 'git'
     this.timeoutMs = options.timeoutMs ?? 120_000
@@ -295,6 +343,163 @@ export class GitCloner {
     this.readFileImpl = options.readFileImpl ?? ((path) => readFile(path, 'utf8'))
     this.dnsLookup =
       options.dnsLookup ?? /** @type {import('./egressGuard.mjs').DnsLookup} */ (systemDnsLookup)
+    this.workspaceLimits = options.workspaceLimits
+    this.measureWorkspace = options.measureWorkspace ?? measureWorkspaceUsage
+    this.sampleFilesystem = options.sampleFilesystem ?? sampleFileSystemSpace
+    this.workspaceMonitorIntervalMs =
+      options.workspaceMonitorIntervalMs ?? WORKSPACE_MONITOR_INTERVAL_MS
+  }
+
+  /**
+   * Measure visible clone workspace usage first and filesystem free space
+   * immediately after it, in the same order as the build executor. The fixed
+   * filesystem baseline charges allocation a directory walk cannot see, while
+   * the absolute free-space floor remains the host backstop on a shared
+   * filesystem.
+   *
+   * @param {readonly string[]} roots
+   * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
+   * @param {FileSystemSpaceUsageTracker | null} [usageTracker]
+   * @param {{ bytes: number, entries: number } | null} [baselineVisible]
+   * @returns {Promise<{ usage: import('./workspaceBudget.mjs').WorkspaceUsage, filesystem: import('openflare-runner-core').FileSystemSpace | null }>}
+   */
+  async measureCloneWorkspaceBudget(roots, limits, usageTracker = null, baselineVisible = null) {
+    /** @type {import('./workspaceBudget.mjs').WorkspaceUsage} */
+    let visible
+    try {
+      visible = await this.measureWorkspace(roots, limits)
+    } catch (cause) {
+      throw cloneInfrastructureFailure('clone workspace usage could not be measured', cause)
+    }
+    if (visible.exceeded !== null) return { usage: visible, filesystem: null }
+
+    /** @type {import('openflare-runner-core').FileSystemSpace} */
+    let filesystem
+    try {
+      filesystem = await this.sampleFilesystem(roots)
+    } catch (cause) {
+      throw cloneInfrastructureFailure(
+        'clone workspace filesystem usage could not be measured',
+        cause
+      )
+    }
+    if (filesystem.filesystems !== 1) {
+      throw cloneInfrastructureFailure('clone workspace filesystem usage could not be measured')
+    }
+    /** @type {import('openflare-runner-core').FileSystemSpaceUsage} */
+    let filesystemUsage
+    try {
+      filesystemUsage = usageTracker?.observe(filesystem) ?? { usedBytes: 0, usedInodes: null }
+    } catch (cause) {
+      throw cloneInfrastructureFailure(
+        'clone workspace filesystem usage could not be measured',
+        cause
+      )
+    }
+    return {
+      usage: workspaceUsageWithFileSystemSpace(
+        visible,
+        filesystemUsage,
+        filesystem,
+        limits,
+        baselineVisible
+      ),
+      filesystem,
+    }
+  }
+
+  /**
+   * Start the clone-time enforcement window before git writes any repository
+   * bytes. `repo` and `home` are the only directories git may write; both are
+   * per-job directories owned by the runner workspace.
+   *
+   * @param {{ destination: string, homeDir: string, signal?: AbortSignal }} input
+   */
+  async startCloneWorkspaceBudget(input) {
+    const roots = [input.destination, input.homeDir]
+    const limits = this.workspaceLimits
+    const baseline = await this.measureCloneWorkspaceBudget(roots, limits)
+    if (baseline.usage.exceeded) throw cloneWorkspaceBudgetFailure(baseline.usage, limits)
+    if (baseline.filesystem === null) {
+      throw cloneInfrastructureFailure('clone workspace filesystem usage could not be measured')
+    }
+    const usageTracker = new FileSystemSpaceUsageTracker(baseline.filesystem)
+    const baselineVisible = {
+      bytes: baseline.usage.bytes,
+      entries: baseline.usage.entries,
+    }
+    const controller = new AbortController()
+    const abortInputListener = () => controller.abort()
+    if (input.signal?.aborted) {
+      controller.abort()
+    } else {
+      input.signal?.addEventListener('abort', abortInputListener, { once: true })
+    }
+    const watcher = new WorkspaceBudgetWatcher({
+      roots,
+      limits,
+      intervalMs: this.workspaceMonitorIntervalMs,
+      measure: async () =>
+        (await this.measureCloneWorkspaceBudget(roots, limits, usageTracker, baselineVisible))
+          .usage,
+      onExceeded: () => controller.abort(),
+    }).start()
+    return {
+      roots,
+      limits,
+      usageTracker,
+      baselineVisible,
+      controller,
+      watcher,
+      inputSignal: input.signal,
+      abortInputListener,
+    }
+  }
+
+  /**
+   * @param {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown, actionError?: unknown }} watch
+   * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
+   * @returns {RunnerError | null}
+   */
+  cloneBudgetFailureFrom(watch, limits) {
+    if (watch.actionError !== null && watch.actionError !== undefined) {
+      return cloneInfrastructureFailure(
+        'git child processes could not be stopped after workspace enforcement',
+        watch.actionError
+      )
+    }
+    if (watch.measurementError) {
+      return cloneInfrastructureFailure(
+        'clone workspace usage could not be measured',
+        watch.measurementError
+      )
+    }
+    if (watch.breach) return cloneWorkspaceBudgetFailure(watch.breach, limits)
+    return null
+  }
+
+  /**
+   * Stop sampling, then take the final measurement that catches a clone which
+   * crossed the budget and exited before the next watcher interval.
+   *
+   * @param {Awaited<ReturnType<GitCloner['startCloneWorkspaceBudget']>>} session
+   * @returns {Promise<RunnerError | null>}
+   */
+  async stopCloneWorkspaceBudget(session) {
+    session.inputSignal?.removeEventListener('abort', session.abortInputListener)
+    const watch = await session.watcher.stop()
+    const watchedFailure = this.cloneBudgetFailureFrom(watch, session.limits)
+    if (watchedFailure) return watchedFailure
+    const finalMeasurement = await this.measureCloneWorkspaceBudget(
+      session.roots,
+      session.limits,
+      session.usageTracker,
+      session.baselineVisible
+    )
+    if (finalMeasurement.usage.exceeded) {
+      return cloneWorkspaceBudgetFailure(finalMeasurement.usage, session.limits)
+    }
+    return null
   }
 
   /**
@@ -302,11 +507,16 @@ export class GitCloner {
    * @param {readonly string[]} args git argv
    * @param {Record<string, string>} env child environment
    * @param {string} step runner step
-   * @param {AbortSignal} [signal] runner shutdown signal
+   * @param {AbortSignal} [signal] cancellation signal shared by runner shutdown and workspace enforcement
    * @param {import('openflare-runner-core').RecordOutput} [recordOutput]
    * @returns {Promise<import('openflare-runner-core').ProcessResult>}
    */
   async runGit(label, args, env, step, signal, recordOutput) {
+    if (signal?.aborted) {
+      throw new RunnerError('GIT_CLONE_CANCELED', `git ${label} canceled before execution`, {
+        step,
+      })
+    }
     let result
     try {
       result = await this.processRunner.run(this.gitBinary, args, {
@@ -415,83 +625,106 @@ export class GitCloner {
       if (!fetchEnv) throw invalid()
     }
 
-    await this.runGit(
-      'init',
-      ['init', '--quiet', input.destination],
-      baseEnv,
-      step,
-      input.signal,
-      input.recordOutput
-    )
-    await this.runGit(
-      'remote configuration',
-      ['-C', input.destination, 'remote', 'add', 'origin', remote],
-      baseEnv,
-      step,
-      input.signal,
-      input.recordOutput
-    )
-    await this.runGit(
-      'fetch',
-      [
-        '-C',
-        input.destination,
-        'fetch',
-        '--depth=1',
-        '--no-tags',
-        'origin',
-        input.fetchRef ?? input.commitSha,
-      ],
-      fetchEnv,
-      step,
-      input.signal,
-      input.recordOutput
-    )
-    await this.runGit(
-      'checkout',
-      ['-C', input.destination, 'checkout', '--quiet', '--detach', 'FETCH_HEAD'],
-      baseEnv,
-      step,
-      input.signal,
-      input.recordOutput
-    )
-    const revParse = await this.runGit(
-      'commit verification',
-      ['-C', input.destination, 'rev-parse', 'HEAD'],
-      baseEnv,
-      step,
-      input.signal,
-      input.recordOutput
-    )
-    if (revParse.stdout.trim() !== input.commitSha) {
-      throw new RunnerError(
-        'GIT_COMMIT_MISMATCH',
-        'checked out commit does not match webhook commit',
-        {
-          step,
-        }
+    const budgetSession = await this.startCloneWorkspaceBudget(input)
+    const budgetSignal = budgetSession.controller.signal
+    /** @type {unknown} */
+    let primaryError = null
+    try {
+      await this.runGit(
+        'init',
+        ['init', '--quiet', input.destination],
+        baseEnv,
+        step,
+        budgetSignal,
+        input.recordOutput
       )
+      await this.runGit(
+        'remote configuration',
+        ['-C', input.destination, 'remote', 'add', 'origin', remote],
+        baseEnv,
+        step,
+        budgetSignal,
+        input.recordOutput
+      )
+      await this.runGit(
+        'fetch',
+        [
+          '-C',
+          input.destination,
+          'fetch',
+          '--depth=1',
+          '--no-tags',
+          'origin',
+          input.fetchRef ?? input.commitSha,
+        ],
+        fetchEnv,
+        step,
+        budgetSignal,
+        input.recordOutput
+      )
+      await this.runGit(
+        'checkout',
+        ['-C', input.destination, 'checkout', '--quiet', '--detach', 'FETCH_HEAD'],
+        baseEnv,
+        step,
+        budgetSignal,
+        input.recordOutput
+      )
+      const revParse = await this.runGit(
+        'commit verification',
+        ['-C', input.destination, 'rev-parse', 'HEAD'],
+        baseEnv,
+        step,
+        budgetSignal,
+        input.recordOutput
+      )
+      if (revParse.stdout.trim() !== input.commitSha) {
+        throw new RunnerError(
+          'GIT_COMMIT_MISMATCH',
+          'checked out commit does not match webhook commit',
+          {
+            step,
+          }
+        )
+      }
+
+      let gitConfig
+      try {
+        gitConfig = await this.readFileImpl(join(input.destination, '.git', 'config'))
+      } catch (cause) {
+        throw new RunnerError(
+          'GIT_CLONE_FAILED',
+          'cloned repository config could not be inspected',
+          {
+            cause,
+            step,
+          }
+        )
+      }
+      const persisted = [
+        input.installationToken,
+        ...source.secrets,
+        ...source.forbiddenConfigMarkers,
+      ]
+      if (
+        persisted.some((marker) => gitConfig.includes(marker)) ||
+        /extraheader/i.test(gitConfig)
+      ) {
+        throw new RunnerError(
+          'GIT_CREDENTIAL_PERSISTED',
+          'git credential material persisted in clone config',
+          {
+            step,
+          }
+        )
+      }
+    } catch (error) {
+      primaryError = error
     }
 
-    let gitConfig
-    try {
-      gitConfig = await this.readFileImpl(join(input.destination, '.git', 'config'))
-    } catch (cause) {
-      throw new RunnerError('GIT_CLONE_FAILED', 'cloned repository config could not be inspected', {
-        cause,
-        step,
-      })
-    }
-    const persisted = [input.installationToken, ...source.secrets, ...source.forbiddenConfigMarkers]
-    if (persisted.some((marker) => gitConfig.includes(marker)) || /extraheader/i.test(gitConfig)) {
-      throw new RunnerError(
-        'GIT_CREDENTIAL_PERSISTED',
-        'git credential material persisted in clone config',
-        {
-          step,
-        }
-      )
-    }
+    const budgetFailure = await this.stopCloneWorkspaceBudget(budgetSession)
+    if (budgetFailure) throw budgetFailure
+    if (primaryError) throw primaryError
   }
 }
 
