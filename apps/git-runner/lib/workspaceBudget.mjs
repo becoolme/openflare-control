@@ -22,12 +22,14 @@ import {
  * to the configured budget, and the final measurement after the container
  * exits rejects any allocation the sampler missed. The directory measurement
  * is paired with filesystem-level allocation deltas since the job baseline
- * and with free block and inode floors. Those kernel counters still charge
- * space held through an unlinked open file, which a directory walk cannot
- * see, so the build is stopped before the shared filesystem can be filled
- * even when the writing process hides its files. Filesystem counters are
- * shared rather than per-job, so unrelated writes during the same window are
- * a conservative failure rather than precise attribution.
+ * and with free block and inode floors. The baseline's visible usage is
+ * charged against the same total budget, since those files can also be
+ * unlinked while held open. Kernel counters still charge space held through
+ * an unlinked open file, which a directory walk cannot see, so the build is
+ * stopped before the shared filesystem can be filled even when the writing
+ * process hides its files. Filesystem counters are shared rather than
+ * per-job, so unrelated writes during the same window are a conservative
+ * failure rather than precise attribution.
  *
  * The build script also applies a per-file `RLIMIT_FSIZE` hard limit, so the
  * single-file flood that the finding describes is stopped by the kernel
@@ -40,8 +42,8 @@ import {
  * @typedef {object} WorkspaceUsage
  * @property {number} bytes apparent or allocated bytes, whichever is larger
  * @property {number} entries directory entries seen (files, directories, links)
- * @property {number} [filesystemBytes] high-watermark filesystem bytes allocated in the measurement window
- * @property {number | null} [filesystemEntries] high-watermark filesystem inodes allocated in the measurement window
+ * @property {number} [filesystemBytes] filesystem-accounted workspace bytes at the high-watermark, including the pre-build baseline charge
+ * @property {number | null} [filesystemEntries] filesystem-accounted workspace inodes at the high-watermark, including the pre-build baseline charge
  * @property {'bytes' | 'entries' | import('openflare-runner-core').FileSystemSpaceDimension | null} exceeded dimension that crossed first
  */
 
@@ -130,9 +132,11 @@ export async function measureWorkspaceUsage(roots, limits) {
  * created, unlinked and kept open during the walk is still charged in the
  * later kernel counters. Two filesystem checks then apply:
  *
- * - high-watermark allocation since the job baseline must stay within the
- *   configured byte and entry budgets, charging space held through unlinked
- *   open files;
+ * - high-watermark allocation since the job baseline, plus the baseline's
+ *   visible workspace usage, must stay within the configured byte and entry
+ *   budgets. The baseline charge is an upper bound on pre-existing files that
+ *   the build later unlinks while keeping open; new writes are not counted
+ *   twice because the visible walk is not added here.
  * - free space must also stay above those budget-sized floors, bounding the
  *   host impact even when unrelated filesystem noise makes the delta
  *   attribution conservative.
@@ -145,10 +149,24 @@ export async function measureWorkspaceUsage(roots, limits) {
  * @param {import('openflare-runner-core').FileSystemSpaceUsage} filesystemUsage high-watermark filesystem allocation in this enforcement window
  * @param {import('openflare-runner-core').FileSystemSpace} filesystem current filesystem free-space measurement
  * @param {WorkspaceBudgetLimits} limits
+ * @param {{ bytes: number, entries: number } | null} [baselineVisible] visible usage when the filesystem baseline was taken
  * @returns {WorkspaceUsage}
  */
-export function workspaceUsageWithFileSystemSpace(visible, filesystemUsage, filesystem, limits) {
-  const usageBreach = fileSystemSpaceUsageExceeded(filesystemUsage, {
+export function workspaceUsageWithFileSystemSpace(
+  visible,
+  filesystemUsage,
+  filesystem,
+  limits,
+  baselineVisible = null
+) {
+  const baselineBytes = baselineVisible?.bytes ?? 0
+  const baselineEntries = baselineVisible?.entries ?? 0
+  const accountedUsage = {
+    usedBytes: filesystemUsage.usedBytes + baselineBytes,
+    usedInodes:
+      filesystemUsage.usedInodes === null ? null : filesystemUsage.usedInodes + baselineEntries,
+  }
+  const usageBreach = fileSystemSpaceUsageExceeded(accountedUsage, {
     maxBytes: limits.maxBytes,
     maxEntries: limits.maxEntries,
   })
@@ -159,8 +177,8 @@ export function workspaceUsageWithFileSystemSpace(visible, filesystemUsage, file
   return {
     bytes: visible.bytes,
     entries: visible.entries,
-    filesystemBytes: filesystemUsage.usedBytes,
-    filesystemEntries: filesystemUsage.usedInodes,
+    filesystemBytes: accountedUsage.usedBytes,
+    filesystemEntries: accountedUsage.usedInodes,
     exceeded: visible.exceeded ?? usageBreach ?? floorBreach,
   }
 }
@@ -255,6 +273,8 @@ export class WorkspaceBudgetWatcher {
     this.breach = null
     /** @type {unknown} */
     this.measurementError = null
+    /** @type {unknown} */
+    this.actionError = null
     this.stopped = false
     this.controller = new AbortController()
     /** @type {Promise<void> | null} */
@@ -294,10 +314,10 @@ export class WorkspaceBudgetWatcher {
     try {
       await this.onExceeded?.(usage)
     } catch (error) {
-      // The container kill is best effort. Cleanup still runs and the final
-      // measurement still decides the failure, so a kill error is not lost
-      // work; record it for the executor's diagnostics.
-      this.measurementError = this.measurementError ?? error
+      // Stopping the writer is best effort. Record it separately from
+      // measurement so the executor does not report a breach as though the
+      // writer had definitely been stopped.
+      this.actionError = this.actionError ?? error
     }
   }
 
@@ -313,6 +333,7 @@ export class WorkspaceBudgetWatcher {
     return {
       breach: this.breach,
       measurementError: this.measurementError,
+      actionError: this.actionError,
     }
   }
 }

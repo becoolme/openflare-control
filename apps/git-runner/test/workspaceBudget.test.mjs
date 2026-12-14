@@ -87,6 +87,33 @@ test('filesystem allocation deltas catch usage hidden from the directory walk', 
   })
 })
 
+test('filesystem accounting charges the pre-build workspace against the same total budget', () => {
+  const usage = workspaceUsageWithFileSystemSpace(
+    { bytes: 600, entries: 60, exceeded: null },
+    { usedBytes: 401, usedInodes: 41 },
+    { freeBytes: 3_000, freeInodes: 300, filesystems: 1 },
+    { maxBytes: 1_000, maxEntries: 100 },
+    { bytes: 600, entries: 60 }
+  )
+  assert.deepEqual(usage, {
+    bytes: 600,
+    entries: 60,
+    filesystemBytes: 1_001,
+    filesystemEntries: 101,
+    exceeded: 'filesystem-bytes',
+  })
+
+  const entriesOnly = workspaceUsageWithFileSystemSpace(
+    { bytes: 100, entries: 60, exceeded: null },
+    { usedBytes: 100, usedInodes: 41 },
+    { freeBytes: 3_000, freeInodes: 300, filesystems: 1 },
+    { maxBytes: 1_000, maxEntries: 100 },
+    { bytes: 100, entries: 60 }
+  )
+  assert.equal(entriesOnly.filesystemEntries, 101)
+  assert.equal(entriesOnly.exceeded, 'filesystem-entries')
+})
+
 test('filesystem inode deltas apply only when the filesystem reports inode accounting', () => {
   const limits = { maxBytes: 1_000, maxEntries: 100 }
   assert.equal(
@@ -230,4 +257,22 @@ test('watcher reports a measurement error instead of silently continuing', async
   const result = await watcher.stop()
   assert.equal(result.breach, null)
   assert.equal(result.measurementError instanceof Error, true)
+})
+
+test('watcher reports a writer-stop error separately from the breach', async () => {
+  const stopFailure = new Error('stop failed')
+  const watcher = new WorkspaceBudgetWatcher({
+    roots: ['/tmp/job-repo'],
+    limits: { maxBytes: 10, maxEntries: 10 },
+    intervalMs: 1,
+    measure: async () => ({ bytes: 11, entries: 1, exceeded: 'bytes' }),
+    onExceeded: async () => {
+      throw stopFailure
+    },
+  }).start()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const result = await watcher.stop()
+  assert.equal(result.breach?.exceeded, 'bytes')
+  assert.equal(result.measurementError, null)
+  assert.equal(result.actionError, stopFailure)
 })

@@ -1121,6 +1121,37 @@ export class BuildKitExecutor {
   }
 
   /**
+   * A terminal sample can be the first sample that observes a breach. The
+   * long-lived worker is the writer boundary in cache mode, so it is stopped
+   * whenever enforcement fails instead of being left active without a
+   * watcher.
+   *
+   * @param {import('./cacheSlots.mjs').BuildCacheSlotHandle} slotHandle
+   * @param {BuildClaim} claim
+   * @param {import('openflare-runner-core').FileSystemSpaceUsageTracker | null} [usageTracker]
+   * @returns {Promise<import('openflare-runner-core').FileSystemSpace>}
+   */
+  async enforceCacheFilesystemSpace(slotHandle, claim, usageTracker = null) {
+    try {
+      return await this.assertCacheFilesystemSpace(slotHandle.stateDir, claim, usageTracker)
+    } catch (error) {
+      if (this.cacheSlots !== null) {
+        try {
+          await this.cacheSlots.stopWorkerForBuild(slotHandle)
+        } catch (stopError) {
+          if (stopError instanceof RunnerError) throw stopError
+          throw new RunnerError(
+            'BUILD_INFRASTRUCTURE_FAILED',
+            'build cache writer could not be stopped after filesystem enforcement',
+            { cause: stopError, step: 'build' }
+          )
+        }
+      }
+      throw error
+    }
+  }
+
+  /**
    * Poll cache filesystem headroom while tenant-controlled build steps can
    * write through the owner's state mount. A breach stops the worker through
    * the slot manager (preserving the state directory), which closes the open
@@ -1146,12 +1177,11 @@ export class BuildKitExecutor {
   }
 
   /**
-   * @param {{ breach: import('openflare-runner-core').FileSystemSpaceDimension | null, measurementError: unknown }} watch
+   * @param {{ breach: import('openflare-runner-core').FileSystemSpaceDimension | null, measurementError: unknown, actionError?: unknown }} watch
    * @param {BuildClaim} claim
    * @returns {RunnerError | null}
    */
   cacheFilesystemWatchFailure(watch, claim) {
-    if (watch.breach !== null) return this.cacheFilesystemFailure(watch.breach, claim)
     if (watch.measurementError !== null && watch.measurementError !== undefined) {
       return new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
@@ -1159,6 +1189,14 @@ export class BuildKitExecutor {
         { cause: watch.measurementError, step: 'build' }
       )
     }
+    if (watch.actionError !== null && watch.actionError !== undefined) {
+      return new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build cache writer could not be stopped after filesystem enforcement',
+        { cause: watch.actionError, step: 'build' }
+      )
+    }
+    if (watch.breach !== null) return this.cacheFilesystemFailure(watch.breach, claim)
     return null
   }
 
@@ -2409,7 +2447,7 @@ export class BuildKitExecutor {
         // mount, so diskMb no longer has a hard mount enforcement boundary.
         // Prove headroom before tenant steps run, then keep polling it while
         // they can write through BuildKit's state mount.
-        const baseline = await this.assertCacheFilesystemSpace(slotHandle.stateDir, claim)
+        const baseline = await this.enforceCacheFilesystemSpace(slotHandle, claim)
         cacheFilesystemWatcher = this.startCacheFilesystemWatcher(slotHandle, claim, baseline)
         cacheFilesystemUsageTracker = cacheFilesystemWatcher.usageTracker
       }
@@ -2454,6 +2492,9 @@ export class BuildKitExecutor {
           claim
         )
         if (limit !== null) throw limit
+      }
+      if (slotHandle !== null) {
+        await this.enforceCacheFilesystemSpace(slotHandle, claim, cacheFilesystemUsageTracker)
       }
       const { stats: cacheStats, logOutput: buildLogOutput } = this.rawJsonBuildLog(
         buildResult,
@@ -2521,11 +2562,7 @@ export class BuildKitExecutor {
         const terminal = this.cacheFilesystemWatchFailure(watch, claim)
         if (terminal !== null) throw terminal
         if (slotHandle !== null) {
-          await this.assertCacheFilesystemSpace(
-            slotHandle.stateDir,
-            claim,
-            cacheFilesystemUsageTracker
-          )
+          await this.enforceCacheFilesystemSpace(slotHandle, claim, cacheFilesystemUsageTracker)
         }
       }
       this.assertBuildctlOutcome(pushResult, 'push', 'buildctl push')
@@ -2584,7 +2621,17 @@ export class BuildKitExecutor {
         // it must win over that secondary symptom, and even over a nonzero
         // tenant build result, because the runner can no longer prove the
         // write stayed within the host-safety boundary.
-        if (limit !== null) primaryError = limit
+        if (limit !== null) {
+          primaryError = limit
+        } else if (slotHandle !== null) {
+          // A cache worker outlives its client-side build command, so measure
+          // once after every terminal path as well as on the success path.
+          try {
+            await this.enforceCacheFilesystemSpace(slotHandle, claim, cacheFilesystemUsageTracker)
+          } catch (error) {
+            primaryError = error
+          }
+        }
       }
     }
 

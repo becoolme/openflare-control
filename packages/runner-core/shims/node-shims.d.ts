@@ -5,6 +5,7 @@
  */
 
 declare class Buffer extends Uint8Array {
+  static alloc(size: number, fill?: number): Buffer
   static from(data: string | Uint8Array, encoding?: string): Buffer
   static concat(chunks: readonly Uint8Array[]): Buffer
   static byteLength(data: string, encoding?: string): number
@@ -53,6 +54,15 @@ declare module 'node:fs/promises' {
     options?: { recursive?: boolean; mode?: number }
   ): Promise<unknown>
   export function mkdtemp(prefix: string): Promise<string>
+  export function open(
+    path: string,
+    flags: string
+  ): Promise<{
+    writeFile(data: string | Uint8Array): Promise<void>
+    sync(): Promise<void>
+    close(): Promise<void>
+  }>
+  export function unlink(path: string): Promise<void>
   export function readdir(path: string): Promise<string[]>
   export function readdir(
     path: string,

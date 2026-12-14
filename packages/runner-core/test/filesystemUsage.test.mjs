@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -31,6 +31,27 @@ test('filesystem space sampling deduplicates roots on one device', async () => {
 
 test('filesystem space sampling fails closed for an unreadable root', async () => {
   await assert.rejects(sampleFileSystemSpace(['/does/not/exist/for-this-test']))
+})
+
+test('filesystem free space charges an unlinked file while it remains open', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-runner-fspace-open-'))
+  const path = join(root, 'held-file')
+  const handle = await open(path, 'w')
+  try {
+    const before = await sampleFileSystemSpace([root])
+    await handle.writeFile(Buffer.alloc(16 * 1024 * 1024, 1))
+    await handle.sync()
+    await unlink(path)
+    const after = await sampleFileSystemSpace([root])
+    assert.equal(
+      before.freeBytes - after.freeBytes >= 8 * 1024 * 1024,
+      true,
+      'allocated blocks remain charged while the file handle is open'
+    )
+  } finally {
+    await handle.close().catch(() => {})
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('filesystem free-space floors report byte and inode exhaustion', () => {
@@ -172,4 +193,22 @@ test('filesystem watcher reports a measurement error instead of silently continu
   const result = await watcher.stop()
   assert.equal(result.breach, null)
   assert.equal(result.measurementError instanceof Error, true)
+})
+
+test('filesystem watcher reports a writer-stop error separately from the breach', async () => {
+  const stopFailure = new Error('stop failed')
+  const watcher = new FileSystemSpaceWatcher({
+    roots: ['/tmp/job-repo'],
+    limits: { minFreeBytes: 1000, minFreeInodes: null },
+    intervalMs: 1,
+    sample: async () => ({ freeBytes: 999, freeInodes: null, filesystems: 1 }),
+    onExceeded: async () => {
+      throw stopFailure
+    },
+  }).start()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const result = await watcher.stop()
+  assert.equal(result.breach, 'filesystem-free-bytes')
+  assert.equal(result.measurementError, null)
+  assert.equal(result.actionError, stopFailure)
 })

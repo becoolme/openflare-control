@@ -499,9 +499,15 @@ export class DockerBuildExecutor {
    * @param {readonly string[]} roots
    * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
    * @param {FileSystemSpaceUsageTracker | null} [usageTracker]
+   * @param {{ bytes: number, entries: number } | null} [baselineVisible] visible usage captured with the filesystem baseline
    * @returns {Promise<{ usage: import('./workspaceBudget.mjs').WorkspaceUsage, filesystem: import('openflare-runner-core').FileSystemSpace | null }>}
    */
-  async measureBudgetWithFileSystemSpace(roots, limits, usageTracker = null) {
+  async measureBudgetWithFileSystemSpace(
+    roots,
+    limits,
+    usageTracker = null,
+    baselineVisible = null
+  ) {
     const visible = await this.measureBudget(roots, limits)
     if (visible.exceeded !== null) return { usage: visible, filesystem: null }
     const filesystem = await this.measureFilesystem(roots)
@@ -524,7 +530,13 @@ export class DockerBuildExecutor {
       )
     }
     return {
-      usage: workspaceUsageWithFileSystemSpace(visible, filesystemUsage, filesystem, limits),
+      usage: workspaceUsageWithFileSystemSpace(
+        visible,
+        filesystemUsage,
+        filesystem,
+        limits,
+        baselineVisible
+      ),
       filesystem,
     }
   }
@@ -537,21 +549,47 @@ export class DockerBuildExecutor {
    * @param {string} containerName
    */
   async killBuildContainer(containerName) {
+    const missing = /no such container|not found/i
+    let stopNeeded = false
     try {
-      await this.runDocker(['kill', containerName], 15_000)
+      const killed = await this.runDocker(['kill', containerName], 15_000)
+      if (missing.test(killed.stderr)) return
+      stopNeeded = killed.code !== 0 || killed.timedOut || killed.aborted
     } catch {
-      // A container that already exited is the expected benign case. The
-      // unconditional cleanup below still reconciles container and network.
+      stopNeeded = true
+    }
+    if (!stopNeeded) return
+    try {
+      const removed = await this.runDocker(['rm', '--force', containerName], 15_000)
+      if (
+        (removed.code === 0 && !removed.timedOut && !removed.aborted) ||
+        missing.test(removed.stderr)
+      ) {
+        return
+      }
+      throw new Error('docker rm --force did not stop the build container')
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build container could not be stopped after workspace enforcement',
+        { cause, step: 'build' }
+      )
     }
   }
 
   /**
-   * @param {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown }} watch
+   * @param {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown, actionError?: unknown }} watch
    * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
    * @returns {RunnerError | null}
    */
   budgetFailureFrom(watch, limits) {
-    if (watch.breach) return workspaceBudgetFailure(watch.breach, limits)
+    if (watch.actionError !== null && watch.actionError !== undefined) {
+      return new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build container could not be stopped after workspace enforcement',
+        { cause: watch.actionError, step: 'build' }
+      )
+    }
     if (watch.measurementError) {
       return new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
@@ -559,6 +597,7 @@ export class DockerBuildExecutor {
         { cause: watch.measurementError, step: 'build' }
       )
     }
+    if (watch.breach) return workspaceBudgetFailure(watch.breach, limits)
     return null
   }
 
@@ -678,12 +717,22 @@ export class DockerBuildExecutor {
         )
       }
       const filesystemUsageTracker = new FileSystemSpaceUsageTracker(baselineMeasurement.filesystem)
+      // Filesystem deltas begin after the clone and context pack, while the
+      // workspace budget is a total per-job budget. Carry the baseline's
+      // visible usage into the filesystem-accounted total so a build cannot
+      // spend the same budget once in checked-out content and again in writes
+      // hidden from the directory walk.
+      const baselineVisible = {
+        bytes: baselineMeasurement.usage.bytes,
+        entries: baselineMeasurement.usage.entries,
+      }
       const measureWithFileSystemSpace = async () =>
         (
           await this.measureBudgetWithFileSystemSpace(
             budget.roots,
             budget.limits,
-            filesystemUsageTracker
+            filesystemUsageTracker,
+            baselineVisible
           )
         ).usage
 

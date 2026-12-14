@@ -264,6 +264,8 @@ export class FileSystemSpaceWatcher {
     this.usage = null
     /** @type {unknown} */
     this.measurementError = null
+    /** @type {unknown} */
+    this.actionError = null
     this.stopped = false
     this.controller = new AbortController()
     /** @type {Promise<void> | null} */
@@ -307,9 +309,10 @@ export class FileSystemSpaceWatcher {
     try {
       await this.onExceeded?.(dimension)
     } catch (error) {
-      // Stopping the writer is best effort. The final measurement still
-      // decides the failure, so a stop error is recorded for diagnostics.
-      this.measurementError = this.measurementError ?? error
+      // Stopping the writer is best effort. Record a failure separately from
+      // measurement: when the writer cannot be stopped the caller must not
+      // report the simpler budget breach as though enforcement had succeeded.
+      this.actionError = this.actionError ?? error
     }
   }
 
@@ -326,6 +329,7 @@ export class FileSystemSpaceWatcher {
       breach: this.breach,
       usage: this.usage,
       measurementError: this.measurementError,
+      actionError: this.actionError,
     }
   }
 }
