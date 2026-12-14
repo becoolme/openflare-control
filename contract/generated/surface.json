@@ -25610,6 +25610,17 @@
           }
         },
         {
+          "path": "idempotencyKey",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        {
           "path": "messages[].body",
           "type": "string",
           "optional": false,
