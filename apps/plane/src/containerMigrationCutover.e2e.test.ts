@@ -890,6 +890,7 @@ maybe('container migration cutover/rollback e2e', () => {
     { origin: 'quiescing', targetShadow: false },
     { origin: 'moving-data', targetShadow: false },
     { origin: 'deploying', targetShadow: true },
+    { origin: 'verifying', targetShadow: true },
     { origin: 'awaiting-cutover', targetShadow: true },
   ] as const)('rolls back from $origin and returns the source in place', async (scenario) => {
     const fixture = await createFixture(`rb${scenario.origin.replaceAll('-', '')}${suffix}`)
@@ -937,7 +938,7 @@ maybe('container migration cutover/rollback e2e', () => {
       expect(containerEntry(stopPublications[0], fixture.containerId)).toBeUndefined()
       const targetInputs = await call('GET', `/api/internal/clusters/${target}/of/render-inputs`)
       expect(
-        targetInputs.body.tenants[team].secrets[`ctrsec:${fixture.containerId}:DB_PASSWORD`]
+        targetInputs.body.tenants[team]?.secrets?.[`ctrsec:${fixture.containerId}:DB_PASSWORD`]
       ).toBeUndefined()
       await ackPublication(target, stopPublications[0])
 
