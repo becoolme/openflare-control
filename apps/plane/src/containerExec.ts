@@ -151,7 +151,7 @@ export async function expireContainerExecs(db: {
   await db.query(
     `with expired_ops as (
        update plane_cell_ops
-          set status='EXPIRED', error='container exec expired'
+          set status='EXPIRED', error='container exec expired', finished_at=clock_timestamp()
         where kind='CONTAINER_EXEC' and status='PENDING' and expires_at <= now()
         returning id
      ), mirrored as (

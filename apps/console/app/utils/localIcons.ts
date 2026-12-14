@@ -10,6 +10,8 @@ export const LOCAL_NAV_ICONS = {
   Hosts:
     '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4M7 12l3-3 2 2 4-4"/>',
   Tail: '<path d="M4 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M4 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><circle cx="18" cy="6" r="2"/>',
+  Operations:
+    '<rect x="4" y="4" width="16" height="5" rx="1.5"/><rect x="4" y="11" width="16" height="5" rx="1.5"/><path d="M8 6.5h.01M8 13.5h.01M12 19l2 2 4-4"/>',
   Analytics:
     '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/><circle cx="7" cy="15" r="1"/><circle cx="11" cy="10" r="1"/><circle cx="14" cy="13" r="1"/><circle cx="19" cy="6" r="1"/>',
   Notifications: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',

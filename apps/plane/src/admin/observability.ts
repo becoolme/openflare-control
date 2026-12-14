@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, rows } from './context.js'
+import { type AdminDeps, parse, rows, type Row } from './context.js'
 import { adminCredentialFingerprint, legacyBasicPermitted } from './authSessions.js'
 import { memberCredentialUsable } from '../mfa/store.js'
 import {
@@ -80,6 +80,298 @@ export const tailQuery = z.object({
     .optional(),
   q: z.string().max(256).optional(),
 })
+
+const OPERATIONS_CURSOR = /^\d{1,20}:[0-9a-fA-F-]{36}$/
+
+const KV_OP_KINDS = [
+  'KV_GET',
+  'KV_PUT',
+  'KV_DELETE',
+  'KV_LIST',
+  'KV_BULK_PUT',
+  'KV_BULK_DELETE',
+] as const
+const R2_OP_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
+const QUEUE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG'] as const
+const GENERIC_D1_OP_KINDS = ['EXPORT', 'IMPORT', 'DROP'] as const
+const D1_OP_KINDS = ['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE', 'TIME_TRAVEL'] as const
+
+const sqlList = (values: readonly string[]) => values.map((value) => `'${value}'`).join(',')
+const KV_KIND_SQL = sqlList(KV_OP_KINDS)
+const R2_KIND_SQL = sqlList(R2_OP_KINDS)
+const QUEUE_KIND_SQL = sqlList(QUEUE_OP_KINDS)
+const D1_KIND_SQL = sqlList(D1_OP_KINDS)
+const MANAGEMENT_OP_KINDS = [
+  ...KV_OP_KINDS,
+  ...R2_OP_KINDS,
+  ...D1_OP_KINDS,
+  ...GENERIC_D1_OP_KINDS,
+  ...QUEUE_OP_KINDS,
+] as const
+
+export const operationsQuery = z.object({
+  team: listValue.optional(),
+  cell: listValue.optional(),
+  resource: z.enum(['kv', 'r2', 'd1', 'queue']).optional(),
+  kind: z.enum(MANAGEMENT_OP_KINDS).optional(),
+  status: z.enum(['PENDING', 'DONE', 'FAILED', 'EXPIRED']).optional(),
+  apiKey: z.string().min(1).max(128).optional(),
+  since: time.optional(),
+  until: time.optional(),
+  before: z.string().min(1).max(64).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+})
+
+function validateOperationsQuery(q: z.infer<typeof operationsQuery>): void {
+  if (q.since !== undefined && q.until !== undefined && q.since > q.until)
+    throw new OfControlError(400, 'since must be <= until')
+  if (q.before !== undefined && !OPERATIONS_CURSOR.test(q.before))
+    throw new OfControlError(400, 'Invalid operation cursor')
+}
+
+function timestampMs(value: unknown): number | null {
+  if (value == null) return null
+  const ms = value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+function timestampIso(value: unknown): string | null {
+  const ms = timestampMs(value)
+  return ms == null ? null : new Date(ms).toISOString()
+}
+
+/** Does the presenting credential hold this resource scope? Console sessions
+ * and the master principal carry no scope list and therefore retain their
+ * existing full management access; scoped operator/member keys must grant the
+ * exact scope (or `*`) before object names are disclosed. */
+function credentialHasScope(c: Context, scope: string | null): boolean {
+  if (scope == null) return false
+  const scopes = c.get('memberApiKey')?.scopes ?? c.get('apiKey')?.scopes
+  if (!scopes) return true
+  return scopes.includes('*') || scopes.includes(scope)
+}
+
+/** Extract only non-secret addressing metadata. Payloads contain values,
+ * message bodies and SQL text; none of those fields may be copied into the
+ * observability response, including for fully privileged callers. */
+function operationTarget(
+  kind: string,
+  payload: unknown,
+  namesVisible: boolean
+): Record<string, unknown> | null {
+  if (payload == null || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null
+  }
+  const p = payload as Record<string, unknown>
+  const stringValue = (key: string) => (typeof p[key] === 'string' ? (p[key] as string) : undefined)
+  if (kind.startsWith('KV_') || kind.startsWith('R2_')) {
+    if (!namesVisible) return null
+    const key = stringValue('key')
+    const prefix = stringValue('prefix')
+    const keys = Array.isArray(p.keys)
+      ? p.keys.filter((value): value is string => typeof value === 'string').slice(0, 100)
+      : undefined
+    const out: Record<string, unknown> = {}
+    if (key !== undefined) out.key = key
+    if (prefix !== undefined) out.prefix = prefix
+    if (keys?.length) {
+      out.keys = keys
+      out.keyCount = keys.length
+    }
+    if (kind === 'KV_BULK_PUT' && Array.isArray(p.entries)) {
+      const entryKeys = p.entries.flatMap((entry) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
+        const entryKey = (entry as Record<string, unknown>).key
+        return typeof entryKey === 'string' ? [entryKey] : []
+      })
+      if (entryKeys.length) {
+        out.keys = entryKeys.slice(0, 100)
+        out.keyCount = entryKeys.length
+      }
+    }
+    return Object.keys(out).length ? out : null
+  }
+  if (kind === 'QUEUE_SEND') {
+    const messages = Array.isArray(p.messages) ? p.messages.length : undefined
+    return messages === undefined ? null : { messageCount: messages }
+  }
+  if (kind === 'MIGRATIONS_APPLY') {
+    const migrations = Array.isArray(p.migrations) ? p.migrations.length : undefined
+    return migrations === undefined ? null : { migrationCount: migrations }
+  }
+  if ((kind === 'EXPORT' || kind === 'IMPORT') && Array.isArray(p.tables)) {
+    return { tableCount: p.tables.length }
+  }
+  return null
+}
+
+function operationsSql(
+  q: z.infer<typeof operationsQuery>,
+  scope: { teamIds?: string[] }
+): { sql: string; values: unknown[] } {
+  const values: unknown[] = []
+  const param = (value: unknown) => `$${values.push(value)}`
+  const where: string[] = []
+  if (scope.teamIds) {
+    where.push(`team_id = any(${param(scope.teamIds)}::text[])`)
+  }
+  const cells = names(q.cell)
+  if (cells.length) where.push(`cell_id = any(${param(cells)}::text[])`)
+  if (q.resource) where.push(`resource_type = ${param(q.resource)}`)
+  if (q.kind) where.push(`kind = ${param(q.kind)}`)
+  if (q.status) where.push(`status = ${param(q.status)}`)
+  if (q.apiKey) {
+    const needle = param(q.apiKey)
+    where.push(
+      `submitter_kind in ('api_key','member_api_key') and (submitter_id = ${needle} or position(lower(${needle}) in lower(coalesce(submitter_label,''))) > 0)`
+    )
+  }
+  if (q.since !== undefined) {
+    where.push(`created_at >= to_timestamp((${param(q.since)}::double precision) / 1000.0)`)
+  }
+  if (q.until !== undefined) {
+    where.push(`created_at <= to_timestamp((${param(q.until)}::double precision) / 1000.0)`)
+  }
+  if (q.before) {
+    const [createdMicros, id] = q.before.split(':') as [string, string]
+    where.push(`(created_micros, id) < (${param(Number(createdMicros))}::bigint, ${param(id)})`)
+  }
+  const limit = param(q.limit + 1)
+  const cellKinds = `${KV_KIND_SQL},${R2_KIND_SQL},${QUEUE_KIND_SQL},'EXPORT','IMPORT'`
+  const sql = `
+    with operations as (
+      select
+        o.id,
+        o.cell_id,
+        o.created_at,
+        floor(extract(epoch from o.created_at) * 1000000)::bigint as created_micros,
+        o.finished_at,
+        o.expires_at,
+        o.kind,
+        case
+          when o.status = 'PENDING' and o.expires_at is not null and o.expires_at <= now()
+            then 'EXPIRED'
+          else o.status
+        end as status,
+        case
+          when o.status = 'PENDING' and o.expires_at is not null and o.expires_at <= now()
+            then coalesce(o.error, 'operation expired before completion')
+          else o.error
+        end as error,
+        case
+          when o.kind in (${KV_KIND_SQL}) then 'kv'
+          when o.kind in (${R2_KIND_SQL}) then 'r2'
+          when o.kind in (${QUEUE_KIND_SQL}) then 'queue'
+          when o.kind in ('EXPORT','IMPORT') then 'd1'
+          when o.kind = 'DROP' then
+            case o.payload->>'kind' when 'queue' then 'queue' when 'd1' then 'd1' end
+        end as resource_type,
+        coalesce(o.team_id, kv.team_id, r2.team_id, queue.team_id, d1.team_id, nullif(o.payload->>'tenantId', '')) as team_id,
+        case
+          when o.kind in (${KV_KIND_SQL}) then coalesce(kv.namespace_id, o.resource_key)
+          when o.kind in (${R2_KIND_SQL}) then coalesce(r2.bucket_id, o.resource_key)
+          when o.kind in (${QUEUE_KIND_SQL}) or (o.kind = 'DROP' and o.payload->>'kind' = 'queue')
+            then coalesce(queue.queue_id, o.resource_key)
+          else o.resource_key
+        end as resource_id,
+        case
+          when o.kind in (${KV_KIND_SQL}) then kv.title
+          when o.kind in (${R2_KIND_SQL}) then r2.bucket_name
+          when o.kind in (${QUEUE_KIND_SQL}) or (o.kind = 'DROP' and o.payload->>'kind' = 'queue')
+            then queue.name
+          else d1.name
+        end as resource_name,
+        o.payload,
+        o.submitter_kind,
+        o.submitter_id,
+        o.submitter_label
+      from plane_cell_ops o
+      left join plane_kv_namespaces kv
+        on kv.cluster_id = o.cell_id and kv.physical_id = o.resource_key
+       and o.kind in (${KV_KIND_SQL})
+      left join plane_r2_buckets r2
+        on r2.cluster_id = o.cell_id and r2.bucket_id = o.resource_key
+       and o.kind in (${R2_KIND_SQL})
+      left join plane_queues queue
+        on queue.cluster_id = o.cell_id and queue.queue_id = o.resource_key
+       and (o.kind in (${QUEUE_KIND_SQL}) or (o.kind = 'DROP' and o.payload->>'kind' = 'queue'))
+      left join plane_d1_databases d1
+        on d1.cluster_id = o.cell_id and d1.database_id = o.resource_key
+       and (o.kind in ('EXPORT','IMPORT') or (o.kind = 'DROP' and o.payload->>'kind' = 'd1'))
+      where o.kind in (${cellKinds})
+         or (o.kind = 'DROP' and o.payload->>'kind' in ('d1','queue'))
+
+      union all
+
+      select
+        o.id,
+        o.cell_id,
+        o.created_at,
+        floor(extract(epoch from o.created_at) * 1000000)::bigint as created_micros,
+        o.finished_at,
+        o.expires_at,
+        o.kind,
+        case
+          when o.status = 'PENDING' and o.expires_at is not null and o.expires_at <= now()
+            then 'EXPIRED'
+          else o.status
+        end as status,
+        case
+          when o.status = 'PENDING' and o.expires_at is not null and o.expires_at <= now()
+            then coalesce(o.error, 'operation expired before completion')
+          else o.error
+        end as error,
+        'd1' as resource_type,
+        coalesce(o.team_id, d1.team_id) as team_id,
+        o.database_id as resource_id,
+        d1.name as resource_name,
+        o.payload,
+        o.submitter_kind,
+        o.submitter_id,
+        o.submitter_label
+      from plane_d1_ops o
+      left join plane_d1_databases d1
+        on d1.cluster_id = o.cell_id and d1.database_id = o.database_id
+      where o.kind in (${D1_KIND_SQL})
+    )
+    select *
+      from operations
+     ${where.length ? `where ${where.join(' and ')}` : ''}
+     order by created_at desc, id desc
+     limit ${limit}`
+  return { sql, values }
+}
+
+function mapOperation(c: Context, row: Row): Record<string, unknown> {
+  const kind = String(row.kind)
+  const nameScope = kind.startsWith('KV_') ? 'kv:read' : kind.startsWith('R2_') ? 'r2:read' : null
+  const namesVisible = nameScope !== null && credentialHasScope(c, nameScope)
+  const createdMs = timestampMs(row.created_at)
+  const finishedMs = timestampMs(row.finished_at)
+  return {
+    id: String(row.id),
+    cellId: String(row.cell_id),
+    teamId: row.team_id == null ? null : String(row.team_id),
+    resource: {
+      type: String(row.resource_type),
+      id: row.resource_id == null ? null : String(row.resource_id),
+      name: row.resource_name == null ? null : String(row.resource_name),
+    },
+    kind,
+    status: String(row.status),
+    error: row.error == null ? null : String(row.error),
+    createdAt: timestampIso(row.created_at),
+    finishedAt: timestampIso(row.finished_at),
+    expiresAt: timestampIso(row.expires_at),
+    latencyMs: createdMs != null && finishedMs != null ? Math.max(0, finishedMs - createdMs) : null,
+    submitter: {
+      kind: row.submitter_kind == null ? null : String(row.submitter_kind),
+      id: row.submitter_id == null ? null : String(row.submitter_id),
+      label: row.submitter_label == null ? null : String(row.submitter_label),
+    },
+    target: operationTarget(kind, row.payload, namesVisible),
+  }
+}
 
 function validateBaseQuery(q: z.infer<typeof baseQuery>): void {
   if (q.since !== undefined && q.until !== undefined && q.since > q.until)
@@ -456,6 +748,32 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     // values themselves are not tenant data.
     await scopeFor(c, deps, {})
     return c.json({ data: deps.logstore.observabilitySettings() })
+  })
+
+  app.get(`${base}/operations`, async (c) => {
+    // Worker tokens are admitted to the observability prefix for worker logs,
+    // but management operations have no worker row to narrow them to. They are
+    // operator/member audit data, not a worker credential surface.
+    if (c.get('workerToken')) {
+      throw new OfControlError(403, 'Worker token does not grant this operation')
+    }
+    const q = parse(operationsQuery, c.req.query())
+    validateOperationsQuery(q)
+    const scope = await scopeFor(c, deps, q)
+    const query = operationsSql(q, scope)
+    const list = await rows(deps, query.sql, query.values)
+    const page = list.slice(0, q.limit)
+    const last = page[page.length - 1]
+    return c.json({
+      data: {
+        operations: page.map((row) => mapOperation(c, row)),
+        hasMore: list.length > q.limit,
+        nextCursor:
+          list.length > q.limit && last
+            ? `${Number(last.created_micros)}:${String(last.id)}`
+            : null,
+      },
+    })
   })
 
   app.get(`${base}/logs`, async (c) => {

@@ -1,0 +1,363 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Management-operation observability: provenance, latency, filtering, payload
+ * redaction and scoped visibility of key/object names across the two op
+ * channels. Requires DATABASE_URL.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'ops-observability-admin-token-000000001'
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('management operation observability e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const cell = `obops-${suffix}`
+  const team = `obteam-${suffix}`
+  const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
+  const base = `/api/v1/cells/${cell}`
+  let namespaceId: string
+  let bucketName: string
+  let databaseId: string
+  let queueId: string
+  let writerKey: any
+
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = json
+  ): Promise<any> {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function mintKey(label: string, scopes: string[]) {
+    const created = await call('POST', '/api/v1/api-keys', { label, scopes })
+    expect(created.status).toBe(201)
+    const key = created.body.data.key
+    return {
+      id: key.id as string,
+      label: key.label as string,
+      token: key.token as string,
+      auth: { authorization: `Bearer ${key.token}`, 'content-type': 'application/json' },
+    }
+  }
+
+  async function operations(query = '', headers: Record<string, string> = json) {
+    const path = `/api/v1/observability/operations${query ? `?${query}` : ''}`
+    const res = await call('GET', path, undefined, headers)
+    expect(res.status).toBe(200)
+    return res.body.data
+  }
+
+  async function ackCellOp(
+    opId: string,
+    status: 'DONE' | 'FAILED' = 'DONE',
+    result: unknown = {},
+    error?: string
+  ) {
+    const {
+      rows: [op],
+    } = await pool.query('select seq from plane_cell_ops where id=$1', [opId])
+    expect(op).toBeTruthy()
+    const ack = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
+      acks: [{ seq: Number(op.seq), status, result, ...(error ? { error } : {}) }],
+    })
+    expect(ack.status).toBe(200)
+    expect(ack.body.data.acked).toBe(1)
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      signing: resolvePlaneSigningKey('ops-observability-signing-secret-00001'),
+      secrets: createSecretsCipher('ops-observability-secrets-key-00000001'),
+      bundleStore: new NoBundles(),
+    })
+    await pool.query(
+      `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)
+         on conflict (cell_id) do update set capabilities=excluded.capabilities`,
+      [cell, JSON.stringify({ d1: true, d1CellOps: true })]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell, createHash('sha256').update(ADMIN).digest('hex')]
+    )
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'Operations' })).status).toBe(
+      201
+    )
+    const kv = await call('POST', `${base}/kv/namespaces`, {
+      teamId: team,
+      title: `kv-${suffix}`,
+    })
+    expect(kv.status).toBe(201)
+    namespaceId = kv.body.data.namespace.namespace_id
+    const r2 = await call('POST', `${base}/r2/buckets`, {
+      teamId: team,
+      bucketName: `b${suffix}`.slice(0, 63).replace(/[^a-z0-9-]/g, '0'),
+    })
+    expect(r2.status).toBe(201)
+    bucketName = r2.body.data.bucket.bucket_name
+    const d1 = await call('POST', `${base}/d1/databases`, {
+      teamId: team,
+      name: `d${suffix}`.slice(0, 62).replace(/[^a-z0-9-]/g, '0'),
+    })
+    expect(d1.status).toBe(201)
+    databaseId = d1.body.data.database.database_id
+    const queue = await call('POST', `${base}/queues`, { teamId: team, name: `q${suffix}` })
+    expect(queue.status).toBe(201)
+    queueId = queue.body.data.queue.queue_id
+    writerKey = await mintKey('kv writer fixture', ['kv:write'])
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('records submitter, completion latency and redacted targets for every storage family', async () => {
+    const writerAuth = writerKey.auth
+    const kvPut = await call(
+      'POST',
+      `${base}/kv/namespaces/${namespaceId}/ops`,
+      { kind: 'KV_PUT', payload: { key: 'customer:42', value: 'secret-kv-value' } },
+      writerAuth
+    )
+    expect(kvPut.status).toBe(202)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await ackCellOp(kvPut.body.data.opId)
+
+    const r2Put = await call('POST', `${base}/r2/buckets/${bucketName}/ops`, {
+      kind: 'R2_PUT',
+      payload: { key: 'reports/secret.txt', body: 'secret-r2-body' },
+    })
+    expect(r2Put.status).toBe(202)
+    await ackCellOp(r2Put.body.data.opId)
+
+    const queueSend = await call('POST', `${base}/queues/${queueId}/messages`, {
+      messages: [{ body: 'secret-queue-body' }],
+    })
+    expect(queueSend.status).toBe(202)
+    await ackCellOp(queueSend.body.data.opId)
+
+    const d1Query = await call('POST', `${base}/d1/databases/${databaseId}/query`, {
+      sql: "select 'secret-sql-text'",
+    })
+    expect(d1Query.status).toBe(202)
+
+    const unfiltered = await operations()
+    expect(unfiltered.operations.length).toBeGreaterThan(0)
+
+    const data = await operations(`team=${team}`)
+    const byKind = new Map<string, any>(data.operations.map((op: any) => [op.kind, op]))
+    for (const kind of ['KV_PUT', 'R2_PUT', 'QUEUE_SEND', 'EXECUTE']) {
+      expect(byKind.has(kind), kind).toBe(true)
+    }
+    expect(byKind.get('KV_PUT').resource.type).toBe('kv')
+    expect(byKind.get('R2_PUT').resource.type).toBe('r2')
+    expect(byKind.get('QUEUE_SEND').resource.type).toBe('queue')
+    expect(byKind.get('EXECUTE').resource.type).toBe('d1')
+
+    const put = byKind.get('KV_PUT')
+    expect(put.submitter).toMatchObject({
+      kind: 'api_key',
+      id: writerKey.id,
+      label: 'kv writer fixture',
+    })
+    expect(typeof put.latencyMs).toBe('number')
+    expect(put.latencyMs).toBeGreaterThanOrEqual(0)
+    expect(put.finishedAt).toBeTruthy()
+    expect(put.target.key).toBe('customer:42')
+    expect(byKind.get('R2_PUT').target.key).toBe('reports/secret.txt')
+    expect(byKind.get('QUEUE_SEND').target.messageCount).toBe(1)
+
+    const wire = JSON.stringify(data)
+    for (const secret of [
+      'secret-kv-value',
+      'secret-r2-body',
+      'secret-queue-body',
+      'secret-sql-text',
+      'bodyBase64',
+      '"payload"',
+    ]) {
+      expect(wire).not.toContain(secret)
+    }
+
+    // History is bounded by operation retention, not by a hidden one-hour UI
+    // window: old rows remain visible and cursor-pagination can reach them.
+    await pool.query("update plane_cell_ops set created_at=now()-interval '2 hours' where id=$1", [
+      kvPut.body.data.opId,
+    ])
+    const old = await operations(`team=${team}&kind=KV_PUT`)
+    expect(old.operations.some((op: any) => op.id === kvPut.body.data.opId)).toBe(true)
+  })
+
+  it('distinguishes failed and expired operations and filters by status, kind and API key', async () => {
+    const failed = await call('POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
+      kind: 'KV_GET',
+      payload: { key: 'missing' },
+    })
+    expect(failed.status).toBe(202)
+    await ackCellOp(failed.body.data.opId, 'FAILED', null, 'kv read failed')
+
+    const expired = await call('POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
+      kind: 'KV_GET',
+      payload: { key: 'late' },
+      expiresAt: Math.floor(Date.now() / 1000) - 2,
+    })
+    expect(expired.status).toBe(202)
+
+    const failedData = await operations(`team=${team}&status=FAILED`)
+    expect(failedData.operations).toHaveLength(1)
+    expect(failedData.operations[0].kind).toBe('KV_GET')
+    expect(failedData.operations[0].error).toBe('kv read failed')
+
+    const expiredData = await operations(`team=${team}&status=EXPIRED`)
+    expect(expiredData.operations).toHaveLength(1)
+    expect(expiredData.operations[0].id).toBe(expired.body.data.opId)
+    expect(expiredData.operations[0].error).toBe('operation expired before completion')
+
+    const kindData = await operations(`team=${team}&kind=KV_PUT`)
+    expect(kindData.operations.map((op: any) => op.kind)).toEqual(['KV_PUT'])
+    const keyData = await operations(`team=${team}&apiKey=${encodeURIComponent('kv writer')}`)
+    expect(keyData.operations).toHaveLength(1)
+    expect(keyData.operations[0].submitter.id).toBe(writerKey.id)
+
+    const scopedCell = await operations(`team=${team}&cell=${cell}&resource=kv`)
+    expect(scopedCell.operations.length).toBeGreaterThanOrEqual(3)
+    const wrongCell = await operations(`team=${team}&cell=no-such-cell&resource=kv`)
+    expect(wrongCell.operations).toHaveLength(0)
+  })
+
+  it('hides key names without the resource read scope and paginates without duplicates', async () => {
+    for (let index = 0; index < 3; index++) {
+      const op = await call('POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
+        kind: 'KV_GET',
+        payload: { key: `page-${index}` },
+      })
+      expect(op.status).toBe(202)
+    }
+
+    const observer = await mintKey('operations observer', ['observability:read'])
+    const hidden = await operations(`team=${team}&resource=kv`, observer.auth)
+    expect(hidden.operations.length).toBeGreaterThan(0)
+    expect(hidden.operations.every((op: any) => op.target === null)).toBe(true)
+    const hiddenQueue = await operations(
+      `team=${team}&resource=queue&kind=QUEUE_SEND`,
+      observer.auth
+    )
+    expect(hiddenQueue.operations[0]?.target).toEqual({ messageCount: 1 })
+
+    const reader = await mintKey('operations kv reader', ['observability:read', 'kv:read'])
+    const visible = await operations(`team=${team}&resource=kv&kind=KV_GET`, reader.auth)
+    expect(visible.operations.length).toBeGreaterThan(0)
+    expect(visible.operations.some((op: any) => op.target?.key === 'page-2')).toBe(true)
+    expect(JSON.stringify(visible)).not.toContain('secret-kv-value')
+
+    const first = await operations(`team=${team}&limit=1`)
+    expect(first.operations).toHaveLength(1)
+    expect(first.hasMore).toBe(true)
+    expect(first.nextCursor).toBeTruthy()
+    const second = await operations(
+      `team=${team}&limit=2&before=${encodeURIComponent(first.nextCursor)}`
+    )
+    expect(second.operations.length).toBeGreaterThan(0)
+    expect(second.operations.map((op: any) => op.id)).not.toContain(first.operations[0].id)
+  })
+
+  it('does not widen worker log tokens into management operation history', async () => {
+    const workerId = `${team}:ops-worker`
+    await pool.query(
+      'insert into plane_workers (id,team_id,cluster_id,name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, 'ops-worker']
+    )
+    const token = `ofw_${createHash('sha256').update(`worker-${suffix}`).digest('hex')}`
+    await pool.query(
+      `insert into plane_worker_tokens (id,cell_id,worker_id,label,scopes,token_hash,expires_at)
+       values ($1,$2,$3,$4,$5,$6,now()+interval '1 hour')`,
+      [
+        randomUUID(),
+        cell,
+        workerId,
+        'worker logs',
+        ['logs:read'],
+        createHash('sha256').update(token).digest('hex'),
+      ]
+    )
+    const denied = await call('GET', `/api/v1/observability/operations?team=${team}`, undefined, {
+      authorization: `Bearer ${token}`,
+    })
+    expect(denied.status).toBe(403)
+  })
+
+  it('rejects inconsistent time ranges and malformed cursors', async () => {
+    const reversed = await call(
+      'GET',
+      `/api/v1/observability/operations?since=2000&until=1000`,
+      undefined,
+      json
+    )
+    expect(reversed.status).toBe(400)
+    const cursor = await call(
+      'GET',
+      `/api/v1/observability/operations?before=not-a-cursor`,
+      undefined,
+      json
+    )
+    expect(cursor.status).toBe(400)
+  })
+
+  it('classifies queue deletion operations and keeps their submitter provenance', async () => {
+    const deleted = await call('DELETE', `${base}/queues/${queueId}`)
+    expect(deleted.status).toBe(202)
+    const data = await operations(`team=${team}&resource=queue&kind=DROP`)
+    expect(data.operations).toHaveLength(1)
+    expect(data.operations[0]).toMatchObject({
+      kind: 'DROP',
+      resource: { type: 'queue', id: queueId },
+      submitter: { kind: 'admin', id: 'master' },
+    })
+  })
+
+  it('does not admit scoped keys without observability read', async () => {
+    const kvOnly = await mintKey('kv only observer', ['kv:read'])
+    const denied = await call(
+      'GET',
+      `/api/v1/observability/operations?team=${team}`,
+      undefined,
+      kvOnly.auth
+    )
+    expect(denied.status).toBe(403)
+  })
+})
