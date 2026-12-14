@@ -1312,6 +1312,9 @@ async function deleteAppPreviewContainerRows(
     [input.containerId]
   )
   await client.query('delete from plane_hostnames where container_id=$1', [input.containerId])
+  await client.query('delete from plane_hostname_challenges where container_id=$1', [
+    input.containerId,
+  ])
   await client.query('delete from plane_container_secrets where container_id=$1', [
     input.containerId,
   ])
