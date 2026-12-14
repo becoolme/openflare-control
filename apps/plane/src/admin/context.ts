@@ -112,6 +112,9 @@ export interface AdminDeps {
     imageStorageBytes?: number
     /** Runner lease in milliseconds (default 15 minutes, bounded). */
     leaseMs?: number
+    /** Deadline for one build-context read from the upload store (default 2
+     * minutes); a stalled store is aborted instead of hanging the fetch. */
+    contextFetchTimeoutMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('../buildLimits.js').BuildLimits
     /** First-party build registry settings. Present: the plane mints the
@@ -398,6 +401,29 @@ export async function withAdvisoryLocks<T>(
     // An unexpected acquisition failure leaves the session's lock state
     // unknown; discarding the connection releases whatever it holds.
     client.release(broken)
+  }
+}
+
+/**
+ * Run `work` in one transaction: every statement either commits together or
+ * rolls back together. Use it when a handler writes more than one row and a
+ * partial commit would leave a credential or its revocations half-applied.
+ */
+export async function withTransaction<T>(
+  deps: AdminDeps,
+  work: (db: PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    const result = await work(client)
+    await client.query('commit')
+    return result
+  } catch (error) {
+    await client.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    client.release()
   }
 }
 

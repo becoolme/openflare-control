@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
 import { z } from 'zod'
@@ -11,6 +12,8 @@ import {
   rows,
   resourceId,
   teamId,
+  withAdvisoryLocks,
+  withTransaction,
   type AdminDeps,
   type Row,
 } from './context.js'
@@ -256,32 +259,28 @@ async function loadChannel(deps: AdminDeps, team: string | null, id: string): Pr
   return row
 }
 
+/** Replace one channel's event set on `db`, which the caller commits
+ * atomically with the channel write: a failure must never leave a channel
+ * persisted with zero subscriptions (or a patched target with the old set). */
 async function replaceSubscriptions(
-  deps: AdminDeps,
+  db: PoolClient,
   channelId: string,
   events: readonly string[]
 ): Promise<void> {
-  const client = await deps.pool.connect()
-  try {
-    await client.query('begin')
-    await client.query('delete from plane_notification_subscriptions where channel_id=$1', [
-      channelId,
-    ])
-    if (events.length > 0) {
-      await client.query(
-        `insert into plane_notification_subscriptions(channel_id, event_type)
-         select $1, unnest($2::text[])`,
-        [channelId, events]
-      )
-    }
-    await client.query('commit')
-  } catch (error) {
-    await client.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    client.release()
+  await db.query('delete from plane_notification_subscriptions where channel_id=$1', [channelId])
+  if (events.length > 0) {
+    await db.query(
+      `insert into plane_notification_subscriptions(channel_id, event_type)
+       select $1, unnest($2::text[])`,
+      [channelId, events]
+    )
   }
 }
+
+/** Serializes the per-scope channel cap check with the channel insert. Team
+ * ids are never empty, so the installation-wide scope cannot collide with a
+ * team whose id happens to be a word like "global". */
+const channelScopeLockKey = (team: string | null) => `notification-channels:${team ?? ''}`
 
 export function registerNotifications(app: Hono, deps: AdminDeps) {
   const network = () => deps.notifications?.network ?? {}
@@ -335,29 +334,18 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       const team = await resolveTeam(c)
       const body = parse(createNotificationChannelInput, await readJson(c, 64 * 1024))
       const events = assertEvents(team, body.events)
-      const [{ count } = { count: 0 }] = await rows(
-        deps,
-        'select count(*)::int as count from plane_notification_channels where team_id is not distinct from $1',
-        [team]
-      )
-      if (Number(count) >= MAX_CHANNELS_PER_SCOPE) {
-        throw new OfControlError(
-          409,
-          `at most ${MAX_CHANNELS_PER_SCOPE} notification channels per scope`
-        )
-      }
       const id = randomBytes(13).toString('hex').slice(0, 26)
       let secret: string | undefined
+      let insert: { sql: string; values: unknown[] }
       if (body.kind !== 'email') {
         const url = await assertWebhookUrl(body.url, network())
         assertChannelUrlShape(body.kind, url)
         secret = body.kind === 'webhook' ? generateWebhookSecret() : undefined
-        await rows(
-          deps,
-          `insert into plane_notification_channels
-             (channel_id, team_id, kind, name, enabled, url_sealed, secret_sealed)
-           values ($1, $2, $3, $4, $5, $6, $7)`,
-          [
+        insert = {
+          sql: `insert into plane_notification_channels
+                  (channel_id, team_id, kind, name, enabled, url_sealed, secret_sealed)
+                values ($1, $2, $3, $4, $5, $6, $7)`,
+          values: [
             id,
             team,
             body.kind,
@@ -365,19 +353,43 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
             body.enabled ?? true,
             deps.secrets.encrypt(url.toString()),
             secret ? deps.secrets.encrypt(secret) : null,
-          ]
-        )
+          ],
+        }
       } else {
         assertSmtp(deps)
-        const recipients = assertRecipients(body.recipients)
-        await rows(
-          deps,
-          `insert into plane_notification_channels (channel_id, team_id, kind, name, enabled, recipients)
-           values ($1, $2, 'email', $3, $4, $5)`,
-          [id, team, body.name, body.enabled ?? true, recipients]
-        )
+        insert = {
+          sql: `insert into plane_notification_channels
+                  (channel_id, team_id, kind, name, enabled, recipients)
+                values ($1, $2, 'email', $3, $4, $5)`,
+          values: [id, team, body.name, body.enabled ?? true, assertRecipients(body.recipients)],
+        }
       }
-      await replaceSubscriptions(deps, id, events)
+      // The cap check, the channel row and its subscriptions commit together
+      // under one scope lock: a burst of concurrent creates cannot all pass a
+      // stale count, and a failure after the insert cannot leave a channel
+      // persisted with no events.
+      await withAdvisoryLocks(deps, [channelScopeLockKey(team)], async (client) => {
+        await client.query('begin')
+        try {
+          const [{ count } = { count: 0 }] = await rows(
+            client,
+            'select count(*)::int as count from plane_notification_channels where team_id is not distinct from $1',
+            [team]
+          )
+          if (Number(count) >= MAX_CHANNELS_PER_SCOPE) {
+            throw new OfControlError(
+              409,
+              `at most ${MAX_CHANNELS_PER_SCOPE} notification channels per scope`
+            )
+          }
+          await client.query(insert.sql, insert.values)
+          await replaceSubscriptions(client, id, events)
+          await client.query('commit')
+        } catch (error) {
+          await client.query('rollback').catch(() => {})
+          throw error
+        }
+      })
       // Audit (via auditMiddleware): never the URL, recipients or secret.
       auditHint(c, { resourceId: id, details: { kind: body.kind, name: body.name, events } })
       const channel = mapChannel(deps, await loadChannel(deps, team, id))
@@ -411,18 +423,23 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
         urlSealed = deps.secrets.encrypt(parsed.toString())
       }
       const recipients = body.recipients === undefined ? null : assertRecipients(body.recipients)
-      await rows(
-        deps,
-        `update plane_notification_channels set
-           name = coalesce($2, name),
-           enabled = coalesce($3, enabled),
-           url_sealed = coalesce($4, url_sealed),
-           recipients = coalesce($5, recipients),
-           updated_at = now()
-         where channel_id = $1`,
-        [id, body.name ?? null, body.enabled ?? null, urlSealed, recipients]
-      )
-      if (events !== undefined) await replaceSubscriptions(deps, id, events)
+      // The target and the event set commit together: a failure after the
+      // channel update must not leave a new URL/name with the old events
+      // while the client is told the patch failed.
+      await withTransaction(deps, async (db) => {
+        await rows(
+          db,
+          `update plane_notification_channels set
+             name = coalesce($2, name),
+             enabled = coalesce($3, enabled),
+             url_sealed = coalesce($4, url_sealed),
+             recipients = coalesce($5, recipients),
+             updated_at = now()
+           where channel_id = $1`,
+          [id, body.name ?? null, body.enabled ?? null, urlSealed, recipients]
+        )
+        if (events !== undefined) await replaceSubscriptions(db, id, events)
+      })
       auditHint(c, {
         details: {
           kind: String(current.kind),

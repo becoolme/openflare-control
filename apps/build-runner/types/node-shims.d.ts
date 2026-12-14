@@ -294,7 +294,11 @@ declare module 'node:test' {
   }
   export function test(name: string, body: (t: TestContext) => void | Promise<void>): void
   export function test(name: string, body: TestBody): void
-  export function test(name: string, options: { skip?: string | boolean }, body: TestBody): void
+  export function test(
+    name: string,
+    options: { skip?: string | boolean; timeout?: number },
+    body: TestBody
+  ): void
   export default test
 }
 

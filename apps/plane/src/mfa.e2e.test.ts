@@ -561,6 +561,138 @@ maybe('TOTP second factor e2e', () => {
     expect(JSON.stringify(sent)).not.toContain(recoveryCodes[3]!)
   })
 
+  it('gives the reserved attempt back when evaluation throws', async () => {
+    const { login, credential } = await newMember('release')
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
+    const pending = await signIn(login, credential)
+    const code = await freshCode('member', login, secret)
+
+    // Fault injection: the replay-guard write throws after the attempt was
+    // already reserved, as a transient database error would. Nothing was
+    // proved about the code, so the reserved attempt must not be consumed.
+    const blocker = `ofc_eval_block_${suffix}`.replaceAll('-', '_')
+    await pool.query(`
+      create or replace function ${blocker}() returns trigger as $func$
+      begin
+        if new.last_step is not null and new.principal_kind='member' and new.login='${login}' then
+          raise exception 'ofc injected evaluation failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    try {
+      await pool.query(
+        `create trigger ${blocker} before update on plane_mfa_totp
+          for each row execute function ${blocker}()`
+      )
+      const failed = await call('POST', '/api/v1/auth/verify', session(pending.token, true), {
+        method: 'totp',
+        code,
+      })
+      expect(failed.status, failed.text).toBeGreaterThanOrEqual(500)
+    } finally {
+      await pool.query(`drop trigger if exists ${blocker} on plane_mfa_totp`)
+      await pool.query(`drop function if exists ${blocker}()`)
+    }
+
+    const attempts = await pool.query(
+      `select bucket, failures from plane_mfa_attempts
+        where principal_kind='member' and login=$1 order by bucket`,
+      [login]
+    )
+    expect(attempts.rows.length).toBeGreaterThan(0)
+    for (const row of attempts.rows) expect(Number(row.failures)).toBe(0)
+
+    // The budget is intact: a correct code still verifies afterwards.
+    const retry = await call('POST', '/api/v1/auth/verify', session(pending.token, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(retry.status, retry.text).toBe(200)
+  })
+
+  it('still signs in with a consumed recovery code when its audit and notification fail', async () => {
+    const { login, credential } = await newMember('best-effort')
+    const { recoveryCodes } = await enroll((await signIn(login, credential)).token, credential)
+    const pending = await signIn(login, credential)
+
+    // Fault injection: the code is consumed first; a transient failure in the
+    // counter reset, the audit row or the notification delivery must not turn
+    // the valid sign-in into a 500, because the retry would present a dead
+    // code and count as a failure toward the address lock.
+    const auditBlocker = `ofc_audit_block_${suffix}`.replaceAll('-', '_')
+    const notifyBlocker = `ofc_notify_block_${suffix}`.replaceAll('-', '_')
+    const attemptBlocker = `ofc_attempt_block_${suffix}`.replaceAll('-', '_')
+    await pool.query(`
+      create or replace function ${auditBlocker}() returns trigger as $func$
+      begin
+        if new.action = 'auth.recovery_code.used' and new.resource_id = '${login}' then
+          raise exception 'ofc injected audit failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    await pool.query(`
+      create or replace function ${notifyBlocker}() returns trigger as $func$
+      begin
+        if new.event_type = 'auth.recovery_code.used' then
+          raise exception 'ofc injected notification failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    await pool.query(`
+      create or replace function ${attemptBlocker}() returns trigger as $func$
+      begin
+        -- Only the success reset decrements the counter; reservations and
+        -- failures raise or zero it through their own paths.
+        if new.principal_kind='member' and new.login='${login}'
+           and new.failures < old.failures then
+          raise exception 'ofc injected attempt reset failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    try {
+      await pool.query(
+        `create trigger ${auditBlocker} before insert on plane_audit_events
+          for each row execute function ${auditBlocker}()`
+      )
+      await pool.query(
+        `create trigger ${notifyBlocker} before insert on plane_notification_deliveries
+          for each row execute function ${notifyBlocker}()`
+      )
+      await pool.query(
+        `create trigger ${attemptBlocker} before update on plane_mfa_attempts
+          for each row execute function ${attemptBlocker}()`
+      )
+      const res = await call('POST', '/api/v1/auth/verify', session(pending.token, true), {
+        method: 'recovery',
+        code: recoveryCodes[0],
+      })
+      expect(res.status, res.text).toBe(200)
+      expect(res.body.data).toMatchObject({ aal: 2 })
+      // The counter reset is bookkeeping too; remove its fault before the
+      // replay below, which must reach the normal failure accounting.
+      await pool.query(`drop trigger if exists ${attemptBlocker} on plane_mfa_attempts`)
+
+      // The code really was consumed: replaying it is refused, not accepted.
+      const reuse = await signIn(login, credential)
+      const again = await call('POST', '/api/v1/auth/verify', session(reuse.token, true), {
+        method: 'recovery',
+        code: recoveryCodes[0],
+      })
+      expect(again.status).toBe(401)
+    } finally {
+      await pool.query(`drop trigger if exists ${auditBlocker} on plane_audit_events`)
+      await pool.query(`drop function if exists ${auditBlocker}()`)
+      await pool.query(`drop trigger if exists ${notifyBlocker} on plane_notification_deliveries`)
+      await pool.query(`drop function if exists ${notifyBlocker}()`)
+      await pool.query(`drop trigger if exists ${attemptBlocker} on plane_mfa_attempts`)
+      await pool.query(`drop function if exists ${attemptBlocker}()`)
+    }
+  })
+
   it('locks second-factor attempts after five failures', async () => {
     const { login, credential } = await newMember('limit')
     const { secret } = await enroll((await signIn(login, credential)).token, credential)

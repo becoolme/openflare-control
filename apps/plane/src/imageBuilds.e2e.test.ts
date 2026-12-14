@@ -3,6 +3,7 @@
  * lease and attempt fencing, verified context streaming, bounded redacted logs,
  * terminal failure and the exact lease-expiry retry budget. */
 import { createHash, randomBytes } from 'node:crypto'
+import { Readable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import { readFile } from 'node:fs/promises'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -119,6 +120,7 @@ maybe('internal image-build runner queue e2e', () => {
       manifestVerifier?: import('./imageBuildCompletion.js').ImageBuildManifestVerifier
       manifestDeleter?: import('./imageBuildCompletion.js').ImageBuildManifestDeleter
       buildRegistry?: import('./buildRegistryCredentialIssuer.js').BuildRegistrySettings
+      contextFetchTimeoutMs?: number
     } = {}
   ) {
     return createApp({
@@ -139,6 +141,9 @@ maybe('internal image-build runner queue e2e', () => {
         uploadTtlMs: 10 * 60_000,
         uploadStorageBytes: 100 * 1024 * 1024,
         leaseMs: 30_000,
+        ...(options.contextFetchTimeoutMs === undefined
+          ? {}
+          : { contextFetchTimeoutMs: options.contextFetchTimeoutMs }),
         ...(options.buildRegistry ? { buildRegistry: options.buildRegistry } : {}),
         ...(options.manifestVerifier ? { manifestVerifier: options.manifestVerifier } : {}),
         ...(options.manifestDeleter ? { manifestDeleter: options.manifestDeleter } : {}),
@@ -3253,6 +3258,71 @@ maybe('internal image-build runner queue e2e', () => {
     })
     expect(res.status).toBe(409)
     expect((await res.json()).error.code).toBe('OF_BUILD_CONTEXT_INTEGRITY')
+  })
+
+  it('stops reading an oversized context object at the pinned byte cap', async () => {
+    const fixture = await uploadAndEnqueue('context-cap')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    const originalOpen = objectStore.open
+    let pulled = 0
+    objectStore.open = async (uploadId: string) => {
+      if (uploadId !== fixture.upload.uploadId) return originalOpen.call(objectStore, uploadId)
+      // The store lies: it hands back 64 KiB for an upload pinned far smaller.
+      return new Readable({
+        highWaterMark: 1,
+        read() {
+          if (pulled >= 64) {
+            this.push(null)
+            return
+          }
+          pulled++
+          this.push(Buffer.alloc(1024, pulled))
+        },
+      })
+    }
+    try {
+      const res = await app.request(`/api/internal/image-builds/jobs/${job.buildId}/context`, {
+        headers: attemptHeaders(job),
+      })
+      expect(res.status).toBe(409)
+      expect((await res.json()).error.code).toBe('OF_BUILD_CONTEXT_INTEGRITY')
+      // Aborted at the cap: a full read would have pulled all 64 chunks.
+      expect(pulled).toBeLessThanOrEqual(3)
+    } finally {
+      objectStore.open = originalOpen
+    }
+  })
+
+  it('aborts a stalled context fetch at its deadline', async () => {
+    const fixture = await uploadAndEnqueue('context-stall')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    const originalOpen = objectStore.open
+    let destroyed = false
+    objectStore.open = async (uploadId: string) => {
+      if (uploadId !== fixture.upload.uploadId) return originalOpen.call(objectStore, uploadId)
+      return new Readable({
+        read() {
+          // never produces: the object store is stalled
+        },
+        destroy(error, callback) {
+          destroyed = true
+          callback(error)
+        },
+      })
+    }
+    const stalled = makeApp(true, { contextFetchTimeoutMs: 25 })
+    try {
+      const res = await stalled.request(`/api/internal/image-builds/jobs/${job.buildId}/context`, {
+        headers: attemptHeaders(job),
+      })
+      expect(res.status).toBe(504)
+      expect((await res.json()).error.code).toBe('OF_BUILD_CONTEXT_TIMEOUT')
+      expect(destroyed).toBe(true)
+    } finally {
+      objectStore.open = originalOpen
+    }
   })
 
   it('bounds stage logs at 2 MiB and redacts exact and encoded credential forms', async () => {

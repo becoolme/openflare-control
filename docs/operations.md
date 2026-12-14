@@ -538,6 +538,13 @@ builds already leased when the flag is turned off.
   Heartbeats and state transitions extend it. An expired first attempt is
   requeued exactly once; an expired second attempt fails with
   `BUILD_LEASE_EXPIRED` without changing the active deployment.
+- `PLANE_BUILD_CONTEXT_FETCH_TIMEOUT_MS` (default `120000`, 2 minutes; between
+  `1000` and `1800000`): deadline for reading one build context from the
+  upload store. The object is spooled to a local temporary file while its
+  SHA-256 is verified and the read stops as soon as it exceeds the pinned byte
+  count, so a stalled or oversized object store fails the fetch with
+  `OF_BUILD_CONTEXT_TIMEOUT` or `OF_BUILD_CONTEXT_INTEGRITY` instead of
+  hanging the runner until its lease expires.
 
 A claim also respects the team `buildConcurrency` quota: the queue skips teams
 whose claimed (`PREPARING`/`BUILDING`/`PUSHING`) builds already fill their
@@ -813,7 +820,7 @@ reclaimed later.
 2. Cut and verify with the executable checklist:
 
    ```sh
-   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push
+   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push, dispatch
    node scripts/cut-release.mjs vX.Y.Z --verify # after the publish workflow finishes
    ```
 
@@ -822,9 +829,12 @@ reclaimed later.
    is a strict newer semver, the control version and CHANGELOG document it,
    and every compose service defaults to it. It also refuses when the installer
    cannot be packaged for the tag or when the release workflow no longer
-   publishes installer assets. The pushed tag triggers
-   `Release images`, whose reusable security workflow first reruns the
-   release-quality checks and the security matrix before release coordinates
+   publishes installer assets. The script then dispatches
+   `Release images` from `main` with the tag input (a tag push alone
+   publishes nothing; see docs/security/release-authorization.md), whose
+   reusable security workflow first reruns the
+   release-quality checks and the security matrix for the exact tagged
+   commit before release coordinates
    are resolved, then publishes every `openflare-*` release-train image
    under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
    Once the images are out, the workflow's `release-assets` job publishes the
