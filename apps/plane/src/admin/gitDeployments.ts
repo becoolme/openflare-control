@@ -42,6 +42,7 @@ import { requireGitRunner } from '../gitRunnerAuth.js'
 import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
 import { mintInstallationToken } from '../gitProviders/githubAppApi.js'
 import { isValidGitHubRepositoryName } from '../gitDeploymentModel.js'
+import { assertGitConnectionOwnedByTeam } from '../gitConnectionOwnership.js'
 import {
   assertGitHubInstallationOwnedByTeam,
   loadGitHubInstallation,
@@ -879,7 +880,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
-      // Serialize the first-use claim of the installation with every other
+      // Serialize the first-use claim of the credential scope with every other
       // binding path, then repeat the ownership check under the lock.
       if (body.provider === 'github' && body.installationId !== undefined) {
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [
@@ -887,6 +888,11 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         ])
         const locked = await loadGitHubInstallation(client, body.installationId, true)
         await assertGitHubInstallationOwnedByTeam(client, params.team, locked.installation_id)
+      } else if (body.connectionId !== undefined) {
+        await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+          `plane-git-connection:${body.connectionId}`,
+        ])
+        await assertGitConnectionOwnedByTeam(client, params.team, body.connectionId)
       }
       const existing = await rows(
         client,
