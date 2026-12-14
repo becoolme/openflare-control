@@ -173,9 +173,10 @@ export async function collectRenderInputs(
   // planeCellStandalone. Migration shadows never read mutable secret rows:
   // both the runnable target shadow and the retained stopped source shadow
   // use only the migration's sealed frozen env snapshot. Rolling back,
-  // finishing the target shadow or expiring source retention removes that
-  // future distribution scope. Key references deliberately remain the stable
-  // `ctrsec:<container>:<KEY>` form signed into the shadow's desired state.
+  // finishing the target shadow or projecting expired source-retention
+  // cleanup removes that future distribution scope. Key references
+  // deliberately remain the stable `ctrsec:<container>:<KEY>` form signed
+  // into the shadow's desired state.
   const migrationSecrets = await pool.query(
     `select mig.team_id, mig.container_id, snap.ciphertext
        from plane_container_migrations mig
@@ -187,7 +188,7 @@ export async function collectRenderInputs(
           or (
             mig.source_cell_id=$1 and mig.state = any($3::text[])
             and mig.source_cleanup_state='retained'
-            and mig.source_retain_until is not null and mig.source_retain_until > now()
+            and mig.source_retain_until is not null
           )
         )
       order by mig.team_id, mig.container_id`,
@@ -402,7 +403,7 @@ export async function collectRenderInputs(
             or (
               mig.source_cell_id=$1 and mig.state = any($3::text[])
               and mig.source_cleanup_state='retained'
-              and mig.source_retain_until is not null and mig.source_retain_until > now()
+              and mig.source_retain_until is not null
             )
           )
      )

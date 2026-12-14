@@ -573,6 +573,26 @@ maybe('container migration cutover/rollback e2e', () => {
         where migration_id=$1`,
       [fixture.migrationId]
     )
+    const preCleanupInputs = await call('GET', `/api/internal/clusters/${source}/of/render-inputs`)
+    expect(preCleanupInputs.status).toBe(200)
+    expect(
+      preCleanupInputs.body.tenants[team].secrets[`ctrsec:${fixture.containerId}:DB_PASSWORD`]
+    ).toBe('cutover-secret-value-0001')
+    const preCleanupReport = await pushStatus(source, [
+      {
+        tenantId: team,
+        containerId: fixture.containerId,
+        deploymentId: fixture.deploymentId,
+        desiredReplicas: 0,
+        readyReplicas: 0,
+        stopped: true,
+        instances: [],
+      },
+    ])
+    expect(preCleanupReport.data).toMatchObject({ accepted: 1, ignored: 0 })
+    const preCleanupScope = await scopedSourceContainer(fixture.containerId)
+    expect(preCleanupScope.report.containers).toHaveLength(1)
+    expect(preCleanupScope.dropped.containers).toBe(0)
     const cleanupRevision = await publishCell(store, {
       cellId: source,
       signing,
