@@ -583,6 +583,57 @@ maybe('d1 transfer management+internal API', () => {
     expect((await app.request(`/api/d1-transfer-download/${'0'.repeat(26)}`)).status).toBe(401)
   })
 
+  it('a failed artifact metadata insert deletes the stored bytes instead of orphaning them', async () => {
+    await setCaps({ d1: true, d1CellOps: true, d1Transfer: true })
+    const failingStore = new MemoryD1TransferArtifactStore()
+    const failingPool = new Proxy(pool, {
+      get(target, prop) {
+        if (prop === 'query') {
+          return async (...args: unknown[]) => {
+            if (String(args[0]).includes('insert into plane_d1_transfer_artifacts')) {
+              throw new Error('injected metadata insert failure')
+            }
+            return (target.query as (...a: unknown[]) => Promise<unknown>)(...args)
+          }
+        }
+        const value = Reflect.get(target, prop, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    }) as unknown as Pool
+    const failingApp = createApp({
+      metrics: testMetricsStore(),
+      store,
+      pool: failingPool,
+      bundleStore: new MemoryBundles(),
+      adminToken: TOKEN,
+      signing: resolvePlaneSigningKey('d1-transfer-signing-0123456789abcdef'),
+      secrets: createSecretsCipher('d1-transfer-secrets-key-00000000001'),
+      d1TransferArtifactStore: failingStore,
+    })
+    const script = new TextEncoder().encode('INSERT INTO t VALUES (7);\n')
+    const upload = await failingApp.request(`${base}/d1/databases/${databaseId}/import-assets`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' },
+      body: script.slice().buffer as ArrayBuffer,
+    })
+    expect(upload.status).toBeGreaterThanOrEqual(500)
+    // The bytes landed in the store before the insert failed; the
+    // quota ledger (rows + reservations) cannot see them, so the
+    // handler must delete them itself.
+    expect(await failingStore.list()).toEqual([])
+
+    const csv = await failingApp.request(
+      `${base}/d1/databases/${csvDatabaseId}/import-assets/csv?table=people`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/csv' },
+        body: new TextEncoder().encode('id\n1\n').slice().buffer as ArrayBuffer,
+      }
+    )
+    expect(csv.status).toBeGreaterThanOrEqual(500)
+    expect(await failingStore.list()).toEqual([])
+  })
+
   it('prune sweeps orphaned bytes and expires unbound import assets', async () => {
     // Orphaned object: bytes with no metadata row.
     const orphanId = `aa${suffix}aaaaaaaaaaaaaaaa`.slice(0, 26).padEnd(26, 'a')
@@ -670,6 +721,27 @@ maybe('d1 transfer management+internal API', () => {
     // Clean up the orphaned fixture rows/bytes.
     await pool.query('delete from plane_cell_ops where id=$1', [seeded.opId])
     await artifactStore.delete(cell, seeded.artifactId)
+  })
+
+  it('a byte-count mismatch on download fails 410 without opening a stream', async () => {
+    const seeded = await seedSignedExport(revokedDbId('ed'), team, 'ed')
+    // Corrupt the stored bytes so stat size disagrees with the attested
+    // row, and count stream opens: the 410 path must not open (and leak)
+    // a file descriptor per request.
+    const files = (artifactStore as unknown as { files: Map<string, Uint8Array> }).files
+    files.set(`${cell}/${seeded.artifactId}`, new TextEncoder().encode('x'))
+    let streamsOpened = 0
+    const original = artifactStore.createReadStream.bind(artifactStore)
+    artifactStore.createReadStream = (...args) => {
+      streamsOpened += 1
+      return original(...args)
+    }
+    try {
+      expect((await app.request(seeded.path)).status).toBe(410)
+      expect(streamsOpened).toBe(0)
+    } finally {
+      artifactStore.createReadStream = original
+    }
   })
 
   it('a successful D1 DROP ack deletes the export artifact row and bytes and revokes the URL', async () => {

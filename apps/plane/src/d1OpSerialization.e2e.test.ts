@@ -198,6 +198,55 @@ maybe('d1 op serialization', () => {
     expect(data<{ opId: string }>(retry).opId).toBe(data<{ opId: string }>(drop).opId)
   })
 
+  it('stamps a bounded default expiry and an expired pending op no longer wedges the database', async () => {
+    const databaseId = await createDatabase()
+    expect((await promote(databaseId, { reason: 'expires' })).status).toBe(202)
+    const { rows: minted } = await pool.query(
+      `select id, expires_at from plane_d1_ops
+        where cell_id=$1 and database_id=$2 and kind='PROMOTE' and status='PENDING'`,
+      [cell, databaseId]
+    )
+    expect(minted).toHaveLength(1)
+    expect(minted[0].expires_at).not.toBeNull()
+    const ttlMs = new Date(minted[0].expires_at).getTime() - Date.now()
+    expect(ttlMs).toBeGreaterThan(50 * 60_000)
+    expect(ttlMs).toBeLessThanOrEqual(61 * 60_000)
+
+    // The ack is lost and the expiry passes: the next structural op must
+    // sweep the dead row to EXPIRED and proceed, not 409 forever.
+    await pool.query(
+      "update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1",
+      [minted[0].id]
+    )
+    expect((await promote(databaseId, { reason: 'after-expiry' })).status).toBe(202)
+    const { rows: swept } = await pool.query('select status from plane_d1_ops where id=$1', [
+      minted[0].id,
+    ])
+    expect(swept[0].status).toBe('EXPIRED')
+    expect(await pendingOpCount(databaseId)).toBe(1)
+  })
+
+  it('an expired generic-channel transfer op no longer wedges structural work', async () => {
+    const databaseId = await createDatabase()
+    expect((await exportDatabase(databaseId)).status).toBe(202)
+    const { rows: minted } = await pool.query(
+      `select id, expires_at from plane_cell_ops
+        where cell_id=$1 and resource_key=$2 and kind='EXPORT' and status='PENDING'`,
+      [cell, databaseId]
+    )
+    expect(minted).toHaveLength(1)
+    expect(minted[0].expires_at).not.toBeNull()
+    await pool.query(
+      "update plane_cell_ops set expires_at = now() - interval '1 minute' where id=$1",
+      [minted[0].id]
+    )
+    expect((await timeTravel(databaseId)).status).toBe(202)
+    const { rows: swept } = await pool.query('select status from plane_cell_ops where id=$1', [
+      minted[0].id,
+    ])
+    expect(swept[0].status).toBe('EXPIRED')
+  })
+
   it('rejects out-of-range promote and time-travel expiry values', async () => {
     const databaseId = await createDatabase()
     for (const expiresAt of [-1, 4_102_444_801]) {

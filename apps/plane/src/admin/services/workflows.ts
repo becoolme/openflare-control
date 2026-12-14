@@ -398,7 +398,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     const opId = randomUUID()
     await deps.pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,$3,$4,$5,$6,to_timestamp($7::double precision))`,
+       values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'))`,
       [opId, cell, id, workflowName, body.kind, payload, body.expiresAt ?? null]
     )
     return c.json({ data: { opId, channel: 'cell' } }, 202)
