@@ -818,6 +818,18 @@ maybe('standalone containers e2e', () => {
       detail.body.data.container.hostnames.find((h: any) => h.hostname === host)
     ).toMatchObject({ preemption: true, verification: { value: token } })
 
+    // If the squatter abandons before either side proves DNS control, the
+    // challenger keeps its actionable proof but the row is no longer a race.
+    expect((await call('DELETE', `${base}/squatter/domains/${host}`)).status).toBe(200)
+    const uncontested = (
+      await call('GET', `${otherBase}/challenger/domains`)
+    ).body.data.domains.find((h: any) => h.hostname === host)
+    expect(uncontested).toMatchObject({
+      status: 'PENDING',
+      verification: { value: token },
+    })
+    expect(uncontested).not.toHaveProperty('preemption')
+
     const lostHost = `ctr-preempt-loss-${suffix}.test`
     const winningClaim = await call('POST', `${base}/squatter/domains`, {
       hostname: lostHost,

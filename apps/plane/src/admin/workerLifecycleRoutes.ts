@@ -350,7 +350,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         kind: 'CUSTOM',
         verificationToken: challenge.token,
         verificationExpiresAt: challenge.expiresAt,
-        preemption: true,
+        ...(challenge.competing ? { preemption: true } : {}),
       })
     }
     return c.json({

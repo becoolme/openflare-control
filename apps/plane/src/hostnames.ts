@@ -602,6 +602,7 @@ export interface HostnamePreemptionChallenge {
   token: string
   containerPort: string | null
   expiresAt: unknown
+  competing: boolean
 }
 
 export async function hostnamePreemptionChallenges(
@@ -633,7 +634,14 @@ export async function hostnamePreemptionChallenges(
   const ownerIds = workerIds.length ? workerIds : containerIds
   const rows = (
     await client.query(
-      `select hostname, worker_id, container_id, token, container_port, expires_at
+      `select hostname, worker_id, container_id, token, container_port, expires_at,
+                exists (
+                  select 1 from plane_hostnames h
+                   where h.hostname=plane_hostname_challenges.hostname
+                     and h.status='PENDING'
+                     and h.kind='CUSTOM'
+                     and h.verified_at is null
+                ) as competing
          from plane_hostname_challenges
         where ${input.includeExpired === true ? 'true' : 'expires_at > now()'}
           and ${ownerColumn} = any($1::text[])
@@ -660,6 +668,7 @@ export async function hostnamePreemptionChallenges(
     token: string
     container_port: string | null
     expires_at: unknown
+    competing: boolean
   }[]
   return rows.map((row) => ({
     hostname: row.hostname,
@@ -668,6 +677,7 @@ export async function hostnamePreemptionChallenges(
     token: row.token,
     containerPort: row.container_port,
     expiresAt: row.expires_at,
+    competing: row.competing,
   }))
 }
 

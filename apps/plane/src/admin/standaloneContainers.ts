@@ -554,7 +554,7 @@ async function hostnamesOf(db: Db, containerIds: string[]): Promise<Map<string, 
         kind: 'CUSTOM',
         verification_token: challenge.token,
         verification_expires_at: challenge.expiresAt,
-        preemption: true,
+        preemption: challenge.competing ? true : undefined,
       })
       existing.sort((a, b) => {
         const left = s(a.hostname)

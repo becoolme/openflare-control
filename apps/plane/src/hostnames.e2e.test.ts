@@ -354,12 +354,12 @@ maybe('hostname API correctness', () => {
     expect(challenge.preemption).toBe(true)
     expect((await call('DELETE', `${pathA}/${host}`)).status).toBe(200)
     const detail = await call('GET', pathB.slice(0, -'/hostnames'.length))
-    expect(
-      detail.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
-    ).toMatchObject({
-      preemption: true,
+    const listed = detail.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    expect(listed).toMatchObject({
+      status: 'PENDING',
       verificationToken: challenge.verification.value,
     })
+    expect(listed).not.toHaveProperty('preemption')
     dns.set(challenge.verification.name, [[challenge.verification.value]])
     expect((await call('POST', `${pathB}/${host}/verify`)).status).toBe(200)
     const rows = await pool.query(
