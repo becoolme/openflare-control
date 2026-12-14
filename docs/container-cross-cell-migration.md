@@ -117,16 +117,16 @@ container. Semantics:
   needs a mount namespace, it uses a stopped instance or a short-lived, fixed-image helper
   container owned by the runner; either way the workload writer remains stopped.
 
-Old cell generations do not understand this field. Migration has four logical capability
-requirements: stopped desired state, stopped-volume archive on the source, migration-aware
-backup recipients, and cell-executed volume restore. This document uses the names
-`containerStoppedState`, `containerStoppedVolumeArchive`, `containerMigrationBackup`, and
-`containerVolumeRestore`; if the staged-restore dependency has already fixed the restore
-capability name, that name wins. For the first migration version both source and target must
-report all applicable migration capabilities, in addition to the existing
-`standaloneContainers` and `containerVolumeBackup` capabilities, even though a given cell may
-exercise only a subset in one direction. The exact runtime contract names and schemas are
-then registered through the normal cross-repository contract process.
+Old cell generations do not understand this field. Migration has three logical capability
+requirements: stopped desired state, migration-aware backup recipients, and cell-executed
+volume restore. This document uses the names `containerStoppedState`,
+`containerMigrationBackup`, and `containerVolumeRestore`; if the staged-restore dependency
+has already fixed the restore capability name, that name wins. For the first migration
+version both source and target must report all applicable migration capabilities, in
+addition to the existing `standaloneContainers` and `containerVolumeBackup` capabilities,
+even though a given cell may exercise only a subset in one direction. The exact runtime
+contract names and schemas are then registered through the normal cross-repository contract
+process.
 
 ### 3. Use migration-scoped target projection before cutover
 

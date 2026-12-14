@@ -238,6 +238,7 @@ maybe('container migration management API e2e', () => {
     await addCell(source, {
       standaloneContainers: true,
       containerTcpPorts: true,
+      containerVolumeBackup: true,
       containerStoppedVolumeArchive: true,
       ...publicTcp('192.0.2.10'),
     })
@@ -255,6 +256,7 @@ maybe('container migration management API e2e', () => {
     await addCell(noArchive, {
       standaloneContainers: true,
       containerTcpPorts: true,
+      containerVolumeBackup: true,
       ...publicTcp('192.0.2.35'),
     })
     await addCell(bare, { standaloneContainers: false })
