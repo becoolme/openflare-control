@@ -53,6 +53,7 @@ declare module 'node:fs/promises' {
     close(): Promise<void>
   }
   export function open(path: string, flags: string, mode?: number): Promise<FileHandle>
+  export function unlink(path: string): Promise<void>
   export function rename(oldPath: string, newPath: string): Promise<void>
   export function chmod(path: string, mode: number): Promise<void>
   export interface Dirent {

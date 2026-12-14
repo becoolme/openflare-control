@@ -23,8 +23,8 @@ import { stat, statfs } from 'node:fs/promises'
  * filesystem is shared.
  *
  * @typedef {object} FileSystemSpaceUsage
- * @property {number} usedBytes bytes no longer available since the baseline
- * @property {number | null} usedInodes inodes no longer available since the baseline, or null when inode accounting is unavailable
+ * @property {number} usedBytes net bytes no longer available since the baseline
+ * @property {number | null} usedInodes net inodes no longer available since the baseline, or null when inode accounting is unavailable
  */
 
 /**
@@ -133,12 +133,14 @@ export function fileSystemSpaceExceeded(space, limits) {
 }
 
 /**
- * Stateful high-watermark usage tracker for one enforcement window. If
- * unrelated work frees space while the writer runs, that free space must not
- * become extra budget for the writer. The tracker therefore measures from the
- * highest free-space watermark observed since the trusted baseline. This is
- * intentionally conservative on a shared filesystem: later consumption is
- * charged even when some of it belonged to unrelated work.
+ * Fixed-baseline usage tracker for one enforcement window. The tracked value
+ * is net filesystem allocation at the time of each sample: when hidden file
+ * space is released it no longer counts against a disk-space budget. The
+ * baseline never moves, so unrelated work cannot shift the zero point during
+ * the window. Attribution is still impossible on a shared filesystem:
+ * unrelated writes are conservatively charged, while unrelated frees can mask
+ * consumption by the writer. The absolute free-space floor remains the host
+ * safety boundary for that unavoidable noise.
  */
 export class FileSystemSpaceUsageTracker {
   /** @param {FileSystemSpace} baseline */
@@ -146,8 +148,8 @@ export class FileSystemSpaceUsageTracker {
     if (baseline.filesystems !== 1) {
       throw new Error('filesystem usage deltas require exactly one backing filesystem')
     }
-    this.peakFreeBytes = baseline.freeBytes
-    this.peakFreeInodes = baseline.freeInodes
+    this.baselineFreeBytes = baseline.freeBytes
+    this.baselineFreeInodes = baseline.freeInodes
   }
 
   /**
@@ -158,18 +160,12 @@ export class FileSystemSpaceUsageTracker {
     if (current.filesystems !== 1) {
       throw new Error('filesystem usage deltas require exactly one backing filesystem')
     }
-    this.peakFreeBytes = Math.max(this.peakFreeBytes, current.freeBytes)
-    if (this.peakFreeInodes !== null && current.freeInodes !== null) {
-      this.peakFreeInodes = Math.max(this.peakFreeInodes, current.freeInodes)
-    } else {
-      this.peakFreeInodes = null
-    }
     return {
-      usedBytes: Math.max(0, this.peakFreeBytes - current.freeBytes),
+      usedBytes: Math.max(0, this.baselineFreeBytes - current.freeBytes),
       usedInodes:
-        this.peakFreeInodes === null || current.freeInodes === null
+        this.baselineFreeInodes === null || current.freeInodes === null
           ? null
-          : Math.max(0, this.peakFreeInodes - current.freeInodes),
+          : Math.max(0, this.baselineFreeInodes - current.freeInodes),
     }
   }
 }

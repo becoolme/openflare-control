@@ -162,8 +162,8 @@ Permissions:
 - Cache and work roots are `0700`, owned by the runner account.
 - Each state directory is `0700` and is never group- or world-readable.
 - Where the host supports per-project filesystem quotas or per-owner UIDs, the
-  runner uses them; otherwise it relies on process isolation and owner-only
-  modes.
+  runner uses them; otherwise it combines process isolation and owner-only
+  modes with the filesystem accounting and free-space floors described below.
 - Paths under the cache root are generated from hex ids only. User-controlled
   names never become path components.
 
@@ -525,14 +525,16 @@ misconfiguration from allowing unbounded growth.
 - Directory sizes are necessarily retrospective and cannot see space held only
   through an open unlinked file. While a cache-enabled build runs, the runner
   therefore also samples filesystem free space beneath the state mount. It
-  enforces high-watermark allocation since the pre-build baseline, up to the
-  claim's `diskMb` byte budget and a hard 200,000-entry allocation ceiling.
+  enforces net allocation since the fixed pre-build baseline, up to the
+  claim's `diskMb` byte budget and, where the filesystem reports inode
+  accounting, a hard 200,000-entry allocation ceiling.
   Those same values are minimum free-space headroom. Crossing either boundary
   stops the owner worker, fails the build with
   `BUILD_LIMIT_EXCEEDED`, and preserves the cache state. Filesystem counters
   are shared rather than per-job, so unrelated writes during the same window
-  can fail a build closed; that conservative behaviour is deliberate because
-  the alternative is missing writes a directory walk cannot see.
+  can fail a build closed and unrelated frees can make attribution imprecise;
+  the conservative failure and the absolute free-space floor are deliberate
+  because the alternative is missing writes a directory walk cannot see.
 - Where the host provides a filesystem project quota for the cache root, that
   quota is the hard backstop; eviction keeps usage below the normal cap.
 

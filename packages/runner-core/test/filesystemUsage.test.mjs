@@ -116,7 +116,7 @@ test('filesystem usage deltas count free-space and inode movement on one filesys
   )
 })
 
-test('filesystem usage tracking does not let unrelated frees expand the budget', () => {
+test('filesystem usage tracking keeps a fixed baseline and measures net allocation', () => {
   const tracker = new FileSystemSpaceUsageTracker({
     freeBytes: 10_000,
     freeInodes: 500,
@@ -127,8 +127,19 @@ test('filesystem usage tracking does not let unrelated frees expand the budget',
     usedInodes: 0,
   })
   assert.deepEqual(tracker.observe({ freeBytes: 10_000, freeInodes: 500, filesystems: 1 }), {
+    usedBytes: 0,
+    usedInodes: 0,
+  })
+  assert.deepEqual(tracker.observe({ freeBytes: 8_000, freeInodes: 400, filesystems: 1 }), {
     usedBytes: 2_000,
     usedInodes: 100,
+  })
+  // Released space no longer counts against a disk-space budget. The fixed
+  // baseline keeps unrelated activity from moving the zero point, while the
+  // absolute free-space floor remains the shared-filesystem backstop.
+  assert.deepEqual(tracker.observe({ freeBytes: 9_000, freeInodes: 450, filesystems: 1 }), {
+    usedBytes: 1_000,
+    usedInodes: 50,
   })
 })
 

@@ -5,7 +5,6 @@
  */
 
 declare class Buffer extends Uint8Array {
-  static alloc(size: number, fill?: number): Buffer
   static from(data: string | Uint8Array, encoding?: string): Buffer
   static concat(chunks: readonly Uint8Array[]): Buffer
   static byteLength(data: string, encoding?: string): number

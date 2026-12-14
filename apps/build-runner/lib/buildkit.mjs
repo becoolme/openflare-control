@@ -1026,12 +1026,11 @@ export class BuildKitExecutor {
   /**
    * Filesystem floors for one cache-enabled build. `diskMb` is the claim's
    * per-build scratch budget. The same size is also enforced as allocation
-   * since the pre-build baseline (measured from its highest free-space
-   * watermark). Those filesystem-wide counters charge blocks held through
-   * unlinked open files, unlike a directory walk. They are conservative
-   * rather than perfect attribution: unrelated writes can
-   * fail the build closed, while the absolute floor still bounds host impact
-   * when unrelated frees move the counters in the other direction.
+   * since the fixed pre-build baseline. Those filesystem-wide counters charge
+   * blocks held through unlinked open files, unlike a directory walk. They are
+   * conservative rather than perfect attribution: unrelated writes can fail the
+   * build closed, while the absolute floor still bounds host impact when
+   * unrelated frees move the counters in the other direction.
    *
    * @param {BuildClaim} claim
    * @returns {import('openflare-runner-core').FileSystemSpaceLimits}

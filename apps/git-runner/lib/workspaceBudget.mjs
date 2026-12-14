@@ -29,7 +29,8 @@ import {
  * stopped before the shared filesystem can be filled even when the writing
  * process hides its files. Filesystem counters are shared rather than
  * per-job, so unrelated writes during the same window are a conservative
- * failure rather than precise attribution.
+ * failure rather than precise attribution; the free-space floor remains the
+ * host backstop when unrelated frees move the counters in the other direction.
  *
  * The build script also applies a per-file `RLIMIT_FSIZE` hard limit, so the
  * single-file flood that the finding describes is stopped by the kernel
@@ -42,8 +43,8 @@ import {
  * @typedef {object} WorkspaceUsage
  * @property {number} bytes apparent or allocated bytes, whichever is larger
  * @property {number} entries directory entries seen (files, directories, links)
- * @property {number} [filesystemBytes] filesystem-accounted workspace bytes at the high-watermark, including the pre-build baseline charge
- * @property {number | null} [filesystemEntries] filesystem-accounted workspace inodes at the high-watermark, including the pre-build baseline charge
+ * @property {number} [filesystemBytes] net filesystem-accounted workspace bytes at the sample, including the pre-build baseline charge
+ * @property {number | null} [filesystemEntries] net filesystem-accounted workspace inodes at the sample, including the pre-build baseline charge
  * @property {'bytes' | 'entries' | import('openflare-runner-core').FileSystemSpaceDimension | null} exceeded dimension that crossed first
  */
 
@@ -132,7 +133,7 @@ export async function measureWorkspaceUsage(roots, limits) {
  * created, unlinked and kept open during the walk is still charged in the
  * later kernel counters. Two filesystem checks then apply:
  *
- * - high-watermark allocation since the job baseline, plus the baseline's
+ * - net allocation since the job baseline, plus the baseline's
  *   visible workspace usage, must stay within the configured byte and entry
  *   budgets. The baseline charge is an upper bound on pre-existing files that
  *   the build later unlinks while keeping open; new writes are not counted
@@ -146,7 +147,7 @@ export async function measureWorkspaceUsage(roots, limits) {
  * failure over missing allocation a directory walk cannot see.
  *
  * @param {WorkspaceUsage} visible current visible measurement
- * @param {import('openflare-runner-core').FileSystemSpaceUsage} filesystemUsage high-watermark filesystem allocation in this enforcement window
+ * @param {import('openflare-runner-core').FileSystemSpaceUsage} filesystemUsage net filesystem allocation at this sample
  * @param {import('openflare-runner-core').FileSystemSpace} filesystem current filesystem free-space measurement
  * @param {WorkspaceBudgetLimits} limits
  * @param {{ bytes: number, entries: number } | null} [baselineVisible] visible usage when the filesystem baseline was taken

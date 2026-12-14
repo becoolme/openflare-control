@@ -1,4 +1,9 @@
-import { stageCapture, GIT_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
+import {
+  stageCapture,
+  GIT_STAGE_LOG_BYTES,
+  Redactor,
+  sampleFileSystemSpace,
+} from 'openflare-runner-core'
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, open, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -381,9 +386,13 @@ test('executor rejects a real unlinked file still charged through an open descri
       await hidden.handle.writeFile(randomBytes(8 * 1024 * 1024))
       await hidden.handle.sync()
       await unlink(hiddenPath)
-      // Keep the descriptor open after the simulated build command exits. The
-      // directory walk can no longer see the file, but its blocks are still
-      // allocated on the shared filesystem.
+      // Keep the descriptor open while the simulated build is still running.
+      // The directory walk can no longer see the file, but its blocks are
+      // still allocated on the shared filesystem.
+      const deadline = Date.now() + 500
+      while (!runner.calls.some((call) => call.args[0] === 'kill') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
     },
   })
   const executor = new DockerBuildExecutor({
@@ -393,7 +402,18 @@ test('executor rejects a real unlinked file still charged through an open descri
     redactor: new Redactor(),
     hostEnv: { PATH: '/usr/bin' },
     chown: async () => {},
-    workspaceMonitorIntervalMs: 60_000,
+    // Isolate the filesystem-accounted dimension: while the fixture file is
+    // still linked, a real concurrent directory walk may legitimately report
+    // the visible byte budget first.
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    // Exercise real statfs byte accounting while disabling the inode dimension:
+    // inode counters are filesystem-wide, so unrelated temporary-file churn on
+    // the host running the test is not stable enough for this byte regression.
+    sampleFilesystem: async (roots) => ({
+      ...(await sampleFileSystemSpace(roots)),
+      freeInodes: null,
+    }),
+    workspaceMonitorIntervalMs: 1,
   })
   try {
     await assert.rejects(
@@ -408,6 +428,11 @@ test('executor rejects a real unlinked file still charged through an open descri
         /filesystem-accounted byte budget/.test(error.message)
     )
     assert.notEqual(hidden.handle, null, 'the fixture really holds the unlinked file open')
+    assert.equal(
+      runner.calls.some((call) => call.args[0] === 'kill'),
+      true,
+      'the live watcher stops the writer while the hidden file is still open'
+    )
   } finally {
     await hidden.handle?.close().catch(() => {})
     await rm(root, { recursive: true, force: true })
