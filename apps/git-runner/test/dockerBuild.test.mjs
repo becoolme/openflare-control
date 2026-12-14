@@ -738,7 +738,7 @@ test('bridge egress is explicit opt-in while the default network remains interna
   assert.equal(dockerNetworkCreateArguments(spec).includes('--internal'), false)
 })
 
-/** @param {{ runResult?: object, networkResult?: object, onRun?: () => void | Promise<void>, killResult?: object, rmResult?: object | ((calls: readonly { command: string, args: readonly string[], options: Record<string, unknown> }[]) => object) }} [behavior] */
+/** @param {{ runResult?: object, networkResult?: object, networkRmResult?: object, onRun?: () => void | Promise<void>, killResult?: object, rmResult?: object | ((calls: readonly { command: string, args: readonly string[], options: Record<string, unknown> }[]) => object) }} [behavior] */
 function fakeDockerRunner(behavior = {}) {
   /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
   const calls = []
@@ -758,6 +758,9 @@ function fakeDockerRunner(behavior = {}) {
       calls.push({ command, args, options })
       if (args[0] === 'network' && args[1] === 'create') {
         return { ...success, ...(behavior.networkResult ?? {}) }
+      }
+      if (args[0] === 'network' && args[1] === 'rm') {
+        return { ...success, ...(behavior.networkRmResult ?? {}) }
       }
       if (args[0] === 'run') {
         await behavior.onRun?.()
@@ -817,6 +820,50 @@ test('executor creates and removes a per-job network and never passes secrets to
   const hostEnv = /** @type {Record<string, string>} */ (runCall.options.env)
   assert.equal(hostEnv.PLANE_ADMIN_TOKEN, undefined)
   assert.equal(hostEnv.PATH, '/usr/bin')
+})
+
+test('failed stale-container reconciliation still attempts container and network cleanup', async () => {
+  const runner = fakeDockerRunner({
+    rmResult: () => ({ code: 1, stderr: 'docker daemon unavailable\n' }),
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /stale build container could not be removed/.test(error.message)
+  )
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'rm', 'network'],
+    'reconciliation is best-effort across both resources, then unconditional cleanup repeats it'
+  )
+})
+
+test('an absent network during cleanup is not reported as a cleanup failure', async () => {
+  const runner = fakeDockerRunner({
+    networkResult: { code: 1, stderr: 'docker daemon unavailable\n' },
+    networkRmResult: {
+      code: 1,
+      stderr: 'Error response from daemon: network ofgb-test not found\n',
+    },
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => {
+      assert.equal(/** @type {any} */ (error).code, 'BUILD_INFRASTRUCTURE_FAILED')
+      assert.equal(/** @type {any} */ (error).metadata?.cleanupFailed, undefined)
+      return true
+    }
+  )
 })
 
 test('build timeout is typed and cleanup still runs', async () => {

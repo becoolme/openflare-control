@@ -285,6 +285,31 @@ test('forge commit status refuses loopback and metadata DNS answers before conne
   }
 })
 
+test('forge commit status bounds its egress DNS check by the status timeout', async () => {
+  const { calls, transport } = transportRecorder()
+  const provider = new GitLabProvider({
+    transport,
+    timeoutMs: 5,
+    dnsLookup: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return [{ address: '93.184.216.34', family: 4 }]
+    },
+  })
+  await assert.rejects(
+    () =>
+      provider.reportCommitStatus(
+        /** @type {never} */ (forgeJob()),
+        { token: FORGE_TOKEN, secrets: [] },
+        statusInput
+      ),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'GITLAB_STATUS_FAILED' &&
+      /blocked by the egress policy/.test(error.message)
+  )
+  assert.equal(calls.length, 0, 'the HTTP status request never starts after the DNS budget expires')
+})
+
 test('production status transport connects through the supplied pinned lookup', async () => {
   let lookups = 0
   /** @type {import('../lib/egressGuard.mjs').PinnedLookup} */

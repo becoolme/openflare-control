@@ -111,6 +111,33 @@ test('one vetted address is selected for connect-time pinning', async () => {
   assert.equal(await resolvePrivateNetworkAddress('localhost', dnsAnswers(['93.184.216.34'])), null)
 })
 
+test('private-network resolution times out instead of waiting for a blackholed resolver', async () => {
+  const pendingLookup = /** @type {import('../lib/egressGuard.mjs').DnsLookup} */ (
+    () => new Promise(() => {})
+  )
+  const outcome = await Promise.race([
+    resolvePrivateNetworkAddress('git.example.test', pendingLookup, { timeoutMs: 5 }),
+    new Promise((resolve) => setTimeout(() => resolve('still-waiting'), 250)),
+  ])
+  assert.equal(outcome, null)
+})
+
+test('private-network resolution observes caller cancellation', async () => {
+  const pendingLookup = /** @type {import('../lib/egressGuard.mjs').DnsLookup} */ (
+    () => new Promise(() => {})
+  )
+  const controller = new AbortController()
+  controller.abort()
+  const outcome = await Promise.race([
+    resolvePrivateNetworkAddress('git.example.test', pendingLookup, {
+      timeoutMs: 60_000,
+      signal: controller.signal,
+    }),
+    new Promise((resolve) => setTimeout(() => resolve('still-waiting'), 250)),
+  ])
+  assert.equal(outcome, null)
+})
+
 /**
  * @param {import('../lib/egressGuard.mjs').PinnedLookup} lookup
  * @param {string} hostname
@@ -140,6 +167,29 @@ test('pinned lookup refuses loopback and metadata answers at connect time', asyn
     const result = await callPinnedLookup(lookup)
     assert.match(result.error?.message ?? '', /resolves to a blocked address/)
   }
+})
+
+test('pinned lookup preserves resolver errors and bounds resolution by its timeout', async () => {
+  const resolverError = new Error('resolver service failed')
+  const failing = createPrivateNetworkPinnedLookup(async () => {
+    throw resolverError
+  }, 'forge status')
+  const failed = await callPinnedLookup(failing)
+  assert.equal(failed.error, resolverError)
+
+  const pendingLookup = /** @type {import('../lib/egressGuard.mjs').DnsLookup} */ (
+    () => new Promise(() => {})
+  )
+  const timed = createPrivateNetworkPinnedLookup(pendingLookup, 'forge status', { timeoutMs: 5 })
+  const outcome = await Promise.race([
+    callPinnedLookup(timed),
+    new Promise((resolve) => setTimeout(() => resolve('still-waiting'), 250)),
+  ])
+  assert.notEqual(outcome, 'still-waiting')
+  assert.match(
+    /** @type {{ error?: Error | null }} */ (outcome).error?.message ?? '',
+    /DNS resolution timed out/
+  )
 })
 
 test('pinned lookup checks IP literals directly without calling DNS', async () => {

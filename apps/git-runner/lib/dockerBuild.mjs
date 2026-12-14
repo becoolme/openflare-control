@@ -645,35 +645,42 @@ export class DockerBuildExecutor {
     /** @type {unknown} */
     let primaryError = null
 
-    // Pre-attempt reconciliation: a crashed runner can leak the fixed-name
-    // container/network, and a hung build container survives the process that
-    // owned its timeout. Remove leftovers before creating; genuine removal
-    // failures fail the attempt honestly instead of colliding later.
-    for (const args of [
-      ['rm', '--force', spec.containerName],
-      ['network', 'rm', spec.networkName],
-    ]) {
-      try {
-        const pre = await this.runDocker(args, 15_000)
-        const missing = /no such container|not found|no such network/i.test(pre.stderr)
-        if ((pre.code !== 0 || pre.timedOut) && !missing) {
-          throw new RunnerError(
-            'BUILD_INFRASTRUCTURE_FAILED',
-            `stale build ${args[0] === 'rm' ? 'container' : 'network'} could not be removed before retry`,
-            { step: 'build' }
-          )
-        }
-      } catch (cause) {
-        if (cause instanceof RunnerError) throw cause
-        throw new RunnerError(
-          'BUILD_INFRASTRUCTURE_FAILED',
-          'stale build resource cleanup could not be executed',
-          { cause, step: 'build' }
-        )
-      }
-    }
-
     try {
+      // Pre-attempt reconciliation: a crashed runner can leak the fixed-name
+      // container/network, and a hung build container survives the process that
+      // owned its timeout. Remove leftovers before creating; genuine removal
+      // failures fail the attempt honestly instead of colliding later. This is
+      // inside the main try so even a reconciliation failure reaches the
+      // unconditional container/network cleanup below.
+      /** @type {RunnerError | null} */
+      let reconciliationError = null
+      for (const args of [
+        ['rm', '--force', spec.containerName],
+        ['network', 'rm', spec.networkName],
+      ]) {
+        try {
+          const pre = await this.runDocker(args, 15_000)
+          const missing = /no such container|not found|no such network/i.test(pre.stderr)
+          if ((pre.code !== 0 || pre.timedOut) && !missing) {
+            reconciliationError ??= new RunnerError(
+              'BUILD_INFRASTRUCTURE_FAILED',
+              `stale build ${args[0] === 'rm' ? 'container' : 'network'} could not be removed before retry`,
+              { step: 'build' }
+            )
+          }
+        } catch (cause) {
+          reconciliationError ??=
+            cause instanceof RunnerError
+              ? cause
+              : new RunnerError(
+                  'BUILD_INFRASTRUCTURE_FAILED',
+                  'stale build resource cleanup could not be executed',
+                  { cause, step: 'build' }
+                )
+        }
+      }
+      if (reconciliationError) throw reconciliationError
+
       let network
       try {
         network = await this.runDocker(networkArgs, 15_000, request.signal)
@@ -807,9 +814,11 @@ export class DockerBuildExecutor {
     for (const args of cleanupCommands) {
       try {
         const cleanup = await this.runDocker(args, 15_000)
-        const missingContainer =
-          args[0] === 'rm' && /no such container|not found/i.test(cleanup.stderr)
-        if ((cleanup.code !== 0 || cleanup.timedOut) && !missingContainer) {
+        const missingResource =
+          args[0] === 'rm'
+            ? /no such container|not found/i.test(cleanup.stderr)
+            : /no such network|not found/i.test(cleanup.stderr)
+        if ((cleanup.code !== 0 || cleanup.timedOut) && !missingResource) {
           cleanupFailures.push(args[0] === 'rm' ? 'container' : 'network')
         }
       } catch {

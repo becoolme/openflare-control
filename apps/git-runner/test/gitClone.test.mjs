@@ -264,6 +264,61 @@ test('clone refuses a forge hostname resolving to loopback or metadata before gi
   }
 })
 
+test('clone bounds the preflight DNS lookup by the clone timeout', async () => {
+  const runner = fakeGitRunner()
+  const cloner = new GitCloner({
+    processRunner: runner,
+    ...fakeCloneWorkspaceBudget(),
+    timeoutMs: 5,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return [{ address: '93.184.216.34', family: 4 }]
+    },
+  })
+  await assert.rejects(
+    cloner.cloneExactCommit({
+      owner: 'octo-org',
+      repo: 'worker-repo',
+      commitSha: testCommitSha,
+      destination: '/tmp/job/repo',
+      homeDir: '/tmp/job/home',
+      installationToken: testInstallationToken,
+    }),
+    (error) => error instanceof Error && 'code' in error && error.code === 'GIT_CLONE_HOST_BLOCKED'
+  )
+  assert.equal(runner.calls.length, 0, 'git never starts when DNS exceeds the clone time budget')
+})
+
+test('clone cancellation interrupts the preflight DNS lookup before git starts', async () => {
+  const runner = fakeGitRunner()
+  const controller = new AbortController()
+  const cloner = new GitCloner({
+    processRunner: runner,
+    ...fakeCloneWorkspaceBudget(),
+    timeoutMs: 1000,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return [{ address: '93.184.216.34', family: 4 }]
+    },
+  })
+  setTimeout(() => controller.abort(), 5)
+  await assert.rejects(
+    cloner.cloneExactCommit({
+      owner: 'octo-org',
+      repo: 'worker-repo',
+      commitSha: testCommitSha,
+      destination: '/tmp/job/repo',
+      homeDir: '/tmp/job/home',
+      installationToken: testInstallationToken,
+      signal: controller.signal,
+    }),
+    (error) => error instanceof Error && 'code' in error && error.code === 'GIT_CLONE_CANCELED'
+  )
+  assert.equal(runner.calls.length, 0, 'git never starts after the clone is canceled')
+})
+
 test('clone resolves the forge host once and pins the vetted address for connect', async () => {
   const runner = fakeGitRunner()
   let lookups = 0

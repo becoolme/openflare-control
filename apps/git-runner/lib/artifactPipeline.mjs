@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import {
   assertVerifySummaryMatchesManifest,
@@ -80,11 +81,6 @@ export class UnimplementedArtifactPipeline {
   }
 }
 
-/** sha256 hex of exact payload bytes. @param {Uint8Array} bytes */
-function sha256Hex(bytes) {
-  return createHash('sha256').update(bytes).digest('hex')
-}
-
 /**
  * @param {AbortSignal | undefined} signal
  * @param {string} code cancellation-shaped machine code for this phase
@@ -143,6 +139,7 @@ export function verifierEnvironment(homeDir, hostEnv = {}) {
  * @param {string} expectedSha256 manifest-declared content sha256
  * @param {number} expectedSize manifest-declared byte size
  * @param {number} maxBytes family-specific hard cap
+ * @param {{ signal?: AbortSignal, openImpl?: (path: string, flags: number) => Promise<import('node:fs/promises').FileHandle> }} [options]
  * @returns {Promise<Buffer>} exact canonical payload bytes
  */
 export async function readVerifiedPayload(
@@ -150,7 +147,8 @@ export async function readVerifiedPayload(
   relativePath,
   expectedSha256,
   expectedSize,
-  maxBytes
+  maxBytes,
+  options = {}
 ) {
   const safe = safeArtifactPayloadPath(relativePath)
   if (expectedSize > maxBytes) {
@@ -158,12 +156,23 @@ export async function readVerifiedPayload(
       step: 'upload',
     })
   }
+  throwIfAborted(options.signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
   const realRoot = await resolveContainedArtifactRoot(artifactDir, { step: 'upload' })
   const fullPath = join(realRoot, safe)
-  /** @type {{ isFile(): boolean, isSymbolicLink(): boolean, size: number }} */
+  // These path-based checks remain only preliminary fences on a hostile
+  // mount: the final component must be a regular file rather than a symlink,
+  // and symlinked intermediate directories must not resolve outside the job
+  // workspace. The byte loading below is bounded and verified against the open
+  // handle rather than against these point-in-time path results; O_NOFOLLOW
+  // closes the final-component replacement race as far as the platform allows.
+  /** @type {{ isFile(): boolean, isSymbolicLink(): boolean }} */
   let info
+  /** @type {string} */
+  let realPayload
   try {
-    info = /** @type {never} */ (await lstat(fullPath))
+    const resolved = await Promise.all([lstat(fullPath), realpath(fullPath)])
+    info = resolved[0]
+    realPayload = resolved[1]
   } catch (cause) {
     throw new RunnerError('ARTIFACT_PAYLOAD_INVALID', 'artifact payload file is missing', {
       step: 'upload',
@@ -175,10 +184,6 @@ export async function readVerifiedPayload(
       step: 'upload',
     })
   }
-  // lstat only guards the final component: a symlinked intermediate
-  // directory inside the artifact tree would still resolve the payload
-  // outside the job workspace, publishing bytes the tenant never built.
-  const realPayload = await realpath(fullPath)
   if (!realPayload.startsWith(realRoot + sep)) {
     throw new RunnerError(
       'ARTIFACT_PAYLOAD_INVALID',
@@ -188,22 +193,74 @@ export async function readVerifiedPayload(
       }
     )
   }
-  if (info.size !== expectedSize) {
+
+  const noFollow = typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0
+  const nonBlocking = typeof constants.O_NONBLOCK === 'number' ? constants.O_NONBLOCK : 0
+  const flags = constants.O_RDONLY | noFollow | nonBlocking
+  const openImpl = options.openImpl ?? ((path, openFlags) => open(path, openFlags))
+  /** @type {import('node:fs/promises').FileHandle} */
+  let handle
+  try {
+    handle = await openImpl(fullPath, flags)
+  } catch (cause) {
     throw new RunnerError(
       'ARTIFACT_PAYLOAD_INVALID',
-      'artifact payload size does not match the validated manifest',
-      { step: 'upload' }
+      'artifact payload is missing or is not a regular file',
+      { step: 'upload', cause }
     )
   }
-  const bytes = await readFile(fullPath)
-  if (bytes.byteLength !== expectedSize || sha256Hex(bytes) !== expectedSha256) {
-    throw new RunnerError(
-      'ARTIFACT_PAYLOAD_INVALID',
-      'artifact payload digest does not match the validated manifest',
-      { step: 'upload' }
-    )
+
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) {
+      throw new RunnerError('ARTIFACT_PAYLOAD_INVALID', 'artifact payload is not a regular file', {
+        step: 'upload',
+      })
+    }
+    if (info.size !== expectedSize) {
+      throw new RunnerError(
+        'ARTIFACT_PAYLOAD_INVALID',
+        'artifact payload size does not match the validated manifest',
+        { step: 'upload' }
+      )
+    }
+
+    const hash = createHash('sha256')
+    const bytes = Buffer.alloc(expectedSize)
+    const chunk = Buffer.alloc(64 * 1024)
+    let total = 0
+    for (;;) {
+      throwIfAborted(options.signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
+      const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, null)
+      if (bytesRead === 0) break
+      if (total + bytesRead > expectedSize || total + bytesRead > maxBytes) {
+        throw new RunnerError(
+          'ARTIFACT_PAYLOAD_INVALID',
+          'artifact payload size does not match the validated manifest',
+          { step: 'upload' }
+        )
+      }
+      hash.update(chunk.subarray(0, bytesRead))
+      chunk.copy(bytes, total, 0, bytesRead)
+      total += bytesRead
+    }
+    if (total !== expectedSize || hash.digest('hex') !== expectedSha256) {
+      throw new RunnerError(
+        'ARTIFACT_PAYLOAD_INVALID',
+        'artifact payload digest does not match the validated manifest',
+        { step: 'upload' }
+      )
+    }
+    return bytes
+  } catch (error) {
+    if (error instanceof RunnerError) throw error
+    throw new RunnerError('ARTIFACT_PAYLOAD_INVALID', 'artifact payload could not be read safely', {
+      step: 'upload',
+      cause: error,
+    })
+  } finally {
+    await handle.close().catch(() => {})
   }
-  return bytes
 }
 
 const RUNTIME_MAX_STORED_BYTES = 96 * 1024 * 1024
@@ -603,7 +660,8 @@ export class GitArtifactPipeline {
       manifest.bundle.path,
       manifest.bundle.sha256,
       manifest.bundle.size,
-      RUNTIME_MAX_STORED_BYTES
+      RUNTIME_MAX_STORED_BYTES,
+      { signal }
     )
     try {
       await this.uploadOne(job.deploymentId, 'bundles', manifest.bundle.digest, bundleBytes, signal)
@@ -621,7 +679,8 @@ export class GitArtifactPipeline {
           object.path,
           object.sha256,
           object.size,
-          PLANE_ASSET_OBJECT_MAX
+          PLANE_ASSET_OBJECT_MAX,
+          { signal }
         )
         try {
           await this.uploadOne(
@@ -642,7 +701,8 @@ export class GitArtifactPipeline {
         manifest.assets.manifest.path,
         manifest.assets.manifest.sha256,
         manifest.assets.manifest.size,
-        PLANE_ASSET_MANIFEST_MAX
+        PLANE_ASSET_MANIFEST_MAX,
+        { signal }
       )
       try {
         await this.uploadOne(

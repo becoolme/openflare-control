@@ -134,7 +134,7 @@ try {
     githubClient &&
     process.env.GIT_RUNNER_CATALOG_PORT &&
     config.bearerTokenName === 'GIT_RUNNER_TOKEN'
-      ? createCatalogServer(githubClient, config.bearerToken)
+      ? createCatalogServer(githubClient, config.bearerToken, { logger })
       : null
   catalog?.listen(Number(process.env.GIT_RUNNER_CATALOG_PORT), '0.0.0.0')
   try {

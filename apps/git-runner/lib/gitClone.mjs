@@ -609,7 +609,13 @@ export class GitCloner {
     // resolving the tenant-controlled host a second time. Disabling redirects
     // above keeps a passing remote from bouncing the initial smart-HTTP
     // request somewhere unchecked.
-    const pinned = await resolvePrivateNetworkAddress(remoteUrl.hostname, this.dnsLookup)
+    const pinned = await resolvePrivateNetworkAddress(remoteUrl.hostname, this.dnsLookup, {
+      timeoutMs: this.timeoutMs,
+      signal: input.signal,
+    })
+    if (input.signal?.aborted) {
+      throw new RunnerError('GIT_CLONE_CANCELED', 'git clone canceled by runner shutdown', { step })
+    }
     if (!pinned) {
       throw new RunnerError(
         'GIT_CLONE_HOST_BLOCKED',

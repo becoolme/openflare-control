@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, readdir, readlink } from 'node:fs/promises'
+import { lstat, opendir, readlink } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -188,10 +188,31 @@ function fallbackTarName(path) {
  * @param {string} root resolved repository root
  * @param {string} dirAbs absolute directory being listed
  * @param {string} prefix repository-relative prefix ('' at the root)
+ * @param {() => void} chargeEntry shared entry-budget charge for every non-skipped tree entry
  * @returns {AsyncGenerator<ContextEntry>}
  */
-async function* walkEntries(root, dirAbs, prefix) {
-  const names = (await readdir(dirAbs)).sort()
+async function* walkEntries(root, dirAbs, prefix, chargeEntry) {
+  // Read directory names incrementally. readdir().sort() materializes an
+  // attacker-controlled flat directory before the tar entry budget has seen
+  // even one entry; charging while scanning keeps both the sorted buffer and
+  // the total listing work bounded by maxEntries. The root .git directory is
+  // inspected below but never becomes a tar entry, so it is not charged.
+  const directory = await opendir(dirAbs)
+  /** @type {string[]} */
+  const names = []
+  try {
+    for (;;) {
+      const entry = await directory.read()
+      if (entry === null) break
+      const name = entry.name
+      const rel = prefix ? `${prefix}/${name}` : name
+      if (rel !== '.git') chargeEntry()
+      names.push(name)
+    }
+  } finally {
+    await directory.close()
+  }
+  names.sort()
   for (const name of names) {
     const rel = prefix ? `${prefix}/${name}` : name
     const absolute = join(dirAbs, name)
@@ -214,7 +235,7 @@ async function* walkEntries(root, dirAbs, prefix) {
     const stat = await lstat(absolute)
     if (stat.isDirectory()) {
       yield { path: rel, absolute, kind: 'directory', size: 0, mode: 0o755 }
-      yield* walkEntries(root, absolute, rel)
+      yield* walkEntries(root, absolute, rel, chargeEntry)
     } else if (stat.isSymbolicLink()) {
       const target = await readlink(absolute)
       if (target.startsWith('/') || /^[A-Za-z]:/.test(target) || target.includes('\0')) {
@@ -299,7 +320,7 @@ export async function packRepositoryContext(repoDir, sink, options = {}) {
   /** @returns {AsyncGenerator<Buffer>} */
   async function* tarStream() {
     let index = 0
-    for await (const entry of walkEntries(root, root, '')) {
+    for await (const entry of walkEntries(root, root, '', chargeObject)) {
       if (options.signal?.aborted) {
         throw new RunnerError('GIT_CONTEXT_CANCELED', 'build context packing canceled', {
           step: 'pack',
@@ -325,7 +346,6 @@ export async function packRepositoryContext(repoDir, sink, options = {}) {
         if (dataPadding) yield Buffer.alloc(dataPadding)
       }
       state.entries += 1
-      chargeObject()
       state.extractedBytes += entry.size
       chargePayload(entry.size)
       yield tarHeader({
