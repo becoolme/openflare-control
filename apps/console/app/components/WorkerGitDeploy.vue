@@ -118,8 +118,16 @@ const installationLifecycleBlocked = computed(
   () => Boolean(props.binding) && !bindingInstallationActive.value
 )
 const showForm = computed(
+  () => !props.unavailable && availableProviders.value.length > 0 && props.editing
+)
+/* unbound and idle: show a compact "not connected" row; the form opens only after Connect */
+const canConnect = computed(
   () =>
-    !props.unavailable && availableProviders.value.length > 0 && (props.editing || !props.binding)
+    !props.binding &&
+    !props.editing &&
+    !props.unavailable &&
+    !initiallyLoading.value &&
+    availableProviders.value.length > 0
 )
 const browsing = ref(false)
 function pickSource(source: GitSource | null) {
@@ -220,6 +228,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       <UiBadge v-if="binding" :tone="binding.status === 'ACTIVE' ? 'ok' : 'neu'" dot>
         {{ binding.status }}
       </UiBadge>
+      <UiBadge v-else-if="canConnect" tone="neu" dot>NOT CONNECTED</UiBadge>
       <div style="flex: 1"></div>
       <UiButton
         v-if="binding?.status === 'ACTIVE' && Boolean(binding.latestCommitSha)"
@@ -232,6 +241,15 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       </UiButton>
       <UiButton v-if="binding && !editing" variant="secondary" size="sm" @click="emit('edit')">
         Edit
+      </UiButton>
+      <UiButton
+        v-if="canConnect"
+        variant="primary"
+        size="sm"
+        data-test="git-connect"
+        @click="emit('edit')"
+      >
+        Connect repository
       </UiButton>
       <UiButton
         v-if="binding?.status === 'ACTIVE'"
@@ -399,9 +417,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           @select="pickSource"
         />
         <div class="pnl-form-acts">
-          <UiButton v-if="binding" variant="secondary" size="sm" @click="emit('cancel')">
-            Cancel
-          </UiButton>
+          <UiButton variant="secondary" size="sm" @click="emit('cancel')"> Cancel </UiButton>
           <UiButton variant="primary" size="sm" type="submit" :disabled="pending">
             {{ binding?.status === 'ACTIVE' ? 'Update' : 'Connect' }}
           </UiButton>
@@ -429,7 +445,9 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             Manage installations
           </UiButton>
         </div>
-        <template v-else>Not configured</template>
+        <template v-else
+          >Connect a repository to build and deploy this worker on every push.</template
+        >
       </div>
 
       <div v-if="binding || latestJob" style="padding: 12px 16px; border-top: 1px solid var(--b1)">

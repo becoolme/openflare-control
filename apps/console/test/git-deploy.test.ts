@@ -349,8 +349,22 @@ describe('GitDeploymentSummary', () => {
 })
 
 describe('WorkerGitDeploy', () => {
-  it('shows the connect form for an unbound worker and emits save', async () => {
+  it('collapses an unbound worker to a not-connected row until Connect is clicked', async () => {
     const wrapper = mountManager()
+    expect(wrapper.text()).toContain('GitHub deployments')
+    expect(wrapper.text()).toContain('NOT CONNECTED')
+    expect(wrapper.find('form[aria-label="Repository binding"]').exists()).toBe(false)
+    expect(wrapper.find('input[placeholder="owner/repo"]').exists()).toBe(false)
+    await wrapper.get('[data-test="git-connect"]').trigger('click')
+    expect(wrapper.emitted('edit')).toHaveLength(1)
+  })
+
+  it('shows the connect form for an unbound worker once editing and emits save', async () => {
+    const wrapper = mountManager({ editing: true })
+    expect(wrapper.find('[data-test="git-connect"]').exists()).toBe(false)
+    const cancel = wrapper.findAll('button').find((button) => button.text() === 'Cancel')!
+    await cancel.trigger('click')
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
     expect(wrapper.text()).toContain('GitHub deployments')
     expect(wrapper.text()).not.toContain('Latest deployment')
     expect(wrapper.find('select').exists()).toBe(true)
@@ -555,6 +569,7 @@ describe('forge (GitLab/Gitea) bindings', () => {
       connections: [gitlabConnection],
       provider: 'gitlab',
       connectionId: gitlabConnection.connectionId,
+      editing: true,
     })
     expect(wrapper.text()).toContain('GitLab deployments')
     expect(wrapper.text()).toContain('Provider')
@@ -570,6 +585,7 @@ describe('forge (GitLab/Gitea) bindings', () => {
       connections: [gitlabConnection],
       provider: 'gitlab',
       connectionId: gitlabConnection.connectionId,
+      editing: true,
     })
     expect(wrapper.find('form[aria-label="Repository binding"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('No installations')
