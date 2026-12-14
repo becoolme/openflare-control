@@ -155,8 +155,17 @@ release_verify_remote_or_die() {
 release_git_network_exec() {
   (
     export GIT_TERMINAL_PROMPT=0
+    # Askpass helpers are evaluated before GIT_TERMINAL_PROMPT and can open
+    # their own credential dialog even when that variable is false. Explicitly
+    # empty values (not merely unset) disable both Git's direct askpass path
+    # and its SSH_ASKPASS fallback. credential.interactive=false tells helpers
+    # that understand the contract not to prompt, while still letting them
+    # answer silently from their stores.
+    export GIT_ASKPASS=''
+    export SSH_ASKPASS=''
     export GIT_SSH_COMMAND='ssh -o BatchMode=yes'
     installer_exec_with_timeout 900 git \
+      -c credential.interactive=false \
       -c http.lowSpeedLimit=1 \
       -c http.lowSpeedTime=30 \
       "$@"
@@ -168,7 +177,7 @@ release_git_network_error_detail() {
   if ((rc == 124)); then
     printf 'timed out after 900 seconds'
   elif ((rc == 125)); then
-    printf 'unable to bound the git operation because neither timeout nor perl is available'
+    printf 'unable to bound the git operation because no bounded executor is available'
   else
     printf 'git exited with status %s' "$rc"
   fi

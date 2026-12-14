@@ -104,23 +104,31 @@ command_exists() {
 # helper deliberately only reports numeric sizes.
 installer_file_size_bytes() {
   local bytes
-  bytes=$(stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null) || return 1
+  bytes=$(stat -c %s -- "$1" 2>/dev/null || stat -f %z -- "$1" 2>/dev/null) || return 1
   [[ $bytes =~ ^[0-9]+$ ]] || return 1
   printf '%s' "$bytes"
 }
 
-# Execute one external command under a wall-clock deadline. The installer
-# targets Linux, where coreutils `timeout` is part of the supported base;
-# the Perl fallback keeps the same contract exercisable on the macOS test
-# hosts without making Perl an installer dependency. In both cases exit 124
-# means the deadline expired and 125 means no bounded executor was available.
+# timeout implementations do not share GNU's exit-status contract (BusyBox,
+# for example, kills the child with TERM instead of returning 124). Use the
+# external applet only when it identifies as GNU coreutils; the Perl/Python
+# fallbacks implement the contract directly. Preflight already requires one
+# of those interpreters on the Linux target matrix.
+installer_timeout_is_gnu_compatible() {
+  command_exists timeout || return 1
+  timeout --version 2>/dev/null | grep -q 'GNU coreutils'
+}
+
+# Execute one external command under a wall-clock deadline. In all supported
+# cases exit 124 means the deadline expired and 125 means no bounded executor
+# was available.
 installer_exec_with_timeout() {
   local seconds=$1
   shift
   [[ $seconds =~ ^[1-9][0-9]*$ ]] || return 64
   (($# > 0)) || return 64
 
-  if command_exists timeout; then
+  if installer_timeout_is_gnu_compatible; then
     timeout -k 5 "$seconds" "$@"
     return $?
   fi
@@ -156,6 +164,43 @@ if ($status & 127) {
   exit(128 + ($status & 127));
 }
 exit($status >> 8);
+' "$seconds" "$@"
+    return $?
+  fi
+  if command_exists python3; then
+    python3 -c '
+import os
+import signal
+import subprocess
+import sys
+
+try:
+    process = subprocess.Popen(sys.argv[2:], start_new_session=True)
+except FileNotFoundError:
+    sys.exit(127)
+except PermissionError:
+    sys.exit(126)
+except OSError:
+    sys.exit(125)
+try:
+    status = process.wait(timeout=int(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        process.wait()
+    sys.exit(124)
+if status < 0:
+    sys.exit(128 - status)
+sys.exit(status)
 ' "$seconds" "$@"
     return $?
   fi
@@ -514,7 +559,7 @@ atomic_copy_file_bounded() {
   local path=$2
   local mode=$3
   local max_bytes=$4
-  local dir base tmp copy_bytes
+  local dir base tmp copy_bytes source_bytes expected_copy_bytes
 
   require_absolute_path_for_write "$path"
   [[ -f $source && -r $source ]] || die_input 'E_INPUT_FILE' "file is not readable: $source"
@@ -537,8 +582,14 @@ atomic_copy_file_bounded() {
   if ((max_bytes > 0)); then
     # Copy at most limit+1 bytes. The extra byte is the oversize witness:
     # even a source that grows after validation can never stream unbounded
-    # bytes into installer staging or the target filesystem.
-    if ! head -c $((max_bytes + 1)) -- "$source" >"$tmp" 2>/dev/null; then
+    # bytes into installer staging or the target filesystem. dd is the
+    # portable byte-limit primitive; verify the expected length afterwards so
+    # an unusual short read fails closed instead of publishing a truncated file.
+    source_bytes=$(installer_file_size_bytes "$source") || {
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to size input file for $source"
+    }
+    if ! dd if="$source" of="$tmp" bs=$((max_bytes + 1)) count=1 2>/dev/null; then
       rm -f -- "$tmp" 2>/dev/null || true
       die_unavailable 'E_CONFIG_WRITE' "unable to copy $source"
     fi
@@ -549,6 +600,14 @@ atomic_copy_file_bounded() {
     if ((copy_bytes > max_bytes)); then
       rm -f -- "$tmp" 2>/dev/null || true
       die_input 'E_INPUT_FILE' "file exceeds the ${max_bytes}-byte copy limit: $source"
+    fi
+    expected_copy_bytes=$source_bytes
+    if ((source_bytes > max_bytes)); then
+      expected_copy_bytes=$((max_bytes + 1))
+    fi
+    if ((copy_bytes != expected_copy_bytes)); then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to copy the complete bounded input file: $source"
     fi
   elif ! cp -- "$source" "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null || true

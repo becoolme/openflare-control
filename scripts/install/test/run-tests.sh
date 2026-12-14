@@ -5774,6 +5774,31 @@ test_git_network_operations_are_bounded_and_noninteractive() {
   ( trap - EXIT; installer_exec_with_timeout 1 sh -c 'sleep 5' ) >/dev/null 2>&1 || rc=$?
   assert_eq 124 "$rc" 'timeout helper returns the conventional timeout status' || return 1
 
+  # A BusyBox-shaped timeout applet must not be trusted for the 124 contract:
+  # if it is used here it exits 143 immediately, while the Python fallback is
+  # expected to enforce the one-second deadline itself and return 124.
+  if command_exists python3; then
+    local timeout_python_bin="$TEST_TMP/timeout-python-bin"
+    mkdir -p "$timeout_python_bin"
+    ln -s "$(command -v python3)" "$timeout_python_bin/python3"
+    ln -s "$(command -v sh)" "$timeout_python_bin/sh"
+    cat >"$timeout_python_bin/timeout" <<'EOF_BUSYBOX_TIMEOUT'
+#!/bin/sh
+if [ "${1:-}" = '--version' ]; then
+  echo 'timeout: unrecognized option: version'
+  exit 1
+fi
+exit 143
+EOF_BUSYBOX_TIMEOUT
+    chmod 755 "$timeout_python_bin/timeout"
+    rc=0
+    (
+      trap - EXIT
+      PATH=$timeout_python_bin installer_exec_with_timeout 1 sh -c 'while :; do :; done'
+    ) >/dev/null 2>&1 || rc=$?
+    assert_eq 124 "$rc" 'non-GNU timeout applets are bypassed for a bounded interpreter fallback' || return 1
+  fi
+
   local fakebin="$TEST_TMP/fake-git-bin"
   local git_log="$TEST_TMP/fake-git.log"
   mkdir -p "$fakebin"
@@ -5781,6 +5806,8 @@ test_git_network_operations_are_bounded_and_noninteractive() {
 #!/bin/sh
 {
   printf 'terminal=%s\n' "${GIT_TERMINAL_PROMPT-unset}"
+  printf 'gitaskpass=%s\n' "${GIT_ASKPASS-unset}"
+  printf 'sshaskpass=%s\n' "${SSH_ASKPASS-unset}"
   printf 'ssh=%s\n' "${GIT_SSH_COMMAND-unset}"
   printf 'args='
   for arg in "$@"; do
@@ -5800,10 +5827,14 @@ EOF_FAKE_GIT
   }
   grep -Fqx 'terminal=0' "$git_log" || {
     test_fail 'git credential prompting was not disabled'; return 1; }
+  grep -Fqx 'gitaskpass=' "$git_log" || {
+    test_fail 'Git askpass prompting was not disabled'; return 1; }
+  grep -Fqx 'sshaskpass=' "$git_log" || {
+    test_fail 'SSH askpass prompting was not disabled'; return 1; }
   grep -Fqx 'ssh=ssh -o BatchMode=yes' "$git_log" || {
     test_fail 'SSH batch mode was not enabled for git network operations'; return 1; }
-  grep -Fq 'args=<-c><http.lowSpeedLimit=1><-c><http.lowSpeedTime=30><-C></tmp><fetch>' "$git_log" || {
-    test_fail "git low-speed stall bounds missing from invocation: $(cat "$git_log")"; return 1; }
+  grep -Fq 'args=<-c><credential.interactive=false><-c><http.lowSpeedLimit=1><-c><http.lowSpeedTime=30><-C></tmp><fetch>' "$git_log" || {
+    test_fail "git noninteractive credential or low-speed stall bounds missing from invocation: $(cat "$git_log")"; return 1; }
 
   grep -Fq 'release_git_network_exec -C "$OPENFLARE_INSTALL_DIR" fetch' "$INSTALLER_ROOT/install/lib/release.sh" || {
     test_fail 'release fetch does not use the bounded network wrapper'; return 1; }
@@ -7726,6 +7757,10 @@ EOF_FAKE_COSIGN
   mkdir -p "$work/timeout-bin"
   cat >"$work/timeout-bin/timeout" <<'EOF_TIMEOUT_DOUBLE'
 #!/bin/sh
+if [ "${1:-}" = '--version' ]; then
+  echo 'timeout (GNU coreutils) 9.5'
+  exit 0
+fi
 exit 124
 EOF_TIMEOUT_DOUBLE
   chmod 755 "$work/timeout-bin/timeout"

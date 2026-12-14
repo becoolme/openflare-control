@@ -33,14 +33,15 @@ restore_archive_validate_members() {
   fi
   local rc=0
   local -a python_cmd=(python3)
-  if command -v timeout >/dev/null 2>&1; then
+  if command -v timeout >/dev/null 2>&1 && \
+     timeout --version 2>/dev/null | grep -q 'GNU coreutils'; then
     python_cmd=(timeout -k 5 130 python3)
   fi
-  # The Python validator carries its own 120-second alarm. On the Linux
-  # restore target, coreutils timeout is a slightly longer process-level
-  # backstop so a stuck interpreter or gzip/tar native operation cannot
-  # ignore the bound and run forever. The in-validator alarm remains the
-  # primary bound on minimal environments without coreutils timeout.
+  # The Python validator carries its own 120-second alarm. When GNU coreutils
+  # timeout is available it is a slightly longer process-level backstop so a
+  # stuck interpreter or gzip/tar native operation cannot ignore the bound and
+  # run forever. Non-GNU timeout applets do not share the exit-status contract
+  # and are not used; the in-validator alarm remains the portable primary bound.
   "${python_cmd[@]}" - "$archive" "$dest" \
     "${OPENFLARE_RESTORE_MAX_MEMBERS:-${RESTORE_ARCHIVE_MAX_MEMBERS:-}}" \
     "${OPENFLARE_RESTORE_MAX_MEMBER_BYTES:-}" \
@@ -173,6 +174,27 @@ class BoundedTarInfo(tarfile.TarInfo):
     def _proc_gnulong(self, tarfile_object):
         self.guard_extended_header("GNU long-name header")
         return super()._proc_gnulong(tarfile_object)
+
+    # Sparse-member maps are a second pre-validation parser input. GNU's old
+    # format can chain extension blocks, and pax sparse 1.0 stores a map whose
+    # entry count is attacker-controlled member payload. The restore contract
+    # only needs dense regular files, so reject sparse representations before
+    # tarfile can materialize or scan those unbounded maps.
+    def reject_sparse_member(self, member=None):
+        member = self if member is None else member
+        reject(f"sparse archive member {member.name!r} is not restorable")
+
+    def _proc_sparse(self, tarfile_object):
+        self.reject_sparse_member()
+
+    def _proc_gnusparse_00(self, next_member, raw_headers):
+        self.reject_sparse_member(next_member)
+
+    def _proc_gnusparse_01(self, next_member, pax_headers):
+        self.reject_sparse_member(next_member)
+
+    def _proc_gnusparse_10(self, next_member, pax_headers, tarfile_object):
+        self.reject_sparse_member(next_member)
 
 
 def normalize(name):

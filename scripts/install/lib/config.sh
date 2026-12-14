@@ -1593,6 +1593,8 @@ github_secret_copy_must_match_if_present() {
   local source=$1
   local target=$2
   local label=$3
+  local source_sample target_sample cmp_rc=0
+  local source_bytes target_bytes source_sample_bytes target_sample_bytes
 
   validate_github_secret_file_or_die "$label input" "$source"
 
@@ -1601,9 +1603,47 @@ github_secret_copy_must_match_if_present() {
   fi
   [[ ! -L $target ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $target"
   [[ -f $target && -r $target ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $target"
-  # Bound the comparison as well as the copy: an oversized operator file must
-  # not be streamed wholesale merely because a managed target already exists.
-  if ! cmp -s -n $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) -- "$source" "$target"; then
+
+  # Bound the comparison as well as the copy. `cmp -n` is a GNU extension
+  # (missing from BusyBox), so compare at most limit+1 bytes materialized with
+  # portable dd in the installer-private scratch directory instead. The extra
+  # byte is the oversize witness for a file replaced after validation.
+  source_bytes=$(installer_file_size_bytes "$source") || \
+    die_unavailable 'E_SECRET_FILE' "unable to size secret input file: $source"
+  if ((source_bytes > INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES)); then
+    die_input 'E_GITDEPLOY_INPUT' "$label input exceeds the 1 MiB installer limit: $source"
+  fi
+  target_bytes=$(installer_file_size_bytes "$target") || \
+    die_unavailable 'E_SECRET_FILE' "unable to size secret file: $target"
+  if ((source_bytes != target_bytes)); then
+    die_input 'E_SECRET_ROTATION' "$target already exists and differs; automatic secret rotation is not supported"
+  fi
+
+  source_sample=$(mktemp "$INSTALLER_TMPDIR/github-secret-source.XXXXXX") || \
+    die_unavailable 'E_SECRET_FILE' 'unable to create bounded secret comparison sample'
+  target_sample=$(mktemp "$INSTALLER_TMPDIR/github-secret-target.XXXXXX") || {
+    rm -f -- "$source_sample" 2>/dev/null || true
+    die_unavailable 'E_SECRET_FILE' 'unable to create bounded secret comparison sample'
+  }
+  if ! dd if="$source" of="$source_sample" \
+       bs=$((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) count=1 2>/dev/null || \
+     ! dd if="$target" of="$target_sample" \
+       bs=$((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) count=1 2>/dev/null; then
+    rm -f -- "$source_sample" "$target_sample" 2>/dev/null || true
+    die_unavailable 'E_SECRET_FILE' 'unable to read bounded secret comparison samples'
+  fi
+  source_sample_bytes=$(installer_file_size_bytes "$source_sample") || source_sample_bytes=-1
+  target_sample_bytes=$(installer_file_size_bytes "$target_sample") || target_sample_bytes=-1
+  if ((source_sample_bytes != source_bytes || target_sample_bytes != source_bytes)); then
+    rm -f -- "$source_sample" "$target_sample" 2>/dev/null || true
+    die_unavailable 'E_SECRET_FILE' 'unable to read complete bounded secret comparison samples'
+  fi
+  cmp -s "$source_sample" "$target_sample" || cmp_rc=$?
+  rm -f -- "$source_sample" "$target_sample" 2>/dev/null || true
+  if ((cmp_rc > 1)); then
+    die_unavailable 'E_SECRET_FILE' 'unable to compare bounded secret comparison samples'
+  fi
+  if ((cmp_rc != 0)); then
     die_input 'E_SECRET_ROTATION' "$target already exists and differs; automatic secret rotation is not supported"
   fi
 }

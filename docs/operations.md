@@ -169,7 +169,8 @@ extraction filesystem after the member payload and per-member filesystem-entry
 overhead estimate. Validation itself is limited to 120
 seconds and 1 GiB of memory, member names and normalized paths to 1,024
 characters, normalized paths to 64 components, and each pax/GNU long-name
-metadata header to 1 MiB. Raise `OPENFLARE_RESTORE_MAX_MEMBERS`,
+metadata header to 1 MiB. Sparse member representations are rejected before
+their variable-length maps are parsed. Raise `OPENFLARE_RESTORE_MAX_MEMBERS`,
 `OPENFLARE_RESTORE_MAX_MEMBER_BYTES` or `OPENFLARE_RESTORE_MAX_TOTAL_BYTES`
 when restoring a legitimately larger control-plane backup; hard ceilings of
 1,000,000 members, 1 TiB per member and 4 TiB total fail closed rather than

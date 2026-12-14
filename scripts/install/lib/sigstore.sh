@@ -145,7 +145,7 @@ sigstore_acquire_cosign_or_die() {
       die_unavailable 'E_COSIGN_UNAVAILABLE' "the pin-verified cosign binary did not answer its smoke check within 30 seconds ($target version); refusing to verify release evidence with it"
     fi
     if ((smoke_rc == 125)); then
-      die_unavailable 'E_COSIGN_UNAVAILABLE' 'unable to bound the cosign smoke check because neither timeout nor perl is available; refusing to execute an unbounded verifier'
+      die_unavailable 'E_COSIGN_UNAVAILABLE' 'unable to bound the cosign smoke check because no bounded executor is available; refusing to execute an unbounded verifier'
     fi
     die_unavailable 'E_COSIGN_UNAVAILABLE' "the pin-verified cosign binary does not execute on this host ($target version failed); refusing to verify release evidence with it"
   fi
@@ -208,7 +208,7 @@ sigstore_verify_blob_or_die() {
   fi
   if ((rc == 125)); then
     die_unavailable 'E_RELEASE_SIGNATURE_VERIFY' \
-      'unable to bound sigstore verification because neither timeout nor perl is available; refusing unsigned/unverifiable release evidence'
+      'unable to bound sigstore verification because no bounded executor is available; refusing unsigned/unverifiable release evidence'
   fi
   case $stderr_text in
     *'failed to verify certificate identity'*|*'no matching CertificateIdentity'*)

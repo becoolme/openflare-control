@@ -107,6 +107,24 @@ function gnuLongFileEntry(name, content) {
   ])
 }
 
+function paxSparseFileEntry(name, content) {
+  // Sparse format 1.0: the map length is attacker-controlled member payload,
+  // read by tarfile before ordinary member validation could reject it.
+  const record = Buffer.concat([
+    paxRecord('GNU.sparse.major', '1'),
+    paxRecord('GNU.sparse.minor', '0'),
+    paxRecord('GNU.sparse.realsize', String(Buffer.byteLength(content))),
+  ])
+  const sparseMap = Buffer.from(`1\n0\n${Buffer.byteLength(content)}\n`)
+  const body = Buffer.concat([sparseMap, Buffer.from(content)])
+  return Buffer.concat([
+    tarHeader({ name: 'PaxHeader', type: 'x', size: record.length }),
+    paddedTarBody(record),
+    tarHeader({ name, type: '0', size: body.length }),
+    paddedTarBody(body),
+  ])
+}
+
 function backupBytesWithAppendedTarEntry(entryBytes) {
   const tar = gunzipSync(backupBytes())
   return gzipSync(
@@ -553,11 +571,28 @@ for (const [name, value] of [
   })
 }
 
+test('pax sparse member metadata is rejected before tarfile materializes its map', () => {
+  const f = fixture()
+  try {
+    const bytes = backupBytesWithAppendedTarEntry(paxSparseFileEntry('state/sparse-file', 'x'))
+    const sha = f.writeArchive(bytes)
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /sparse archive member .* is not restorable/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('an outer validator timeout is a validation failure before extraction', () => {
   const f = fixture()
   try {
     const timeoutDouble = join(f.dir, 'bin', 'timeout')
-    writeFileSync(timeoutDouble, '#!/usr/bin/env bash\nexit 124\n')
+    writeFileSync(
+      timeoutDouble,
+      '#!/usr/bin/env bash\nif [ "${1:-}" = --version ]; then echo \'timeout (GNU coreutils) 9.5\'; exit 0; fi\nexit 124\n'
+    )
     chmodSync(timeoutDouble, 0o755)
     const sha = f.writeArchive()
     const result = f.run([f.archive, '--sha256', sha])
@@ -579,6 +614,8 @@ test('the validator carries fixed wall-clock, memory, and member shape bounds', 
   assert.match(source, /MAX_MEMBER_NAME_LENGTH = 1024/)
   assert.match(source, /MAX_MEMBER_PATH_DEPTH = 64/)
   assert.match(source, /MAX_EXTENDED_HEADER_BYTES = 1024 \* 1024/)
+  assert.match(source, /def _proc_sparse\(/)
+  assert.match(source, /def _proc_gnusparse_10\(/)
 })
 
 function checksumPairFixture() {
