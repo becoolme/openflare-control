@@ -481,4 +481,43 @@ maybe('assets', () => {
     expect(deployWon || pruneWon).toBe(true)
     expect(await assets.hasManifest(raceTeam, manifestDigest)).toBe(deployWon)
   })
+
+  it('serializes team deletion with asset uploads and removes the collected bytes', async () => {
+    const doomed = `asset-delete-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: doomed, name: 'Asset delete' })).status
+    ).toBe(201)
+    const blocker = await pool.connect()
+    try {
+      // Stand in for an upload holding the per-team asset lock: the delete
+      // must wait for it before it collects digests, otherwise an upload that
+      // commits in this window has its row deleted but its bytes leaked.
+      await blocker.query('begin')
+      await blocker.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-assets:${doomed}`])
+      let settled = false
+      const deleting = call('DELETE', `/api/v1/teams/${doomed}`).finally(() => {
+        settled = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      expect(settled).toBe(false)
+
+      const object = new TextEncoder().encode('<h1>late</h1>')
+      const objectDigest = sha256(object)
+      await blocker.query(
+        `insert into plane_asset_objects (team_id, digest, bytes, last_referenced_at)
+         values ($1,$2,$3,now())`,
+        [doomed, objectDigest, object.byteLength]
+      )
+      await assets.putObject(doomed, objectDigest, object)
+      await blocker.query('commit')
+
+      expect((await deleting).status).toBe(200)
+      expect(await assets.hasObject(doomed, objectDigest)).toBe(false)
+      expect(
+        (await pool.query('select 1 from plane_asset_objects where team_id=$1', [doomed])).rowCount
+      ).toBe(0)
+    } finally {
+      blocker.release()
+    }
+  })
 })

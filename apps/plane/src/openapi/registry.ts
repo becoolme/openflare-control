@@ -3279,7 +3279,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
     summary: 'Deploy a reviewed compose file',
     description:
-      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create.',
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. Services commit one by one: when a later service fails, the services this request already created are deleted newest first and the original error is returned, so the same file can be retried. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed.',
     body: composeDeployInput,
     status: 201,
     response: z.looseObject({
@@ -3506,7 +3506,9 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'A target whose image digest was collected by build-image garbage collection (§12.2) plans as ' +
       '`rollbackable: false` with reason `image-gone` unless the container is still present locally or the ' +
-      'deployment froze a source commit to rebuild from.',
+      'deployment froze a source commit to rebuild from. A frozen deployment whose sealed environment ' +
+      'snapshot cannot be decrypted with the current secrets key plans with reason `snapshot-corrupt`, ' +
+      'distinct from the `legacy-deployment` reason for rows that never froze one.',
     response: z.looseObject({
       plan: ContainerRollbackPlan,
       envDiff: ContainerRollbackEnvDiff,

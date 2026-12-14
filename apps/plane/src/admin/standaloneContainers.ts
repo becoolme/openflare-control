@@ -1042,16 +1042,34 @@ async function loadRollbackTarget(
   return target
 }
 
+type FrozenSnapshotRead =
+  | { state: 'absent' }
+  | { state: 'corrupt' }
+  | { state: 'frozen'; snapshot: FrozenContainerEnvSnapshot }
+
+/**
+ * Read a deployment's sealed environment snapshot. A decryption failure is
+ * not the same as a missing snapshot: after a secrets-key rotation or a
+ * corrupted ciphertext the state exists but is unreadable, and silently
+ * reporting it as legacy leaves operators unable to tell why rollback stopped
+ * working or how widespread the corruption is.
+ */
 function frozenSnapshotOf(
   cipher: AdminDeps['secrets'],
-  target: Row
-): FrozenContainerEnvSnapshot | null {
+  target: Row,
+  containerId: string
+): FrozenSnapshotRead {
   if (typeof target.env_snapshot_ciphertext !== 'string' || !target.env_snapshot_ciphertext)
-    return null
+    return { state: 'absent' }
   try {
-    return decryptEnvSnapshot(cipher, target.env_snapshot_ciphertext)
-  } catch {
-    return null
+    return { state: 'frozen', snapshot: decryptEnvSnapshot(cipher, target.env_snapshot_ciphertext) }
+  } catch (error) {
+    console.error(
+      `[openflare-plane] container ${containerId} deployment ${s(target.deployment_id)} ` +
+        'has an unreadable environment snapshot:',
+      error instanceof Error ? error.message : String(error)
+    )
+    return { state: 'corrupt' }
   }
 }
 
@@ -1070,7 +1088,8 @@ async function rollbackPreviewOf(
   envDiff: ContainerRollbackEnvDiff
   frozen: FrozenContainerEnvSnapshot | null
 }> {
-  const frozen = frozenSnapshotOf(cipher, target)
+  const snapshot = frozenSnapshotOf(cipher, target, s(container.container_id))
+  const frozen = snapshot.state === 'frozen' ? snapshot.snapshot : null
   const current = currentEnvSnapshot(
     (container.spec as ContainerSpec | null) ?? { env: [] },
     await secretValues(db, cipher, s(container.container_id))
@@ -1108,6 +1127,7 @@ async function rollbackPreviewOf(
         'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED',
       hasSpec: target.spec != null,
       frozen: s(target.freeze_state) === 'frozen' && frozen !== null,
+      snapshotCorrupt: s(target.freeze_state) === 'frozen' && snapshot.state === 'corrupt',
       imageDigest,
       sourceCommit: target.source_commit == null ? null : s(target.source_commit),
     },
@@ -1837,13 +1857,18 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     c: Context,
     cause: string,
     fn: (client: PoolClient, row: Row, revision: number | null) => Promise<T>,
-    opts: { allocateRevisionFirst?: boolean; lockKeys?: readonly string[] } = {}
+    opts: {
+      allocateRevisionFirst?: boolean
+      lockKeys?: readonly string[]
+      /** Explicit target for callers whose request params do not carry the
+       * container name (for example compose-deploy compensation). */
+      target?: { cell: string; team: string; name: string }
+    } = {}
   ): Promise<{ result: T; revision: number | null }> {
-    const {
-      cellId: cell,
-      teamId: team,
-      name,
-    } = c.req.param() as { cellId: string; teamId: string; name: string }
+    const explicit = opts.target
+    const cell = explicit?.cell ?? c.req.param('cellId')!
+    const team = explicit?.team ?? c.req.param('teamId')!
+    const name = explicit?.name ?? c.req.param('name')!
     const [pre] = await rows(
       deps,
       `select container_id from plane_containers
@@ -2776,15 +2801,45 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       body: parse(createContainerInput, composeServiceCreateInput(service, target)),
     }))
     const created = []
-    for (const { service, body } of planned) {
-      const result = await createStandaloneContainer(c, cell, team, body)
-      created.push({
-        name: service.name,
-        composeName: service.composeName,
-        container: result.container,
-        deployment: result.deployment,
-        revision: result.revision,
-      })
+    try {
+      for (const { service, body } of planned) {
+        const result = await createStandaloneContainer(c, cell, team, body)
+        created.push({
+          name: service.name,
+          composeName: service.composeName,
+          container: result.container,
+          deployment: result.deployment,
+          revision: result.revision,
+        })
+      }
+    } catch (error) {
+      // Each service commits and publishes on its own, so a failure part-way
+      // leaves a half-deployed stack whose names block any retry. Compensate
+      // in reverse order: delete what this request created, with the normal
+      // delete semantics (tombstone, publication, volume purge), so the same
+      // compose deploy can be retried after the cause is fixed.
+      const cleanupFailures: { name: string; reason: string }[] = []
+      for (const service of [...created].reverse()) {
+        try {
+          await deleteStandaloneContainer(c, { cell, team, name: service.name }, true)
+        } catch (cleanupError) {
+          const reason = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+          cleanupFailures.push({ name: service.name, reason })
+          console.error(
+            `[openflare-plane] compose deploy could not delete '${service.name}' after a later service failed:`,
+            reason
+          )
+        }
+      }
+      if (cleanupFailures.length > 0)
+        throw new OfControlError(
+          500,
+          `Compose deploy failed and left ${cleanupFailures
+            .map((failure) => `'${failure.name}' (${failure.reason})`)
+            .join(', ')} deployed: ${error instanceof Error ? error.message : String(error)}`,
+          'OF_COMPOSE_DEPLOY_PARTIAL'
+        )
+      throw error
     }
     return c.json(
       {
@@ -4352,9 +4407,17 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   })
 
   // ---------------------------------------------------------------- delete
-  app.delete(`${base}/:name`, async (c) => {
-    const { teamId: team, name } = c.req.param()
-    const purge = c.req.query('purgeVolumes') === '1' || c.req.query('purgeVolumes') === 'true'
+  /**
+   * Soft-delete one container and publish the tombstone. Shared by the DELETE
+   * route and compose-deploy compensation, so a failed multi-service deploy
+   * frees the names it already took with exactly the normal delete semantics.
+   */
+  async function deleteStandaloneContainer(
+    c: Context,
+    target: { cell: string; team: string; name: string },
+    purge: boolean
+  ): Promise<{ result: string; revision: number | null }> {
+    const { team, name } = target
     const mutation = await mutateContainer(
       c,
       'CONTAINER_DELETE',
@@ -4433,7 +4496,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         })
         return id
       },
-      { allocateRevisionFirst: true, lockKeys: [projectLockKey(team)] }
+      { allocateRevisionFirst: true, lockKeys: [projectLockKey(team)], target }
     )
     // The metrics store is not transactional with Postgres: drop the series
     // once the delete has committed, and never fail a committed delete on it.
@@ -4442,6 +4505,21 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     } catch (error) {
       console.warn('container metrics cleanup failed', { container: mutation.result, error })
     }
+    return mutation
+  }
+
+  app.delete(`${base}/:name`, async (c) => {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    const purge = c.req.query('purgeVolumes') === '1' || c.req.query('purgeVolumes') === 'true'
+    const mutation = await deleteStandaloneContainer(c, { cell, team, name }, purge)
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 }

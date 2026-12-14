@@ -20,10 +20,13 @@ canDeploy }`. It does not write state.
    edited between review and confirm is never applied silently.
 4. Services are created in dependency order. Container or worker names
    already present in the team on that cell block the import; compose import
-   never updates or replaces an existing app. If one service fails after the
-   first few were created, the completed services stay deployed (each is a
-   normal app deployment); resolve the reported error and re-run the import
-   for the remaining ones.
+   never updates or replaces an existing app. Each service commits as its own
+   app deployment, so if a later service fails the plane deletes the services
+   this request created, newest first, with the normal delete semantics
+   (tombstone, publication and volume purge), then returns the original error.
+   The same file can be retried once the cause is fixed. If that compensation
+   itself fails, the request answers `500 OF_COMPOSE_DEPLOY_PARTIAL` naming
+   the services left behind.
 
 The revision is an HMAC-SHA256 over the exact authored text, keyed from the
 plane secrets root with the `compose-import-v1` domain. The compose text is

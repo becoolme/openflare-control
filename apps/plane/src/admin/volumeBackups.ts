@@ -62,6 +62,11 @@ export const volumeBackupProtectionInput = z.object({ protected: z.boolean() }).
 export const restoreIdShape = z.string().regex(/^vres_[0-9a-f]{1,64}$/)
 const restoreStageIdShape = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/)
 
+/** Row cap for the volume listing and, independently, for the orphan-archive
+ * listing. Both must stay bounded so a poll cannot grow with every volume or
+ * backup the plane has ever recorded. */
+const VOLUME_BACKUP_LIST_LIMIT = 2000
+
 export const volumeRestorePrepareInput = z
   .object({
     targetCellId: z
@@ -141,21 +146,53 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
            or exists (select 1 from plane_volume_backups b
                        where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null)
         order by v.team_id, c.name, v.name
-        limit 2000`
+        limit $1`,
+      [VOLUME_BACKUP_LIST_LIMIT]
     )
-    const latest = await rows(
-      deps,
-      `select distinct on (volume_id) * from plane_volume_backups
-        order by volume_id, created_at desc, id desc`
-    )
+    const volumeIds = volumes.map((r) => String(r.volume_id))
+    // Only the listed volumes need their newest backup rows: an unfiltered
+    // DISTINCT ON scans the whole history (up to retention_count rows per
+    // volume ever backed up) on every poll, for rows the response cannot show.
+    const latest =
+      volumeIds.length === 0
+        ? []
+        : await rows(
+            deps,
+            `select distinct on (volume_id) * from plane_volume_backups
+              where volume_id = any($1::text[])
+              order by volume_id, created_at desc, id desc`,
+            [volumeIds]
+          )
     const lastByVolume = new Map(latest.map((r) => [String(r.volume_id), r]))
-    const lastDone = await rows(
-      deps,
-      `select distinct on (volume_id) volume_id, finished_at from plane_volume_backups
-        where status='DONE' and deleted_at is null
-        order by volume_id, created_at desc, id desc`
-    )
+    const lastDone =
+      volumeIds.length === 0
+        ? []
+        : await rows(
+            deps,
+            `select distinct on (volume_id) volume_id, finished_at from plane_volume_backups
+              where volume_id = any($1::text[]) and status='DONE' and deleted_at is null
+              order by volume_id, created_at desc, id desc`,
+            [volumeIds]
+          )
     const doneByVolume = new Map(lastDone.map((r) => [String(r.volume_id), r.finished_at]))
+    // Archives whose volume row is gone entirely (container hard-deleted)
+    // stay listed from their denormalised names until retention removes them.
+    // This listing is capped on its own so the response stays proportional to
+    // the volume-list cap instead of every archive ever taken.
+    const orphanArchives = await rows(
+      deps,
+      `select distinct on (b.volume_id) b.*,
+              (select d.finished_at from plane_volume_backups d
+                where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null
+                order by d.created_at desc, d.id desc limit 1) as last_done_finished_at
+         from plane_volume_backups b
+        where not (b.volume_id = any($1::text[]))
+          and exists (select 1 from plane_volume_backups d
+                       where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null)
+        order by b.volume_id, b.created_at desc, b.id desc
+        limit $2`,
+      [volumeIds, VOLUME_BACKUP_LIST_LIMIT]
+    )
     const known = new Set<string>()
     const out = volumes.map((r) => {
       const id = String(r.volume_id)
@@ -185,11 +222,9 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         active: last ? ['PENDING', 'RUNNING', 'UPLOADING'].includes(String(last.status)) : false,
       }
     })
-    // Archives whose volume row is gone entirely (container hard-deleted)
-    // stay listed from their denormalised names until retention removes them.
-    for (const last of latest) {
+    for (const last of orphanArchives) {
       const id = String(last.volume_id)
-      if (known.has(id) || !doneByVolume.has(id)) continue
+      if (known.has(id)) continue
       out.push({
         volumeId: id,
         teamId: String(last.team_id),
@@ -206,7 +241,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         defaultStopContainer: false,
         policy: null,
         lastBackup: mapVolumeBackup(last),
-        lastSuccessAt: new Date(doneByVolume.get(id) as string).toISOString(),
+        lastSuccessAt: new Date(last.last_done_finished_at as string).toISOString(),
         active: false,
       })
     }

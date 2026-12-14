@@ -202,7 +202,11 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
           versionId: (result.version as { versionId: string }).versionId,
           requestTeamId: team,
         }),
-        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, versionAdmissionLockKeys(id, clone)),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+          id,
+          versionAdmissionLockKeys(id, clone),
+          deps.advisoryLockTimeoutMs
+        ),
       },
       async (client, tx) => {
         const current = await client.query(
@@ -376,7 +380,8 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         }),
         beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
           id,
-          versionAdmissionLockKeys(id, versionInput)
+          versionAdmissionLockKeys(id, versionInput),
+          deps.advisoryLockTimeoutMs
         ),
       },
       async (client, tx) => {

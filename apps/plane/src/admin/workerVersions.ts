@@ -177,7 +177,8 @@ export async function activateVersionWithVarsAndPublish(
       },
       beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
         workerIdToActivate,
-        versionActivationLockKeys(teamIdValue, version)
+        versionActivationLockKeys(teamIdValue, version),
+        deps.advisoryLockTimeoutMs
       ),
     },
     async (client, tx) => {

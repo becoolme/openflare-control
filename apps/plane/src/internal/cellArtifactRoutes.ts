@@ -14,6 +14,7 @@ import {
   D1_TRANSFER_BYTES_HEADER,
   D1_TRANSFER_SHA256_HEADER,
   DEFAULT_D1_TRANSFER_MAX_BYTES,
+  D1TransferArtifactTooLargeError,
   mintD1TransferArtifactId,
 } from '../d1TransferArtifacts.js'
 
@@ -256,8 +257,24 @@ export function registerCellArtifactRoutes(
           let stored: { sha256: string; bytes: number }
           try {
             stored = await store.putStream(cellId, artifactId, source, maxBytes)
-          } catch {
-            throw new OfControlError(413, 'Transfer artifact stream failed or exceeds the byte cap')
+          } catch (error) {
+            // Only the byte cap is a client error. A disk-full or backend
+            // outage must stay a retryable server error: reporting it as 413
+            // would tell the cell to stop retrying a transient failure.
+            if (error instanceof D1TransferArtifactTooLargeError)
+              throw new OfControlError(
+                413,
+                'Transfer artifact stream failed or exceeds the byte cap'
+              )
+            console.error(
+              `[openflare-plane] D1 transfer artifact upload failed for cell ${cellId} op ${opId}:`,
+              error instanceof Error ? error.message : String(error)
+            )
+            throw new OfControlError(
+              503,
+              'Transfer artifact storage is unavailable; retry shortly',
+              'OF_D1_TRANSFER_STORAGE_UNAVAILABLE'
+            )
           }
           // The object exists from here on, and because its id is random per
           // attempt no retry can ever reuse it: every failure exit deletes

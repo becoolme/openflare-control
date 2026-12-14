@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import type { BundleStore } from 'openflare-control'
+import { OfControlError, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -86,8 +86,11 @@ maybe('compose import e2e', () => {
       adminToken: TOKEN,
       secrets: cipher,
       signing: resolvePlaneSigningKey('compose-signing-secret-0123456789abcdef'),
-      resolveImageDigest: async (image) =>
-        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`,
+      resolveImageDigest: async (image) => {
+        if (image.includes('missing-image'))
+          throw new OfControlError(422, `Could not resolve image '${image}'`, 'OF_IMAGE_UNRESOLVED')
+        return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`
+      },
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
@@ -261,5 +264,62 @@ services:
     expect(res.body.data.issues).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: 'compose_service_exists' })])
     )
+  })
+
+  it('compensates a partially deployed stack so the same file can be retried', async () => {
+    // The first service deploys, the second one's image cannot be resolved.
+    // The first must be rolled back instead of leaving a name that blocks
+    // every retry.
+    const partialCell = `cmp-partial-${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [partialCell])
+    await pool.query(
+      `update plane_cells
+          set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
+        where cell_id=$1`,
+      [partialCell]
+    )
+    const partialCompose = `
+name: partial
+services:
+  web:
+    image: ghcr.io/acme/api:1.2.3
+    expose: ["8080"]
+  broken:
+    image: ghcr.io/acme/missing-image:1
+    expose: ["8080"]
+`
+    const partialBase = `/api/v1/cells/${partialCell}/teams/${team}/compose`
+    const preview = await call('POST', `${partialBase}/import`, { compose: partialCompose })
+    expect(preview.status).toBe(200)
+    expect(preview.body.data.canDeploy).toBe(true)
+
+    const deploy = await call('POST', `${partialBase}/deploy`, {
+      compose: partialCompose,
+      revision: preview.body.data.revision,
+      confirm: true,
+    })
+    expect(deploy.status).toBe(422)
+    expect(deploy.body.error?.code ?? deploy.body.code).toBe('OF_IMAGE_UNRESOLVED')
+    const live = await pool.query(
+      'select name from plane_containers where cluster_id=$1 and deleted_at is null',
+      [partialCell]
+    )
+    expect(live.rowCount).toBe(0)
+    const rows = await pool.query(
+      'select name, deleted_at from plane_containers where cluster_id=$1',
+      [partialCell]
+    )
+    expect(rows.rows.map((row) => row.name)).toEqual(['web'])
+    expect(rows.rows[0].deleted_at).not.toBeNull()
+
+    // The names are free again: a retry reports the real cause, not a
+    // compose name conflict from the half-deployed stack.
+    const retry = await call('POST', `${partialBase}/deploy`, {
+      compose: partialCompose,
+      revision: preview.body.data.revision,
+      confirm: true,
+    })
+    expect(retry.status).toBe(422)
+    expect(retry.body.error?.code ?? retry.body.code).toBe('OF_IMAGE_UNRESOLVED')
   })
 })

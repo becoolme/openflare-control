@@ -224,10 +224,6 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         ]
       )
       const opId = await queueMountProbe(db, cell, body.teamId, id, body.writeTest)
-      await db.query(
-        "update plane_cell_ops set expires_at=now()+interval '10 minutes' where id=$1",
-        [opId]
-      )
       await db.query('commit')
       return c.json({ data: { opId, prefix: target.prefix } }, 202)
     } catch (e) {

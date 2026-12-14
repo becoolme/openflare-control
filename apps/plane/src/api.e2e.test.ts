@@ -187,6 +187,48 @@ maybe('management API e2e', () => {
       })
     await ack(initial.seq, true)
     expect((await resolve(id)).body.region).toBe('us-east-1')
+    // Concurrent console refreshes share one cell scan: the pending-op claim
+    // is a single critical section, not a check-then-insert race.
+    await pool.query(
+      `update plane_cells set capabilities='{"r2":true}'::jsonb where cluster_id=$1`,
+      [cell]
+    )
+    const refreshes = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        call('GET', root + '/' + name + '/stats?refresh=1&waitMs=150')
+      )
+    )
+    expect(refreshes.map((res) => res.status)).toEqual([200, 200, 200, 200])
+    const statsOps = await pool.query(
+      `select id from plane_cell_ops
+        where cell_id=$1 and resource_key=$2 and kind='R2_STATS' and status='PENDING'`,
+      [cell, id]
+    )
+    expect(statsOps.rowCount).toBe(1)
+    // The claim really is one critical section: a refresh waits for the
+    // per-bucket claim lock instead of selecting and inserting concurrently.
+    const blocker = await pool.connect()
+    try {
+      await blocker.query('begin')
+      await blocker.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `r2-stats:${cell}:${String(id)}`,
+      ])
+      let settled = false
+      const waiting = call('GET', root + '/' + name + '/stats?refresh=1&waitMs=100').finally(() => {
+        settled = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(settled).toBe(false)
+      await blocker.query('rollback')
+      expect((await waiting).status).toBe(200)
+    } finally {
+      blocker.release()
+    }
+    // Leave no pending scan behind for the later cell-ops dispatch assertions.
+    await pool.query(
+      `delete from plane_cell_ops where cell_id=$1 and resource_key=$2 and kind='R2_STATS'`,
+      [cell, id]
+    )
     const rotate = () =>
       call('POST', root + '/' + name + '/probe', {
         credentials: { ...credentials, secretAccessKey: 'replacement' },
@@ -195,6 +237,18 @@ maybe('management API e2e', () => {
     const older = await probe()
     await rotate()
     const newer = await probe()
+    // Only the newest probe may stay dispatchable: superseded probes are
+    // retired so they cannot pile up as pending cell ops or consume FIFO
+    // dispatch slots for a mount that has moved on.
+    const probeOps = await pool.query(
+      `select id, status, expires_at from plane_cell_ops
+        where cell_id=$1 and resource_key=$2 and kind='R2_PROXY_PROBE' order by seq`,
+      [cell, id]
+    )
+    const pendingProbes = probeOps.rows.filter((op) => op.status === 'PENDING')
+    expect(pendingProbes.map((op) => op.id)).toEqual([String(newer.probe_id)])
+    expect(pendingProbes[0]!.expires_at).not.toBeNull()
+    expect(probeOps.rows.filter((op) => op.status === 'EXPIRED').length).toBeGreaterThan(0)
     await ack(older.seq, true)
     await ack(newer.seq, false)
     expect((await resolve(id)).body.secretAccessKey).toBe(credentials.secretAccessKey)
