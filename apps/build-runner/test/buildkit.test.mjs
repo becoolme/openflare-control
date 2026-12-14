@@ -96,10 +96,20 @@ function rawBuildKitProgress(options = {}) {
         },
       ],
     }),
+    // BuildKit reports the base-image source DONE but never CACHED; it is
+    // not a cacheable step and must not cap a warm rebuild below 100%.
     rawJsonEvent({
-      vertexes: [completeVertex('sha256:from', '[1/2] FROM docker.io/library/alpine')],
+      vertexes: [
+        {
+          digest: 'sha256:from',
+          name: '[1/3] FROM docker.io/library/alpine',
+          started: '2026-12-10T00:00:00Z',
+          completed: '2026-12-10T00:00:01Z',
+        },
+      ],
     }),
-    rawJsonEvent({ vertexes: [completeVertex('sha256:run', '[2/2] RUN echo ok')] }),
+    rawJsonEvent({ vertexes: [completeVertex('sha256:copy', '[2/3] COPY . /app')] }),
+    rawJsonEvent({ vertexes: [completeVertex('sha256:run', '[3/3] RUN echo ok')] }),
   ].join('')
 }
 
