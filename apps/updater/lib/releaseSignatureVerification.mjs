@@ -337,13 +337,20 @@ export const EMBEDDED_COSIGN_PATH = '/usr/local/bin/cosign'
  *  Every failure is SIGNATURE_ASSET_MISSING: absence of the bundle means the
  *  release carries no signature evidence and is refused, never silently
  *  accepted. */
-export async function fetchReleaseSignatureBundle(tag, { fetchImpl = fetch, template } = {}) {
+export const RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS = 30_000
+
+export async function fetchReleaseSignatureBundle(
+  tag,
+  { fetchImpl = fetch, template, timeoutMs = RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS } = {}
+) {
   const url = `${releaseImageDigestsUrl(tag, template)}.sigstore.json`
   let response
   try {
     response = await fetchImpl(url, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(
+        timeoutMs > 0 ? timeoutMs : RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS
+      ),
     })
   } catch (error) {
     throw new ReleaseSignatureError(

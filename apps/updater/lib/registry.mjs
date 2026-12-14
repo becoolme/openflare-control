@@ -1,11 +1,15 @@
 import { readBoundedResponseJson } from './httpResponse.mjs'
 import {
   fetchReleaseImageDigests,
+  RELEASE_FETCH_TIMEOUT_MS,
   RELEASE_TRAIN_IMAGE_NAMES,
   validateReleaseImageDigestTrainCompleteness,
   validateReleasePlatformEvidence,
 } from './releaseImageDigests.mjs'
-import { fetchReleaseSignatureBundle } from './releaseSignatureVerification.mjs'
+import {
+  fetchReleaseSignatureBundle,
+  RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS,
+} from './releaseSignatureVerification.mjs'
 import {
   compareReleaseVersions,
   latestReleaseVersion,
@@ -83,6 +87,17 @@ const MAX_TAG_PAGES = 50
 // otherwise turns a stalled or slow-dripping GHCR connection into a long
 // mutating-endpoint outage.
 export const GHCR_TAGS_TIMEOUT_MS = 15_000
+// Overall budget for the evidence-probe phase of one discovery check. Each
+// probe has its own per-fetch timeouts (15s digests, 30s bundle), but without
+// a phase deadline a degraded asset host multiplies those by every common
+// tag — tens of minutes holding the update-start mutex. One minute probes
+// the newest candidates several times over on a healthy host (each probe is
+// two small downloads) while bounding the wedged case.
+export const EVIDENCE_PROBE_BUDGET_MS = 60_000
+// Hard cap on candidates probed per check, newest first. The deadline bounds
+// slow hosts; this bounds fast-failing ones (immediate 404/timeout errors
+// could otherwise walk the entire tag intersection one candidate at a time).
+export const MAX_EVIDENCE_PROBE_CANDIDATES = 10
 
 function headerValue(headers, name) {
   if (!headers) return null
@@ -240,14 +255,30 @@ function intersect(values) {
  *  release must not hide the newest older release whose evidence is complete.
  *  This is deliberately fail-closed for transient download failures too — no
  *  evidence means no offer. */
-async function hasCompleteReleaseEvidence(
+async function probeReleaseEvidence(
   tag,
-  { fetchImpl = fetch, releaseImageDigestsUrlTemplate, allowUnsignedReleaseAssets = false } = {}
+  {
+    fetchImpl = fetch,
+    releaseImageDigestsUrlTemplate,
+    allowUnsignedReleaseAssets = false,
+    deadline = null,
+  } = {}
 ) {
+  // Each fetch gets the smaller of its own cap and the time left in the
+  // phase budget, so one stalled download cannot outlive the deadline.
+  const remainingMs = (cap) => {
+    if (deadline === null) return cap
+    return Math.min(cap, deadline - Date.now())
+  }
   try {
+    const digestTimeoutMs = remainingMs(RELEASE_FETCH_TIMEOUT_MS)
+    if (digestTimeoutMs <= 0) {
+      return { complete: false, error: new Error('evidence probe budget exhausted') }
+    }
     const evidence = await fetchReleaseImageDigests(tag, {
       fetchImpl,
       template: releaseImageDigestsUrlTemplate,
+      timeoutMs: digestTimeoutMs,
     })
     validateReleaseImageDigestTrainCompleteness(evidence.entries)
     validateReleasePlatformEvidence({
@@ -260,14 +291,19 @@ async function hasCompleteReleaseEvidence(
       // complete release and goes invisible. Cryptographic verification is
       // deliberately not part of the frequent discovery path - it runs once,
       // pre-mutation, inside performUpdate.
+      const bundleTimeoutMs = remainingMs(RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS)
+      if (bundleTimeoutMs <= 0) {
+        return { complete: false, error: new Error('evidence probe budget exhausted') }
+      }
       await fetchReleaseSignatureBundle(tag, {
         fetchImpl,
         template: releaseImageDigestsUrlTemplate,
+        timeoutMs: bundleTimeoutMs,
       })
     }
-    return true
-  } catch {
-    return false
+    return { complete: true, error: null }
+  } catch (error) {
+    return { complete: false, error }
   }
 }
 
@@ -297,6 +333,8 @@ export async function queryReleaseUpdate({
   fetchImpl = fetch,
   releaseImageDigestsUrlTemplate,
   allowUnsignedReleaseAssets = false,
+  evidenceProbeBudgetMs = EVIDENCE_PROBE_BUDGET_MS,
+  maxEvidenceProbeCandidates = MAX_EVIDENCE_PROBE_CANDIDATES,
 }) {
   const entries = await Promise.all(
     imageNames.map(async (image) => {
@@ -312,17 +350,42 @@ export async function queryReleaseUpdate({
     compareReleaseVersions(b, a)
   )
   let latestVersion = null
+  // Bounded probing: a single wall-clock deadline and a candidate cap cover
+  // the whole phase. On exhaustion the newest complete version found so far
+  // (normally none — probing stops at the first complete candidate) stands,
+  // incompleteVersion below still names the newest partial train, and the
+  // last probe error is logged so a transient outage is distinguishable
+  // from a genuinely incomplete release.
+  const probeDeadline = evidenceProbeBudgetMs > 0 ? Date.now() + evidenceProbeBudgetMs : Date.now()
+  let probedCandidates = 0
+  let lastProbeError = null
+  let lastProbedCandidate = null
+  let probeBudgetExhausted = false
   for (const candidate of common) {
-    if (
-      await hasCompleteReleaseEvidence(candidate, {
-        fetchImpl,
-        releaseImageDigestsUrlTemplate,
-        allowUnsignedReleaseAssets,
-      })
-    ) {
+    if (probedCandidates >= maxEvidenceProbeCandidates || Date.now() >= probeDeadline) {
+      probeBudgetExhausted = true
+      break
+    }
+    probedCandidates += 1
+    lastProbedCandidate = candidate
+    const probe = await probeReleaseEvidence(candidate, {
+      fetchImpl,
+      releaseImageDigestsUrlTemplate,
+      allowUnsignedReleaseAssets,
+      deadline: probeDeadline,
+    })
+    if (probe.complete) {
       latestVersion = candidate
       break
     }
+    lastProbeError = probe.error
+  }
+  if (probeBudgetExhausted && lastProbeError) {
+    console.error(
+      `[openflare-updater] release evidence probing stopped after ${probedCandidates} candidate(s) (budget ${evidenceProbeBudgetMs}ms, cap ${maxEvidenceProbeCandidates}); last probe error for ${lastProbedCandidate}: ${
+        lastProbeError instanceof Error ? lastProbeError.message : String(lastProbeError)
+      }`
+    )
   }
   const everyTag = inSelectedTrack(entries.flatMap(([, tags]) => tags))
   const newestPartial = latestReleaseVersion(everyTag, channel)

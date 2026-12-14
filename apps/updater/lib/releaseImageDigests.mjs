@@ -7,7 +7,7 @@ import { readBoundedResponseText } from './httpResponse.mjs'
 
 const RELEASE_OWNER = 'becoolme'
 const RELEASE_REPO = 'openflare-control'
-const RELEASE_FETCH_TIMEOUT_MS = 15_000
+export const RELEASE_FETCH_TIMEOUT_MS = 15_000
 const RELEASE_RECORD_MAX_BYTES = 64 * 1024
 
 // The release train as this updater version knows it. The parser and target
@@ -206,13 +206,16 @@ export function releaseImageDigestsUrl(
   return url.toString()
 }
 
-export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, template } = {}) {
+export async function fetchReleaseImageDigests(
+  tag,
+  { fetchImpl = fetch, template, timeoutMs = RELEASE_FETCH_TIMEOUT_MS } = {}
+) {
   const url = releaseImageDigestsUrl(tag, template)
   let response
   try {
     response = await fetchImpl(url, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(RELEASE_FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs > 0 ? timeoutMs : RELEASE_FETCH_TIMEOUT_MS),
     })
   } catch (error) {
     throw new Error(
