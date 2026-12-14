@@ -1160,7 +1160,7 @@ re-driving after a plane crash resumes instead of duplicating work.
 - **Rollback.** Request rollback any time before cutover. Entering
   rollback stops the migration's data work: active migration-owned backup
   and staged-restore rows are terminally superseded together with their
-  undelivered cell operations, so a late ACK cannot validate work from the
+  unacknowledged cell operations, so a late ACK cannot validate work from the
   abandoned migration generation. The rollback step output lists those
   identities under `supersededOperations`, and the interrupted origin step
   attempt is terminally marked `ROLLED_BACK`; completed backups/restores

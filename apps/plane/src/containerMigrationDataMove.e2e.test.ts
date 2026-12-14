@@ -663,6 +663,71 @@ maybe('container migration data move e2e', () => {
     expect(unprotectAudit.rows[0].n).toBe(1)
   })
 
+  it('rollback releases backup protection left by a superseded quiesce generation', async () => {
+    const fixture = await createFixture(`dmrbold${suffix}`)
+    await advanceToMovingData(fixture)
+    const backups = await migrationBackups(fixture.migrationId)
+    expect(backups).toHaveLength(2)
+    expect(backups.every((backup) => backup.protected === true)).toBe(true)
+    const orphanBackupId = `vbk_orphan_${suffix}`
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+          kind, status, destination_id, object_key, upload_completed_at, bytes, sha256,
+          stopped_container, finished_at, protected, protected_at, protected_by)
+       select $2, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+          kind, status, destination_id, $3, upload_completed_at, bytes, sha256,
+          stopped_container, finished_at, protected, protected_at, protected_by
+         from plane_volume_backups where id=$1`,
+      [backups[0].id, orphanBackupId, `migrations/${fixture.migrationId}/orphan.tar.zst.age`]
+    )
+
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      {}
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    const [startPublication] = await publicationByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    await ackPublication(source, startPublication)
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+
+    const orphan = await pool.query(
+      'select protected, protected_by from plane_volume_backups where id=$1',
+      [orphanBackupId]
+    )
+    expect(orphan.rows[0]).toMatchObject({ protected: false, protected_by: null })
+    const step = await pool.query(
+      `select output from plane_container_migration_steps
+        where migration_id=$1 and step_key='rolling-back' order by attempt desc limit 1`,
+      [fixture.migrationId]
+    )
+    expect(step.rows[0].output.releasedBackupProtections).toHaveLength(3)
+    expect(
+      step.rows[0].output.releasedBackupProtections.some(
+        (row: any) => row.backupId === orphanBackupId
+      )
+    ).toBe(true)
+    const unprotectAudit = await pool.query(
+      `select count(*)::int as n from plane_audit_events
+        where action='backup.volume.unprotect' and details->>'migrationId'=$1`,
+      [fixture.migrationId]
+    )
+    expect(unprotectAudit.rows[0].n).toBe(3)
+  })
+
   it('treats an unknown target volume as a conflict and never mints an apply', async () => {
     const fixture = await createFixture(`dmunknown${suffix}`)
     await advanceToMovingData(fixture)

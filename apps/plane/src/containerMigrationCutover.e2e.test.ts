@@ -136,10 +136,10 @@ maybe('container migration cutover/rollback e2e', () => {
     expect(ack.status, JSON.stringify(ack.body)).toBe(200)
   }
 
-  async function pushStatus(cellId: string, containers: unknown[]) {
+  async function pushStatus(cellId: string, containers: unknown[], revision?: number) {
     const pushed = await call('POST', `/api/internal/clusters/${cellId}/of/containers/status`, {
       observedAtMs: Date.now(),
-      revision: Number((await latestPublication(cellId)).revision),
+      revision: revision ?? Number((await latestPublication(cellId)).revision),
       containers,
     })
     expect(pushed.status, JSON.stringify(pushed.body)).toBe(200)
@@ -940,6 +940,17 @@ maybe('container migration cutover/rollback e2e', () => {
         targetInputs.body.tenants[team].secrets[`ctrsec:${fixture.containerId}:DB_PASSWORD`]
       ).toBeUndefined()
       await ackPublication(target, stopPublications[0])
+
+      // An empty report from before the removal revision is stale and cannot
+      // prove that the target writer is gone.
+      await pushStatus(target, [], Number(stopPublications[0].revision) - 1)
+      expect(await drive(fixture.migrationId)).toMatchObject({
+        kind: 'pending',
+        stepKey: 'rolling-back',
+      })
+      expect((await latestStep(fixture.migrationId, 'rolling-back')).output.waiting).toBe(
+        'target-no-running-evidence'
+      )
 
       // Rolling back must not make target evidence foreign: a shadow that is
       // still running at the removal revision keeps rollback waiting.

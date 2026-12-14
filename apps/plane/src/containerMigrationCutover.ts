@@ -948,9 +948,39 @@ async function releaseMigrationBackupProtection(
   const client = await deps.pool.connect()
   try {
     await client.query('begin')
+    // Protection is intentionally tracked on the backup row, not only through
+    // the current per-volume migration row: a failed quiesce attempt can be
+    // superseded by a later deterministic backup id, and the orphaned earlier
+    // backup must not stay protected forever. The actor string is
+    // migration-scoped, while operator-requested protection has a different
+    // owner and is never matched here.
+    const released = await queryRows(
+      client,
+      `update plane_volume_backups
+          set protected=false, protected_at=null, protected_by=null
+        where container_id=$1 and kind='migration' and protected=true and protected_by=$2
+        returning id, volume_id`,
+      [migration.containerId, actor]
+    )
+    for (const row of released) {
+      await insertAuditEvent(client, {
+        actorKind: 'system',
+        actorId: DRIVER_ACTOR,
+        teamId: migration.teamId,
+        action: 'backup.volume.unprotect',
+        resourceKind: 'volume_backup',
+        resourceId: String(row.id),
+        details: {
+          reason: 'container-migration-rollback',
+          migrationId: migration.migrationId,
+          volumeId: String(row.volume_id),
+        },
+      })
+    }
+
     const pending = await queryRows(
       client,
-      `select mv.backup_id, mv.volume_id
+      `select mv.backup_id
          from plane_container_migration_volumes mv
         where mv.migration_id=$1 and mv.backup_protected_by_migration=true
           and mv.backup_id is not null and mv.backup_protection_released_at is null
@@ -959,35 +989,11 @@ async function releaseMigrationBackupProtection(
       [migration.migrationId]
     )
     if (pending.length > 0) {
-      const backupIds = pending.map((row) => String(row.backup_id))
-      const released = await queryRows(
-        client,
-        `update plane_volume_backups
-            set protected=false, protected_at=null, protected_by=null
-          where id=any($1::text[]) and protected=true and protected_by=$2
-          returning id, volume_id`,
-        [backupIds, actor]
-      )
-      for (const row of released) {
-        await insertAuditEvent(client, {
-          actorKind: 'system',
-          actorId: DRIVER_ACTOR,
-          teamId: migration.teamId,
-          action: 'backup.volume.unprotect',
-          resourceKind: 'volume_backup',
-          resourceId: String(row.id),
-          details: {
-            reason: 'container-migration-rollback',
-            migrationId: migration.migrationId,
-            volumeId: String(row.volume_id),
-          },
-        })
-      }
       await client.query(
         `update plane_container_migration_volumes
             set backup_protection_released_at=now(), updated_at=now()
           where migration_id=$1 and backup_id=any($2::text[])`,
-        [migration.migrationId, backupIds]
+        [migration.migrationId, pending.map((row) => String(row.backup_id))]
       )
     }
     await client.query('commit')
@@ -998,16 +1004,22 @@ async function releaseMigrationBackupProtection(
     client.release()
   }
 
+  // The audit rows are the durable exactly-once evidence. They include
+  // orphaned backups from superseded quiesce attempts even though those ids
+  // no longer fit in the one-current-backup-per-volume migration rows.
   const rows = await queryRows(
     deps.pool,
-    `select backup_id, volume_id from plane_container_migration_volumes
-      where migration_id=$1 and backup_protection_released_at is not null
-      order by backup_id`,
+    `select resource_id, details->>'volumeId' as volume_id
+       from plane_audit_events
+      where action='backup.volume.unprotect'
+        and details->>'reason'='container-migration-rollback'
+        and details->>'migrationId'=$1
+      order by resource_id`,
     [migration.migrationId]
   )
   return rows.map((row) => ({
     volumeId: String(row.volume_id),
-    backupId: String(row.backup_id),
+    backupId: String(row.resource_id),
   }))
 }
 

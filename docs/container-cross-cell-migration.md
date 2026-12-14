@@ -17,8 +17,8 @@ operations (so late ACKs cannot validate an abandoned generation), withdraws
 the target shadow and its render-input secrets, and completes only on fresh
 full-cell source runtime evidence for the frozen deployment. Public ports
 are allocated at cutover rather than reserved at plan time; allocations that
-differ from the source port are recorded in the cutover step output. Quiescing stops the
-source desired state, waits for an APPLIED source publication and
+differ from the source port are recorded in the cutover step output.
+Quiescing stops the source desired state, waits for an APPLIED source publication and
 runner-confirmed stopped status, then mints one protected `migration` backup
 per frozen volume through the pre-deploy backup channel and records each
 backup identity on `plane_container_migration_volumes`. Data move probes
