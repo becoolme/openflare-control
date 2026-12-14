@@ -983,7 +983,11 @@ if (!Number.isSafeInteger(logsMaintainMs) || logsMaintainMs < 1000) {
 const logsMaintainTimer = setInterval(() => {
   try {
     const report = logstore.maintain()
-    if (report.deletedFiles) {
+    if (report.currentDayOverCap) {
+      console.warn(
+        `[openflare-plane] current log day exceeds PLANE_LOGS_MAX_BYTES and is kept: ${JSON.stringify(report)}`
+      )
+    } else if (report.deletedFiles) {
       console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
     }
   } catch (error) {

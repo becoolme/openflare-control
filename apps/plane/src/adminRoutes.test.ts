@@ -629,6 +629,10 @@ maybe('management API edges', () => {
     )
     expect(older.status).toBe(200)
     expect(older.body.data.logs).toEqual([])
+    // A window wider than the store allows is a bad request, not a 500.
+    expect(
+      (await call(app, 'GET', `${base}/logs?since=${Date.now() - 8 * 24 * 60 * 60 * 1000}`)).status
+    ).toBe(400)
     const observability = await call(
       app,
       'GET',
@@ -1185,31 +1189,43 @@ maybe('management API edges', () => {
         acks: [{ seq, status: 'DONE', result }],
       })
 
-    // A DONE ack without a usable writer result acks the op but republishes
-    // nothing — the cell retried the promote and it did not take.
-    const bad = await ackSeq(await pendingSeq(), { success: false })
-    expect(bad.body.data).toMatchObject({ acked: 1, published: 0 })
+    // A DONE ack without a usable writer result is refused and the op stays
+    // PENDING: consuming it would lose the promotion, and the cell retries.
+    const badSeq = await pendingSeq()
+    const bad = await ackSeq(badSeq, { success: false })
+    expect(bad.body.data).toMatchObject({ acked: 0, malformed: 1, published: 0 })
+    expect(await pendingSeq()).toBe(badSeq)
+    // The console cannot queue a second promote while this one is pending.
+    expect((await call(app, 'POST', `${base}/d1/databases/${databaseId}/promote`, {})).status).toBe(
+      409
+    )
 
-    // On a signing-less plane the writer CAS still applies; only the
-    // republish is skipped.
-    await call(app, 'POST', `${base}/d1/databases/${databaseId}/promote`, {})
+    // On a signing-less plane the plane cannot record the publication that
+    // makes the new writer visible, so it must not consume the promotion or
+    // move the writer either: that would split writes across both writers.
     const unsigned = await ackSeq(
-      await pendingSeq(),
+      badSeq,
       { epoch: 5, lsn: 11, writerAddr: 'https://w2.example.com' },
       noSigningApp
     )
-    expect(unsigned.body.data).toMatchObject({ acked: 1, published: 0 })
+    expect(unsigned.body.data).toMatchObject({ acked: 0, malformed: 1, published: 0 })
     let writer = (
       await pool.query(
         'select writer_epoch, writer_addr, writer_lsn from plane_d1_databases where database_id=$1',
         [databaseId]
       )
     ).rows[0] as { writer_epoch: number; writer_addr: string; writer_lsn: number }
-    expect(writer).toMatchObject({ writer_epoch: 5, writer_addr: 'https://w2.example.com' })
+    expect(writer).toMatchObject({ writer_epoch: 1, writer_addr: null })
+
+    // Clear the refused op as FAILED so the next promote can queue.
+    const cleared = await call(app, 'POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
+      acks: [{ seq: badSeq, status: 'FAILED', error: 'cell cannot promote' }],
+    })
+    expect(cleared.body.data).toMatchObject({ acked: 1, published: 0 })
 
     // A stale epoch report acks the op but loses the monotonic CAS.
     await call(app, 'POST', `${base}/d1/databases/${databaseId}/promote`, {})
-    const stale = await ackSeq(await pendingSeq(), { epoch: 4 })
+    const stale = await ackSeq(await pendingSeq(), { epoch: 1 })
     expect(stale.body.data).toMatchObject({ acked: 1, published: 0 })
 
     // A well-formed DONE publishes a new desired revision.

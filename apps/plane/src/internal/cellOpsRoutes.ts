@@ -33,6 +33,44 @@ import type { AppDeps } from '../routes.js'
 type ErrorResponder = (c: Context, error: unknown) => Response
 type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
 
+/**
+ * A Vectorize purge ack that reports leftover keys is retried, but not
+ * forever: a cell bug or a permission problem that makes every ack return
+ * `complete:false` used to re-insert an immediately deliverable op on every
+ * poll, so the op table grew without bound and the index could never be
+ * deleted. Each retry carries its attempt count, waits an exponential delay,
+ * and the chain stops after this many attempts, leaving the index in place
+ * for an operator to retry.
+ */
+export const MAX_VECTORIZE_PURGE_ATTEMPTS = 6
+const VECTORIZE_PURGE_BASE_DELAY_MS = 60_000
+const VECTORIZE_PURGE_MAX_DELAY_MS = 30 * 60_000
+const VECTORIZE_PURGE_OP_TTL_MS = 60 * 60_000
+
+/**
+ * Next retry for an incomplete vectorize purge, or null when the attempt cap
+ * is reached. The delay doubles per attempt (1, 2, 4, 8, 16, then 30 minutes
+ * at the cap); `expiresAt` stays an hour past delivery so the retry is not
+ * born expired.
+ */
+export function nextVectorizePurgeOp(
+  payload: Record<string, unknown>,
+  nowMs: number
+): { payload: Record<string, unknown>; notBefore: Date; expiresAt: Date } | null {
+  const raw = Number(payload.purgeAttempt ?? 0)
+  const attempt = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0
+  if (attempt >= MAX_VECTORIZE_PURGE_ATTEMPTS) return null
+  const delayMs = Math.min(
+    VECTORIZE_PURGE_BASE_DELAY_MS * 2 ** attempt,
+    VECTORIZE_PURGE_MAX_DELAY_MS
+  )
+  return {
+    payload: { ...payload, purgeAttempt: attempt + 1 },
+    notBefore: new Date(nowMs + delayMs),
+    expiresAt: new Date(nowMs + delayMs + VECTORIZE_PURGE_OP_TTL_MS),
+  }
+}
+
 /** A FAILED volume backup ack carries `error: "<CODE>: <message>"` and
  * `result: {code, message}`; keep whichever is present, code first. */
 function volumeAckError(error: unknown, result: unknown): string | null {
@@ -58,6 +96,7 @@ export function registerCellOpsReadRoutes(
            from plane_cell_ops
           where cell_id=$1 and status='PENDING'
             and (expires_at is null or expires_at > now())
+            and (not_before is null or not_before <= now())
             and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')
           order by seq limit 100`,
         [cellId]
@@ -453,12 +492,26 @@ export function registerCellOpsAckRoutes(
                     [p.storageId, p.tenantId, cellId]
                   )
                 } else if (result.complete === false) {
-                  await tx.query(
-                    `insert into plane_cell_ops
-                     (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-                   values ($1,$2,'',$3,'STORAGE_PURGE',$4,now() + interval '1 hour')`,
-                    [randomUUID(), cellId, done.resource_key, done.payload]
-                  )
+                  const retry = nextVectorizePurgeOp(p, Date.now())
+                  if (!retry) {
+                    console.warn(
+                      `[openflare-plane] vectorize purge for ${p.storageId} still incomplete after ${MAX_VECTORIZE_PURGE_ATTEMPTS} attempts; leaving the index in place`
+                    )
+                  } else {
+                    await tx.query(
+                      `insert into plane_cell_ops
+                       (id, cell_id, worker_id, resource_key, kind, payload, expires_at, not_before)
+                     values ($1,$2,'',$3,'STORAGE_PURGE',$4,$5,$6)`,
+                      [
+                        randomUUID(),
+                        cellId,
+                        done.resource_key,
+                        retry.payload,
+                        retry.expiresAt,
+                        retry.notBefore,
+                      ]
+                    )
+                  }
                 }
               }
             }

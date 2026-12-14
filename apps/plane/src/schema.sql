@@ -1072,6 +1072,11 @@ create table if not exists plane_cell_ops (
 );
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
 
+-- Earliest delivery time for a retried op. `expires_at` is a deadline (an op
+-- past it is no longer delivered), so a requeue that must back off needs its
+-- own gate; NULL means deliverable as soon as it is PENDING.
+alter table plane_cell_ops add column if not exists not_before timestamptz;
+
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no
 -- trustworthy historical principal or completion timestamp.

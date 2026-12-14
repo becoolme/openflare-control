@@ -14,6 +14,7 @@ import {
 import { collectRenderInputs } from '../renderInputs.js'
 import { ifNoneMatchMatches } from '../httpCache.js'
 import { MAX_BODY, readJson } from '../requestJson.js'
+import { readBoundedStream } from '../admin/context.js'
 
 import { registerCellVolumeBackupRoutes } from '../cellVolumeBackups.js'
 import { registerCellVolumeRestoreRoutes } from '../cellVolumeRestores.js'
@@ -98,11 +99,84 @@ function parsePromotionResult(
   return { epoch, lsn, writerAddr }
 }
 
+/**
+ * Thrown inside the D1 ack transaction when a DONE PROMOTE ack cannot be
+ * committed safely (invalid writer result, no signing key, no cell row to
+ * publish under). Rolling the transaction back leaves the op PENDING so the
+ * cell retries it instead of the promotion being consumed without effect.
+ */
+class PromotionRejected extends Error {}
+
 export function registerInternalCellRoutes(
   app: Hono,
   deps: AppDeps,
   respondError: ErrorResponder
 ): void {
+  // Parsed asset manifests, keyed by (team, digest). A cell that retries a
+  // digest absent from every manifest used to make the object route fetch and
+  // parse up to 200 manifests per request; the cache turns repeated misses
+  // into in-memory lookups. A manifest is content-addressed, so a cached
+  // digest set cannot disagree with the stored object while the key exists.
+  // The cache is bounded both by entry count and by the total number of
+  // cached digests: one manifest may declare thousands of files.
+  const manifestCache = new Map<
+    string,
+    { expiresAt: number; digests: Set<string> | null; size: number }
+  >()
+  const MANIFEST_CACHE_TTL_MS = 30_000
+  const MANIFEST_CACHE_MAX_ENTRIES = 256
+  const MANIFEST_CACHE_MAX_DIGESTS = 65_536
+  let cachedDigests = 0
+
+  async function manifestDigests(team: string, digest: string): Promise<Set<string> | null> {
+    const store = deps.assetStore
+    if (!store) return null
+    const key = `${team}/${digest}`
+    const now = Date.now()
+    const cached = manifestCache.get(key)
+    if (cached && cached.expiresAt > now) return cached.digests
+    if (cached) {
+      manifestCache.delete(key)
+      cachedDigests -= cached.size
+    }
+    const bytes = await store.getManifest(team, digest)
+    let digests: Set<string> | null = null
+    if (bytes) {
+      try {
+        const parsed = JSON.parse(Buffer.from(bytes).toString('utf8')) as {
+          files?: { sha256?: unknown }[]
+        }
+        digests = new Set(
+          (parsed.files ?? [])
+            .map((file) => file?.sha256)
+            .filter((sha): sha is string => typeof sha === 'string')
+        )
+      } catch {
+        // ignore: a corrupt manifest is cached as "no digests" so repeated
+        // requests do not re-read it before the TTL expires
+      }
+    }
+    const size = digests?.size ?? 0
+    while (
+      manifestCache.size > 0 &&
+      (manifestCache.size >= MANIFEST_CACHE_MAX_ENTRIES ||
+        cachedDigests + size > MANIFEST_CACHE_MAX_DIGESTS)
+    ) {
+      const oldest = manifestCache.keys().next().value
+      if (oldest === undefined) break
+      const evicted = manifestCache.get(oldest)!
+      manifestCache.delete(oldest)
+      cachedDigests -= evicted.size
+    }
+    // A manifest larger than the whole digest budget is still served, just
+    // never cached.
+    if (size <= MANIFEST_CACHE_MAX_DIGESTS) {
+      manifestCache.set(key, { expiresAt: now + MANIFEST_CACHE_TTL_MS, digests, size })
+      cachedDigests += size
+    }
+    return digests
+  }
+
   app.use('/api/internal/clusters/:clusterId/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     await next()
@@ -306,13 +380,19 @@ export function registerInternalCellRoutes(
       if (!object) throw new OfControlError(404, 'Not found')
       const maxBytes = deps.maxBundleBytes ?? 128 * 1024 * 1024
       if (object.bytes !== null && object.bytes > maxBytes) {
+        await object.stream.cancel().catch(() => undefined)
         throw new OfControlError(413, 'Bundle exceeds the configured size limit')
       }
-      const bytes = new Uint8Array(await new Response(object.stream).arrayBuffer())
-      if (bytes.byteLength > maxBytes) {
-        throw new OfControlError(413, 'Bundle exceeds the configured size limit')
-      }
-      return c.body(bytes, 200, { 'Content-Type': 'application/octet-stream' })
+      // The backend may not report a length. Enforce the cap while streaming
+      // and cancel the source on overflow: buffering the whole object first
+      // would let concurrent pulls of an oversized/corrupt bundle multiply
+      // plane memory until it restarts.
+      const bytes = await readBoundedStream(
+        object.stream,
+        maxBytes,
+        new OfControlError(413, 'Bundle exceeds the configured size limit')
+      )
+      return c.body(new Uint8Array(bytes), 200, { 'Content-Type': 'application/octet-stream' })
     } catch (error) {
       return respondError(c, error)
     }
@@ -386,21 +466,13 @@ export function registerInternalCellRoutes(
         // A corrupt stored digest must skip the row, not throw a 500 out of
         // assertDigest inside the store.
         if (!/^[0-9a-f]{64}$/.test(row.manifest)) continue
-        const manifest = await store.getManifest(row.team_id, row.manifest)
-        if (!manifest) continue
-        let parsed: { files?: { sha256?: unknown }[] }
-        try {
-          parsed = JSON.parse(Buffer.from(manifest).toString('utf8'))
-        } catch {
-          continue
-        }
-        if (parsed.files?.some((file) => file.sha256 === digest)) {
-          const bytes = await store.getObject(row.team_id, digest)
-          if (bytes) {
-            return c.body(new Uint8Array(bytes).buffer, 200, {
-              'Content-Type': 'application/octet-stream',
-            })
-          }
+        const digests = await manifestDigests(row.team_id, row.manifest)
+        if (!digests?.has(digest)) continue
+        const bytes = await store.getObject(row.team_id, digest)
+        if (bytes) {
+          return c.body(new Uint8Array(bytes).buffer, 200, {
+            'Content-Type': 'application/octet-stream',
+          })
         }
       }
       throw new OfControlError(404, 'Not found')
@@ -447,6 +519,29 @@ export function registerInternalCellRoutes(
       let acked = 0
       let malformed = 0
       let published = 0
+      // A DONE PROMOTE ack must be validated before the op is consumed: only
+      // a recorded publication makes the new writer visible to every cell, so
+      // committing the writer without one leaves writes split across the old
+      // and new writer, and acking a malformed result drops the promotion for
+      // good. Read each candidate's kind and payload up front (one query for
+      // the batch) and refuse before the transaction when it cannot be
+      // applied. A refused ack leaves the op PENDING for the cell to retry.
+      const signing = deps.signing
+      const pendingOps = new Map<number, { kind: string; payload: unknown }>()
+      const pendingSeqs = acks
+        .slice(0, 500)
+        .map((raw) => Number((raw as { seq?: unknown } | null)?.seq))
+        .filter((seq) => Number.isSafeInteger(seq) && seq >= 0)
+      if (pendingSeqs.length) {
+        const { rows } = await deps.pool.query(
+          `select seq, kind, payload from plane_d1_ops
+            where cell_id=$1 and seq=any($2::bigint[]) and status='PENDING'`,
+          [cellId, pendingSeqs.map(String)]
+        )
+        for (const row of rows as { seq: string | number; kind: string; payload: unknown }[]) {
+          pendingOps.set(Number(row.seq), { kind: String(row.kind), payload: row.payload })
+        }
+      }
       for (const raw of acks.slice(0, 500)) {
         const ack = raw as { seq?: unknown; status?: unknown; result?: unknown; error?: unknown }
         const seq = Number(ack.seq)
@@ -459,51 +554,71 @@ export function registerInternalCellRoutes(
           malformed++
           continue
         }
-        const outcome = await deps.store.runCellTransaction(cellId, async (tx) => {
-          const op = await tx.ackD1Op({
-            seq,
-            status,
-            result: ack.result ?? null,
-            error: typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
-          })
-          if (!op) return { acked: false, published: false }
-          if (status !== 'DONE' || op.kind !== 'PROMOTE') {
-            return { acked: true, published: false }
+        const pending = pendingOps.get(seq)
+        if (pending?.kind === 'PROMOTE' && status === 'DONE') {
+          if (!signing) {
+            console.warn('[openflare-plane] PROMOTE ack refused: signing is not configured')
+            malformed++
+            continue
           }
-          const promotion = parsePromotionResult(op.payload, ack.result)
-          if (!promotion) {
+          if (!parsePromotionResult(pending.payload, ack.result)) {
             console.warn('[openflare-plane] PROMOTE acked without a valid writer result')
-            return { acked: true, published: false }
+            malformed++
+            continue
           }
-          const changed = await tx.applyD1Writer({
-            databaseId: op.databaseId,
-            epoch: promotion.epoch,
-            writerAddr: promotion.writerAddr,
-            lsn: promotion.lsn,
+        }
+        let outcome: { acked: boolean; published: boolean }
+        try {
+          outcome = await deps.store.runCellTransaction(cellId, async (tx) => {
+            const op = await tx.ackD1Op({
+              seq,
+              status,
+              result: ack.result ?? null,
+              error: typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+            })
+            if (!op) return { acked: false, published: false }
+            if (status !== 'DONE' || op.kind !== 'PROMOTE') {
+              return { acked: true, published: false }
+            }
+            const promotion = parsePromotionResult(op.payload, ack.result)
+            if (!promotion || !signing) throw new PromotionRejected()
+            const changed = await tx.applyD1Writer({
+              databaseId: op.databaseId,
+              epoch: promotion.epoch,
+              writerAddr: promotion.writerAddr,
+              lsn: promotion.lsn,
+            })
+            // The writer CAS lost (stale epoch): the writer did not change, so
+            // consuming the op needs no publication.
+            if (!changed) return { acked: true, published: false }
+            // Committing the new writer without its publication is the
+            // split-brain failure this endpoint must never produce: roll back
+            // and leave the op PENDING instead.
+            if (!(await tx.lockCell())) throw new PromotionRejected()
+            const revision = await tx.allocateRevision()
+            await signAndRecordCellPublication(tx, {
+              revision,
+              cause: 'D1_PROMOTE',
+              workerId: null,
+              publishedById: null,
+              now: new Date(),
+              signing,
+            })
+            console.info('[openflare-plane] D1 PROMOTE applied', {
+              databaseId: op.databaseId,
+              epoch: promotion.epoch,
+              lsn: promotion.lsn,
+              revision,
+            })
+            return { acked: true, published: true }
           })
-          if (!changed) return { acked: true, published: false }
-          if (!deps.signing) {
-            console.warn('[openflare-plane] writer updated but signing is not configured')
-            return { acked: true, published: false }
+        } catch (error) {
+          if (error instanceof PromotionRejected) {
+            malformed++
+            continue
           }
-          if (!(await tx.lockCell())) return { acked: true, published: false }
-          const revision = await tx.allocateRevision()
-          await signAndRecordCellPublication(tx, {
-            revision,
-            cause: 'D1_PROMOTE',
-            workerId: null,
-            publishedById: null,
-            now: new Date(),
-            signing: deps.signing,
-          })
-          console.info('[openflare-plane] D1 PROMOTE applied', {
-            databaseId: op.databaseId,
-            epoch: promotion.epoch,
-            lsn: promotion.lsn,
-            revision,
-          })
-          return { acked: true, published: true }
-        })
+          throw error
+        }
         if (outcome.acked) acked++
         if (outcome.published) published++
       }
