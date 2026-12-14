@@ -776,9 +776,10 @@ async function stopAndRemoveContainers(handles, { env, execTextImpl }) {
       timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
     })
   } catch (error) {
-    // Already gone is the goal state, not a failure.
     if (!isNoSuchContainerError(error)) throw error
-    return
+    // A batch stop can report one missing container while still stopping
+    // the others; fall through to rm, which removes what stop left behind
+    // and treats the missing handle the same way.
   }
   try {
     await execTextImpl('docker', ['rm', ...handles], {

@@ -2295,19 +2295,22 @@ test('an already-removed container is success, not a pending cleanup', async () 
     ]),
     stderr: '',
   })
+  const calls = []
   const affected = await removeProjectServiceContainers({
     compose,
     composeEnv: {},
     services: ['legacy-daemon'],
     execTextImpl: async (cmd, args) => {
+      calls.push(args[0])
       if (args[0] === 'stop') throw new Error('Error response from daemon: No such container: id-x')
-      throw new Error(`unexpected docker call ${args[0]}`)
+      return { stdout: '', stderr: '' }
     },
     log: async () => {},
     label: 'post-update cleanup',
     sleepImpl: async () => {},
   })
   assert.deepEqual(affected, ['legacy-daemon'])
+  assert.deepEqual(calls, ['stop', 'rm'], 'rm still runs for the handles stop could not report on')
 })
 
 test('the self-refresh pending state is durable before the helper container starts', async () => {

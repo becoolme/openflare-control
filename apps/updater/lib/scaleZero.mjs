@@ -112,7 +112,13 @@ export async function performScaleZeroSwitch(job, store, options) {
   // with cell-init, then recreate the chain in dependency order. Shared by
   // the forward switch and the rollback below so both converge the runtime
   // through exactly the same steps.
-  const recreateRuntimeChain = async (logImpl) => {
+  const recreateRuntimeChain = async (
+    logImpl,
+    {
+      cellInitLabel = 'restart: cell-init re-rendered of-host scale-to-zero configuration',
+      chainLabel = 'restart: of-host chain recreated with the new scale-to-zero policy',
+    } = {}
+  ) => {
     const envNow = await readFile(envFile, 'utf8')
     const overlays = composeOverlaysForEnv(envNow)
     const profiles = composeProfilesForEnv(envNow)
@@ -142,7 +148,7 @@ export async function performScaleZeroSwitch(job, store, options) {
     // already have replaced the TOML the runtime will read next.
     restartAttempted = true
     await compose(['run', '--rm', '--no-deps', '-T', 'cell-init'])
-    await logImpl('restart: cell-init re-rendered of-host scale-to-zero configuration')
+    await logImpl(cellInitLabel)
     // The companions share the owner's network namespace, so recreate the
     // chain in dependency order rather than restarting the owner underneath
     // them. Tenant traffic sees a brief interruption window here. With the
@@ -152,7 +158,7 @@ export async function performScaleZeroSwitch(job, store, options) {
       ? ['of-host', 'cell-controller', 'of-provider']
       : ['of-host', 'cell-controller', 'plane-loopback', 'of-provider']
     await compose(['up', '-d', '--force-recreate', '--no-deps', ...chain])
-    await logImpl('restart: of-host chain recreated with the new scale-to-zero policy')
+    await logImpl(chainLabel)
   }
 
   try {
@@ -246,8 +252,10 @@ export async function performScaleZeroSwitch(job, store, options) {
       }
       if (restartAttempted && hostRepoDir) {
         try {
-          await recreateRuntimeChain(safeLog)
-          await safeLog('rollback: of-host chain recreated with the previous scale-to-zero policy')
+          await recreateRuntimeChain(safeLog, {
+            cellInitLabel: 'rollback: cell-init re-rendered the previous of-host configuration',
+            chainLabel: 'rollback: of-host chain recreated with the previous scale-to-zero policy',
+          })
         } catch (rollbackError) {
           rollbackErrors.push(
             redactSecrets(

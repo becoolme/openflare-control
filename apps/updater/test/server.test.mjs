@@ -275,12 +275,16 @@ test('two simultaneous update starts admit exactly one job', async (t) => {
     )
   )
   let first
+  let timer
   try {
     first = await Promise.race([
       ...attempts,
-      new Promise((resolve) => setTimeout(() => resolve('timeout'), 8_000)),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), 8_000)
+      }),
     ])
   } finally {
+    clearTimeout(timer)
     controllers.forEach((controller) => controller.abort())
   }
   const winner = first === 'timeout' ? null : first
