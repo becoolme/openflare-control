@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
-import { advisoryFeedSigningBytes } from 'openflare-advisory-feed'
+import { advisoryFeedSigningBytes, advisoryPayloadDigest } from 'openflare-advisory-feed'
 import {
   AdvisoryService,
   advisoryConfigFromEnv,
@@ -247,6 +247,51 @@ maybe('signed release advisories', () => {
     expect(Number(stored.rows[0]?.revision)).toBe(7)
   })
 
+  it('keeps the first payload when equal revisions with different digests race', async () => {
+    await service.refresh() // floor at revision 5
+    let releaseFirst!: (response: Response) => void
+    let releaseReplacement!: (response: Response) => void
+    const firstFetch = () =>
+      new Promise<Response>((resolve) => {
+        releaseFirst = resolve
+      })
+    const replacementFetch = () =>
+      new Promise<Response>((resolve) => {
+        releaseReplacement = resolve
+      })
+    const first = new AdvisoryService(pool, config(), { fetchImpl: firstFetch, now: () => NOW })
+    const replacement = new AdvisoryService(pool, config(), {
+      fetchImpl: replacementFetch,
+      now: () => NOW,
+    })
+    const firstRefresh = first.refresh().catch((error) => error)
+    const replacementRefresh = replacement.refresh().catch((error) => error)
+    while (!releaseFirst || !releaseReplacement) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    releaseFirst(
+      new Response(
+        JSON.stringify(
+          signed(feed({ revision: 6, advisories: [advisory({ severity: 'critical' })] }))
+        ),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    )
+    expect(await firstRefresh).toBeUndefined()
+    releaseReplacement(
+      new Response(
+        JSON.stringify(signed(feed({ revision: 6, advisories: [advisory({ severity: 'low' })] }))),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    )
+    expect(await replacementRefresh).toBeUndefined()
+    const stored = await pool.query(
+      'select revision, envelope from plane_advisory_feed_state where id=1'
+    )
+    expect(Number(stored.rows[0]?.revision)).toBe(6)
+    expect((stored.rows[0]?.envelope as any).payload.advisories[0].severity).toBe('critical')
+  })
+
   it('accepts the stored document again but refuses a different one at the same revision', async () => {
     await service.refresh()
     await service.refresh()
@@ -261,6 +306,26 @@ maybe('signed release advisories', () => {
     expect(state.status).toBe('ok')
     expect(state.feed?.revision).toBe(5)
     expect(state.advisories[0]?.severity).toBe('high')
+  })
+
+  it('backfills a missing stored digest so an unchanged feed can refresh in place', async () => {
+    const envelope = signed(feed({ revision: 8 }))
+    await pool.query(
+      `insert into plane_advisory_feed_state (id, revision, envelope, issued_at, expires_at, fetched_at)
+       values (1,$1,$2,$3,$4,now() - interval '1 hour')`,
+      [8, JSON.stringify(envelope), envelope.payload.issuedAt, envelope.payload.expiresAt]
+    )
+    const legacy = new AdvisoryService(pool, config(), {
+      fetchImpl: responseFor(envelope),
+      now: () => NOW,
+    })
+    await legacy.refresh()
+    const stored = await pool.query(
+      `select payload_digest, fetched_at > now() - interval '5 minutes' as freshly_fetched
+         from plane_advisory_feed_state where id=1`
+    )
+    expect(stored.rows[0]?.payload_digest).toBe(advisoryPayloadDigest(envelope.payload))
+    expect(stored.rows[0]?.freshly_fetched).toBe(true)
   })
 
   it('hides an expired stored feed without losing the revision floor', async () => {

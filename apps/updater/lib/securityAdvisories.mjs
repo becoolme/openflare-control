@@ -5,7 +5,9 @@
  * module. The highest accepted revision is persisted in the updater state
  * volume so a restart cannot be walked back to a correctly signed older feed.
  */
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   BUNDLED_ADVISORY_KEYS,
   OFFICIAL_ADVISORY_FEED_URL,
@@ -49,12 +51,14 @@ function parseTrustedKeys(raw) {
 /** Digest of the payload accepted at the persisted revision floor, or null. */
 function statePayloadDigest(state) {
   const payload = state?.envelope?.payload
-  if (payload === undefined || payload === null) return null
-  try {
-    return advisoryPayloadDigest(payload)
-  } catch {
-    return null
+  if (payload !== undefined && payload !== null) {
+    try {
+      return advisoryPayloadDigest(payload)
+    } catch {
+      return null
+    }
   }
+  return typeof state?.payloadDigest === 'string' ? state.payloadDigest : null
 }
 
 function advisoryStateError(code, condition, cause = undefined) {
@@ -64,6 +68,34 @@ function advisoryStateError(code, condition, cause = undefined) {
   error.code = code
   error.cause = cause
   return error
+}
+
+const FLOOR_RECORD_NAME = /^(\d+)\.json$/
+const FLOOR_DIGEST = /^[0-9a-f]{64}$/
+
+async function readFloorRecord(file, revision) {
+  let text
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (error) {
+    throw advisoryStateError('ADVISORY_STATE_UNREADABLE', 'unreadable', error)
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch (error) {
+    throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt', error)
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    parsed.schemaVersion !== 1 ||
+    parsed.revision !== revision ||
+    !FLOOR_DIGEST.test(parsed.payloadDigest)
+  ) {
+    throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt')
+  }
+  return { revision, payloadDigest: parsed.payloadDigest }
 }
 
 function parseInstalledDigests(raw) {
@@ -126,7 +158,37 @@ export class AdvisoryFeedStore {
     this.timer = null
   }
 
-  async readState() {
+  floorDirectory() {
+    return `${this.stateFile}.floors`
+  }
+
+  floorFile(revision) {
+    return join(this.floorDirectory(), `${revision}.json`)
+  }
+
+  async readFloor() {
+    let names
+    try {
+      names = await readdir(this.floorDirectory())
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null
+      throw advisoryStateError('ADVISORY_STATE_UNREADABLE', 'unreadable', error)
+    }
+    let highestRevision = null
+    for (const name of names) {
+      if (name.endsWith('.tmp')) continue
+      const match = FLOOR_RECORD_NAME.exec(name)
+      const revision = match ? Number(match[1]) : Number.NaN
+      if (!match || String(revision) !== match[1] || !Number.isSafeInteger(revision)) {
+        throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt')
+      }
+      if (highestRevision === null || revision > highestRevision) highestRevision = revision
+    }
+    if (highestRevision === null) return null
+    return readFloorRecord(this.floorFile(highestRevision), highestRevision)
+  }
+
+  async readCurrentState() {
     let text
     try {
       text = await readFile(this.stateFile, 'utf8')
@@ -147,10 +209,65 @@ export class AdvisoryFeedStore {
     return { revision, envelope: parsed.envelope, fetchedAt: parsed.fetchedAt ?? null }
   }
 
+  async readState() {
+    const current = await this.readCurrentState()
+    const floor = await this.readFloor()
+    if (!floor) {
+      if (!current) return null
+      return { ...current, payloadDigest: statePayloadDigest(current) }
+    }
+    const floorOnly = {
+      revision: floor.revision,
+      envelope: null,
+      fetchedAt: null,
+      payloadDigest: floor.payloadDigest,
+    }
+    if (!current) return floorOnly
+    const currentDigest = statePayloadDigest(current)
+    if (
+      floor.revision > current.revision ||
+      (floor.revision === current.revision && floor.payloadDigest !== currentDigest)
+    ) {
+      return floorOnly
+    }
+    return { ...current, payloadDigest: currentDigest }
+  }
+
+  async publishFloor(revision, payloadDigest) {
+    await mkdir(this.floorDirectory(), { recursive: true, mode: 0o700 })
+    const file = this.floorFile(revision)
+    const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      await writeFile(tmp, `${JSON.stringify({ schemaVersion: 1, revision, payloadDigest })}\n`, {
+        mode: 0o600,
+        flag: 'wx',
+      })
+      try {
+        await link(tmp, file)
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
+        const existing = await readFloorRecord(file, revision)
+        if (existing.payloadDigest !== payloadDigest) {
+          throw new AdvisoryFeedError(
+            'ADVISORY_FEED_ROLLBACK',
+            'feed reuses the highest accepted revision for a different document'
+          )
+        }
+      }
+    } finally {
+      await rm(tmp, { force: true }).catch(() => {})
+    }
+  }
+
   async writeState(state) {
-    const tmp = `${this.stateFile}.${process.pid}.tmp`
-    await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 })
-    await rename(tmp, this.stateFile)
+    const tmp = `${this.stateFile}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 })
+      await rename(tmp, this.stateFile)
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw error
+    }
   }
 
   async fetchEnvelope() {
@@ -176,11 +293,18 @@ export class AdvisoryFeedStore {
           revisionFloor: previous?.revision ?? 0,
           acceptedPayloadDigest: statePayloadDigest(previous),
         })
-        await this.writeState({
-          revision: verified.revision,
-          envelope: JSON.parse(text),
-          fetchedAt: new Date(this.now()).toISOString(),
-        })
+        await this.publishFloor(verified.revision, verified.payloadDigest)
+        const floor = await this.readFloor()
+        if (!floor || floor.revision < verified.revision) {
+          throw advisoryStateError('ADVISORY_STATE_CORRUPT', 'corrupt')
+        }
+        if (floor.revision === verified.revision) {
+          await this.writeState({
+            revision: verified.revision,
+            envelope: JSON.parse(text),
+            fetchedAt: new Date(this.now()).toISOString(),
+          })
+        }
         this.lastError = null
       } catch (error) {
         this.lastError = error instanceof Error ? error.message : String(error)

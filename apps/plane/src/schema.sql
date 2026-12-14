@@ -4665,11 +4665,27 @@ create index if not exists plane_step_up_tokens_expiry
 create table if not exists plane_advisory_feed_state (
   id smallint primary key default 1 check (id = 1),
   revision bigint not null check (revision > 0),
+  payload_digest text
+    constraint plane_advisory_feed_state_payload_digest_shape
+    check (payload_digest is null or payload_digest ~ '^[0-9a-f]{64}$'),
   envelope jsonb not null,
   issued_at timestamptz not null,
   expires_at timestamptz not null,
   fetched_at timestamptz not null default now()
 );
+alter table plane_advisory_feed_state add column if not exists payload_digest text;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'plane_advisory_feed_state_payload_digest_shape'
+      and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_advisory_feed_state
+      add constraint plane_advisory_feed_state_payload_digest_shape
+      check (payload_digest is null or payload_digest ~ '^[0-9a-f]{64}$');
+  end if;
+end $$;
 
 -- Per-administrator advisory acknowledgement. Dismissal is intentionally
 -- scoped to the acting principal: one operator hiding a banner must not hide
