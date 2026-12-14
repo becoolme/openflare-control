@@ -159,18 +159,29 @@ export async function readVerifiedPayload(
   throwIfAborted(options.signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
   const realRoot = await resolveContainedArtifactRoot(artifactDir, { step: 'upload' })
   const fullPath = join(realRoot, safe)
-  // A symlinked intermediate directory inside the artifact tree must not be
-  // able to resolve the payload outside the job workspace. The hostile mount
-  // can still race this path-based check, so it is only a preliminary fence:
-  // the byte loading below is bounded and verified against the open handle
-  // rather than against these point-in-time path results.
+  // These path-based checks remain only preliminary fences on a hostile
+  // mount: the final component must be a regular file rather than a symlink,
+  // and symlinked intermediate directories must not resolve outside the job
+  // workspace. The byte loading below is bounded and verified against the open
+  // handle rather than against these point-in-time path results; O_NOFOLLOW
+  // closes the final-component replacement race as far as the platform allows.
+  /** @type {{ isFile(): boolean, isSymbolicLink(): boolean }} */
+  let info
+  /** @type {string} */
   let realPayload
   try {
-    realPayload = await realpath(fullPath)
+    const resolved = await Promise.all([lstat(fullPath), realpath(fullPath)])
+    info = resolved[0]
+    realPayload = resolved[1]
   } catch (cause) {
     throw new RunnerError('ARTIFACT_PAYLOAD_INVALID', 'artifact payload file is missing', {
       step: 'upload',
       cause,
+    })
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new RunnerError('ARTIFACT_PAYLOAD_INVALID', 'artifact payload is not a regular file', {
+      step: 'upload',
     })
   }
   if (!realPayload.startsWith(realRoot + sep)) {
@@ -190,7 +201,7 @@ export async function readVerifiedPayload(
   /** @type {import('node:fs/promises').FileHandle} */
   let handle
   try {
-    handle = await openImpl(realPayload, flags)
+    handle = await openImpl(fullPath, flags)
   } catch (cause) {
     throw new RunnerError(
       'ARTIFACT_PAYLOAD_INVALID',

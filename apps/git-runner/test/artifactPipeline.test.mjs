@@ -372,6 +372,26 @@ test('readVerifiedPayload rejects payloads escaping through symlinked intermedia
   }
 })
 
+test('readVerifiedPayload rejects a final symlink even when its target stays in-tree', async () => {
+  const dirs = await makeDirs()
+  try {
+    const payload = Buffer.from('payload bytes')
+    await writeFile(join(dirs.artifactDir, 'real-payload'), payload)
+    await symlink('real-payload', join(dirs.artifactDir, 'payload'))
+    const sha256 = createHash('sha256').update(payload).digest('hex')
+    await assert.rejects(
+      readVerifiedPayload(dirs.artifactDir, 'payload', sha256, payload.length, 1024),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_PAYLOAD_INVALID')
+        assert.match(/** @type {Error} */ (error).message, /not a regular file/)
+        return true
+      }
+    )
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
 test('readVerifiedPayload streams one open handle and rejects growth after fstat', async () => {
   const dirs = await makeDirs()
   try {
