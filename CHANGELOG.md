@@ -1,5 +1,52 @@
 # Changelog
 
+## 2026-12-14 — 0.17.0: release signing moves to the default branch
+
+0.17.0 changes how releases are authorized and signed, and carries 30 reviewed fixes and features since 0.16.1. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first: an existing install cannot update to 0.17.0 through its in-panel updater.
+
+### Upgrade notes
+
+- **Install or upgrade to 0.17.0 manually, with the new bootstrap.** Releases are now dispatched from `main` and signed with the default-branch workflow identity (`release-images.yml@refs/heads/main`) instead of the tag ref. The installer, updater and one-line bootstrap of 0.17.0 trust only that identity, and the updater of 0.16.1 and earlier trusts only the old tag-ref identity. So 0.16.1's updater rejects 0.17.0's evidence. Run the 0.17.0 one-line installer (or `scripts/install.sh` from the 0.17.0 release) on each existing install once. Later releases update through the panel as before (#1647).
+- **Release publishing is gated by the `release-publish` environment.** A pushed `v*` tag no longer starts a release. `scripts/cut-release.mjs` creates the tag and dispatches the release workflow from `main`. That run then waits for a release actor to approve the deployment. The npm publish workflow takes `NPM_TOKEN` from that environment only (#1647).
+- **Client IPs behind cell-router:** the all-in-one stack pins `cell-router` to `OF_CELL_ROUTER_IP` (default `172.31.42.248`) and trusts it for client IP resolution. Request logs, Observability, `cf-connecting-ip` and `request.cf` now show the real client address instead of the router's. If that address collides with something on your compose network, set `OF_CELL_ROUTER_IP` before updating (#1605).
+
+### Console and observability
+
+- The per-worker Logs tab now uses the Observability explorer, locked to that worker. It gains the Events and Invocations views and the invocation drawer (#1606).
+- Management-API operations for KV, R2, D1 and queues appear in a new Observability Operations view (#1331).
+- Environment variables can be edited, and secrets replaced, in place (#1639).
+- The container volumes Used column shows the bytes each cell reports (#1640).
+- An unbound Git deployments card starts collapsed until **Connect repository** is clicked (#1638).
+- The volume backup history dialog no longer discards valid responses (#1336).
+
+### Containers and data
+
+- Pre-cutover migration rollback now actually compensates. It supersedes migration-owned data movement, removes and proves removal of the target shadow, and republishes the frozen deployment on the source. Target volume data is retained (#1333).
+- Public cross-cell migration creation fails closed with 501 until a production executor can advance `planned` migrations (#1338).
+- Archiving a stopped container's volume requires the cell's `containerStoppedVolumeArchive` capability (#1335). Restore staging volumes are bound to their exact docker volume target (#1343).
+- New MariaDB template databases keep root local and advertise a database-scoped user (#1370). Public PostgreSQL hints use `sslmode=require`, and the PostgreSQL template serves TLS (#1340).
+
+### Security fixes
+
+- D1 export creation and export download URL minting require MFA step-up (#1642).
+- GitLab and Gitea connections are claimed per team, like GitHub App installations (#1641).
+- Legacy R2 public domains recorded without DNS proof are downgraded and re-challenged (#1332).
+- PostgreSQL egress DNS validation also covers Hyperdrive credential rotation and PG HTTP endpoint writes (#1607).
+- Tenant metric labels are validated against worker placement history (#1369).
+- The git runner proves its artifact root is contained in the job workspace (#1371).
+- Equal advisory feed revisions must carry identical payloads (#1372).
+- The real-install verification workflow runs only on `main` dispatches by admins or maintainers (#1643).
+
+### Reliability and performance
+
+- The build runner bounds its post-push secret scan, sweeps leaked build networks, retries failed cache layouts and recovers its cleanup paths (#1645).
+- Git-runner and BuildKit disk budgets account for held-open bytes and inodes (#1334).
+- Durable-object binding resolution is indexed in the publication fixpoint (#1342). Compose entry-name collision handling is linear (#1375).
+- Plane stability fixes: build-context downloads are read once, bounded and deadlined. Retention sweeps and manual prunes share one pass. Member credential and policy writes are atomic. Second-factor and recovery-code sign-ins no longer turn bookkeeping failures into 500s. Notification channels commit with their subscriptions. The SSE log tail drops frames for a stalled consumer instead of buffering them (#1648).
+- The build runner reads registry responses under a byte cap and deadline, uses a per-chunk idle deadline for build-context downloads, and retries failed idle worker stops with backoff (#1646).
+- Git fetch and checkout run under the per-job workspace byte and entry budget (`GIT_BUILDER_WORKSPACE_LIMIT_BYTES`, `GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES`). That budget is now shared by clone-time and build-time writes, so a repository that used to fit may fail with `GIT_CLONE_LIMIT_EXCEEDED` if its checkout plus build output exceeds the limit. Raise the limits if that happens (#1650).
+- `of-k8s-check` handles `endPort` ranges, named ports and empty port lists in probe coverage (#1373).
+
 ## 2026-12-14 — 0.16.1: first published 0.16 release
 
 0.16.1 is the first 0.16 release with published images: the `v0.16.0` tag was cut but its release validation failed before any image was pushed, so no `v0.16.0` images exist. Upgrade straight to 0.16.1 and read the 0.16.0 notes below, including its upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`).
