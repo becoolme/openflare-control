@@ -150,14 +150,14 @@ async function assertNoPendingD1Work(
   // inserts and still count as live — they are the only rows a backfill
   // could not attribute an expiry to.
   await client.query(
-    `update plane_d1_ops set status='EXPIRED'
+    `update plane_d1_ops set status='EXPIRED', finished_at=coalesce(finished_at, now())
       where cell_id=$1 and database_id=$2 and status='PENDING'
         and expires_at is not null and expires_at <= now()
         and ($3::text is null or id<>$3::text)`,
     [cell, database, options.exceptLegacyOpId ?? null]
   )
   await client.query(
-    `update plane_cell_ops set status='EXPIRED'
+    `update plane_cell_ops set status='EXPIRED', finished_at=coalesce(finished_at, now())
       where cell_id=$1 and resource_key=$2 and status='PENDING'
         and kind in ('EXPORT','IMPORT','DROP')
         and expires_at is not null and expires_at <= now()`,

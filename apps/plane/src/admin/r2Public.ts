@@ -315,6 +315,15 @@ export async function syncR2PublicAccess(
       cellId: cell,
       cause: 'R2_PUBLIC_ACCESS',
       target: { workerId, requestTeamId: bucket.team_id },
+      // Take the bucket advisory lock BEFORE the cell lock: bucket
+      // create/delete take it in that same order, and inverting it here
+      // (cell lock held, waiting on the advisory) could deadlock against
+      // a concurrent bucket delete.
+      beforeCellLock: async (client) => {
+        await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+          'r2:' + bucket.bucket_name,
+        ])
+      },
     },
     async (client, tx) => {
       if (options.applyDesiredState) await options.applyDesiredState(client)
@@ -484,7 +493,6 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
       { ...bucket, public_access: body.enabled },
       {
         applyDesiredState: async (client) => {
-          await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2:' + name])
           await client.query('update plane_r2_buckets set public_access=$2 where bucket_name=$1', [
             name,
             body.enabled,
