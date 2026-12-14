@@ -428,6 +428,11 @@ test('executor hands only the cloned repository to the build uid before docker s
       order.push(`chown ${path} ${uid}:${gid}`)
     },
     measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes * 2,
+      freeInodes: resources.workspaceLimitEntries * 2,
+      filesystems: 1,
+    }),
   })
   await executor.execute({
     job: testJob(),
@@ -501,6 +506,26 @@ test('executor refuses to start a container whose workspace has too many entries
       /entry budget/.test(error.message)
   )
   assert.equal(runner.calls.length, 0)
+})
+
+test('executor refuses docker work when the artifact destination lacks its free-space margin', async () => {
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes - 1,
+      freeInodes: resources.workspaceLimitEntries,
+      filesystems: 1,
+    }),
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => /** @type {{ code?: string }} */ (error).code === 'BUILD_LIMIT_EXCEEDED'
+  )
+  assert.equal(runner.calls.length, 0, 'no container, network or volume is created')
 })
 
 test('executor creates copies scans exports and removes the bounded workspace in order', async () => {
@@ -596,6 +621,97 @@ test('an artifact with too many entries is rejected before copy-out', async () =
   )
 })
 
+test('artifact copy keeps a workspace-sized free-space margin on the host filesystem', async () => {
+  const runner = fakeDockerRunner({ scanResult: { code: 0, stdout: '100 5' } })
+  const executor = executorWith(runner, new Redactor(), {
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes + 99,
+      freeInodes: resources.workspaceLimitEntries + 4,
+      filesystems: 1,
+    }),
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => {
+      const object = /** @type {{ code?: string, metadata?: any }} */ (error)
+      return (
+        object.code === 'BUILD_LIMIT_EXCEEDED' &&
+        /free space/.test(/** @type {Error} */ (error).message) &&
+        object.metadata?.workspaceBudget?.dimension === 'filesystem-free-bytes' &&
+        object.metadata?.workspaceBudget?.freeBytes === undefined
+      )
+    }
+  )
+  const scanIndex = runner.calls.findIndex(
+    (call) => call.args[0] === 'exec' && call.args.includes('node')
+  )
+  assert.equal(
+    runner.calls.some((call, index) => index > scanIndex && call.args[0] === 'cp'),
+    false,
+    'the artifact is not copied when the host lacks the required byte headroom'
+  )
+})
+
+test('artifact copy keeps a workspace-sized free-inode margin on the host filesystem', async () => {
+  const runner = fakeDockerRunner({ scanResult: { code: 0, stdout: '100 5' } })
+  const executor = executorWith(runner, new Redactor(), {
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes * 2,
+      freeInodes: resources.workspaceLimitEntries + 4,
+      filesystems: 1,
+    }),
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => {
+      const object = /** @type {{ code?: string, metadata?: any }} */ (error)
+      return (
+        object.code === 'BUILD_LIMIT_EXCEEDED' &&
+        object.metadata?.workspaceBudget?.dimension === 'filesystem-free-entries'
+      )
+    }
+  )
+})
+
+test('an unmeasurable artifact destination fails closed before copy-out', async () => {
+  const runner = fakeDockerRunner({ scanResult: { code: 0, stdout: '100 5' } })
+  let samples = 0
+  const executor = executorWith(runner, new Redactor(), {
+    sampleFilesystem: async () => {
+      samples += 1
+      if (samples > 1) throw new Error('statfs unavailable')
+      return {
+        freeBytes: resources.workspaceLimitBytes * 2,
+        freeInodes: resources.workspaceLimitEntries * 2,
+        filesystems: 1,
+      }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => /** @type {{ code?: string }} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED'
+  )
+  const scanIndex = runner.calls.findIndex(
+    (call) => call.args[0] === 'exec' && call.args.includes('node')
+  )
+  assert.equal(
+    runner.calls.some((call, index) => index > scanIndex && call.args[0] === 'cp'),
+    false
+  )
+})
+
 test('a missing artifact is left for ordinary artifact validation rather than fabricating an infrastructure failure', async () => {
   const runner = fakeDockerRunner({
     scanResult: { code: ARTIFACT_SCAN_EXIT_MISSING, stdout: '', stderr: '' },
@@ -680,6 +796,35 @@ test('input copy failure prevents untrusted code from starting and cleanup inclu
   )
   assert.equal(
     runner.calls.some((call) => call.args[0] === 'exec'),
+    false
+  )
+  assert.equal(
+    runner.calls.some((call) => call.args[0] === 'volume' && call.args[1] === 'rm'),
+    true
+  )
+})
+
+test('scanner startup failure never measures or copies the artifact and still cleans the volume', async () => {
+  const runner = fakeDockerRunner({
+    scannerRunResult: { code: 1, stderr: 'scanner failed' },
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {{ code?: string }} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /scanner startup/.test(error.message)
+  )
+  assert.equal(
+    runner.calls.some((call) => call.args[0] === 'exec' && call.args.includes('node')),
+    false
+  )
+  assert.equal(
+    runner.calls.some((call) => call.args[0] === 'cp' && call.args[1].includes(':')),
     false
   )
   assert.equal(
@@ -793,6 +938,11 @@ function executorWith(processRunner, redactor = new Redactor(), extra = {}) {
     hostEnv: { PATH: '/usr/bin', PLANE_ADMIN_TOKEN: 'must-not-inherit' },
     chown: async () => {},
     measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes * 2,
+      freeInodes: resources.workspaceLimitEntries * 2,
+      filesystems: 1,
+    }),
     ...extra,
   })
 }

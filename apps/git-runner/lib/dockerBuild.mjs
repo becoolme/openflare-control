@@ -8,6 +8,8 @@ import {
   redactedLogTail,
   hasControlCharacters,
   chownTree,
+  sampleFileSystemSpace,
+  fileSystemSpaceExceeded,
 } from 'openflare-runner-core'
 import { isAbsolute } from 'node:path'
 import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
@@ -593,7 +595,7 @@ export function buildWorkspaceBudget(spec) {
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -604,6 +606,7 @@ export class DockerBuildExecutor {
     this.hostEnv = options.hostEnv
     this.chown = options.chown ?? chownTree
     this.measureWorkspace = options.measureWorkspace ?? measureWorkspaceUsage
+    this.sampleFilesystem = options.sampleFilesystem ?? sampleFileSystemSpace
   }
 
   /**
@@ -705,6 +708,78 @@ export class DockerBuildExecutor {
         { cause, step: 'build' }
       )
     }
+  }
+
+  /**
+   * Require enough host free space to copy the measured artifact while keeping
+   * the same workspace-sized safety margin as the previous bind-mount design.
+   * The tmpfs volume stops the untrusted build from filling the host disk, but
+   * copy-out is still a trusted host write and must not consume the last free
+   * bytes of a small or already-full filesystem.
+   *
+   * @param {DockerBuildSpec} spec
+   * @param {{ bytes: number, entries: number }} usage
+   */
+  async assertArtifactCopyHeadroom(spec, usage) {
+    const limits = {
+      maxBytes: spec.resources.workspaceLimitBytes,
+      maxEntries: spec.resources.workspaceLimitEntries,
+    }
+    const minFreeBytes = limits.maxBytes + usage.bytes
+    const minFreeInodes = limits.maxEntries + usage.entries
+    if (!Number.isSafeInteger(minFreeBytes) || !Number.isSafeInteger(minFreeInodes)) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build artifact copy safety margin is not a safe integer',
+        { step: 'build' }
+      )
+    }
+    /** @type {import('openflare-runner-core').FileSystemSpace} */
+    let space
+    try {
+      space = await this.sampleFilesystem([spec.artifactDir])
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build artifact destination free space could not be measured',
+        { cause, step: 'build' }
+      )
+    }
+    if (space.filesystems !== 1) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build artifact destination free space could not be measured',
+        { step: 'build' }
+      )
+    }
+    let dimension
+    try {
+      dimension = fileSystemSpaceExceeded(space, { minFreeBytes, minFreeInodes })
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build artifact copy safety margin could not be evaluated',
+        { cause, step: 'build' }
+      )
+    }
+    if (dimension === null) return
+    throw new RunnerError(
+      'BUILD_LIMIT_EXCEEDED',
+      'runner filesystem does not have enough free space to copy the build artifact within the workspace safety margin',
+      {
+        step: 'build',
+        // Absolute host free capacity stays out of tenant-visible metadata.
+        metadata: {
+          workspaceBudget: {
+            dimension,
+            bytes: usage.bytes,
+            entries: usage.entries,
+            maxBytes: limits.maxBytes,
+            maxEntries: limits.maxEntries,
+          },
+        },
+      }
+    )
   }
 
   /**
@@ -837,6 +912,7 @@ export class DockerBuildExecutor {
         limits
       )
     }
+    await this.assertArtifactCopyHeadroom(spec, usage)
     await this.requiredDocker(
       dockerCopyArtifactArguments(spec),
       'docker artifact copy',
@@ -887,6 +963,11 @@ export class DockerBuildExecutor {
     const budget = buildWorkspaceBudget(spec)
     const preflight = await this.measureBudget(budget.roots, budget.limits)
     if (preflight.exceeded) throw workspaceBudgetFailure(preflight, budget.limits)
+    // Keep the previous design's host free-space floor before starting any
+    // Docker work. The exact artifact size is not known yet, so reserve one
+    // full workspace budget; scanAndCopyArtifact checks the artifact size again
+    // immediately before the host write.
+    await this.assertArtifactCopyHeadroom(spec, { bytes: 0, entries: 0 })
     /** @type {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean } | null} */
     let outcome = null
     /** @type {unknown} */
