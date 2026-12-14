@@ -190,6 +190,24 @@ describe('custom hostname DNS table', () => {
     expect(wrapper.emitted('verify')![0]).toEqual(['api.example.com'])
   })
 
+  it('marks a preemption challenge without hiding its DNS actions', () => {
+    const wrapper = setup({
+      hostnames: [{ ...pending, preemption: true }],
+      defaultHostname: 'demo.example.com',
+    })
+    expect(wrapper.get('[data-preemption]').text()).toContain(
+      'Another unverified claim for this hostname is pending'
+    )
+    expect(wrapper.get('[data-preemption]').text().replace(/\s+/g, ' ')).toContain(
+      'competing challenge'
+    )
+    expect(wrapper.findAll('.dns-actions button').map((b) => b.text())).toEqual([
+      'Verify DNS',
+      'Refresh challenge',
+    ])
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(true)
+  })
+
   it('flags an expired challenge', () => {
     const wrapper = setup({
       hostnames: [{ ...pending, verificationExpiresAt: new Date(Date.now() - 1000).toISOString() }],

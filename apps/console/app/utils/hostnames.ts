@@ -8,6 +8,7 @@ export interface WorkerHostname {
   verifiedAt?: string | null
   verificationToken?: string | null
   verificationExpiresAt?: string | null
+  preemption?: boolean
   /** TLS verification lifecycle — absent entirely when never probed
    * (untested), otherwise the plane's latest verdict. */
   tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null

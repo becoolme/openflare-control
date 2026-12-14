@@ -273,6 +273,44 @@ maybe('hostname API correctness', () => {
     expect((await call('POST', pathB, { hostname: host })).body.data.verification.value).toBe(
       challengeToken
     )
+    expect(claim.body.data.preemption).toBe(true)
+    const detailB = await call('GET', pathB.slice(0, -'/hostnames'.length))
+    const listed = detailB.body.data.hostnames.find(
+      (h: { hostname: string }) => h.hostname === host
+    )
+    expect(listed).toMatchObject({
+      status: 'PENDING',
+      kind: 'CUSTOM',
+      verificationToken: challengeToken,
+      verificationExpiresAt: expect.any(String),
+      preemption: true,
+    })
+    expect(listed).not.toHaveProperty('workerId')
+    expect(listed).not.toHaveProperty('containerId')
+
+    const abandoner = `ab${suffix}`
+    await createWorker(teamA, abandoner)
+    const pathC = `${base}/teams/${teamA}/workers/${abandoner}/hostnames`
+    expect((await call('POST', pathC, { hostname: host })).status).toBe(201)
+    const detailC = await call('GET', pathC.slice(0, -'/hostnames'.length))
+    expect(
+      detailC.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    ).toMatchObject({ preemption: true })
+    await pool.query(
+      "update plane_hostname_challenges set expires_at=now()-interval '1 second' where hostname=$1 and worker_id=$2",
+      [host, `${teamA}:${abandoner}`]
+    )
+    const expiredC = await call('GET', pathC.slice(0, -'/hostnames'.length))
+    expect(
+      expiredC.body.data.hostnames.some((h: { hostname: string }) => h.hostname === host)
+    ).toBe(false)
+    expect((await call('DELETE', `${pathC}/${host}`)).status).toBe(200)
+    const abandonedRows = await pool.query(
+      'select count(*)::int as n from plane_hostname_challenges where hostname=$1 and worker_id=$2',
+      [host, `${teamA}:${abandoner}`]
+    )
+    expect(abandonedRows.rows[0].n).toBe(0)
+
     // The challenger proves DNS control and wins the name outright.
     dns.set(claim.body.data.verification.name, [[challengeToken]])
     const verify = await call('POST', `${pathB}/${host}/verify`)
@@ -286,6 +324,13 @@ maybe('hostname API correctness', () => {
     expect(rows.rows[0].worker_id).toBe(`${teamB}:${owner}`)
     expect(rows.rows[0].status).toBe('VERIFIED')
     expect(rows.rows[0].verified_at).not.toBeNull()
+    const verifiedDetail = await call('GET', pathB.slice(0, -'/hostnames'.length))
+    expect(
+      verifiedDetail.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    ).toMatchObject({ status: 'VERIFIED' })
+    expect(
+      verifiedDetail.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    ).not.toHaveProperty('preemption')
     // Every challenge for the name is consumed, and the squatter's stale
     // token no longer verifies anything.
     const leftover = await pool.query(
@@ -294,6 +339,65 @@ maybe('hostname API correctness', () => {
     )
     expect(leftover.rows[0].n).toBe(0)
     expect((await call('POST', `${pathA}/${host}/verify`)).status).toBe(409)
+  })
+
+  it('keeps the challenge usable when the squatter abandons the pending claim', async () => {
+    const squatter = `sa${suffix}`
+    const challenger = `ca${suffix}`
+    await createWorker(teamA, squatter)
+    await createWorker(teamB, challenger)
+    const host = `abandoned-${suffix}.example.net`
+    const pathA = `${base}/teams/${teamA}/workers/${squatter}/hostnames`
+    const pathB = `${base}/teams/${teamB}/workers/${challenger}/hostnames`
+    expect((await call('POST', pathA, { hostname: host })).status).toBe(201)
+    const challenge = (await call('POST', pathB, { hostname: host })).body.data
+    expect(challenge.preemption).toBe(true)
+    expect((await call('DELETE', `${pathA}/${host}`)).status).toBe(200)
+    const detail = await call('GET', pathB.slice(0, -'/hostnames'.length))
+    const listed = detail.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    expect(listed).toMatchObject({
+      status: 'PENDING',
+      verificationToken: challenge.verification.value,
+    })
+    expect(listed).not.toHaveProperty('preemption')
+    dns.set(challenge.verification.name, [[challenge.verification.value]])
+    expect((await call('POST', `${pathB}/${host}/verify`)).status).toBe(200)
+    const rows = await pool.query(
+      'select worker_id, status from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(rows.rows).toEqual([{ worker_id: `${teamB}:${challenger}`, status: 'VERIFIED' }])
+  })
+
+  it('stops marking the challenge as a race when the competing claim expires', async () => {
+    const squatter = `se${suffix}`
+    const challenger = `ce${suffix}`
+    await createWorker(teamA, squatter)
+    await createWorker(teamB, challenger)
+    const host = `expired-${suffix}.example.net`
+    const pathA = `${base}/teams/${teamA}/workers/${squatter}/hostnames`
+    const pathB = `${base}/teams/${teamB}/workers/${challenger}/hostnames`
+    expect((await call('POST', pathA, { hostname: host })).status).toBe(201)
+    const challenge = (await call('POST', pathB, { hostname: host })).body.data
+    expect(challenge.preemption).toBe(true)
+    await pool.query(
+      "update plane_hostnames set verification_expires_at=now()-interval '1 second' where hostname=$1",
+      [host]
+    )
+    const detail = await call('GET', pathB.slice(0, -'/hostnames'.length))
+    const listed = detail.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    expect(listed).toMatchObject({
+      status: 'PENDING',
+      verificationToken: challenge.verification.value,
+    })
+    expect(listed).not.toHaveProperty('preemption')
+    dns.set(challenge.verification.name, [[challenge.verification.value]])
+    expect((await call('POST', `${pathB}/${host}/verify`)).status).toBe(200)
+    const rows = await pool.query(
+      'select worker_id, status from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(rows.rows).toEqual([{ worker_id: `${teamB}:${challenger}`, status: 'VERIFIED' }])
   })
 
   it('still refuses a challenger when the occupancy is verified', async () => {
@@ -330,8 +434,17 @@ maybe('hostname API correctness', () => {
     // holder turns out to control the DNS too and proves first.
     const squat = (await call('POST', pathA, { hostname: host })).body.data
     const challenge = (await call('POST', pathB, { hostname: host })).body.data
+    const beforeRace = await call('GET', pathB.slice(0, -'/hostnames'.length))
+    expect(
+      beforeRace.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    ).toMatchObject({ preemption: true })
     dns.set(`_openflare.${host}`, [[squat.verification.value]])
     expect((await call('POST', `${pathA}/${host}/verify`)).status).toBe(200)
+    const afterRace = await call('GET', pathB.slice(0, -'/hostnames'.length))
+    expect(
+      afterRace.body.data.hostnames.some((h: { hostname: string }) => h.hostname === host)
+    ).toBe(false)
+    expect((await call('GET', `${pathB}/${host}/domain-connect`)).status).toBe(404)
     // The race is decided: the challenger's proof — even if it appears in
     // DNS now — verifies nothing against verified occupancy.
     dns.set(`_openflare.${host}`, [[challenge.verification.value]])
@@ -343,6 +456,11 @@ maybe('hostname API correctness', () => {
     expect(rows.rows).toHaveLength(1)
     expect(rows.rows[0].worker_id).toBe(`${teamA}:${holder}`)
     expect(rows.rows[0].status).toBe('VERIFIED')
+    const leftover = await pool.query(
+      'select count(*)::int as n from plane_hostname_challenges where hostname=$1',
+      [host]
+    )
+    expect(leftover.rows[0].n).toBe(0)
   })
 
   it('toggles the managed route in signed snapshots, retaining ownership and custom routes', async () => {
@@ -439,6 +557,19 @@ maybe('hostname API correctness', () => {
     expect(apply.searchParams.get('key')).toBe('_dcpubkeyv1')
     const rawQuery = offer.body.data.applyUrl.slice(offer.body.data.applyUrl.indexOf('?') + 1)
     expect(rawQuery.slice(rawQuery.indexOf('&key='))).toMatch(/^&key=_dcpubkeyv1&sig=[^&]+$/)
+
+    const challenger = `dcb${suffix}`
+    expect((await createWorker(teamB, challenger)).status).toBe(201)
+    const challengerPath = `${base}/teams/${teamB}/workers/${challenger}/hostnames`
+    const competing = await call('POST', challengerPath, { hostname: host })
+    expect(competing.status).toBe(201)
+    expect(competing.body.data.preemption).toBe(true)
+    const competingOffer = await call('GET', `${challengerPath}/${host}/domain-connect`)
+    expect(competingOffer.status).toBe(200)
+    expect(competingOffer.body.data.supported).toBe(true)
+    expect(new URL(competingOffer.body.data.applyUrl).searchParams.get('verificationToken')).toBe(
+      competing.body.data.verification.value
+    )
 
     dns.delete('_domainconnect.customer.test')
     expect((await call('GET', `${path}/${host}/domain-connect`)).body.data).toEqual({

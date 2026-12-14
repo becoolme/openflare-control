@@ -3363,6 +3363,10 @@ create table if not exists plane_hostname_challenges (
 );
 create unique index if not exists plane_hostname_challenges_claimant
   on plane_hostname_challenges (hostname, coalesce(worker_id, ''), coalesce(container_id, ''));
+create index if not exists plane_hostname_challenges_worker_owner
+  on plane_hostname_challenges (worker_id, hostname) where worker_id is not null;
+create index if not exists plane_hostname_challenges_container_owner
+  on plane_hostname_challenges (container_id, hostname) where container_id is not null;
 
 -- Hostname release tombstones (docs/security/domain-lifecycle.md). A cell
 -- keeps serving its last accepted snapshot until it pulls the next one or

@@ -6,6 +6,7 @@ import {
   normalizeBaseDomain,
   normalizeHostname,
   parseReservedWorkerLabels,
+  preemptHostnameClaim,
   resetHostnameWriteGateForTests,
   validateCustomHostname,
   validateManagedHostname,
@@ -199,5 +200,33 @@ describe('claimHostname', () => {
     })
     // The claim must fail before taking the advisory lock or writing.
     expect(query).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('preemptHostnameClaim', () => {
+  beforeEach(() => {
+    resetHostnameWriteGateForTests()
+  })
+
+  it('refuses a stale or mismatched challenge token inside the claim lock', async () => {
+    const query = vi.fn()
+    query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ present: true }] })
+    query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: 'h', status: 'PENDING', kind: 'CUSTOM', verified_at: null, expired: false }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+    const client = { query } as unknown as PoolClient
+
+    await expect(
+      preemptHostnameClaim(client, {
+        workerId: 'team:w',
+        hostname: 'race.example.com',
+        token: 'stale-token',
+      })
+    ).resolves.toBe(false)
+    expect(query).toHaveBeenCalledTimes(5)
+    expect(query.mock.calls[4]?.[1]).toEqual(['race.example.com', 'team:w', null, 'stale-token'])
   })
 })

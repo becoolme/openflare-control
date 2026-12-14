@@ -4207,7 +4207,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres with an attached pending hostname and asserts the signed URL parameters"
+          "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres with an attached pending hostname and asserts the signed URL parameters; the same end-to-end test attaches a competing preemption challenge and asserts the signed URL uses that challenge token"
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
@@ -4223,7 +4223,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/standaloneContainers.e2e.test.ts drives the authenticated container route against Postgres with an attached pending hostname, asserts the signed URL parameters, the hostnames alias, the no-provider fallback and the 404 for a missing hostname"
+          "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/standaloneContainers.e2e.test.ts drives the authenticated container route against Postgres with an attached pending hostname, asserts the signed URL parameters, the hostnames alias, the no-provider fallback and the 404 for a missing hostname; the same end-to-end test attaches a competing preemption challenge and asserts the signed URL uses that challenge token"
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
@@ -5817,6 +5817,160 @@
         }
       ],
       "file": "github-app-setup.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "hostname-preemption",
+      "version": 1,
+      "owner": "domains-tls",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "hostnames[].preemption",
+            "hostnames[].verificationToken",
+            "hostnames[].verificationExpiresAt"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts creates an unverified squatting claim, attaches a challenger, and asserts the worker detail readback carries only the challenger's preemption marker, TXT token and expiry; it also asserts the synthetic row disappears when the challenge expires or is removed and becomes an ordinary verified claim after TXT proof"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+          "fields": [
+            "preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts attaches the same squatted hostname from a second worker and asserts the 201 response is marked as a preemption challenge rather than a held claim"
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "fields": [
+            "containers[].hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container list rows share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts a challenger container's live preemption challenge is returned with its token and expiry and becomes an ordinary verified claim after TXT proof"
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates an unverified squatting claim, attaches a challenger container, and asserts the container detail readback carries the challenger's preemption marker and TXT proof without exposing the other claimant"
+        },
+        {
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container mutation responses share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+          "fields": [
+            "services[].container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "compose deployment service containers share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container creation responses share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container deployment responses share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container rollback responses share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container start responses share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback"
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container stop responses share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback"
+        }
+      ],
+      "file": "hostname-preemption.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -349473,6 +349627,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "0f970e2392b792c32562dd3e62ff8568846145ce4bd1c21e7d12593e8368f618",
-  "planDigest": "d46dd4e325d12d936fd1eef5115fbabac6a41d282028218506802dce0a773f92"
+  "definitionsDigest": "74fd52f31dad83fed5a0dfa78d3166c01162183f91bcbab1fe217926c189bcd8",
+  "planDigest": "182a8ca38977d0024f8567917b103f92e9fdd6a68369d04643f591266b3fdfb4"
 }

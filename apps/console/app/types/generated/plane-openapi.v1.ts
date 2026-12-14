@@ -378,6 +378,7 @@ export type Container = {
     portName: string
     status: string
     kind: string
+    preemption?: boolean
     verification?: {
       name: string
       value: string

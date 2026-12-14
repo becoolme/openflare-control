@@ -251,6 +251,7 @@ export interface StandaloneDomain {
   /** PENDING until the TXT challenge passes; VERIFIED for managed names. */
   status?: string
   kind?: string
+  preemption?: boolean
   verification?: { name: string; value: string; expiresAt?: string | null } | null
   /** TLS verification lifecycle, absent while the plane has never probed. */
   tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null

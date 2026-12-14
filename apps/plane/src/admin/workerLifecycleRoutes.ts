@@ -48,6 +48,7 @@ import {
   lockWorkerEnvAndKeysBeforeCell,
 } from './workerVersions.js'
 import { assertNotSystemWorker } from './workerGuards.js'
+import { hostnamePreemptionChallenges } from '../hostnames.js'
 
 export const createWorkerInput = z
   .object({
@@ -340,6 +341,18 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
           from plane_hostnames where worker_id=$1`,
       [id]
     )
+    const claimedHostnames = new Set(hosts.map((host) => String(host.hostname)))
+    for (const challenge of await hostnamePreemptionChallenges(deps.pool, { workerId: id })) {
+      if (claimedHostnames.has(challenge.hostname)) continue
+      hosts.push({
+        hostname: challenge.hostname,
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verificationToken: challenge.token,
+        verificationExpiresAt: challenge.expiresAt,
+        ...(challenge.competing ? { preemption: true } : {}),
+      })
+    }
     return c.json({
       data: {
         worker: mapWorker(worker),

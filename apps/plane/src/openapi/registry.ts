@@ -788,6 +788,12 @@ const ContainerHostname = z.looseObject({
   portName: z.string(),
   status: z.string(),
   kind: z.string(),
+  preemption: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when this is the caller’s unverified preemption challenge against an existing pending claim, not a held hostname claim.'
+    ),
   verification: z
     .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
     .optional(),
@@ -2182,6 +2188,19 @@ export const contracts: Record<string, OperationContract> = {
           hostname: z.string(),
           status: z.string(),
           kind: z.string(),
+          preemption: z
+            .boolean()
+            .optional()
+            .describe(
+              'True when this is the caller’s unverified preemption challenge against an existing pending claim, not a held hostname claim.'
+            ),
+          verificationToken: z
+            .string()
+            .optional()
+            .describe(
+              'TXT value the caller must publish at `_openflare.<hostname>` while verification is pending.'
+            ),
+          verificationExpiresAt: timestamp.optional(),
           ...tlsHostnameFields,
         })
       ),
@@ -2280,6 +2299,12 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       hostname: z.string(),
       status: z.string(),
+      preemption: z
+        .boolean()
+        .optional()
+        .describe(
+          'True when the hostname is already held by an unverified pending claim and this response carries the caller’s competing TXT challenge.'
+        ),
       verification: z
         .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
         .optional(),
