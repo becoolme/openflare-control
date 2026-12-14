@@ -3,7 +3,7 @@
 #
 # Trust-chain position (docs/image-pinning.md): the release workflow signs
 # image-digests.txt and install.sh with the GitHub Actions OIDC identity of
-# release-images.yml at the exact release tag ref. This module is the
+# release-images.yml on the default branch. This module is the
 # verifier side inside the installer. It is deliberately NOT circular:
 #   - the cosign binary is downloaded once per run and verified byte-for-byte
 #     against the sha256 pin embedded in this installer;
@@ -47,7 +47,12 @@ sigstore_cosign_arch_or_die() {
 }
 
 sigstore_release_certificate_identity() {
-  printf '%s@refs/tags/%s' "$OPENFLARE_SIGSTORE_WORKFLOW_URL" "$1"
+  # The release workflow signs only when dispatched from the default
+  # branch, after verifying the release tag resolves to a commit on main.
+  # The $1 tag argument is retained for call-site compatibility; exact-tag
+  # binding comes from the signed commit line in the digest record, which
+  # sigstore_verify_checkout_commit_binding_or_die checks separately.
+  printf '%s@refs/heads/main' "$OPENFLARE_SIGSTORE_WORKFLOW_URL"
 }
 
 sigstore_verification_enabled() {
@@ -142,8 +147,8 @@ sigstore_acquire_cosign_or_die() {
 }
 
 # cosign verify-blob invocation contract, one place for both the real call
-# and test introspection: exact certificate identity (workflow + exact tag
-# ref), exact issuer, optional offline trusted root. stdout/stderr are the
+# and test introspection: exact certificate identity (workflow on the
+# default branch), exact issuer, optional offline trusted root. stdout/stderr are the
 # caller's problem; no shell string interpolation anywhere - array argv only.
 sigstore_verify_blob_argv() {
   local artifact=$1 bundle=$2 tag=$3
@@ -314,5 +319,5 @@ sigstore_verify_release_digest_evidence_or_die() {
   if [[ $skip_commit_binding != 1 ]]; then
     sigstore_verify_checkout_commit_binding_or_die "$digest_file"
   fi
-  log_info "release evidence signature verified for $tag (signer: release-images.yml@refs/tags/$tag)"
+  log_info "release evidence signature verified for $tag (signer: release-images.yml@refs/heads/main)"
 }

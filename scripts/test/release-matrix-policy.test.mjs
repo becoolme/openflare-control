@@ -3,7 +3,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
 
-const files = ['ci', 'release-security', 'release-matrix', 'release-images', 'release-npm']
+const files = [
+  'ci',
+  'release-security',
+  'release-matrix',
+  'release-images',
+  'release-npm',
+  'release-publish-npm',
+]
 const load = () =>
   Object.fromEntries(
     files.map((name) => [
@@ -55,7 +62,11 @@ function checkPolicy(workflows) {
   mandatory(real, 'real resource matrix')
   const sourceCheckout = real.steps.find((s) => s.uses?.startsWith('actions/checkout@'))
   assert.ok(sourceCheckout, 'source checkout required')
-  assert.equal(sourceCheckout.with?.ref, undefined, 'checkout must use native selected/caller ref')
+  assert.equal(
+    sourceCheckout.with?.ref,
+    '${{ inputs.source_sha }}',
+    'checkout must use the validated source commit threaded from the caller (empty for standalone dispatch)'
+  )
   assert.equal(sourceCheckout.with?.repository, undefined, 'checkout must use caller repository')
   assert.doesNotMatch(
     JSON.stringify(matrix),
@@ -147,7 +158,7 @@ function checkPolicy(workflows) {
     // npm publication is main-only (#828): the exact ref guard is the one
     // condition the gate and admission jobs may carry, and the dedicated
     // release-authorization policy test pins it.
-    ['release-npm', 'publish', "github.ref == 'refs/heads/main'"],
+    ['release-publish-npm', 'publish', "github.ref == 'refs/heads/main'"],
   ]) {
     const publisher = workflows[name]
     assert.equal(
@@ -165,6 +176,16 @@ function checkPolicy(workflows) {
     mandatory(publisher.jobs[target], `${name} publication admission`, allowedIf)
     assert.ok(needs(publisher.jobs[target]).includes('security'), `${name} must wait for full gate`)
   }
+  // The npm dispatcher is a thin caller: it must reference the publish
+  // workflow at the default-branch ref so a dispatch from another ref
+  // still runs the main copy of the gate and publish guards.
+  const dispatcher = workflows['release-npm'].jobs.publish
+  assert.equal(
+    dispatcher.uses,
+    'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@main',
+    'npm dispatcher must call the publish workflow pinned to main'
+  )
+  assert.equal(dispatcher.if, "github.ref == 'refs/heads/main'", 'npm dispatcher must be main-only')
 }
 
 test('daily CI keeps fast checks and release publication waits for full real matrices', () =>
@@ -202,7 +223,7 @@ for (const [name, mutate, message] of [
   [
     'npm publication bypass',
     (w) => {
-      delete w['release-npm'].jobs.publish.needs
+      delete w['release-publish-npm'].jobs.publish.needs
     },
     /must wait for full gate/,
   ],
@@ -241,7 +262,7 @@ for (const [name, mutate, message] of [
     (w) => {
       w['release-matrix'].jobs['e2e-all-in-one'].steps[0].with = { ref: 'main' }
     },
-    /native selected\/caller ref/,
+    /validated source commit/,
   ],
   [
     'publishing permissions added',

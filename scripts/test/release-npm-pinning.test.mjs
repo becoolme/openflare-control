@@ -12,12 +12,28 @@ import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
 
 const source = readFileSync(
-  new URL('../../.github/workflows/release-npm.yml', import.meta.url),
+  new URL('../../.github/workflows/release-publish-npm.yml', import.meta.url),
   'utf8'
 )
 const workflow = parse(source)
 const publishJob = workflow.jobs?.publish
 const steps = publishJob?.steps ?? []
+
+test('npm dispatcher calls the publish workflow pinned to main', () => {
+  const dispatcher = parse(
+    readFileSync(new URL('../../.github/workflows/release-npm.yml', import.meta.url), 'utf8')
+  )
+  assert.equal(
+    dispatcher.jobs?.publish?.uses,
+    'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@main',
+    'the publish workflow must be referenced at the default-branch ref'
+  )
+  assert.equal(
+    dispatcher.jobs?.publish?.steps,
+    undefined,
+    'the dispatcher must not carry its own publish steps'
+  )
+})
 
 const externalUses = steps
   .map((step) => step.uses)

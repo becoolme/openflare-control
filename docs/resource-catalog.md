@@ -46,7 +46,7 @@ pnpm test:scripts
 
 CI `quality` 的 **Contract matrix and resource catalog** 步骤运行 `pnpm check:contract-matrix`，任何目录遗漏或生成差异都会阻断；脚本测试 job 运行反例测试。生成文件应审阅后随源码提交，生成命令不执行 commit。
 
-日常 CI（PR、main push、merge queue）保留上述快速检查和现有单元/其他回归。完整真实 binding、统计、R2/用量矩阵、all-in-one 回归及 D1 failover 已移至 `.github/workflows/release-matrix.yml`。它接受 `workflow_call`（由 `release-security.yml` 调用）和独立的 `workflow_dispatch`；镜像发布（`v*` tag 或手动发布）和 npm 手动发布都必须等待整个 release gate 成功，才会构建发布流程或发布产物。矩阵失败会阻断发布，不在发布完成后补跑。实际执行仍使用发布调用方的 source ref 与该版本 `OPENFLARE_CONTRACT_REV`，保留镜像身份、报告及清理步骤；不缓存“上次通过”的实测结果。
+日常 CI（PR、main push、merge queue）保留上述快速检查和现有单元/其他回归。完整真实 binding、统计、R2/用量矩阵、all-in-one 回归及 D1 failover 已移至 `.github/workflows/release-matrix.yml`。它接受 `workflow_call`（由 `release-security.yml` 调用）和独立的 `workflow_dispatch`；镜像发布（从 `main` 手动分发并指定待发布的 `v*` tag，tag 推送本身不触发发布）和 npm 手动发布都必须等待整个 release gate 成功，才会构建发布流程或发布产物。矩阵失败会阻断发布，不在发布完成后补跑。实际执行仍使用发布时校验的精确 source commit（镜像发布为 tag 在 `main` 上解析到的提交）与该版本 `OPENFLARE_CONTRACT_REV`，保留镜像身份、报告及清理步骤；不缓存“上次通过”的实测结果。
 
 此前完整 CI 约 44 分钟主要来自该长任务；拆分后日常不再等待这条串行实测链路。具体日常耗时以新的 CI 结果为准。
 

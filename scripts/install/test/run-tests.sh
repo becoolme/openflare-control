@@ -7518,7 +7518,7 @@ shift 7
 if [ "$1" = "--trusted-root" ]; then shift 2; fi
 artifact="$1"
 case "$identity" in
-  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/*) ;;
+  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main) ;;
   *) echo "unexpected identity $identity" >&2; exit 9 ;;
 esac
 [ "$issuer" = "https://token.actions.githubusercontent.com" ] || { echo "unexpected issuer" >&2; exit 9; }
@@ -9602,7 +9602,7 @@ EOF_FAKE_BOOTSTRAP_COSIGN
     test_fail "bootstrap did not report sigstore verification: $(cat "$root/bootstrap.err")"
     return 1
   }
-  grep -Fq -- '--certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/v9.9.6' "$cosign_log" || {
+  grep -Fq -- '--certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main' "$cosign_log" || {
     test_fail "bootstrap did not require the exact release identity for the tag: $(cat "$cosign_log")"
     return 1
   }

@@ -3,30 +3,51 @@
 Publishing a release is authorized in two layers.
 
 1. **Repository settings (external).** The workflows reference the
-   `release-publish` GitHub environment and a tag ruleset. Those settings
-   live outside the source checkout; this document describes the settings
-   they require. It is not evidence that the settings have been applied —
-   an environment that has never been configured collects no approval.
-2. **In-workflow checks (this repository).** Before any checkout, build,
-   sign, or publish step runs, the release workflows verify the
-   triggering actor and ref and fail closed. `scripts/test/release-authorization.test.mjs`
-   pins both layers' in-repository half and executes the verification
-   blocks against dummy actors and refs.
+   `release-publish` GitHub environment and this document describes the
+   tag ruleset the repository requires. Those settings live outside the
+   source checkout. This document describes the settings they require;
+   it is not evidence that the settings have been applied — an
+   environment that has never been configured collects no approval.
+2. **Workflows from the default branch (this repository).** A workflow
+   file runs from the ref that triggered it, so the publishing workflows
+   are dispatched from `main` (or, for npm, reference their publish logic
+   at `main`): the copies that run are the default-branch copies, which
+   a person who can push a tag or dispatch from a branch cannot replace.
+   Before any checkout, build, sign, or publish step runs, they verify
+   the triggering actor and ref and fail closed.
+   `scripts/test/release-authorization.test.mjs` pins both layers'
+   in-repository half and executes the verification blocks against dummy
+   actors and refs.
 
-## Why both layers
+## Why this shape
 
-A workflow file runs from the ref that triggered it, so a person who can
-push a `v*` tag or dispatch a workflow from a branch could otherwise
-supply a workflow revision that drops its own guards and publishes under
-the genuine release-workflow Sigstore identity. The in-workflow checks
-stop an honest workflow from publishing for an unauthorized actor or ref;
-the settings below are what an edited workflow revision cannot remove,
-because only a repository administrator can change them:
+A tag-triggered workflow runs the workflow revision carried by the
+tagged commit. A person who can push a `v*` tag could point that tag at
+a commit whose workflow copy omits the gate, and the resulting run would
+build and sign under the genuine release-workflow identity. The same
+applies to a manual dispatch started from a branch or tag: it runs that
+ref's copy of the workflow.
 
-- the environment's required reviewers must approve the deployment, and
-- the environment's deployment-ref policy decides which refs may deploy
-  at all, and
-- the tag ruleset decides who may create `v*` tags in the first place.
+Enforcement therefore sits where the tag pusher cannot change it:
+
+- The image release workflow has no tag-push trigger. It is dispatched
+  from `main` with the release tag as an input, so the running copy is
+  the default-branch copy. Its authorization job verifies the tag exists
+  and resolves to a commit that is on `main`, and every downstream job
+  checks out that exact commit — never whatever the dispatch ref or a
+  tag may later point at.
+- The npm dispatcher references its publish workflow at the `main` ref;
+  that copy re-checks the ref and actor and refuses non-main dispatches.
+- The signing identity verifiers trust is the release workflow on the
+  default branch (`release-images.yml@refs/heads/main`), not a tag ref,
+  so a same-named workflow file carried by a tag or branch cannot produce
+  evidence the installer or updater accepts.
+- The repository settings below are what an edited workflow revision
+  cannot remove, because only a repository administrator can change
+  them: the environment's required reviewers must approve the
+  deployment, the environment's deployment-ref policy decides which refs
+  may deploy at all, and the tag ruleset decides who may create or move
+  `v*` tags in the first place.
 
 ## Required environment settings
 
@@ -37,12 +58,13 @@ settings with:
   already trusted to cut releases (repository `admin`/`maintain` role
   holders). Require at least one approval. Where at least two release
   actors exist, also enable _prevent self-review_ so the person who
-  pushed the tag or dispatched the run cannot approve their own release;
-  record the decision in the pull request if a single-operator setup
-  keeps it disabled.
+  dispatched the run cannot approve their own release; record the
+  decision in the pull request if a single-operator setup keeps it
+  disabled.
 - **Deployment branches and tags:** _Selected branches and tags_, with
-  exactly two rules: branch `main` and tag `v*`. Name patterns must be
-  configured for branches and tags individually.
+  exactly one rule: branch `main`. Both publishing paths now run from
+  the default branch, so no tag deployment rule is needed; name patterns
+  must be configured for branches and tags individually.
 - **Administrator bypass:** turn off _Allow administrators to bypass
   configured protection rules_ for this environment, so an administrator
   token cannot skip the reviewer rule either.
@@ -63,37 +85,62 @@ Add an active **tag** ruleset targeting tags matching `v*`:
   the bypass list.
 
 With that ruleset in place, a repository writer in general can no longer
-create a `v*` tag pointing at chosen content; only a release actor can,
-and that actor's tag push still waits for environment approval before
-the security gate or any build runs.
+create or move a `v*` tag; only a release actor can. A tag push alone
+publishes nothing — publication still requires dispatching the release
+workflow from `main` and passing environment approval — but the ruleset
+keeps tag creation and retargeting limited to release actors.
 
 ## What the workflows enforce
 
-`.github/workflows/release-images.yml`:
+`.github/workflows/release-images.yml` (manual dispatch only):
 
+- There is no tag-push trigger. Dispatch from any ref other than `main`
+  is refused by the authorization job; dispatch from `main` runs the
+  default-branch copy of this workflow.
 - The `release-authorization` job deploys to `release-publish` and runs
-  before the security gate. It has read-only permissions, checks out
-  nothing, and executes no code from the triggered ref.
-- It accepts only a `v*` tag push, or a manual dispatch from `main` or a
-  `v*` tag, and only when the triggering actor's repository role is
-  `admin` or `maintain` (read through the collaborator-permission API;
-  any lookup failure refuses).
-- The security gate needs the authorization job, and `prepare`,
-  `images`, `manifests`, and `release-assets` need it directly or
-  transitively, so no publishing job can run without the approval. The
-  signing jobs themselves are unchanged, which keeps their Sigstore
-  certificate identity (`release-images.yml@refs/tags/<tag>`) intact.
+  before the security workflow checks out or executes any code from the
+  release commit. It has read-only permissions, checks out nothing, and
+  executes no code from the tagged commit. It accepts only a
+  `workflow_dispatch` on `refs/heads/main` naming a `v*` tag, and only
+  when the dispatching actor's repository role is `admin` or `maintain`
+  (read through the collaborator-permission API; any lookup failure
+  refuses).
+- The same job verifies the named tag exists as a tag ref, resolves it
+  to its exact commit (annotated tags dereferenced), and verifies that
+  commit is on `main` (the compare API reports the commit as an ancestor
+  of, or equal to, `main`; `ahead`/`diverged` refuse). It outputs that
+  exact commit SHA.
+- The security gate receives that SHA and tests exactly that commit, and
+  `prepare`, `images`, `manifests`, `verify-multiplatform`, `digests`,
+  and `release-assets` all check out that SHA and record it as the
+  release revision. The security gate needs the authorization job, and
+  the publishing jobs need it directly or transitively, so no chain in
+  this workflow can publish without the approval.
+- Signing uses this workflow's default-branch OIDC identity
+  (`release-images.yml@refs/heads/main`). The installer, updater, and
+  one-line bootstrap require exactly that identity; the signed digest
+  record's `# commit:` binding still ties the evidence to the exact
+  tagged commit. Releases at or before the change keep their previous
+  tag-ref identity, which current verifiers no longer accept: the first
+  release under the new identity must be installed or upgraded manually
+  with the new bootstrap instead of through a previous release's
+  updater (see docs/image-pinning.md).
 
-`.github/workflows/release-npm.yml`:
+`.github/workflows/release-npm.yml` and
+`.github/workflows/release-publish-npm.yml`:
 
-- Manual dispatch only, only from `refs/heads/main`: both the security
-  gate job and the publish job carry that guard, because a dispatch
-  from another branch would run that branch's editable copy of both
-  workflows.
-- The publish job deploys to `release-publish`, verifies the dispatcher
-  is an `admin`/`maintain` collaborator before checkout, checks out the
-  exact validated commit (`github.sha`) rather than a moving branch,
-  and re-verifies HEAD and a clean tree before publishing.
+- Manual dispatch only. The dispatcher references the publish workflow
+  at `main`
+  (`becoolme/openflare-control/.github/workflows/release-publish-npm.yml@main`),
+  so the gate and publish jobs that run are the default-branch copy even
+  when the dispatcher is started from another ref.
+- Both the security gate job and the publish job in that copy carry the
+  `github.ref == 'refs/heads/main'` guard. A dispatch from another ref
+  is refused there before checkout, and the publish job additionally
+  deploys to `release-publish`, verifies the dispatcher is an
+  `admin`/`maintain` collaborator, checks out the exact validated commit
+  (`github.sha`) rather than a moving branch, and re-verifies HEAD and a
+  clean tree before publishing.
 - Publication keeps pnpm's git checks enabled (no `--no-git-checks`)
   with `--access public --provenance`, so a dirty tree or a dispatch
   that does not resolve to the expected branch state fails instead of
@@ -108,10 +155,16 @@ the security gate or any build runs.
 ## Operator procedure
 
 1. Apply the environment and ruleset settings above. Until the
-   environment has required reviewers and the deployment-ref policy, the
-   in-workflow checks are the only layer in force.
-2. Cut releases as before: maintainers push `v*` tags for images, and a
-   maintainer dispatches the npm workflow from `main` for the package.
+   environment has required reviewers and the deployment-ref policy
+   restricted to `main`, and the tag ruleset restricts `v*` tags to
+   release actors, the default-branch workflow checks are the only
+   layer in force.
+2. Cut releases with `node scripts/cut-release.mjs vX.Y.Z`: it validates
+   that `main` is clean, in sync, and CI-green, tags that commit, pushes
+   the tag, and dispatches the Release images workflow from `main` with
+   the tag input. (Pushing the tag by hand publishes nothing until the
+   same dispatch is made from `main`.) For npm, a maintainer dispatches
+   the npm workflow from `main`.
 3. Approve the `release-publish` deployment when prompted. A refused or
    expired approval leaves the run's publishing jobs skipped; nothing is
    signed or uploaded.

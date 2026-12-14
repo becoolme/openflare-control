@@ -836,12 +836,21 @@ test('release-images.yml publishes the installer asset contract after the images
     ['digests', 'prepare', 'verify-multiplatform'],
     'assets must publish strictly after coordinate resolution, digest assembly and multi-platform pull verification'
   )
-  assert.match(assets.if, /github\.ref_type == 'tag'/, 'assets must be limited to tag builds')
+  assert.match(
+    assets.if,
+    /github\.ref == 'refs\/heads\/main'/,
+    'assets must be limited to default-branch dispatches naming a validated tag'
+  )
   assert.match(assets.if, /linux\/amd64/, 'arm64 auxiliary builds must not republish assets')
   assert.match(
     assets.if,
-    /needs\.prepare\.outputs\.tag == github\.ref_name/,
-    'a dispatch overriding the image tag must not publish a misaligned installer'
+    /needs\.prepare\.outputs\.tag != ''/,
+    'assets must require the validated release tag from authorization'
+  )
+  assert.doesNotMatch(
+    assets.if,
+    /ref_type == 'tag'/,
+    'assets must not key on a tag ref carried by the release commit'
   )
   assert.match(
     assets.if,
@@ -1052,7 +1061,7 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(scorecardSteps, /ossf\/scorecard-action@[0-9a-f]{40}/)
   assert.match(scorecardSteps, /github\/codeql-action\/upload-sarif@[0-9a-f]{40}/)
   // the digest record carries the signed commit binding anti-clobber line
-  assert.match(digestSteps, /# commit: \$\{GITHUB_SHA\}/, 'signed commit binding line missing')
+  assert.match(digestSteps, /# commit: \$\{RELEASE_SHA\}/, 'signed commit binding line missing')
   assert.equal(
     doc.jobs.digests.needs.includes('images'),
     true,
@@ -1087,10 +1096,15 @@ test('release publication is blocked by release-quality checks and green main CI
     readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
   )
   assert.equal(images.jobs.security.uses, './.github/workflows/release-security.yml')
+  assert.deepEqual(
+    [...images.jobs.prepare.needs].sort(),
+    ['release-authorization', 'security'],
+    'release coordinate resolution must wait for authorization and quality/security'
+  )
   assert.equal(
-    images.jobs.prepare.needs,
-    'security',
-    'release coordinate resolution must wait for quality/security'
+    images.jobs.security.with?.source_sha,
+    '${{ needs.release-authorization.outputs.release_sha }}',
+    'the security gate must run against the validated release commit'
   )
 
   const cutRelease = readFileSync(join(root, 'scripts', 'cut-release.mjs'), 'utf8')
