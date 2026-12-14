@@ -52,7 +52,11 @@ maybe('cell report e2e', () => {
   /** Tests backdate report samples before the Worker row exists; ownership is
    * checked against the placement history at the sample time, so move the
    * open placement back to cover them. */
-  const backdatePlacement = async (workerId: string, cellId: string, placedAt: Date) => {
+  const backdatePlacement = async (
+    workerId: string,
+    cellId: string,
+    placedAt: Date | '-infinity'
+  ) => {
     await pool.query(
       'update plane_worker_placements set removed_at=now() where worker_id=$1 and removed_at is null',
       [workerId]
@@ -1134,7 +1138,7 @@ maybe('cell report e2e', () => {
       'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
       [scopedWorker, team, scopedCell, 'scope']
     )
-    await backdatePlacement(scopedWorker, scopedCell, new Date(Date.now() - 360_000))
+    await backdatePlacement(scopedWorker, scopedCell, '-infinity')
     // The victim Worker is currently assigned to this cell, but its placement
     // starts now and therefore cannot cover the longer report window below.
     await pool.query(
