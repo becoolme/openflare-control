@@ -22,6 +22,7 @@ import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { driveContainerMigrationOnce } from './containerMigrationDriver.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { seedExistingContainerMigrationForTest } from './containerMigrationTestUtils.js'
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
@@ -163,17 +164,18 @@ maybe('container migration quiesce e2e', () => {
       container.containerId as string,
       container.activeDeploymentId as string
     )
-    const migration = await call(
-      'POST',
-      `/api/v1/cells/${source}/teams/${team}/containers/${name}/migrations`,
-      { targetCellId: target, callerKey: `${name}-migration` }
-    )
-    expect(migration.status, JSON.stringify(migration.body)).toBe(201)
+    const migration = await seedExistingContainerMigrationForTest(pool, cipher, {
+      containerId: container.containerId as string,
+      deploymentId: container.activeDeploymentId as string,
+      sourceCellId: source,
+      targetCellId: target,
+      callerKey: `${name}-migration`,
+    })
     return {
       name,
       containerId: container.containerId as string,
       deploymentId: container.activeDeploymentId as string,
-      migrationId: migration.body.data.migration.migrationId as string,
+      migrationId: migration.migrationId,
     }
   }
 
