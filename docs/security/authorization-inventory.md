@@ -261,6 +261,13 @@ action; with no row stored the policy is `recommended`, which protects CLI
 login approval (`cli_auth.approve`), API key creation (`api_keys.create`) and
 MCP consent (`mcp.consent.approve`) among others.
 
+Sensitive reads include export surfaces expressed as POST because they start
+or mint an artifact rather than use GET. Creating a D1 export and minting its
+download URL are the `d1.database.export` and
+`d1.database.export.download` step-up actions (sensitive reads, Recommended
+`grace`). The signed artifact download URL itself stays a short-lived bearer
+capability outside `/api/v1`; the step-up control is on minting it.
+
 - **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
   `/api/v1/*` after authentication and before the handler, so a caller may be
   asked to step up before the handler's own authorization refuses it.
