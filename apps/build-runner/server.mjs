@@ -89,17 +89,27 @@ try {
   try {
     const sweep = await executor.sweepOrphanedDaemons({ runnerId: config.runnerId })
     logger.info(
-      `orphaned BuildKit daemon sweep removed ${sweep.removed.length} of ${sweep.listed} container(s); ` +
-        `skipped ${sweep.skipped} active and failed ${sweep.failed.length}`
+      `orphaned build-resource sweep removed ${sweep.removed.length} of ${sweep.listed} daemon container(s); ` +
+        `skipped ${sweep.skipped} active and failed ${sweep.failed.length}; ` +
+        `removed ${sweep.holders.removed.length} of ${sweep.holders.listed} holder(s) and ` +
+        `${sweep.networks.removed.length} of ${sweep.networks.listed} network(s)`
     )
     if (sweep.failed.length > 0) {
       logger.warn(
         `${sweep.failed.length} orphaned BuildKit daemon container(s) could not be removed`
       )
     }
+    if (sweep.holders.failed.length > 0) {
+      logger.warn(
+        `${sweep.holders.failed.length} orphaned build-network holder(s) could not be removed`
+      )
+    }
+    if (sweep.networks.failed.length > 0) {
+      logger.warn(`${sweep.networks.failed.length} orphaned build network(s) could not be removed`)
+    }
   } catch (error) {
     logger.warn(
-      `orphaned BuildKit daemon sweep failed (non-fatal): ${conciseText(error instanceof Error ? error.message : error, 300)}`
+      `orphaned build-resource sweep failed (non-fatal): ${conciseText(error instanceof Error ? error.message : error, 300)}`
     )
   }
 

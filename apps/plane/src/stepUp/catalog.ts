@@ -537,6 +537,13 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'List volume backups with download links',
       ['GET /api/v1/backups/volumes/:volumeId/history'],
     ],
+    ['d1.database.export', 'high', 'Export a D1 database', [`POST ${D1}/export`]],
+    [
+      'd1.database.export.download',
+      'high',
+      'Create a D1 export download link',
+      [`POST ${D1}/exports/:opId/download-url`],
+    ],
     ['audit.read', 'high', 'Read or export the audit log', ['GET /api/v1/audit-events']],
     [
       // The POST only reads (fixed read-only templates, no shell), but its
@@ -882,13 +889,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Upload a D1 import file',
       [`POST ${D1}/import-assets`, `POST ${D1}/import-assets/csv`],
-    ],
-    ['d1.database.export', 'high', 'Export a D1 database', [`POST ${D1}/export`]],
-    [
-      'd1.database.export.download',
-      'high',
-      'Create a D1 export download link',
-      [`POST ${D1}/exports/:opId/download-url`],
     ],
     ['d1.database.migrations.apply', 'medium', 'Apply D1 migrations', [`POST ${D1}/migrations`]],
     ['d1.database.promote', 'high', 'Promote a D1 replica', [`POST ${D1}/promote`]],

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { RunnerError } from 'openflare-runner-core'
@@ -530,6 +530,63 @@ test('closing the manager stops further idle-stop retries', async () => {
   }
 })
 
+test('an idle stop drops the slot but keeps its state for the next acquire', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-idle-slot-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const clock = new ManualClock()
+    const slots = manager({ cacheRoot, clock, workerIdleMs: 5_000 })
+    const worker = fakeWorker()
+
+    const first = await slots.acquire(acquireInput(worker, { n: 1 }))
+    await writeFile(join(first.stateDir, 'keep-me'), 'state')
+    await first.release()
+    assert.equal(slots.slots.size, 1)
+
+    clock.advance(5_000)
+    // The idle callback is fire-and-forget; let its async tail settle.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(worker.stops.length, 1)
+    assert.equal(slots.runningWorkerCount(), 0)
+    // The owner map follows the owners this runner actually serves instead of
+    // growing for every deployment it has ever built for.
+    assert.equal(slots.slots.size, 0)
+    assert.equal(await readFile(join(first.stateDir, 'keep-me'), 'utf8'), 'state')
+
+    // The next build for the same identity recreates the slot and attaches
+    // the state the idle stop preserved.
+    const second = await slots.acquire(acquireInput(worker, { n: 2 }))
+    assert.equal(slots.slots.size, 1)
+    assert.equal(worker.starts.length, 2)
+    assert.equal(second.cacheValidation.attached, true)
+    await second.release()
+    await slots.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('an aborted acquire does not leave an empty slot behind', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-abort-slot-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const slots = manager({ cacheRoot })
+    const worker = fakeWorker()
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(
+      () => slots.acquire({ ...acquireInput(worker, { n: 1 }), signal: controller.signal }),
+      (error) => error instanceof RunnerError && error.code === 'BUILD_ABORTED'
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(worker.starts.length, 0)
+    assert.equal(slots.slots.size, 0)
+    await slots.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a changed storage identity stops the old worker and starts a new one', async () => {
   const root = await mkdtemp(join(tmpdir(), 'of-cache-change-'))
   try {
@@ -724,6 +781,43 @@ test('the startup sweep removes stale work dirs and expired leases only', async 
   }
 })
 
+test('the startup sweep skips one undeletable entry and keeps sweeping the rest', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-sweep-skip-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const layout = await ensureBuildCacheLayout(cacheRoot)
+    const blocked = join(layout.workDir, 'a'.repeat(24))
+    const removable = join(layout.workDir, 'b'.repeat(24))
+    await mkdir(blocked)
+    await writeFile(join(blocked, 'child'), 'x')
+    await mkdir(removable)
+    await writeFile(join(removable, 'child'), 'x')
+    // Removing a child needs write permission on its directory; the sweep
+    // must treat that failure as a skipped entry instead of aborting startup.
+    await chmod(blocked, 0o500)
+    /** @type {string[]} */
+    const messages = []
+    try {
+      const summary = await sweepBuildCacheRoot(cacheRoot, {
+        now: START,
+        logger: { warn: (message) => messages.push(message) },
+      })
+      assert.equal(summary.removedWorkDirs, 1)
+      assert.equal(summary.skippedEntries, 1)
+      assert.equal((await stat(blocked)).isDirectory(), true)
+      await assert.rejects(() => stat(removable))
+      assert.equal(messages.length, 1)
+      // The log names the failure class without the storage or build path.
+      assert.match(messages[0], /EACCES/)
+      assert.equal(messages[0].includes(blocked), false)
+    } finally {
+      await chmod(blocked, 0o700)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('the runner cache key is created once at 0600 and never rotated', async () => {
   const root = await mkdtemp(join(tmpdir(), 'of-cache-key-'))
   try {
@@ -731,8 +825,40 @@ test('the runner cache key is created once at 0600 and never rotated', async () 
     const first = await ensureBuildCacheRunnerKey(cacheRoot)
     assert.equal(first.byteLength, 32)
     assert.equal((await stat(join(cacheRoot, 'runner-cache.key'))).mode & 0o777, 0o600)
+    // The key is published from a synced temporary file; no temporary file
+    // survives a successful creation.
+    assert.deepEqual((await readdir(cacheRoot)).sort(), [
+      'meta',
+      'runner-cache.key',
+      'state',
+      'work',
+    ])
     const second = await ensureBuildCacheRunnerKey(cacheRoot)
     assert.deepEqual(second, first)
+
+    // A crash while publishing the key leaves only the temporary file; the
+    // next startup sweep removes it and keeps the published key.
+    const staleTemp = join(cacheRoot, '.tmp-runner-key-0123456789abcdef')
+    await writeFile(staleTemp, Buffer.alloc(32, 9), { mode: 0o600 })
+    const sweep = await sweepBuildCacheRoot(cacheRoot, { now: START })
+    assert.equal(sweep.removedTempFiles, 1)
+    await assert.rejects(() => stat(staleTemp))
+    assert.deepEqual(await ensureBuildCacheRunnerKey(cacheRoot), first)
+
+    // Two starts sharing a cache root agree on one durable key instead of
+    // each minting its own.
+    const concurrentRoot = join(root, 'concurrent')
+    const [left, right] = await Promise.all([
+      ensureBuildCacheRunnerKey(concurrentRoot),
+      ensureBuildCacheRunnerKey(concurrentRoot),
+    ])
+    assert.deepEqual(left, right)
+    assert.deepEqual((await readdir(concurrentRoot)).sort(), [
+      'meta',
+      'runner-cache.key',
+      'state',
+      'work',
+    ])
 
     const brokenRoot = join(root, 'broken')
     await ensureBuildCacheLayout(brokenRoot)
@@ -789,6 +915,9 @@ test('quarantine stops the owner worker and removes exactly the build storage id
     )
 
     await handle.release()
+    // Quarantine stopped the worker; releasing the handle drops the now-empty
+    // slot instead of keeping the owner in the map forever.
+    assert.equal(slots.slots.size, 0)
     await slots.close()
   } finally {
     await rm(root, { recursive: true, force: true })

@@ -287,7 +287,9 @@ secretGeneration = HMAC-SHA256(
 ```
 
 - `runnerCacheKey` is a 32-byte random key created on first start, stored with
-  mode `0600` outside the cache state, and never logged or exported.
+  mode `0600` outside the cache state, and never logged or exported. It is
+  published atomically from a synced temporary file, so a crash cannot leave an
+  empty or short key that every later start would refuse as invalid.
 - The HMAC input exists only in runner memory. Only the HMAC output is stored in
   local metadata.
 - With no secrets, `secretGeneration` is the literal `none`.
@@ -617,7 +619,9 @@ released. Protection is per `storageId`, not per owner name.
   deleting protected data.
 - A runner restart runs a startup sweep: remove temporary eviction directories,
   stale sockets and abandoned work dirs; clear only expired leases; keep valid
-  state and metadata.
+  state and metadata. The sweep is best-effort: an entry that cannot be removed
+  is skipped and logged, and the remaining entries are still swept, so one
+  undeletable leftover cannot stop the runner from starting.
 
 ### 8.6 No global prune
 

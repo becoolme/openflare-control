@@ -189,16 +189,17 @@ export function cacheSlotNetworkScope(workerName) {
 }
 
 /**
- * Parse the startup daemon listing. The Docker filter already restricts the
- * result to this runner; the build label is retained only so an explicitly
- * supplied active attempt can be spared.
+ * Parse a `<docker id>\t<build label>` listing. The Docker label filter
+ * already restricts the result to this runner; the build label is retained so
+ * an explicitly supplied active attempt can be spared.
  *
  * @param {string} stdout
+ * @param {string} label human-readable resource kind for the error message
  * @returns {{ containerId: string, buildId: string }[]}
  */
-export function parseBuildKitDaemonList(stdout) {
+function parseLabeledContainerList(stdout, label) {
   /** @type {{ containerId: string, buildId: string }[]} */
-  const daemons = []
+  const entries = []
   for (const line of stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -209,20 +210,32 @@ export function parseBuildKitDaemonList(stdout) {
     if (!/^[0-9a-f]{12,64}$/.test(containerId)) {
       throw new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
-        'Docker returned an invalid BuildKit container id during startup reconciliation',
+        `Docker returned an invalid ${label} id during startup reconciliation`,
         { step: 'build' }
       )
     }
     if (buildId !== '' && !/^bld_[0-9a-f]{24}$/.test(buildId)) {
       throw new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
-        'Docker returned an invalid BuildKit build label during startup reconciliation',
+        `Docker returned an invalid ${label} build label during startup reconciliation`,
         { step: 'build' }
       )
     }
-    daemons.push({ containerId, buildId })
+    entries.push({ containerId, buildId })
   }
-  return daemons
+  return entries
+}
+
+/**
+ * Parse the startup daemon listing. The Docker filter already restricts the
+ * result to this runner; the build label is retained only so an explicitly
+ * supplied active attempt can be spared.
+ *
+ * @param {string} stdout
+ * @returns {{ containerId: string, buildId: string }[]}
+ */
+export function parseBuildKitDaemonList(stdout) {
+  return parseLabeledContainerList(stdout, 'BuildKit container')
 }
 
 /** @param {string} image */
@@ -1291,11 +1304,16 @@ export class BuildKitExecutor {
    * fixed metadata location and encoding. The matched value never enters an
    * error, log or audit payload.
    *
+   * The registry reads are bounded by the claim's remaining wall-clock time
+   * as well as the shutdown/cancellation signal: a stalled registry must not
+   * hold the slot past the claim timeout.
+   *
    * @param {{
    *   claim: BuildClaim,
    *   digest: string,
    *   slotHandle: import('./cacheSlots.mjs').BuildCacheSlotHandle | null,
    *   signal: AbortSignal,
+   *   deadline: number,
    *   cacheSizeBytes?: number | null,
    * }} input
    * @returns {Promise<void>}
@@ -1306,6 +1324,8 @@ export class BuildKitExecutor {
       .map((variable) => variable.value)
     if (secretValues.length === 0) return
 
+    const deadlineSignal = AbortSignal.timeout(this.remainingMs(input.deadline))
+    const signal = AbortSignal.any([input.signal, deadlineSignal])
     let imageConfig
     try {
       const inspected = await this.registryClient.readImageConfiguration({
@@ -1314,12 +1334,17 @@ export class BuildKitExecutor {
         reference: input.claim.push.tag,
         username: input.claim.push.username,
         password: input.claim.push.password,
-        signal: input.signal,
+        signal,
       })
       imageConfig = inspected.imageConfig
     } catch (cause) {
       if (input.signal.aborted) {
         throw new RunnerError('BUILD_ABORTED', 'build aborted before the secret scan completed', {
+          step: 'push',
+        })
+      }
+      if (deadlineSignal.aborted) {
+        throw new RunnerError('BUILD_TIMEOUT', 'build exceeded the configured wall-clock timeout', {
           step: 'push',
         })
       }
@@ -1350,7 +1375,7 @@ export class BuildKitExecutor {
           digest: input.digest,
           username: input.claim.push.username,
           password: input.claim.push.password,
-          signal: input.signal,
+          signal,
         })) !== null
     } catch (error) {
       this.logger.warn(
@@ -2092,17 +2117,15 @@ export class BuildKitExecutor {
   }
 
   /**
-   * Remove one-build daemon containers owned by this runner that no active
-   * attempt owns. Startup passes an empty active set: a freshly started runner
-   * process cannot legitimately own any pre-existing daemon. Docker label
-   * filters confine the sweep to this runner id, so another runner sharing the
-   * Docker host is never touched.
+   * List this runner's containers that carry one component label.
    *
-   * @param {{ runnerId: string, activeBuildIds?: readonly string[], signal?: AbortSignal }} input
-   * @returns {Promise<{ listed: number, removed: string[], skipped: number, failed: string[] }>}
+   * @param {string} component
+   * @param {string} runnerId
+   * @param {AbortSignal} signal
+   * @param {string} label human-readable resource kind for error messages
+   * @returns {Promise<{ containerId: string, buildId: string }[]>}
    */
-  async sweepOrphanedDaemons(input) {
-    const signal = input.signal ?? new AbortController().signal
+  async listSweepContainers(component, runnerId, signal, label) {
     const list = await this.runDocker(
       [
         'ps',
@@ -2111,34 +2134,131 @@ export class BuildKitExecutor {
         '--format',
         '{{.ID}}\t{{.Label "openflare.build"}}',
         '--filter',
-        'label=openflare.component=image-buildkit',
+        `label=openflare.component=${component}`,
         '--filter',
-        `label=openflare.runner=${input.runnerId}`,
+        `label=openflare.runner=${runnerId}`,
       ],
       15_000,
       null,
       signal
     )
-    this.assertInfrastructureOutcome(list, 'orphaned BuildKit daemon listing')
+    this.assertInfrastructureOutcome(list, `orphaned ${label} listing`)
+    return parseLabeledContainerList(list.stdout, label)
+  }
+
+  /**
+   * List this runner's build bridges. The build label is read from the
+   * network itself so an active attempt's bridge is spared.
+   *
+   * @param {string} runnerId
+   * @param {AbortSignal} signal
+   * @returns {Promise<{ containerId: string, buildId: string }[]>}
+   */
+  async listSweepNetworks(runnerId, signal) {
+    const list = await this.runDocker(
+      [
+        'network',
+        'ls',
+        '--no-trunc',
+        '--format',
+        '{{.ID}}\t{{.Label "openflare.build"}}',
+        '--filter',
+        'label=openflare.component=image-build-network',
+        '--filter',
+        `label=openflare.runner=${runnerId}`,
+      ],
+      15_000,
+      null,
+      signal
+    )
+    this.assertInfrastructureOutcome(list, 'orphaned build-network listing')
+    return parseLabeledContainerList(list.stdout, 'build network')
+  }
+
+  /**
+   * Remove the build resources owned by this runner that no active attempt
+   * owns: one-build daemon containers, build-network holders and build
+   * bridges. A crash between creating the network, holder and daemon leaves
+   * all three behind, and a sweep that only removes the daemon accumulates
+   * idle holders and bridges until the Docker IPAM pool is exhausted.
+   *
+   * Startup passes an empty active set: a freshly started runner process
+   * cannot legitimately own any pre-existing resource. Resources are removed
+   * in dependency order — daemons, then holders, then bridges — so a stale
+   * container cannot keep its network attached. Docker label filters confine
+   * the sweep to this runner id, so another runner sharing the Docker host is
+   * never touched.
+   *
+   * @param {{ runnerId: string, activeBuildIds?: readonly string[], signal?: AbortSignal }} input
+   * @returns {Promise<{
+   *   listed: number,
+   *   removed: string[],
+   *   skipped: number,
+   *   failed: string[],
+   *   holders: { listed: number, removed: string[], skipped: number, failed: string[] },
+   *   networks: { listed: number, removed: string[], skipped: number, failed: string[] },
+   * }>}
+   */
+  async sweepOrphanedDaemons(input) {
+    const signal = input.signal ?? new AbortController().signal
     const active = new Set(input.activeBuildIds ?? [])
-    const daemons = parseBuildKitDaemonList(list.stdout)
-    /** @type {string[]} */
-    const removed = []
-    /** @type {string[]} */
-    const failed = []
-    let skipped = 0
+
+    const daemons = await this.listSweepContainers(
+      'image-buildkit',
+      input.runnerId,
+      signal,
+      'BuildKit daemon'
+    )
+    /** @type {{ listed: number, removed: string[], skipped: number, failed: string[] }} */
+    const daemonSweep = { listed: daemons.length, removed: [], skipped: 0, failed: [] }
     for (const daemon of daemons) {
       if (active.has(daemon.buildId)) {
-        skipped += 1
+        daemonSweep.skipped += 1
         continue
       }
       if (await this.cleanupContainer(daemon.containerId, null)) {
-        removed.push(daemon.containerId)
+        daemonSweep.removed.push(daemon.containerId)
       } else {
-        failed.push(daemon.containerId)
+        daemonSweep.failed.push(daemon.containerId)
       }
     }
-    return { listed: daemons.length, removed, skipped, failed }
+
+    const holders = await this.listSweepContainers(
+      'image-build-network-holder',
+      input.runnerId,
+      signal,
+      'build-network holder'
+    )
+    /** @type {{ listed: number, removed: string[], skipped: number, failed: string[] }} */
+    const holderSweep = { listed: holders.length, removed: [], skipped: 0, failed: [] }
+    for (const holder of holders) {
+      if (active.has(holder.buildId)) {
+        holderSweep.skipped += 1
+        continue
+      }
+      if (await this.cleanupContainer(holder.containerId, null)) {
+        holderSweep.removed.push(holder.containerId)
+      } else {
+        holderSweep.failed.push(holder.containerId)
+      }
+    }
+
+    const networks = await this.listSweepNetworks(input.runnerId, signal)
+    /** @type {{ listed: number, removed: string[], skipped: number, failed: string[] }} */
+    const networkSweep = { listed: networks.length, removed: [], skipped: 0, failed: [] }
+    for (const network of networks) {
+      if (active.has(network.buildId)) {
+        networkSweep.skipped += 1
+        continue
+      }
+      if (await this.cleanupNetwork(network.containerId, null)) {
+        networkSweep.removed.push(network.containerId)
+      } else {
+        networkSweep.failed.push(network.containerId)
+      }
+    }
+
+    return { ...daemonSweep, holders: holderSweep, networks: networkSweep }
   }
 
   /** @param {readonly string[]} args @param {Record<string, string>} env */
@@ -2624,6 +2744,7 @@ export class BuildKitExecutor {
         digest,
         slotHandle,
         signal,
+        deadline,
         cacheSizeBytes,
       })
       if (slotHandle !== null && this.cacheSlots !== null) {

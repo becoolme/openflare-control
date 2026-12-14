@@ -96,6 +96,7 @@ declare module 'node:fs/promises' {
     path: string
   ): Promise<{ isDirectory(): boolean; isFile(): boolean; mode: number; size: number; uid: number }>
   export function symlink(target: string, path: string, type?: string): Promise<void>
+  export function link(existingPath: string, newPath: string): Promise<void>
   export function readlink(path: string): Promise<string>
   export function cp(
     src: string,

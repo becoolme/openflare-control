@@ -1,9 +1,9 @@
 name: Real-machine installer verification
 
-# Manual, destructive-capable verification of the published operator CLI on a
-# real host (colo001 by default). This is deliberately workflow_dispatch-only:
-# it talks to a machine outside the GitHub runner, may install Docker and may
-# reconfigure an existing installation.
+# Manual, main-only, destructive-capable verification of the published operator
+# CLI on a real host (colo001 by default). This is deliberately
+# workflow_dispatch-only: it talks to a machine outside the GitHub runner, may
+# install Docker and may reconfigure an existing installation.
 #
 # The default mode is `preflight`, which exercises the release asset download,
 # checksum, SSH transport and the operator CLI's real host checks without
@@ -56,9 +56,12 @@ jobs:
     name: ${{ inputs.mode }} on the real host
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # Configure this environment with required reviewers before enabling the
-    # `install` mode. The preflight/doctor modes are read-only but still touch
-    # the host over SSH.
+    # Only main may operate the real host. The environment is the external
+    # approval and secret boundary: configure it with required reviewers,
+    # restrict its deployment branches to main, and keep REAL_INSTALL_* only
+    # as environment secrets. The in-workflow ref/actor checks below fail
+    # closed before checkout as defense in depth.
+    if: github.ref == 'refs/heads/main'
     environment: real-install
     env:
       TAG: ${{ inputs.release_tag }}
@@ -66,13 +69,45 @@ jobs:
       CONFIRM: ${{ inputs.confirm }}
       REMOTE_ENV_FILE: ${{ inputs.remote_env_file }}
       REMOTE_CONFIG_FILE: ${{ inputs.remote_config_file }}
-      REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
-      REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
-      SSH_KEY: ${{ secrets.REAL_INSTALL_SSH_KEY }}
-      KNOWN_HOSTS: ${{ secrets.REAL_INSTALL_KNOWN_HOSTS }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      # Verify before checkout or secret use: this step executes no code from
+      # the dispatch ref, and it fails closed unless the dispatcher is an
+      # admin/maintain collaborator on an exact main dispatch.
+      - name: Verify the real-install actor and ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != 'workflow_dispatch' ] || [ "$REF" != 'refs/heads/main' ]; then
+            echo "::error::real-machine installer verification is authorized only from a manual dispatch on main, got event '$EVENT_NAME' ref '$REF'"
+            exit 1
+          fi
+          if ! printf '%s' "$ACTOR" | grep -Eq '^[A-Za-z0-9-]+$'; then
+            echo "::error::refusing to authorize real-machine installer verification for actor '$ACTOR'"
+            exit 1
+          fi
+          if ! role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq '.role_name // .permission'); then
+            echo "::error::cannot read repository permission for actor '$ACTOR'; refusing to authorize"
+            exit 1
+          fi
+          case "$role" in
+            admin|maintain) ;;
+            *)
+              echo "::error::actor '$ACTOR' has repository role '$role'; real-install authorization requires admin or maintain"
+              exit 1
+              ;;
+          esac
+          echo "real-machine installer verification authorized for actor $ACTOR from $REF"
+
       - name: Validate inputs and required secrets
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+          SSH_KEY: ${{ secrets.REAL_INSTALL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.REAL_INSTALL_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
@@ -107,6 +142,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Prepare SSH trust and key
+        env:
+          SSH_KEY: ${{ secrets.REAL_INSTALL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.REAL_INSTALL_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           install -d -m 700 "$HOME/.ssh"
@@ -118,6 +156,8 @@ jobs:
           test -s "$HOME/.ssh/known_hosts"
 
       - name: Download and verify the published operator CLI and installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -133,6 +173,9 @@ jobs:
           printf 'installer_sha256=%s\n' "$(sha256sum install.sh | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Copy the release assets and confirm the bytes on the host
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
         run: |
           set -euo pipefail
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
@@ -154,6 +197,9 @@ jobs:
           fi
 
       - name: Preflight the real host
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
         run: |
           set -euo pipefail
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
@@ -161,6 +207,9 @@ jobs:
             'set -euo pipefail; . /etc/os-release; printf "os=%s %s\n" "$ID" "$VERSION_ID"; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04; uname -m; (docker version --format "{{.Server.Version}}" 2>/dev/null || echo docker-missing)'
 
       - name: Resolve the remote env and answer-file paths
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
         run: |
           set -euo pipefail
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
@@ -187,6 +236,9 @@ jobs:
           echo "Using remote non-secret answer file $config_file"
 
       - name: Run the operator CLI on the real host
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
         run: |
           set -euo pipefail
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
@@ -227,6 +279,9 @@ jobs:
 
       - name: Remove the copied release assets
         if: always()
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
         run: |
           set -euo pipefail
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
