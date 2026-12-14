@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod, stat } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
+import { ChildProcess, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -746,71 +746,47 @@ test('packPlaintext kills a wedged tar child at its deadline', async () => {
 test('packEncrypted kills both pipeline children at its deadline', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pack-age-timeout-'))
   const prevPath = process.env.PATH
-  const prevTarPidFile = process.env.FAKE_TAR_PID_FILE
-  const prevAgePidFile = process.env.FAKE_AGE_PID_FILE
-  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-  const readPid = async (path, label) => {
-    const deadline = Date.now() + 1000
-    for (;;) {
-      const text = await readFile(path, 'utf8').catch(() => '')
-      if (/^\d+$/.test(text.trim())) return Number(text.trim())
-      if (Date.now() >= deadline) assert.fail(`${label} did not report its process id`)
-      await delay(10)
-    }
-  }
-  const assertProcessGone = async (pid, label) => {
-    const deadline = Date.now() + 1000
-    for (;;) {
-      try {
-        process.kill(pid, 0)
-      } catch (error) {
-        if (error?.code === 'ESRCH') return
-        throw error
-      }
-      if (Date.now() >= deadline) assert.fail(`${label} survived the archive deadline`)
-      await delay(10)
-    }
+  const originalKill = ChildProcess.prototype.kill
+  const kills = []
+  ChildProcess.prototype.kill = function (signal) {
+    kills.push({ file: this.spawnfile, args: this.spawnargs, signal })
+    return originalKill.call(this, signal)
   }
   try {
     const bin = join(dir, 'bin')
     await mkdir(bin)
-    await writeFile(
-      join(bin, 'tar'),
-      '#!/bin/sh\nprintf "%s\\n" "$$" > "$FAKE_TAR_PID_FILE"\nexec sleep 5\n'
-    )
-    await writeFile(
-      join(dir, 'fake-age'),
-      '#!/bin/sh\nprintf "%s\\n" "$$" > "$FAKE_AGE_PID_FILE"\nexec sleep 5\n'
-    )
+    await writeFile(join(bin, 'tar'), '#!/bin/sh\nsleep 2\n')
+    await writeFile(join(dir, 'fake-age'), '#!/bin/sh\nsleep 2\n')
     await chmod(join(bin, 'tar'), 0o755)
     await chmod(join(dir, 'fake-age'), 0o755)
     process.env.PATH = `${bin}:${prevPath}`
-    process.env.FAKE_TAR_PID_FILE = join(dir, 'tar.pid')
-    process.env.FAKE_AGE_PID_FILE = join(dir, 'age.pid')
+    const ageBin = join(dir, 'fake-age')
     const started = Date.now()
-    const packing = packEncrypted({
-      dir,
-      output: join(dir, 'out.age'),
-      recipients: [AGE_A],
-      ageBin: join(dir, 'fake-age'),
-      timeoutMs: 1000,
-    })
-    delete process.env.FAKE_TAR_PID_FILE
-    delete process.env.FAKE_AGE_PID_FILE
-    await assert.rejects(packing, /backup archive timed out after 1000 ms/)
+    await assert.rejects(
+      packEncrypted({
+        dir,
+        output: join(dir, 'out.age'),
+        recipients: [AGE_A],
+        ageBin,
+        timeoutMs: 40,
+      }),
+      /backup archive timed out after 40 ms/
+    )
     assert.ok(
-      Date.now() - started < 3000,
+      Date.now() - started < 1500,
       'the pipeline must not wait for inherited pipes to close'
     )
-    await assertProcessGone(await readPid(join(dir, 'tar.pid'), 'tar'), 'tar')
-    await assertProcessGone(await readPid(join(dir, 'age.pid'), 'age'), 'age')
+    assert.equal(kills.filter((kill) => kill.file === 'tar' && kill.signal === 'SIGKILL').length, 1)
+    assert.equal(
+      kills.filter(
+        (kill) => kill.file === 'sh' && kill.args?.includes(ageBin) && kill.signal === 'SIGKILL'
+      ).length,
+      1
+    )
   } finally {
+    ChildProcess.prototype.kill = originalKill
     if (prevPath === undefined) delete process.env.PATH
     else process.env.PATH = prevPath
-    if (prevTarPidFile === undefined) delete process.env.FAKE_TAR_PID_FILE
-    else process.env.FAKE_TAR_PID_FILE = prevTarPidFile
-    if (prevAgePidFile === undefined) delete process.env.FAKE_AGE_PID_FILE
-    else process.env.FAKE_AGE_PID_FILE = prevAgePidFile
     await rm(dir, { recursive: true, force: true })
   }
 })
