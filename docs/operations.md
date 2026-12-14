@@ -1164,12 +1164,8 @@ re-driving after a plane crash resumes instead of duplicating work.
   abandoned migration generation. The rollback step output lists those
   identities under `supersededOperations`, and the interrupted origin step
   attempt is terminally marked `ROLLED_BACK`; completed backups/restores
-  remain evidence and target volume data is retained. Once the source is
-  proven serving, protection that the migration itself placed on completed
-  backups is released (`releasedBackupProtections` in the step output) so
-  normal backup retention owns those history rows again. Protection an
-  operator requested independently is never cleared. The target shadow
-  (once deployed) is removed next: the migration waits for an applied
+  remain evidence and target volume data is retained. The target shadow
+  (once deployed) is removed first: the migration waits for an applied
   target publication that no longer carries the container and for a fresh
   full-cell status report, at that publication revision or newer, with no
   target runtime row (`waiting: target-no-running-evidence` in the step
@@ -1179,7 +1175,14 @@ re-driving after a plane crash resumes instead of duplicating work.
   waits for an applied source publication and a fresh full-cell status
   report showing that deployment non-stopped, desired and ready
   (`waiting: source-runtime` means the source cell has not reported the
-  frozen deployment ready). Rollback never deletes target volume data;
+  frozen deployment ready). The final output records the target removal
+  publication/status revisions and the source publication/status revisions
+  used as that evidence. Once the source is proven serving, protection
+  that the migration itself placed on completed backups is released
+  (`releasedBackupProtections` in the step output) so normal backup
+  retention owns those history rows again. Protection an operator
+  requested independently is never cleared. Rollback never deletes target
+  volume data;
   `targetVolumes: retained` and the volume identities under
   `retainedTargetVolumes` in the step output list that explicitly.
 - **Verification failures** on the target roll the migration back

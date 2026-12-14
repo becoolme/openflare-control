@@ -795,6 +795,10 @@ async function containerStatusRevision(pool: Pool, cellId: string): Promise<numb
   return row?.revision == null ? null : Number(row.revision)
 }
 
+function integerField(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
+}
+
 async function collectMigrationDataOperationIds(
   deps: ContainerMigrationTargetExecutorDeps,
   migration: ContainerMigrationRecord
@@ -1077,6 +1081,7 @@ async function executeRollback(
   }
 
   let targetShadow = 'never-deployed'
+  let targetEvidence: ContainerMigrationJsonObject = {}
   if (TARGET_SHADOW_ORIGINS.has(origin)) {
     targetShadow = 'removing'
     const ensured = await ensureCellPublication(
@@ -1135,6 +1140,24 @@ async function executeRollback(
       )
     }
     targetShadow = 'removed'
+    const priorOutput = context.resumption?.output ?? {}
+    const priorPublicationRevision = integerField(priorOutput.targetPublicationRevision)
+    const priorStatusRevision = integerField(priorOutput.targetStatusRevision)
+    targetEvidence =
+      priorPublicationRevision === publication.revision &&
+      priorOutput.targetPayloadDigest === publication.payloadDigest &&
+      priorStatusRevision !== null &&
+      priorStatusRevision >= publication.revision
+        ? {
+            targetPublicationRevision: priorPublicationRevision,
+            targetPayloadDigest: publication.payloadDigest,
+            targetStatusRevision: priorStatusRevision,
+          }
+        : {
+            targetPublicationRevision: publication.revision,
+            targetPayloadDigest: publication.payloadDigest,
+            targetStatusRevision: targetReportRevision,
+          }
   }
 
   // Quiescing stops the source and keeps it stopped through data move and
@@ -1157,6 +1180,7 @@ async function executeRollback(
   const sourcePublication = ensuredSource
   const sourceOutput: ContainerMigrationJsonObject = {
     ...baseOutput,
+    ...targetEvidence,
     targetShadow,
     sourcePublicationRevision: sourcePublication.revision,
     sourcePayloadDigest: sourcePublication.payloadDigest,
@@ -1234,6 +1258,7 @@ async function executeRollback(
         desiredReplicas: sourceRuntime.desiredReplicas,
         readyReplicas: sourceRuntime.readyReplicas,
         stopped: sourceRuntime.stopped,
+        statusRevision: sourceReportRevision,
       },
     },
     publicationCellId: migration.sourceCellId,

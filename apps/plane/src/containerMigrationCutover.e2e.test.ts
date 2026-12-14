@@ -1033,6 +1033,15 @@ maybe('container migration cutover/rollback e2e', () => {
       targetShadow: scenario.targetShadow ? 'removed' : 'never-deployed',
       targetVolumes: 'retained',
       sourceDeploymentId: fixture.deploymentId,
+      ...(scenario.targetShadow
+        ? {
+            targetPublicationRevision: Number(stopPublications[0].revision),
+            targetStatusRevision: Number(stopPublications[0].revision),
+          }
+        : {}),
+      sourceRuntime: {
+        statusRevision: Number(startPublications[0].revision),
+      },
     })
     expect(step.output.supersededOperations).toEqual({ backups: [], restores: [] })
   })
