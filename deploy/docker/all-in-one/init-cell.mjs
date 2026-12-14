@@ -37,9 +37,11 @@ const CELL = process.env.OF_CELL_ID ?? 'local'
 const R2_BUCKET = process.env.OF_R2_BUCKET ?? 'of-r2'
 // Traefik plus the pinned cell-router: tenant requests reach of-host through
 // both, and of-host only believes forwarded client identity from trusted peers.
+// The compose file always passes OF_CELL_ROUTER_IP (the same value it pins on
+// cell-router), so there is no second default to keep in sync here.
 const CIDR = trustedCidrsWithEdgeRouter(
   process.env.OF_TRUSTED_CIDR ?? '172.31.42.250/32',
-  process.env.OF_CELL_ROUTER_IP ?? '172.31.42.248'
+  process.env.OF_CELL_ROUTER_IP ?? ''
 )
 const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
 const CLOUDFLARE_EDGE_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
