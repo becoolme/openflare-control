@@ -576,6 +576,7 @@ export class GitArtifactPipeline {
     const { job, artifactDir, validated, signal } = input
     const manifest = validated.manifest
     throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
+    const artifactRoot = await resolveContainedArtifactRoot(artifactDir, { step: 'upload' })
 
     /** @type {Record<string, unknown>} */
     let resolution
@@ -598,7 +599,7 @@ export class GitArtifactPipeline {
 
     throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
     const bundleBytes = await readVerifiedPayload(
-      artifactDir,
+      artifactRoot,
       manifest.bundle.path,
       manifest.bundle.sha256,
       manifest.bundle.size,
@@ -616,7 +617,7 @@ export class GitArtifactPipeline {
       for (const object of manifest.assets.objects) {
         throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
         const objectBytes = await readVerifiedPayload(
-          artifactDir,
+          artifactRoot,
           object.path,
           object.sha256,
           object.size,
@@ -637,7 +638,7 @@ export class GitArtifactPipeline {
       }
       throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
       const manifestPayload = await readVerifiedPayload(
-        artifactDir,
+        artifactRoot,
         manifest.assets.manifest.path,
         manifest.assets.manifest.sha256,
         manifest.assets.manifest.size,

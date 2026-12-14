@@ -276,6 +276,44 @@ test('validateArtifact rejects an artifact root beneath a symlinked workspace mo
   }
 })
 
+test('uploadArtifact revalidates the artifact root before resolving resources', async () => {
+  const dirs = await makeDirs()
+  try {
+    const fixture = await writeArtifactFixture(dirs.artifactDir)
+    const plane = planePipelineMock()
+    const pipeline = new GitArtifactPipeline({
+      planeClient: /** @type {never} */ (plane),
+      runnerId: 'runner-test',
+      ofBinary: '/usr/local/bin/of',
+      processRunner: /** @type {never} */ (processRunnerMock(verifySuccess(fixture.summary))),
+      statFile: /** @type {never} */ (executableStat),
+    })
+    const validated = await pipeline.validateArtifact({
+      job: /** @type {never} */ (testJob()),
+      artifactDir: dirs.artifactDir,
+      homeDir: dirs.homeDir,
+    })
+    const outsideRoot = join(dirs.root, 'outside-root')
+    await mkdir(outsideRoot)
+    await rm(dirs.artifactDir, { recursive: true, force: true })
+    await symlink(outsideRoot, dirs.artifactDir)
+    await assert.rejects(
+      pipeline.uploadArtifact({
+        job: /** @type {never} */ (testJob()),
+        artifactDir: dirs.artifactDir,
+        validated,
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_ROOT_INVALID')
+        return true
+      }
+    )
+    assert.equal(plane.calls.length, 0)
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
 test('readVerifiedPayload rejects a symlinked artifact root', async () => {
   const dirs = await makeDirs()
   try {
