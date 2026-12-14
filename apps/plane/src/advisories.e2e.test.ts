@@ -264,8 +264,8 @@ maybe('signed release advisories', () => {
       fetchImpl: replacementFetch,
       now: () => NOW,
     })
-    const firstRefresh = first.refresh().catch(() => {})
-    const replacementRefresh = replacement.refresh().catch(() => {})
+    const firstRefresh = first.refresh().catch((error) => error)
+    const replacementRefresh = replacement.refresh().catch((error) => error)
     while (!releaseFirst || !releaseReplacement) {
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
@@ -277,14 +277,14 @@ maybe('signed release advisories', () => {
         { status: 200, headers: { 'content-type': 'application/json' } }
       )
     )
-    await firstRefresh
+    expect(await firstRefresh).toBeUndefined()
     releaseReplacement(
       new Response(
         JSON.stringify(signed(feed({ revision: 6, advisories: [advisory({ severity: 'low' })] }))),
         { status: 200, headers: { 'content-type': 'application/json' } }
       )
     )
-    await replacementRefresh
+    expect(await replacementRefresh).toBeUndefined()
     const stored = await pool.query(
       'select revision, envelope from plane_advisory_feed_state where id=1'
     )

@@ -328,6 +328,27 @@ test('does not serve a same-revision cache pointer with the wrong digest', async
   assert.equal(restored.advisories[0].severity, 'high')
 })
 
+test('a corrupt highest floor record fails closed and is not replaced', async () => {
+  const stateFile = join(dir, 'corrupt-floor.json')
+  const store = storeFor('corrupt-floor', signed(feed({ revision: 5 })))
+  await store.refresh()
+  await writeFile(join(`${stateFile}.floors`, '6.json'), '{not json')
+  let fetchCalls = 0
+  const blocked = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: async (...args) => {
+      fetchCalls += 1
+      return responseFor(signed(feed({ revision: 7 })))(...args)
+    },
+    now: () => NOW,
+  })
+  await assert.rejects(blocked.refresh(), /corrupt; refusing to replace it/)
+  assert.equal(fetchCalls, 0)
+  const state = await blocked.current({ version: '0.10.4' })
+  assert.equal(state.status, 'unavailable')
+  assert.match(state.error, /state is corrupt/)
+  assert.deepEqual(state.advisories, [])
+})
+
 test('corrupt state fails closed and is not replaced by a correctly signed feed', async () => {
   const stateFile = join(dir, 'corrupt.json')
   await writeFile(stateFile, '{not json')
