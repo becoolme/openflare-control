@@ -169,6 +169,29 @@ test('pinned lookup refuses loopback and metadata answers at connect time', asyn
   }
 })
 
+test('pinned lookup preserves resolver errors and bounds resolution by its timeout', async () => {
+  const resolverError = new Error('resolver service failed')
+  const failing = createPrivateNetworkPinnedLookup(async () => {
+    throw resolverError
+  }, 'forge status')
+  const failed = await callPinnedLookup(failing)
+  assert.equal(failed.error, resolverError)
+
+  const pendingLookup = /** @type {import('../lib/egressGuard.mjs').DnsLookup} */ (
+    () => new Promise(() => {})
+  )
+  const timed = createPrivateNetworkPinnedLookup(pendingLookup, 'forge status', { timeoutMs: 5 })
+  const outcome = await Promise.race([
+    callPinnedLookup(timed),
+    new Promise((resolve) => setTimeout(() => resolve('still-waiting'), 250)),
+  ])
+  assert.notEqual(outcome, 'still-waiting')
+  assert.match(
+    /** @type {{ error?: Error | null }} */ (outcome).error?.message ?? '',
+    /DNS resolution timed out/
+  )
+})
+
 test('pinned lookup checks IP literals directly without calling DNS', async () => {
   let calls = 0
   const lookup = createPrivateNetworkPinnedLookup(async () => {

@@ -171,11 +171,12 @@ class TokenForgeProvider {
     this.transport = options.transport ?? nodeHttpsStatusTransport
     this.dnsLookup =
       options.dnsLookup ?? /** @type {import('../egressGuard.mjs').DnsLookup} */ (systemDnsLookup)
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS
     this.pinnedLookup = createPrivateNetworkPinnedLookup(
       this.dnsLookup,
-      `${this.displayName} commit status`
+      `${this.displayName} commit status`,
+      { timeoutMs: this.timeoutMs }
     )
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS
   }
 
   /**

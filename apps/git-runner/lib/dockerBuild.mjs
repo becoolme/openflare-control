@@ -814,9 +814,11 @@ export class DockerBuildExecutor {
     for (const args of cleanupCommands) {
       try {
         const cleanup = await this.runDocker(args, 15_000)
-        const missingContainer =
-          args[0] === 'rm' && /no such container|not found/i.test(cleanup.stderr)
-        if ((cleanup.code !== 0 || cleanup.timedOut) && !missingContainer) {
+        const missingResource =
+          args[0] === 'rm'
+            ? /no such container|not found/i.test(cleanup.stderr)
+            : /no such network|not found/i.test(cleanup.stderr)
+        if ((cleanup.code !== 0 || cleanup.timedOut) && !missingResource) {
           cleanupFailures.push(args[0] === 'rm' ? 'container' : 'network')
         }
       } catch {

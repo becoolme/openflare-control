@@ -190,7 +190,7 @@ export async function readVerifiedPayload(
   /** @type {import('node:fs/promises').FileHandle} */
   let handle
   try {
-    handle = await openImpl(fullPath, flags)
+    handle = await openImpl(realPayload, flags)
   } catch (cause) {
     throw new RunnerError(
       'ARTIFACT_PAYLOAD_INVALID',

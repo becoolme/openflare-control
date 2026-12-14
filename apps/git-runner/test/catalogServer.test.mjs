@@ -69,7 +69,11 @@ test('catalog overall deadline aborts the in-flight GitHub chain', async (t) => 
 test('client disconnect aborts in-flight catalog work', async (t) => {
   /** @type {AbortSignal | undefined} */
   let observedSignal
-  let abortObserved = false
+  /** @type {() => void} */
+  let markAbortSeen = () => {}
+  const abortSeen = new Promise((resolve) => {
+    markAbortSeen = () => resolve(undefined)
+  })
   /** @type {() => void} */
   let markEntered = () => {}
   const entered = new Promise((resolve) => {
@@ -94,7 +98,7 @@ test('client disconnect aborts in-flight catalog work', async (t) => {
         signal?.addEventListener(
           'abort',
           () => {
-            abortObserved = true
+            markAbortSeen()
             clearTimeout(fallback)
             resolve({ repositories: [], nextPage: null })
           },
@@ -112,36 +116,56 @@ test('client disconnect aborts in-flight catalog work', async (t) => {
   await entered
   client.abort()
   await assert.rejects(request)
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  const sawAbort = await Promise.race([
+    abortSeen.then(() => true),
+    new Promise((resolve) => setTimeout(() => resolve(false), 250)),
+  ])
+  assert.equal(sawAbort, true)
   assert.equal(observedSignal?.aborted, true)
-  assert.equal(abortObserved, true)
 })
 
 test('catalog rate-limit and server failures are logged with concise typed detail', async (t) => {
-  const logger = memoryLogger()
-  const github = {
-    appId: '12345',
-    async listInstallations() {
-      return { installations: [], nextPage: null }
-    },
-    async catalog() {
-      throw new GitHubApiError(
+  for (const scenario of [
+    {
+      name: 'rate limit',
+      error: new GitHubApiError(
         'GITHUB_CATALOG_FAILED',
         429,
         'GitHub request rejected with HTTP 429'
-      )
+      ),
+      response: 429,
+      logStatus: 'status=429',
+      logDetail: /HTTP 429/,
     },
+    {
+      name: 'network failure',
+      error: new GitHubApiError('GITHUB_CATALOG_FAILED', 0, 'GitHub request failed'),
+      response: 502,
+      logStatus: 'status=0 response=502',
+      logDetail: /GitHub request failed/,
+    },
+  ]) {
+    const logger = memoryLogger()
+    const github = {
+      appId: '12345',
+      async listInstallations() {
+        return { installations: [], nextPage: null }
+      },
+      async catalog() {
+        throw scenario.error
+      },
+    }
+    const url = await listenCatalog(t, github, { logger })
+    const response = await fetch(`${url}?appId=12345&installationId=123456`, {
+      headers: { authorization: authorization() },
+    })
+    assert.equal(response.status, scenario.response, scenario.name)
+    assert.equal(logger.entries.length, 1, scenario.name)
+    assert.equal(logger.entries[0]?.level, 'warn', scenario.name)
+    assert.match(logger.entries[0]?.message ?? '', new RegExp(scenario.logStatus))
+    assert.match(logger.entries[0]?.message ?? '', /code=GITHUB_CATALOG_FAILED/)
+    assert.match(logger.entries[0]?.message ?? '', scenario.logDetail)
   }
-  const url = await listenCatalog(t, github, { logger })
-  const response = await fetch(`${url}?appId=12345&installationId=123456`, {
-    headers: { authorization: authorization() },
-  })
-  assert.equal(response.status, 429)
-  assert.equal(logger.entries.length, 1)
-  assert.equal(logger.entries[0]?.level, 'warn')
-  assert.match(logger.entries[0]?.message ?? '', /status=429/)
-  assert.match(logger.entries[0]?.message ?? '', /code=GITHUB_CATALOG_FAILED/)
-  assert.match(logger.entries[0]?.message ?? '', /HTTP 429/)
 })
 
 test('installation listing receives the request cancellation signal', async (t) => {

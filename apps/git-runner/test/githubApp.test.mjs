@@ -159,8 +159,46 @@ test('catalog caller cancellation stops the sequential token and repository chai
     client.catalog('123456', 1, null, controller.signal),
     /GitHub request canceled/
   )
-  assert.equal(calls.length, 1, 'no repository request runs after the catalog signal is aborted')
-  assert.equal(calls[0]?.includes('/access_tokens'), true)
+  assert.equal(calls.length, 0, 'no token or repository request starts after cancellation')
+})
+
+test('catalog caller cancellation aborts the in-flight fetch transport', async () => {
+  const { privateKey } = rsaFixture()
+  let transportAbortObserved = false
+  const client = new GitHubAppClient({
+    appId: '12345',
+    privateKey,
+    apiBaseUrl: 'https://github-api.test',
+    fetchImpl: async (_url, init) =>
+      await new Promise((resolve, reject) => {
+        const fallback = setTimeout(
+          () =>
+            resolve(
+              jsonResponse(201, {
+                token: testInstallationToken,
+                expires_at: '2024-01-01T00:10:00Z',
+              })
+            ),
+          100
+        )
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            transportAbortObserved = true
+            clearTimeout(fallback)
+            reject(new Error('fetch transport aborted'))
+          },
+          { once: true }
+        )
+      }),
+  })
+  const controller = new AbortController()
+  setTimeout(() => controller.abort(), 5)
+  await assert.rejects(
+    client.createInstallationToken('123456', undefined, controller.signal),
+    /GitHub request canceled/
+  )
+  assert.equal(transportAbortObserved, true)
 })
 
 test('GitHub timeout also bounds a response body that never finishes', async () => {

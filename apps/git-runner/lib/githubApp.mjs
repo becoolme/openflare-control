@@ -107,6 +107,12 @@ export class GitHubAppClient {
             : 'GitHub request failed',
         { cause, step: request.step }
       )
+    if (canceled()) {
+      clearTimeout(timeout)
+      request.signal?.removeEventListener('abort', onExternalAbort)
+      throw transportError(new Error('GitHub request canceled'))
+    }
+
     let response
     try {
       response = await this.fetchImpl(`${this.apiBaseUrl}${path}`, {
