@@ -904,6 +904,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/observability/operations"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/observability/settings"
     },
     {
@@ -16908,6 +16912,348 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/operations",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "apiKey",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "cell",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "kind",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "KV_GET",
+              "KV_PUT",
+              "KV_DELETE",
+              "KV_LIST",
+              "KV_BULK_PUT",
+              "KV_BULK_DELETE",
+              "R2_LIST",
+              "R2_HEAD",
+              "R2_GET",
+              "R2_PUT",
+              "R2_DELETE",
+              "EXECUTE",
+              "MIGRATIONS_APPLY",
+              "PROMOTE",
+              "TIME_TRAVEL",
+              "EXPORT",
+              "IMPORT",
+              "DROP",
+              "QUEUE_SEND",
+              "QUEUE_PULL",
+              "QUEUE_ACK",
+              "QUEUE_HTTP_CONFIG"
+            ]
+          },
+          "values": [
+            "KV_GET",
+            "KV_PUT",
+            "KV_DELETE",
+            "KV_LIST",
+            "KV_BULK_PUT",
+            "KV_BULK_DELETE",
+            "R2_LIST",
+            "R2_HEAD",
+            "R2_GET",
+            "R2_PUT",
+            "R2_DELETE",
+            "EXECUTE",
+            "MIGRATIONS_APPLY",
+            "PROMOTE",
+            "TIME_TRAVEL",
+            "EXPORT",
+            "IMPORT",
+            "DROP",
+            "QUEUE_SEND",
+            "QUEUE_PULL",
+            "QUEUE_ACK",
+            "QUEUE_HTTP_CONFIG"
+          ]
+        },
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 500,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "resource",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "kv",
+              "r2",
+              "d1",
+              "queue"
+            ]
+          },
+          "values": [
+            "kv",
+            "r2",
+            "d1",
+            "queue"
+          ]
+        },
+        {
+          "path": "since",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "PENDING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "values": [
+            "PENDING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "until",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "hasMore",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "nextCursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].finishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].kind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].latencyMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].resource.id",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].resource.name",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].resource.type",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "kv",
+              "r2",
+              "d1",
+              "queue"
+            ]
+          },
+          "values": [
+            "kv",
+            "r2",
+            "d1",
+            "queue"
+          ]
+        },
+        {
+          "path": "operations[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "PENDING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "values": [
+            "PENDING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
+        },
+        {
+          "path": "operations[].submitter.id",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].submitter.kind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].submitter.label",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].target.*",
+          "type": "unknown",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "operations[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
         }
       ]
     },

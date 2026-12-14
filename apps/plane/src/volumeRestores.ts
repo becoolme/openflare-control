@@ -417,7 +417,7 @@ export async function expireStuckVolumeRestores(db: Db): Promise<number> {
   )
   for (const row of rows as Row[]) {
     await db.query(
-      `update plane_cell_ops set status='EXPIRED', error='volume restore expired'
+      `update plane_cell_ops set status='EXPIRED', error='volume restore expired', finished_at=clock_timestamp()
         where id = any($1::text[]) and status='PENDING'`,
       [[String(row.prepare_op_id), ...(row.apply_op_id ? [String(row.apply_op_id)] : [])]]
     )

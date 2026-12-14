@@ -111,6 +111,7 @@ import {
   statsQuery as observabilityStatsQuery,
   fieldsQuery as observabilityFieldsQuery,
   invocationsQuery as observabilityInvocationsQuery,
+  operationsQuery as observabilityOperationsQuery,
   tailQuery as observabilityTailQuery,
 } from '../admin/observability.js'
 
@@ -1827,6 +1828,41 @@ export const contracts: Record<string, OperationContract> = {
       nextCursor: z.string().nullable(),
     }),
   },
+  'GET /api/v1/observability/operations': {
+    summary: 'List management storage operations',
+    description:
+      'Cross-resource KV, R2, D1 and queue operation history. Payload values, message bodies and SQL text are never returned; key and object names are included only when the caller also holds the corresponding kv:read or r2:read scope. Terminal rows follow the plane operation retention (`opsRetentionDays`); expired pending rows are reclaimed after the existing one-day grace.',
+    query: observabilityOperationsQuery,
+    response: z.looseObject({
+      operations: z.array(
+        z.looseObject({
+          id: z.string(),
+          cellId: z.string(),
+          teamId: z.string().nullable(),
+          resource: z.looseObject({
+            type: z.enum(['kv', 'r2', 'd1', 'queue']),
+            id: z.string().nullable(),
+            name: z.string().nullable(),
+          }),
+          kind: z.string(),
+          status: z.enum(['PENDING', 'DONE', 'FAILED', 'EXPIRED']),
+          error: z.string().nullable(),
+          createdAt: timestamp,
+          finishedAt: timestamp,
+          expiresAt: timestamp,
+          latencyMs: z.number().nullable(),
+          submitter: z.looseObject({
+            kind: z.string().nullable(),
+            id: z.string().nullable(),
+            label: z.string().nullable(),
+          }),
+          target: z.record(z.string(), z.unknown()).nullable(),
+        })
+      ),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
   'GET /api/v1/observability/invocations': {
     summary: 'List invocation summaries',
     query: observabilityInvocationsQuery,
@@ -1919,7 +1955,9 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/backups/volumes/:volumeId/run': {
     summary: 'Back up a container volume now',
     description:
-      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / `_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
+      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / ' +
+      '`_STOPPED_UNSUPPORTED` (the container is stopped and the cell lacks containerStoppedVolumeArchive) / ' +
+      '`_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
     body: volumeBackupRunInput,
     bodyOptional: true,
     status: 202,
@@ -3545,27 +3583,37 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({ exec: ContainerExec }),
   },
   [`POST ${C}/:name/migrations`]: {
-    summary: 'Plan a cross-cell migration of a standalone container',
+    summary: 'Validate or resume a cross-cell migration of a standalone container',
     description:
-      'Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or ' +
-      'incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the ' +
-      '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
-      'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
-      'registered edge endpoint when verified hostnames exist, ' +
-      'and have no same-name container or source service-binding consumer. The rollback planner must ' +
-      'prove the frozen image can be re-pulled or rebuilt for the target and that the source container ' +
-      'is still present for an in-place restore; otherwise planning answers 409 ' +
+      'New migration creation is currently fail-closed: target preparation (ephemeral migration key ' +
+      'material and image pre-pull) and the cell-side volume archive/restore executors are not installed, ' +
+      'so an otherwise valid request answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE` before any active ' +
+      'migration row is persisted or the container mutation freeze begins. The request is still validated ' +
+      'first: legacy or incomplete deployments answer 409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`; ' +
+      'the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus ' +
+      '`containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and ' +
+      '`containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified ' +
+      'hostnames exist, and have no same-name container or source service-binding consumer. When the ' +
+      'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive`; otherwise ' +
+      'the request answers 409 `OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`. The rollback ' +
+      'planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source ' +
+      'container is still present for an in-place restore; otherwise the request answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +
-      '`manual`; `automatic` confirms the creation-time endpoint digest in advance and requires ' +
-      '`acknowledgeEndpointChange: true` when the public TCP address changes; the acknowledgement ' +
-      'field is accepted only for automatic cutover. ' +
-      '`sourceRetentionHours` bounds the stopped source retention window after cutover (default 24, ' +
-      'range 1-168). The same `callerKey` with the same target and cutover configuration resumes the ' +
-      'existing plan with 200 and `resumed: true`. Creating the plan moves no workload; step executors ' +
-      'drive the persisted state machine separately.',
+      '`manual`; `automatic` requires `acknowledgeEndpointChange: true` when the planned public TCP ' +
+      'address changes, and the acknowledgement field is accepted only for automatic cutover. ' +
+      '`sourceRetentionHours` is bounded to 1-168 hours. Replaying the same `callerKey` with the same ' +
+      'target and cutover configuration resumes an already-existing migration with 200 and ' +
+      '`resumed: true`; reusing the key for different inputs answers 409 ' +
+      '`OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different active migration answers 409 ' +
+      '`OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. The former 201 success response remains in the ' +
+      'documented contract for compatibility, but new creation does not reach it while the ' +
+      'capability is unavailable.',
     body: createContainerMigrationInput,
-    status: 201,
-    alsoStatus: [200],
+    // Keep the pre-refusal success contract visible for compatibility: 201 is
+    // the creation shape this operation returns when creation is re-enabled,
+    // while 200 is the existing-row resume currently reachable.
+    status: 200,
+    alsoStatus: [201],
     response: z.looseObject({
       migration: ContainerMigration,
       resumed: z.boolean().optional(),

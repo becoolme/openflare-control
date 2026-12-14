@@ -21,7 +21,11 @@ import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { driveContainerMigrationOnce } from './containerMigrationDriver.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
-import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
+import { seedExistingContainerMigrationForTest } from './containerMigrationTestUtils.js'
+import {
+  createContainerMigrationCutoverExecutors,
+  MIGRATION_ROLLBACK_SUPERSEDED_ERROR,
+} from './containerMigrationCutover.js'
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import {
@@ -162,23 +166,24 @@ maybe('container migration data move e2e', () => {
       container.containerId as string,
       container.activeDeploymentId as string
     )
-    const migration = await call(
-      'POST',
-      `/api/v1/cells/${source}/teams/${team}/containers/${name}/migrations`,
-      { targetCellId: target, callerKey: `${name}-migration` }
-    )
-    expect(migration.status, JSON.stringify(migration.body)).toBe(201)
+    const migration = await seedExistingContainerMigrationForTest(pool, cipher, {
+      containerId: container.containerId as string,
+      deploymentId: container.activeDeploymentId as string,
+      sourceCellId: source,
+      targetCellId: target,
+      callerKey: `${name}-migration`,
+    })
     return {
       name,
       containerId: container.containerId as string,
       deploymentId: container.activeDeploymentId as string,
-      migrationId: migration.body.data.migration.migrationId as string,
+      migrationId: migration.migrationId,
     }
   }
 
   async function migrationBackups(migrationId: string) {
     const { rows } = await pool.query(
-      `select id, volume_id, status
+      `select id, volume_id, status, protected, protected_by
          from plane_volume_backups
         where kind='migration'
           and container_id=(select container_id from plane_container_migrations where migration_id=$1)
@@ -208,11 +213,14 @@ maybe('container migration data move e2e', () => {
   }
 
   /** Drive quiescing through its real executor up to the moving-data state. */
-  async function advanceToMovingData(fixture: {
-    containerId: string
-    deploymentId: string
-    migrationId: string
-  }) {
+  async function advanceToMovingData(
+    fixture: {
+      containerId: string
+      deploymentId: string
+      migrationId: string
+    },
+    opts: { protectFirstBackupByOperator?: boolean } = {}
+  ) {
     await pool.query(
       `update plane_container_migrations set state='quiescing' where migration_id=$1`,
       [fixture.migrationId]
@@ -236,7 +244,15 @@ maybe('container migration data move e2e', () => {
       kind: 'pending',
       stepKey: 'quiescing',
     })
-    await completeBackups(fixture.migrationId)
+    const completedBackups = await completeBackups(fixture.migrationId)
+    if (opts.protectFirstBackupByOperator === true) {
+      await pool.query(
+        `update plane_volume_backups
+            set protected=true, protected_at=now(), protected_by='operator-member'
+          where id=$1`,
+        [completedBackups[0].id]
+      )
+    }
     expect(await drive(fixture.migrationId)).toMatchObject({
       kind: 'advanced',
       from: 'quiescing',
@@ -342,6 +358,7 @@ maybe('container migration data move e2e', () => {
             containerExec: true,
             containerStoppedState: true,
             containerVolumeBackup: true,
+            containerStoppedVolumeArchive: true,
             containerVolumeRestore: true,
           }),
         ]
@@ -521,6 +538,197 @@ maybe('container migration data move e2e', () => {
       restoredBytes: 8192,
     })
     expect(step.rows[0].output.volumes).toHaveLength(2)
+  })
+
+  it('rollback supersedes in-flight restore work and retains completed backups', async () => {
+    const fixture = await createFixture(`dmrb${suffix}`)
+    await advanceToMovingData(fixture, { protectFirstBackupByOperator: true })
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'moving-data',
+    })
+    const prepared = await restores(fixture.migrationId)
+    expect(prepared).toHaveLength(2)
+    for (const restore of prepared) await ackPrepareDone(restore)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'moving-data',
+    })
+    const applying = (await restores(fixture.migrationId)).find(
+      (restore) => restore.status === 'APPLY_PENDING'
+    )
+    expect(applying).toBeTruthy()
+    const applyOpsBefore = await restoreOps(fixture.migrationId, 'apply')
+    expect(applyOpsBefore).toHaveLength(1)
+    expect(applyOpsBefore[0].status).toBe('PENDING')
+
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      {}
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(rollback.body.data.migration.rollbackOriginState).toBe('moving-data')
+
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    const expired = await restores(fixture.migrationId)
+    expect(expired).toHaveLength(2)
+    expect(expired.every((restore) => restore.status === 'EXPIRED')).toBe(true)
+    expect(expired.every((restore) => restore.error === MIGRATION_ROLLBACK_SUPERSEDED_ERROR)).toBe(
+      true
+    )
+    const volumeEvidence = await pool.query(
+      `select restore_status, restore_error from plane_container_migration_volumes
+        where migration_id=$1 order by volume_id`,
+      [fixture.migrationId]
+    )
+    expect(volumeEvidence.rows).toHaveLength(2)
+    expect(volumeEvidence.rows.every((row) => row.restore_status === 'EXPIRED')).toBe(true)
+    expect(
+      volumeEvidence.rows.every((row) => row.restore_error === MIGRATION_ROLLBACK_SUPERSEDED_ERROR)
+    ).toBe(true)
+
+    const applyOpsAfter = await restoreOps(fixture.migrationId, 'apply')
+    expect(applyOpsAfter).toHaveLength(1)
+    expect(applyOpsAfter[0].status).toBe('EXPIRED')
+    const lateApply = await ackOp(applyOpsAfter[0], 'DONE', {
+      result: {
+        phase: 'apply',
+        restoreId: applying.id,
+        stageId: applying.stage_id,
+        validation: applying.validation,
+        bytes: 4096,
+        fileCount: 12,
+        durationMs: 8,
+        preRestoreVolume: `prerestore-${applying.volume_id}`,
+      },
+    })
+    expect(lateApply).toEqual({ acked: 0, malformed: 0 })
+    expect(
+      (await restores(fixture.migrationId)).every((restore) => restore.status === 'EXPIRED')
+    ).toBe(true)
+    const prepareOpsAfter = await restoreOps(fixture.migrationId, 'prepare')
+    expect(prepareOpsAfter).toHaveLength(2)
+    expect(prepareOpsAfter.every((op) => op.status === 'DONE')).toBe(true)
+    const backups = await migrationBackups(fixture.migrationId)
+    expect(backups).toHaveLength(2)
+    expect(backups.every((backup) => backup.status === 'DONE')).toBe(true)
+    expect(backups[0]).toMatchObject({ protected: true, protected_by: 'operator-member' })
+
+    const [startPublication] = await publicationByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    expect(startPublication).toBeTruthy()
+    await ackPublication(source, startPublication)
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+    const step = await pool.query(
+      `select output from plane_container_migration_steps
+        where migration_id=$1 and step_key='rolling-back' order by attempt desc limit 1`,
+      [fixture.migrationId]
+    )
+    expect(step.rows[0].output).toMatchObject({
+      rollbackOriginState: 'moving-data',
+      sourceRestartMode: 'in-place',
+      targetVolumes: 'retained',
+    })
+    expect(step.rows[0].output.retainedTargetVolumes).toHaveLength(2)
+    expect(step.rows[0].output.supersededOperations.backups).toEqual([])
+    expect(step.rows[0].output.supersededOperations.restores).toHaveLength(2)
+    expect(step.rows[0].output.releasedBackupProtections).toHaveLength(1)
+    expect(step.rows[0].output.releasedBackupProtections[0].backupId).toBe(backups[1].id)
+    const completedBackups = await migrationBackups(fixture.migrationId)
+    expect(completedBackups[0]).toMatchObject({ protected: true, protected_by: 'operator-member' })
+    expect(completedBackups[1]).toMatchObject({ protected: false, protected_by: null })
+    const protectionEvidence = await pool.query(
+      `select backup_protected_by_migration, backup_protection_released_at is not null as released
+         from plane_container_migration_volumes where migration_id=$1 order by volume_id`,
+      [fixture.migrationId]
+    )
+    expect(protectionEvidence.rows).toEqual([
+      { backup_protected_by_migration: false, released: false },
+      { backup_protected_by_migration: true, released: true },
+    ])
+    const unprotectAudit = await pool.query(
+      `select count(*)::int as n from plane_audit_events
+        where action='backup.volume.unprotect' and details->>'migrationId'=$1`,
+      [fixture.migrationId]
+    )
+    expect(unprotectAudit.rows[0].n).toBe(1)
+  })
+
+  it('rollback releases backup protection left by a superseded quiesce generation', async () => {
+    const fixture = await createFixture(`dmrbold${suffix}`)
+    await advanceToMovingData(fixture)
+    const backups = await migrationBackups(fixture.migrationId)
+    expect(backups).toHaveLength(2)
+    expect(backups.every((backup) => backup.protected === true)).toBe(true)
+    const orphanBackupId = `vbk_orphan_${suffix}`
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+          kind, status, destination_id, object_key, upload_completed_at, bytes, sha256,
+          stopped_container, finished_at, protected, protected_at, protected_by)
+       select $2, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+          kind, status, destination_id, $3, upload_completed_at, bytes, sha256,
+          stopped_container, finished_at, protected, protected_at, protected_by
+         from plane_volume_backups where id=$1`,
+      [backups[0].id, orphanBackupId, `migrations/${fixture.migrationId}/orphan.tar.zst.age`]
+    )
+
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+      {}
+    )
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'pending',
+      stepKey: 'rolling-back',
+    })
+    const [startPublication] = await publicationByCausePrefix(
+      source,
+      `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+    )
+    await ackPublication(source, startPublication)
+    await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'advanced',
+      from: 'rolling-back',
+      to: 'rolled-back',
+    })
+
+    const orphan = await pool.query(
+      'select protected, protected_by from plane_volume_backups where id=$1',
+      [orphanBackupId]
+    )
+    expect(orphan.rows[0]).toMatchObject({ protected: false, protected_by: null })
+    const step = await pool.query(
+      `select output from plane_container_migration_steps
+        where migration_id=$1 and step_key='rolling-back' order by attempt desc limit 1`,
+      [fixture.migrationId]
+    )
+    expect(step.rows[0].output.releasedBackupProtections).toHaveLength(3)
+    expect(
+      step.rows[0].output.releasedBackupProtections.some(
+        (row: any) => row.backupId === orphanBackupId
+      )
+    ).toBe(true)
+    const unprotectAudit = await pool.query(
+      `select count(*)::int as n from plane_audit_events
+        where action='backup.volume.unprotect' and details->>'migrationId'=$1`,
+      [fixture.migrationId]
+    )
+    expect(unprotectAudit.rows[0].n).toBe(3)
   })
 
   it('treats an unknown target volume as a conflict and never mints an apply', async () => {

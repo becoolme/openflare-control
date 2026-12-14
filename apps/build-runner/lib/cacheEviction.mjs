@@ -8,6 +8,7 @@ import {
 } from 'openflare-build-cache'
 import { systemClock } from 'openflare-runner-core'
 import {
+  BUILD_CACHE_MEASURE_MAX_ENTRIES,
   buildCacheOwnerFromClaim,
   EVICTION_DIR,
   ensureBuildCacheLayout,
@@ -37,7 +38,7 @@ import {
  */
 
 export const DEFAULT_BUILD_CACHE_LEASE_GRACE_MS = 60_000
-export const DEFAULT_BUILD_CACHE_MEASURE_MAX_ENTRIES = 200_000
+export const DEFAULT_BUILD_CACHE_MEASURE_MAX_ENTRIES = BUILD_CACHE_MEASURE_MAX_ENTRIES
 export const DEFAULT_BUILD_CACHE_MEASURE_TIMEOUT_MS = 10_000
 
 const STORAGE_ID = /^[0-9a-f]{64}$/

@@ -127,11 +127,12 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 **流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 强制 complete 与 start 时申报的 bytes/sha256/分片数一致，并在 CompleteMultipartUpload 后独立测量对象（HeadObject 的 ContentLength 与分片复合 ETag 必须等于申报值），不一致的对象会被删除且备份判为失败——cell 自报的任何单一字段都不足以让备份标记为 DONE。
 
-**前提**（缺任一项页面会给出横幅并禁用操作）：
+**前提**（通用项缺失时页面会给出横幅并禁用操作；停止状态的附加要求在执行时由 plane 强制）：
 
 - 至少一个启用的 S3 目的地（System 标签页 → Offsite destinations）；
 - plane 配置了 `OPENFLARE_BACKUP_AGE_RECIPIENTS`（与系统备份同一变量；卷备份只使用原生 `age1…` 收件人，ssh-ed25519/ssh-rsa 收件人只用于系统备份，会被跳过并记录日志）；
-- cell 声明 `containerVolumeBackup` 能力（cell-init 写入 `[standalone] volume_backup = true`）。
+- cell 声明 `containerVolumeBackup` 能力（cell-init 写入 `[standalone] volume_backup = true`）；
+- 若容器已处于停止状态，cell 还必须声明 `containerStoppedVolumeArchive` 能力；否则 plane 会在创建备份前拒绝，因为旧 runtime 只能通过仍在运行的容器实例读取卷。
 
 **策略**（勾选多个卷后「Set backup policy」批量设置）：
 
@@ -143,7 +144,7 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 **对象布局**：`<prefix>/volumes/<teamId>/<volumeId>/<时间>-<backupId>.tar.zst.age`。卷被删除后其备份仍保留并标注「Volume deleted」，直到保留策略清理。
 
-**失败**：历史抽屉显示错误码与信息——cell 侧为 `E_VOLUME_BACKUP_*`（如 `E_VOLUME_BACKUP_NO_SPACE`），plane 侧拒绝为 `OF_VOLUME_BACKUP_*`（`BUSY`、`UNSUPPORTED`、`NO_ENCRYPTION`、`NO_DESTINATION`、`NOT_MOUNTED`）。卡住的任务 6 小时后过期并中止未完成的 multipart 上传。失败和过期会触发 `backup.failed` 通知。
+**失败**：历史抽屉显示错误码与信息——cell 侧为 `E_VOLUME_BACKUP_*`（如 `E_VOLUME_BACKUP_NO_SPACE`），plane 侧拒绝为 `OF_VOLUME_BACKUP_*`（`BUSY`、`UNSUPPORTED`、`STOPPED_UNSUPPORTED`、`NO_ENCRYPTION`、`NO_DESTINATION`、`NOT_MOUNTED`）。卡住的任务 6 小时后过期并中止未完成的 multipart 上传。失败和过期会触发 `backup.failed` 通知。
 
 **API**（master token 或带 `backups:read` / `backups:write` 的 API key）：
 

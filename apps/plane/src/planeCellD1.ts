@@ -61,7 +61,7 @@ export async function planeCellAckD1Op(
 ): Promise<{ id: string; databaseId: string; kind: string; payload: unknown } | null> {
   const [r] = await queryRows(
     client,
-    `update plane_d1_ops set status=$1, result=$2::jsonb, error=$3
+    `update plane_d1_ops set status=$1, result=$2::jsonb, error=$3, finished_at=clock_timestamp()
       where cell_id=$4 and seq=$5 and status='PENDING'
       returning id, database_id, kind, payload`,
     [input.status, input.result ?? null, input.error, clusterId, input.seq]

@@ -172,6 +172,30 @@
       },
       "evidence": "packages/control/test/bindingParity.test.ts asserts the wire fields are emitted only at non-defaults and bounds-checked; apps/plane/src/versionFields.e2e.test.ts exercises the version body schema",
       "io": "body"
+    },
+    {
+      "operation": "observability.operations",
+      "method": "GET",
+      "path": "/api/v1/observability/operations",
+      "fields": [
+        "apiKey",
+        "before",
+        "cell",
+        "kind",
+        "limit",
+        "resource",
+        "since",
+        "status",
+        "team",
+        "until"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/observabilityOperations.e2e.test.ts exercises the real endpoint against Postgres, including resource/kind/status/API-key/time filters and cursor pagination",
+      "io": "query"
     }
   ],
   "responseCoverage": [
@@ -246,6 +270,38 @@
         "ref": "apps/plane/src/admin/observability.ts"
       },
       "evidence": "apps/plane/src/adminRoutes.test.ts exercises the settings endpoint against the SQLite logstore; apps/plane/src/logstore.test.ts covers the env parsing"
+    },
+    {
+      "operation": "observability.operations",
+      "method": "GET",
+      "path": "/api/v1/observability/operations",
+      "fields": [
+        "hasMore",
+        "nextCursor",
+        "operations[].cellId",
+        "operations[].createdAt",
+        "operations[].error",
+        "operations[].expiresAt",
+        "operations[].finishedAt",
+        "operations[].id",
+        "operations[].kind",
+        "operations[].latencyMs",
+        "operations[].resource.id",
+        "operations[].resource.name",
+        "operations[].resource.type",
+        "operations[].status",
+        "operations[].submitter.id",
+        "operations[].submitter.kind",
+        "operations[].submitter.label",
+        "operations[].target.*",
+        "operations[].teamId"
+      ],
+      "owner": "observability",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/observability.ts"
+      },
+      "evidence": "apps/plane/src/observabilityOperations.e2e.test.ts asserts the real response shape, submitter identity, latency, redacted targets and scoped key-name visibility through the management API"
     }
   ]
 }

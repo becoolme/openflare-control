@@ -44,6 +44,10 @@ services:
     build:
       cache_from: ['type=gha,scope=aio-backup-runner']
       cache_to: ['type=gha,scope=aio-backup-runner,mode=max,ignore-error=true']
+  git-runner:
+    build:
+      cache_from: ['type=gha,scope=aio-git-runner']
+      cache_to: ['type=gha,scope=aio-git-runner,mode=min,ignore-error=true']
   of-host:
     build:
       cache_from: ['type=gha,scope=aio-of-host']

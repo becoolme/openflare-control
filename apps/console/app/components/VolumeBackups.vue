@@ -137,22 +137,36 @@ async function runNow(v: BackupableVolume) {
 }
 
 // ---- history ----
-const historyFor = ref<BackupableVolume | null>(null)
+const historyFor = shallowRef<BackupableVolume | null>(null)
 const history = ref<VolumeBackup[] | null>(null)
 const historyError = ref<string | null>(null)
-async function openHistory(v: BackupableVolume) {
+let historySeq = 0
+function closeHistory() {
+  ++historySeq
+  historyFor.value = null
+}
+function historyRequestCurrent(volumeId: string, seq: number) {
+  return seq === historySeq && historyFor.value?.volumeId === volumeId
+}
+async function fetchHistory(volumeId: string, seq: number) {
+  try {
+    const res = await consoleApi<{ backups: VolumeBackup[] }>(
+      `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}/history`
+    )
+    if (historyRequestCurrent(volumeId, seq)) history.value = res.backups
+  } catch (e) {
+    if (historyRequestCurrent(volumeId, seq))
+      historyError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+function openHistory(v: BackupableVolume) {
+  const volumeId = v.volumeId
+  const seq = ++historySeq
   historyFor.value = v
   history.value = null
   historyError.value = null
   protectError.value = null
-  try {
-    const res = await consoleApi<{ backups: VolumeBackup[] }>(
-      `/api/v1/backups/volumes/${encodeURIComponent(v.volumeId)}/history`
-    )
-    if (historyFor.value === v) history.value = res.backups
-  } catch (e) {
-    if (historyFor.value === v) historyError.value = e instanceof Error ? e.message : String(e)
-  }
+  void fetchHistory(volumeId, seq)
 }
 
 // ---- protection ----
@@ -457,7 +471,7 @@ async function toggleProtected(b: VolumeBackup) {
     :open="historyFor"
     label="Backup history"
     width="min(820px, 100%)"
-    @close="historyFor = null"
+    @close="closeHistory"
   >
     <template #title>History · {{ historyFor?.containerName }}/{{ historyFor?.name }}</template>
     <div class="dlg-body vb-history" data-history>
@@ -467,8 +481,10 @@ async function toggleProtected(b: VolumeBackup) {
       <p v-if="protectError" role="alert" style="color: var(--err); margin: 0">{{
         protectError
       }}</p>
-      <p v-if="!history" class="muted" style="margin: 0">Loading…</p>
-      <p v-else-if="history.length === 0" class="muted" style="margin: 0">No backups yet.</p>
+      <p v-if="!history && !historyError" class="muted" style="margin: 0">Loading…</p>
+      <p v-else-if="history && history.length === 0" class="muted" style="margin: 0"
+        >No backups yet.</p
+      >
       <div v-for="b in history ?? []" :key="b.id" class="vb-entry" :data-backup="b.id">
         <div class="vb-entry-h">
           <span class="st" :class="backupStatusTone(b.status)" style="font-size: 12.5px"

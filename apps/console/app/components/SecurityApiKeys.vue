@@ -38,6 +38,7 @@ const RESOURCE_SCOPES = [
   'queues',
   'projects',
   'notifications',
+  'observability',
 ] as const
 
 const keys = ref<MemberApiKey[]>([])

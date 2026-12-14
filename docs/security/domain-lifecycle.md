@@ -28,6 +28,11 @@ There are two kinds of claim:
   inserted `PENDING` with a per-claim `_openflare.<host>` TXT token that is
   valid for 24h. They become `VERIFIED` only through the verify endpoint.
 
+R2 public bucket claims recorded before custom names required proof are
+reconciled by a control-plane sweep. Any non-automatic claim still marked as
+platform-managed is returned to `PENDING`/`CUSTOM` with a fresh TXT challenge,
+and the affected cell is republished in the same transaction.
+
 Only `VERIFIED` and `route_enabled` rows reach a cell's signed snapshot or the
 edge route index.
 

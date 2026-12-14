@@ -8,6 +8,8 @@ import {
   redactedLogTail,
   hasControlCharacters,
   chownTree,
+  FileSystemSpaceUsageTracker,
+  sampleFileSystemSpace,
 } from 'openflare-runner-core'
 import { isAbsolute } from 'node:path'
 import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
@@ -15,6 +17,7 @@ import {
   DEFAULT_WORKSPACE_LIMIT_BYTES,
   measureWorkspaceUsage,
   workspaceBudgetFailure,
+  workspaceUsageWithFileSystemSpace,
   WorkspaceBudgetWatcher,
   WORKSPACE_MONITOR_INTERVAL_MS,
 } from './workspaceBudget.mjs'
@@ -384,7 +387,7 @@ export function buildWorkspaceBudget(spec) {
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, workspaceMonitorIntervalMs?: number }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace, workspaceMonitorIntervalMs?: number }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -395,6 +398,7 @@ export class DockerBuildExecutor {
     this.hostEnv = options.hostEnv
     this.chown = options.chown ?? chownTree
     this.measureWorkspace = options.measureWorkspace ?? measureWorkspaceUsage
+    this.sampleFilesystem = options.sampleFilesystem ?? sampleFileSystemSpace
     this.workspaceMonitorIntervalMs =
       options.workspaceMonitorIntervalMs ?? WORKSPACE_MONITOR_INTERVAL_MS
   }
@@ -463,6 +467,81 @@ export class DockerBuildExecutor {
   }
 
   /**
+   * Sample filesystem-level free-space counters for the workspace filesystem. This is
+   * part of the enforcement boundary, so unsupported or unreadable counters
+   * fail the build closed rather than silently re-enabling the gap they close.
+   *
+   * @param {readonly string[]} roots
+   * @returns {Promise<import('openflare-runner-core').FileSystemSpace>}
+   */
+  async measureFilesystem(roots) {
+    try {
+      return await this.sampleFilesystem(roots)
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build workspace filesystem usage could not be measured',
+        { cause, step: 'build' }
+      )
+    }
+  }
+
+  /**
+   * Measure visible workspace usage first and filesystem free space
+   * immediately after it. That order reduces the rename race in the sampling
+   * itself: bytes written to an unlinked-but-open file before or during the
+   * walk are still charged in the later kernel counters.
+   *
+   * The returned filesystem sample is exposed so the executor can retain the
+   * pre-write baseline. When no tracker is supplied the usage delta is zero
+   * and the absolute free-space floor is the filesystem preflight check.
+   *
+   * @param {readonly string[]} roots
+   * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
+   * @param {FileSystemSpaceUsageTracker | null} [usageTracker]
+   * @param {{ bytes: number, entries: number } | null} [baselineVisible] visible usage captured with the filesystem baseline
+   * @returns {Promise<{ usage: import('./workspaceBudget.mjs').WorkspaceUsage, filesystem: import('openflare-runner-core').FileSystemSpace | null }>}
+   */
+  async measureBudgetWithFileSystemSpace(
+    roots,
+    limits,
+    usageTracker = null,
+    baselineVisible = null
+  ) {
+    const visible = await this.measureBudget(roots, limits)
+    if (visible.exceeded !== null) return { usage: visible, filesystem: null }
+    const filesystem = await this.measureFilesystem(roots)
+    if (filesystem.filesystems !== 1) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build workspace filesystem usage could not be measured',
+        { step: 'build' }
+      )
+    }
+    /** @type {import('openflare-runner-core').FileSystemSpaceUsage} */
+    let filesystemUsage
+    try {
+      filesystemUsage = usageTracker?.observe(filesystem) ?? { usedBytes: 0, usedInodes: null }
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build workspace filesystem usage could not be measured',
+        { cause, step: 'build' }
+      )
+    }
+    return {
+      usage: workspaceUsageWithFileSystemSpace(
+        visible,
+        filesystemUsage,
+        filesystem,
+        limits,
+        baselineVisible
+      ),
+      filesystem,
+    }
+  }
+
+  /**
    * Stop the untrusted container once its workspace crosses the budget. The
    * `docker run` client then exits; the typed limit failure is raised by
    * `execute` after the watcher state and final measurement are known.
@@ -470,21 +549,52 @@ export class DockerBuildExecutor {
    * @param {string} containerName
    */
   async killBuildContainer(containerName) {
+    const missing = /no such container|not found/i
+    let stopNeeded = false
     try {
-      await this.runDocker(['kill', containerName], 15_000)
+      const killed = await this.runDocker(['kill', containerName], 15_000)
+      if (missing.test(killed.stderr)) return
+      stopNeeded = killed.code !== 0 || killed.timedOut || killed.aborted
     } catch {
-      // A container that already exited is the expected benign case. The
-      // unconditional cleanup below still reconciles container and network.
+      stopNeeded = true
     }
+    if (!stopNeeded) return
+    /** @type {unknown} */
+    let lastError = null
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const removed = await this.runDocker(['rm', '--force', containerName], 15_000)
+        if (
+          (removed.code === 0 && !removed.timedOut && !removed.aborted) ||
+          missing.test(removed.stderr)
+        ) {
+          return
+        }
+        lastError = new Error('docker rm --force did not stop the build container')
+      } catch (error) {
+        lastError = error
+      }
+    }
+    throw new RunnerError(
+      'BUILD_INFRASTRUCTURE_FAILED',
+      'build container could not be stopped after workspace enforcement',
+      { cause: lastError, step: 'build' }
+    )
   }
 
   /**
-   * @param {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown }} watch
+   * @param {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown, actionError?: unknown }} watch
    * @param {import('./workspaceBudget.mjs').WorkspaceBudgetLimits} limits
    * @returns {RunnerError | null}
    */
   budgetFailureFrom(watch, limits) {
-    if (watch.breach) return workspaceBudgetFailure(watch.breach, limits)
+    if (watch.actionError !== null && watch.actionError !== undefined) {
+      return new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build container could not be stopped after workspace enforcement',
+        { cause: watch.actionError, step: 'build' }
+      )
+    }
     if (watch.measurementError) {
       return new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
@@ -492,6 +602,7 @@ export class DockerBuildExecutor {
         { cause: watch.measurementError, step: 'build' }
       )
     }
+    if (watch.breach) return workspaceBudgetFailure(watch.breach, limits)
     return null
   }
 
@@ -527,8 +638,8 @@ export class DockerBuildExecutor {
     // (for example a pathological repository) must not proceed to a build that
     // can write even more.
     const budget = buildWorkspaceBudget(spec)
-    const baseline = await this.measureBudget(budget.roots, budget.limits)
-    if (baseline.exceeded) throw workspaceBudgetFailure(baseline, budget.limits)
+    const preflight = await this.measureBudgetWithFileSystemSpace(budget.roots, budget.limits)
+    if (preflight.usage.exceeded) throw workspaceBudgetFailure(preflight.usage, budget.limits)
     /** @type {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean } | null} */
     let outcome = null
     /** @type {unknown} */
@@ -591,15 +702,54 @@ export class DockerBuildExecutor {
         )
       }
 
+      // Rebase the filesystem counters immediately before the untrusted
+      // writer starts. The first preflight keeps an already-over-budget clone
+      // from creating Docker resources; this second sample minimises trusted
+      // setup noise inside the allocation window without allowing the
+      // untrusted container to start when the safety margin is gone.
+      const baselineMeasurement = await this.measureBudgetWithFileSystemSpace(
+        budget.roots,
+        budget.limits
+      )
+      if (baselineMeasurement.usage.exceeded) {
+        throw workspaceBudgetFailure(baselineMeasurement.usage, budget.limits)
+      }
+      if (baselineMeasurement.filesystem === null) {
+        throw new RunnerError(
+          'BUILD_INFRASTRUCTURE_FAILED',
+          'build workspace filesystem usage could not be measured',
+          { step: 'build' }
+        )
+      }
+      const filesystemUsageTracker = new FileSystemSpaceUsageTracker(baselineMeasurement.filesystem)
+      // Filesystem deltas begin after the clone and context pack, while the
+      // workspace budget is a total per-job budget. Carry the baseline's
+      // visible usage into the filesystem-accounted total so a build cannot
+      // spend the same budget once in checked-out content and again in writes
+      // hidden from the directory walk.
+      const baselineVisible = {
+        bytes: baselineMeasurement.usage.bytes,
+        entries: baselineMeasurement.usage.entries,
+      }
+      const measureWithFileSystemSpace = async () =>
+        (
+          await this.measureBudgetWithFileSystemSpace(
+            budget.roots,
+            budget.limits,
+            filesystemUsageTracker,
+            baselineVisible
+          )
+        ).usage
+
       let result
       const watcher = new WorkspaceBudgetWatcher({
         roots: budget.roots,
         limits: budget.limits,
         intervalMs: this.workspaceMonitorIntervalMs,
-        measure: this.measureWorkspace,
+        measure: measureWithFileSystemSpace,
         onExceeded: () => this.killBuildContainer(spec.containerName),
       }).start()
-      /** @type {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown } | null} */
+      /** @type {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown, actionError: unknown } | null} */
       let watch = null
       try {
         result = await this.runDocker(runArgs, this.resources.timeoutMs, request.signal, {
@@ -619,10 +769,12 @@ export class DockerBuildExecutor {
       if (privateOutput) result = maskBuildOutput(result, env)
       // A breach the sampler saw kills the container, but a build can also
       // finish (or be killed) before the next sample. The final measurement
-      // rejects every allocation the polling loop did not observe.
+      // rejects visible allocation the polling loop did not observe plus any
+      // filesystem allocation still charged at that point; transient writes
+      // already released by container exit are why the live watcher is primary.
       const watchedFailure = this.budgetFailureFrom(watch, budget.limits)
       if (watchedFailure) throw watchedFailure
-      const finalUsage = await this.measureBudget(budget.roots, budget.limits)
+      const finalUsage = await measureWithFileSystemSpace()
       if (finalUsage.exceeded) throw workspaceBudgetFailure(finalUsage, budget.limits)
       if (result.aborted) {
         throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {

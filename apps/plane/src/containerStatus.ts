@@ -15,7 +15,7 @@ import type { PoolClient } from 'pg'
 import { type AdminDeps, type Row, rows } from './admin/context.js'
 import {
   CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
-  CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+  CONTAINER_MIGRATION_TARGET_EVIDENCE_STATES,
 } from './containerMigrationShadow.js'
 
 type Db = AdminDeps | PoolClient
@@ -107,9 +107,10 @@ export async function storeContainerStatus(
     )
     // Only containers this cell owns, under the tenant the runner names. A
     // migration target shadow is owned by the target for status evidence even
-    // though the canonical placement row still names the source cell; the
-    // retained stopped source shadow likewise remains owned by the source
-    // until its cleanup projection is minted. A soft-deleted container still
+    // though the canonical placement row still names the source cell; during
+    // rollback that target evidence remains owned until the shadow is proven
+    // gone. The retained stopped source shadow likewise remains owned by the
+    // source until its cleanup projection is minted. A soft-deleted container still
     // counts until its runner stops reporting it.
     const ids = [...new Set(push.containers.map((c) => c.containerId))]
     const owned = ids.length
@@ -136,7 +137,7 @@ export async function storeContainerStatus(
           [
             cellId,
             ids,
-            [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES],
+            [...CONTAINER_MIGRATION_TARGET_EVIDENCE_STATES],
             [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES],
           ]
         )

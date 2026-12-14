@@ -1,0 +1,176 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import OperationsExplorer from '~/components/observability/OperationsExplorer.vue'
+
+enableAutoUnmount(afterEach)
+vi.stubGlobal('computed', computed)
+vi.stubGlobal('ref', ref)
+vi.stubGlobal('watch', watch)
+vi.stubGlobal('reactive', reactive)
+vi.stubGlobal('onMounted', onMounted)
+vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
+
+const api = vi.fn()
+const push = vi.fn()
+const route = reactive({
+  path: '/observability/operations',
+  query: {},
+  fullPath: '/observability/operations',
+})
+vi.stubGlobal('consoleApi', api)
+vi.stubGlobal('useRoute', () => route)
+vi.stubGlobal('useRouter', () => ({
+  push,
+  resolve: (value: { fullPath?: string }) => ({ fullPath: value.fullPath ?? '' }),
+}))
+vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
+
+const stubs = {
+  UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
+  UiBadge: { template: '<span><slot /></span>' },
+  UiSelect: { template: '<select v-bind="$attrs"><slot /></select>' },
+  UiIcon: { template: '<i />' },
+}
+
+async function flush() {
+  for (let index = 0; index < 12; index++) await Promise.resolve()
+  await nextTick()
+}
+
+function row(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'op-1',
+    cellId: 'cell-a',
+    teamId: 'team-1',
+    resource: { type: 'kv', id: 'ns-1', name: 'cache' },
+    kind: 'KV_PUT',
+    status: 'DONE',
+    error: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    finishedAt: '2026-01-01T00:00:00.042Z',
+    expiresAt: null,
+    latencyMs: 42,
+    submitter: { kind: 'api_key', id: 'abc123', label: 'deploy key' },
+    target: { key: 'customer:42' },
+    ...overrides,
+  }
+}
+
+function mountExplorer() {
+  return mount(OperationsExplorer, { global: { components: stubs } })
+}
+
+describe('observability operations explorer', () => {
+  beforeEach(() => {
+    route.query = {}
+    api.mockReset()
+    push.mockReset().mockResolvedValue(undefined)
+    api.mockResolvedValue({ operations: [], nextCursor: null, hasMore: false })
+  })
+
+  it('passes URL filters and the active team to the operations API', async () => {
+    route.query = {
+      resource: 'kv',
+      kind: 'KV_PUT',
+      status: 'FAILED',
+      apiKey: 'deploy',
+      cell: 'cell-a',
+      since: '1767225600000',
+      until: '1767229200000',
+    }
+    mountExplorer()
+    await flush()
+    const path = String(api.mock.calls[0]?.[0] ?? '')
+    expect(path).toContain('/api/v1/observability/operations?')
+    for (const part of [
+      'team=team-1',
+      'resource=kv',
+      'kind=KV_PUT',
+      'status=FAILED',
+      'apiKey=deploy',
+      'cell=cell-a',
+      'since=1767225600000',
+      'until=1767229200000',
+      'limit=100',
+    ]) {
+      expect(path).toContain(part)
+    }
+  })
+
+  it('renders operation identity, latency and target without inventing payload details', async () => {
+    api.mockResolvedValue({
+      operations: [row()],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('KV_PUT')
+    expect(wrapper.text()).toContain('DONE')
+    expect(wrapper.text()).toContain('42 ms')
+    expect(wrapper.text()).toContain('customer:42')
+    expect(wrapper.text()).toContain('deploy key')
+    expect(wrapper.text()).toContain('team-1')
+    expect(wrapper.text()).toContain('Payload values and SQL text are never shown')
+  })
+
+  it('ignores stale responses when filters change before the first request finishes', async () => {
+    let resolveFirst: ((value: unknown) => void) | undefined
+    let resolveSecond: ((value: unknown) => void) | undefined
+    api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+    const wrapper = mountExplorer()
+    await flush()
+    expect(api).toHaveBeenCalledTimes(1)
+
+    api.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve
+        })
+    )
+    route.query = { resource: 'kv' }
+    await flush()
+    expect(api).toHaveBeenCalledTimes(2)
+
+    resolveSecond?.({
+      operations: [row({ target: { key: 'newest-key' } })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await flush()
+    expect(wrapper.text()).toContain('newest-key')
+
+    resolveFirst?.({
+      operations: [row({ target: { key: 'stale-key' } })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await flush()
+    expect(wrapper.text()).toContain('newest-key')
+    expect(wrapper.text()).not.toContain('stale-key')
+  })
+
+  it('uses cursor pagination when loading older operations', async () => {
+    api
+      .mockResolvedValueOnce({ operations: [row()], nextCursor: '123:op-1', hasMore: true })
+      .mockResolvedValueOnce({
+        operations: [row({ id: 'op-2', kind: 'KV_GET', target: { key: 'older' } })],
+        nextCursor: null,
+        hasMore: false,
+      })
+    const wrapper = mountExplorer()
+    await flush()
+    const older = wrapper.findAll('button').find((button) => button.text() === 'Load older')
+    expect(older).toBeDefined()
+    await older!.trigger('click')
+    await flush()
+    expect(String(api.mock.calls[1]?.[0] ?? '')).toContain('before=123%3Aop-1')
+    expect(wrapper.text()).toContain('older')
+  })
+})

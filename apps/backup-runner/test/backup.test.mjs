@@ -24,6 +24,7 @@ import {
   isExecutableJob,
   packEncrypted,
   packPlaintext,
+  shareArtifactWithReader,
   sweepRetention,
   sweepStale,
   tarSourceArgs,
@@ -487,6 +488,39 @@ test('packing creates the artifact mode 0600 even under a permissive umask', asy
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('a finished artifact is shared with the reader group only, never with others', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-share-'))
+  try {
+    const src = join(dir, 'state')
+    await mkdir(src, { recursive: true })
+    await writeFile(join(src, '.env'), 'PLANE_SECRETS_KEY=topsecret\n')
+    const out = join(dir, 'plain.tar.gz')
+    await packPlaintext({ sources: [{ parent: dir, base: 'state', name: 'state' }], output: out })
+
+    // No reader group configured: the artifact stays private to the runner.
+    await shareArtifactWithReader(out, null)
+    assert.equal((await stat(out)).mode & 0o777, 0o600)
+
+    // The plane's group gains read and nothing else; other users stay out.
+    const gid = process.getgid()
+    await shareArtifactWithReader(out, gid)
+    const shared = await stat(out)
+    assert.equal(shared.mode & 0o777, 0o640)
+    assert.equal(shared.gid, gid)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('BACKUP_ARTIFACT_GID is optional and validated', () => {
+  const base = { BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'pw' }
+  assert.equal(loadConfig(base).artifactGid, null)
+  assert.equal(loadConfig({ ...base, BACKUP_ARTIFACT_GID: '' }).artifactGid, null)
+  assert.equal(loadConfig({ ...base, BACKUP_ARTIFACT_GID: '1000' }).artifactGid, 1000)
+  assert.throws(() => loadConfig({ ...base, BACKUP_ARTIFACT_GID: '-1' }), /BACKUP_ARTIFACT_GID/)
+  assert.throws(() => loadConfig({ ...base, BACKUP_ARTIFACT_GID: 'node' }), /BACKUP_ARTIFACT_GID/)
 })
 
 test('packEncrypted pipes tar straight into age with every recipient', async () => {

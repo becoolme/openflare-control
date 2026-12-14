@@ -7,6 +7,7 @@ import {
   onUnmounted,
   reactive,
   ref,
+  shallowRef,
   watch,
   type Ref,
 } from 'vue'
@@ -247,6 +248,7 @@ beforeEach(() => {
   for (const [name, value] of Object.entries({
     computed,
     ref,
+    shallowRef,
     watch,
     reactive,
     onMounted,
@@ -262,7 +264,7 @@ beforeEach(() => {
     // Resolves through the api mock like the real composable resolves
     // through consoleApi; refresh re-runs the fetcher.
     useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
-      const data = ref<unknown>(null)
+      const data = shallowRef<unknown>(null)
       const error = ref<Error | null>(null)
       const refresh = async () => {
         try {
@@ -293,6 +295,36 @@ const listing = (
   volumes,
   readiness,
 })
+
+type Deferred<T> = {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (reason?: unknown) => void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function clickHistory(w: ReturnType<typeof mountIt>, volumeId: string) {
+  await w
+    .get(`[data-volume="${volumeId}"]`)
+    .findAll('button')
+    .find((b) => b.text() === 'History')!
+    .trigger('click')
+  await flushPromises()
+}
+
+async function closeHistory(w: ReturnType<typeof mountIt>) {
+  await w.get('.dlg-backdrop').trigger('click')
+  await flushPromises()
+}
 
 describe('Backups → Apps', () => {
   it('lists volumes with policy, capability, deleted label and failure code', async () => {
@@ -454,24 +486,107 @@ describe('Backups → Apps', () => {
     expect(failed.text()).not.toContain('Copy prepare command')
   })
 
-  it('protects and unprotects a successful backup from retention', async () => {
+  it('keeps only the latest history response when switching volumes rapidly', async () => {
+    const requests: Array<{
+      volumeId: string
+      response: Deferred<{ backups: VolumeBackup[] }>
+    }> = []
+    api.mockImplementation((path: string) => {
+      if (path.endsWith('/history')) {
+        const response = deferred<{ backups: VolumeBackup[] }>()
+        requests.push({ volumeId: decodeURIComponent(path.split('/').at(-2)!), response })
+        return response.promise
+      }
+      return Promise.resolve(
+        listing([
+          volume({ volumeId: 'vol_a', containerName: 'db', name: 'data' }),
+          volume({ volumeId: 'vol_b', containerName: 'web', name: 'assets' }),
+        ])
+      )
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+
+    await clickHistory(w, 'vol_a')
+    await closeHistory(w)
+    await clickHistory(w, 'vol_b')
+    await closeHistory(w)
+    await clickHistory(w, 'vol_a')
+    expect(requests.map((r) => r.volumeId)).toEqual(['vol_a', 'vol_b', 'vol_a'])
+
+    requests[2]!.response.resolve({
+      backups: [backup({ id: 'vbk_a_latest', volumeId: 'vol_a' })],
+    })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_a_latest"]').exists()).toBe(true)
+
+    requests[0]!.response.resolve({ backups: [backup({ id: 'vbk_a_stale', volumeId: 'vol_a' })] })
+    requests[1]!.response.resolve({ backups: [backup({ id: 'vbk_b_stale', volumeId: 'vol_b' })] })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_a_latest"]').exists()).toBe(true)
+    expect(w.find('[data-backup="vbk_a_stale"]').exists()).toBe(false)
+    expect(w.find('[data-backup="vbk_b_stale"]').exists()).toBe(false)
+  })
+
+  it('invalidates a pending history response when the dialog closes', async () => {
+    const requests: Array<Deferred<{ backups: VolumeBackup[] }>> = []
+    api.mockImplementation((path: string) => {
+      if (path.endsWith('/history')) {
+        const response = deferred<{ backups: VolumeBackup[] }>()
+        requests.push(response)
+        return response.promise
+      }
+      return Promise.resolve(listing([volume()]))
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+
+    await clickHistory(w, 'vol_pg')
+    expect(w.find('[data-history]').exists()).toBe(true)
+    await closeHistory(w)
+    expect(w.find('[data-history]').exists()).toBe(false)
+
+    await clickHistory(w, 'vol_pg')
+    expect(requests).toHaveLength(2)
+    requests[0]!.reject(new Error('stale history failure'))
+    await flushPromises()
+    expect(w.get('[data-history]').text()).not.toContain('stale history failure')
+    expect(w.get('[data-history]').text()).toContain('Loading…')
+
+    requests[1]!.resolve({ backups: [backup({ id: 'vbk_fresh' })] })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_fresh"]').exists()).toBe(true)
+  })
+
+  it('shows a history network error for the current request', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/history')) throw new Error('history service unavailable')
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await clickHistory(w, 'vol_pg')
+    expect(w.get('[data-history]').text()).toContain('history service unavailable')
+    expect(w.get('[data-history]').text()).not.toContain('Loading…')
+  })
+
+  it('protects and unprotects a backup, refreshing the volume list each time', async () => {
     let protectedFlag = false
-    api.mockImplementation(async (path: string, opts?: { method?: string }) => {
+    let listRequests = 0
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
       if (path.endsWith('/history'))
         return { backups: [backup({ id: 'vbk_2', protected: protectedFlag })] }
       if (path.endsWith('/protection')) {
         protectedFlag = JSON.parse(opts!.body!).protected
         return { backup: backup({ id: 'vbk_2', protected: protectedFlag }) }
       }
+      if (path === '/api/v1/backups/volumes') listRequests += 1
       return listing([volume()])
     })
     const w = mountIt(VolumeBackups)
     await flushPromises()
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'History')!
-      .trigger('click')
-    await flushPromises()
+    expect(listRequests).toBe(1)
+    await clickHistory(w, 'vol_pg')
     let entry = w.get('[data-backup="vbk_2"]')
     expect(entry.find('[data-protected]').exists()).toBe(false)
     await entry
@@ -483,9 +598,24 @@ describe('Backups → Apps', () => {
       '/api/v1/backups/volumes/vol_pg/backups/vbk_2/protection',
       expect.objectContaining({ method: 'PUT', body: JSON.stringify({ protected: true }) })
     )
+    expect(listRequests).toBe(2)
     entry = w.get('[data-backup="vbk_2"]')
     expect(entry.find('[data-protected]').exists()).toBe(true)
     expect(entry.text()).toContain('Unprotect')
+
+    await entry
+      .findAll('button')
+      .find((b) => b.text() === 'Unprotect')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_2/protection',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ protected: false }) })
+    )
+    expect(listRequests).toBe(3)
+    entry = w.get('[data-backup="vbk_2"]')
+    expect(entry.find('[data-protected]').exists()).toBe(false)
+    expect(entry.text()).toContain('Protect from retention')
   })
 })
 

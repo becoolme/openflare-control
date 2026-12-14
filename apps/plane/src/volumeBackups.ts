@@ -18,6 +18,7 @@ import type { SecretsCipher } from './secretsCipher.js'
 
 export const VOLUME_BACKUP_OP_KIND = 'CONTAINER_VOLUME_BACKUP'
 export const VOLUME_BACKUP_CAPABILITY = 'containerVolumeBackup'
+export const VOLUME_BACKUP_STOPPED_CAPABILITY = 'containerStoppedVolumeArchive'
 export const VOLUME_BACKUP_OP_TTL_MS = 6 * 60 * 60_000
 export const VOLUME_BACKUP_PART_URL_TTL_SEC = 15 * 60
 export const VOLUME_BACKUP_DOWNLOAD_URL_TTL_SEC = 60 * 60
@@ -222,6 +223,7 @@ export function mapPolicy(r: Row) {
 export type MintFailure =
   | 'OF_VOLUME_BACKUP_BUSY'
   | 'OF_VOLUME_BACKUP_UNSUPPORTED'
+  | 'OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED'
   | 'OF_VOLUME_BACKUP_NO_ENCRYPTION'
   | 'OF_VOLUME_BACKUP_NO_DESTINATION'
   | 'OF_VOLUME_BACKUP_NOT_MOUNTED'
@@ -243,6 +245,7 @@ export interface VolumeContext {
   name: string
   size_gb: number
   container_name: string
+  container_status: string
   template_id: string | null
   mount_path: string | null
   capabilities: Record<string, unknown> | null
@@ -252,7 +255,8 @@ export interface VolumeContext {
 export async function loadLiveVolume(db: Db, volumeId: string): Promise<VolumeContext | null> {
   const { rows } = await db.query(
     `select v.volume_id, v.team_id, v.cluster_id, v.container_id, v.name, v.size_gb,
-            c.name as container_name, c.template_id, d.spec, cl.capabilities
+            c.name as container_name, c.status as container_status, c.template_id,
+            d.spec, cl.capabilities
        from plane_container_volumes v
        join plane_containers c on c.container_id=v.container_id and c.deleted_at is null
        left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
@@ -271,6 +275,7 @@ export async function loadLiveVolume(db: Db, volumeId: string): Promise<VolumeCo
     name: String(r.name),
     size_gb: Number(r.size_gb),
     container_name: String(r.container_name),
+    container_status: String(r.container_status),
     template_id: r.template_id ? String(r.template_id) : null,
     mount_path: spec?.volumes?.find((m) => m.name === r.name)?.mountPath ?? null,
     capabilities: (r.capabilities as Record<string, unknown> | null) ?? null,
@@ -305,6 +310,16 @@ export async function mintVolumeBackup(
     throw new VolumeBackupRefused(
       `Cell ${volume.cluster_id} lacks capability: ${VOLUME_BACKUP_CAPABILITY}`,
       'OF_VOLUME_BACKUP_UNSUPPORTED'
+    )
+  }
+  if (
+    volume.container_status === 'STOPPED' &&
+    volume.capabilities?.[VOLUME_BACKUP_STOPPED_CAPABILITY] !== true
+  ) {
+    throw new VolumeBackupRefused(
+      `Cell ${volume.cluster_id} does not support volume backups of stopped containers ` +
+        `(missing capability: ${VOLUME_BACKUP_STOPPED_CAPABILITY})`,
+      'OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED'
     )
   }
   const recipients = deps.backupAgeRecipients ?? []
@@ -530,7 +545,7 @@ export async function expireStuckVolumeBackups(deps: VolumeBackupDeps): Promise<
   )
   for (const row of rows as Row[]) {
     await deps.pool.query(
-      `update plane_cell_ops set status='EXPIRED', error='volume backup expired'
+      `update plane_cell_ops set status='EXPIRED', error='volume backup expired', finished_at=clock_timestamp()
         where id=$1 and status='PENDING'`,
       [row.op_id]
     )

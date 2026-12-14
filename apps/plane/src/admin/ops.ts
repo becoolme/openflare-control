@@ -2,7 +2,17 @@ import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, databaseId, mapOp, opExpiresAt, parse, readJson, rows } from './context.js'
+import {
+  type AdminDeps,
+  databaseId,
+  mapOp,
+  opExpiresAt,
+  opSubmitter,
+  opSubmitterValues,
+  parse,
+  readJson,
+  rows,
+} from './context.js'
 import { filterOpsForApiKey, requireApiKeyOp, reauthorizeApiKeyAfterWait } from './apiKeys.js'
 
 const expires = opExpiresAt
@@ -88,15 +98,24 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     )
     const [db] = await rows(
       deps,
-      'select 1 from plane_d1_databases where database_id=$1 and cluster_id=$2',
+      'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
       [body.databaseId, cell]
     )
     if (!db) throw new OfControlError(404, 'D1 database not found')
     const id = randomUUID()
     await deps.pool.query(
-      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-       values ($1,$2,$3,$4,$5,to_timestamp($6::double precision))`,
-      [id, cell, body.databaseId, body.kind, body.payload, body.expiresAt ?? null]
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+       values ($1,$2,$3,$4,$5,to_timestamp($6::double precision),$7,$8,$9,$10)`,
+      [
+        id,
+        cell,
+        body.databaseId,
+        body.kind,
+        body.payload,
+        body.expiresAt ?? null,
+        db.team_id,
+        ...opSubmitterValues(opSubmitter(c)),
+      ]
     )
     const [op] = await rows(deps, 'select seq from plane_d1_ops where id=$1', [id])
     return c.json({ data: { id, seq: Number(op!.seq), channel: 'd1' } }, 201)

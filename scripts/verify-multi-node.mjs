@@ -35,8 +35,9 @@
 //      never acks, while its last snapshot keeps serving (fail-closed,
 //      never black-holed).
 //   6. DEAD CELL: stopping the cell-b stack turns tenant traffic into a
-//      prompt 502 through the router (never a silent hang), the plane's
-//      metrics read-path flips the cell back to the no-report fallback
+//      prompt dead-upstream answer through the router (502, or 503 +
+//      Retry-After once a configured hold expires; never a silent hang),
+//      the plane's metrics read-path flips the cell back to the no-report fallback
 //      once its reports stop, and a later restart rejoins WITHOUT
 //      re-enrollment — persisted token/configs converge the cell again.
 //
@@ -64,6 +65,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
+import { isDeadUpstream } from './verify-multi-cell-routing.mjs'
 
 const PLANE = process.env.E2E_PLANE_URL ?? 'http://127.0.0.1:8787'
 const INGRESS = process.env.E2E_INGRESS_URL ?? 'http://127.0.0.1:8080'
@@ -150,7 +152,12 @@ const probe = (base, host) =>
       let body = ''
       res.on('data', (c) => (body += c))
       res.on('end', () =>
-        resolve({ status: res.statusCode, body, elapsedMs: Date.now() - started })
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body,
+          elapsedMs: Date.now() - started,
+        })
       )
     })
     req.setTimeout(10_000, () => req.destroy(new Error('probe timed out — black-hole behavior')))
@@ -548,27 +555,31 @@ console.log('multi-node: cell heartbeat surfacing in the plane API (source=runti
 console.log('multi-node: killing the enrolled cell stack')
 compose(['stop', 'cell-controller-b', 'plane-loopback-b', 'of-host-b'])
 // Tenant traffic: the route is still indexed but the upstream is dead —
-// the router must answer 502 promptly, never hang. The probe itself carries
-// a 10s client timeout: reaching a verdict at all IS the no-black-hole proof.
-let dead502
+// the router must answer promptly, never hang: 502 without an upstream
+// hold, or the expired hold's 503 + Retry-After when EDGE_UPSTREAM_HOLD_MS
+// is set (the release matrix pins it to 2s). The probe itself carries a 10s
+// client timeout: reaching a verdict at all IS the no-black-hole proof.
+let deadAnswer
 await waitFor(
   async () => {
     const res = await throughCellRouter(hostB)
-    dead502 = res
-    return res.status === 502
+    deadAnswer = res
+    return isDeadUpstream(res)
   },
-  'dead cell surfaces as 502 through the router',
+  'dead cell surfaces as a dead upstream through the router',
   60_000
 )
 assert.ok(
-  dead502.elapsedMs < 10_000,
-  `502 must be prompt, not a timeout approximation (${dead502.elapsedMs}ms)`
+  deadAnswer.elapsedMs < 10_000,
+  `dead-upstream answer must be prompt, not a timeout approximation (${deadAnswer.elapsedMs}ms)`
 )
 // Meanwhile the local cell is entirely unaffected.
 const aliveA = await throughCellRouter(hostA)
 assert.equal(aliveA.status, 200, 'local cell unaffected by cell-b death')
 assert.equal(aliveA.body, 'mn:cell-a-canary')
-console.log('multi-node: dead cell fails fast (502) at the edge — no black-holing, no blast radius')
+console.log(
+  `multi-node: dead cell fails fast (${deadAnswer.status}) at the edge — no black-holing, no blast radius`
+)
 
 // Plane-side surfacing: once reports stop, the metrics read-path flips the
 // cell back to the no-report fallback instead of presenting stale data as

@@ -1072,6 +1072,19 @@ create table if not exists plane_cell_ops (
 );
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
 
+-- Management-operation observability attribution and completion timing. These
+-- columns are deliberately nullable: rows minted before this migration have no
+-- trustworthy historical principal or completion timestamp.
+alter table plane_cell_ops add column if not exists team_id text;
+alter table plane_cell_ops add column if not exists submitter_kind text;
+alter table plane_cell_ops add column if not exists submitter_id text;
+alter table plane_cell_ops add column if not exists submitter_label text;
+alter table plane_cell_ops add column if not exists finished_at timestamptz;
+create index if not exists plane_cell_ops_observability
+  on plane_cell_ops (created_at desc, id desc);
+create index if not exists plane_cell_ops_team_created
+  on plane_cell_ops (team_id, created_at desc, id desc) where team_id is not null;
+
 -- Browser Run quick-action output bytes live outside result jsonb. Metadata
 -- is op-scoped and cascades with the op row; the byte object lifecycle is the
 -- artifact store's prune scan, keyed by (cell, op, sha256).
@@ -1328,6 +1341,18 @@ create table if not exists plane_d1_ops (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
+
+-- Same observability provenance as plane_cell_ops. D1 uses its own legacy op
+-- channel, but the management activity view must treat both channels alike.
+alter table plane_d1_ops add column if not exists team_id text;
+alter table plane_d1_ops add column if not exists submitter_kind text;
+alter table plane_d1_ops add column if not exists submitter_id text;
+alter table plane_d1_ops add column if not exists submitter_label text;
+alter table plane_d1_ops add column if not exists finished_at timestamptz;
+create index if not exists plane_d1_ops_observability
+  on plane_d1_ops (created_at desc, id desc);
+create index if not exists plane_d1_ops_team_created
+  on plane_d1_ops (team_id, created_at desc, id desc) where team_id is not null;
 
 create table if not exists plane_d1_migrations (
   id text primary key,
@@ -3072,6 +3097,7 @@ create table if not exists plane_container_migration_volumes (
   -- protection keeps its own provenance and is never cleared by migration
   -- cleanup.
   backup_protected_by_migration boolean not null default false,
+  backup_protection_released_at timestamptz,
   -- Target-volume probe and staged-restore evidence for the data-move step.
   -- `target_probe_state` is READY only after the target cell's non-destructive
   -- prepare phase succeeded; unknown/conflicting probes are recorded as
@@ -3096,6 +3122,7 @@ create table if not exists plane_container_migration_volumes (
   updated_at timestamptz not null default now(),
   primary key (migration_id, volume_id)
 );
+alter table plane_container_migration_volumes add column if not exists backup_protection_released_at timestamptz;
 alter table plane_container_migration_volumes add column if not exists target_probe_state text;
 alter table plane_container_migration_volumes add column if not exists target_probe_evidence jsonb;
 alter table plane_container_migration_volumes add column if not exists restore_id text;

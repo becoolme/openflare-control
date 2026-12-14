@@ -1680,6 +1680,19 @@ export function buildComputeDesiredPayload(input: {
     }
     const servingContainers = new Map(standaloneContainers.map((c) => [c.containerId as string, c]))
 
+    // Durable-object class declarations are immutable while the fixpoint
+    // shrinks the worker set, so index them once. Every lookup below is
+    // gated by that pass's serving set — an entry left here for a worker
+    // dropped in an earlier pass can never resolve.
+    const durableObjectClassesByWorker = new Map<string, Set<unknown>>()
+    for (const worker of workers) {
+      if ((worker.durableObjectClasses ?? []).length === 0) continue
+      durableObjectClassesByWorker.set(
+        worker.workerId,
+        new Set((worker.durableObjectClasses ?? []).map((c) => c.className))
+      )
+    }
+
     // Service bindings may only target workers that actually serve. A
     // target excluded above (or never present) poisons its referrer the
     // same way — resolve to a fixed point so cascaded exclusions are
@@ -1752,8 +1765,7 @@ export function buildComputeDesiredPayload(input: {
                 ? binding.serviceWorkerId
                 : worker.workerId
             if (!serving.has(target)) return true
-            const declaring = workers.find((w) => w.workerId === target)
-            return !declaring?.durableObjectClasses?.some((c) => c.className === binding.className)
+            return !durableObjectClassesByWorker.get(target)?.has(binding.className)
           }
           return false
         })
