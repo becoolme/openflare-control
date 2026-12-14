@@ -2,7 +2,7 @@
 
 ## 2026-12-14 — 0.17.0: release signing moves to the default branch
 
-0.17.0 changes how releases are authorized and signed, and carries 30 reviewed fixes and features since 0.16.1. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first: an existing install cannot update to 0.17.0 through its in-panel updater.
+0.17.0 changes how releases are authorized and signed, and carries 33 reviewed fixes and features since 0.16.1. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first: an existing install cannot update to 0.17.0 through its in-panel updater.
 
 ### Upgrade notes
 
@@ -45,6 +45,9 @@
 - Plane stability fixes: build-context downloads are read once, bounded and deadlined. Retention sweeps and manual prunes share one pass. Member credential and policy writes are atomic. Second-factor and recovery-code sign-ins no longer turn bookkeeping failures into 500s. Notification channels commit with their subscriptions. The SSE log tail drops frames for a stalled consumer instead of buffering them (#1648).
 - The build runner reads registry responses under a byte cap and deadline, uses a per-chunk idle deadline for build-context downloads, and retries failed idle worker stops with backoff (#1646).
 - Git fetch and checkout run under the per-job workspace byte and entry budget (`GIT_BUILDER_WORKSPACE_LIMIT_BYTES`, `GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES`). That budget is now shared by clone-time and build-time writes, so a repository that used to fit may fail with `GIT_CLONE_LIMIT_EXCEEDED` if its checkout plus build output exceeds the limit. Raise the limits if that happens (#1650).
+- More plane stability fixes: op long-polling stops on client disconnect and backs off. R2 public-access changes commit atomically with their sync. A lost D1 op no longer wedges its database once the op's expiry passes, and new D1 ops get a default one-hour expiry. Two D1 transfer-artifact leaks are closed. The services catalog no longer holds most of the connection pool. Queue pull and ack no longer take the exclusive cell lock. Queue sends accept an idempotency key (body `idempotencyKey` or the `Idempotency-Key` header) (#1651).
+- The git runner bounds payload reads, build-context scans, catalog requests and forge DNS lookups, and Docker reconciliation always reaches cleanup (#1652).
+- The backup runner keeps response deadlines active while it reads bodies, validates multipart completion before recording an offsite copy, retries success reports instead of contradicting them with a failure, and journals upload keys before retention deletes anything (#1653).
 - `of-k8s-check` handles `endPort` ranges, named ports and empty port lists in probe coverage (#1373).
 
 ## 2026-12-14 — 0.16.1: first published 0.16 release
