@@ -167,7 +167,6 @@ maybe('container migration cutover/rollback e2e', () => {
       hostPort?: number
       sourceRetentionHours?: number
       cutoverMode?: 'manual' | 'automatic'
-      acknowledgeEndpointChange?: boolean
     } = {}
   ) {
     const ports: unknown[] = [{ name: 'http', containerPort: 8080 }]
@@ -898,7 +897,6 @@ maybe('container migration cutover/rollback e2e', () => {
           pool,
           migrationStore,
           executors,
-          states: ['rolling-back'],
           batchSize: 100,
         })
       const first = await scan()

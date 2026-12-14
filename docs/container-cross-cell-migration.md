@@ -35,8 +35,8 @@ advance `planned` without those pieces, public creation of a new active
 migration is currently fail-closed: after validating the request, the API
 answers `501 OF_CONTAINER_MIGRATION_UNAVAILABLE` before writing the row or
 freezing container mutations. Existing migration rows remain readable and
-can still be rolled back or advanced by the executors that do exist. See
-the runbook in `docs/operations.md`.
+can still be read, rolled back, or advanced as far as the installed
+executors allow. See the runbook in `docs/operations.md`.
 
 The migration is intentionally a **move with downtime**, not live replication. A container
 volume has one authoritative writer. The source is quiesced before the final backup, the

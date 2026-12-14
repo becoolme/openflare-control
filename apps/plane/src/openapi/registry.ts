@@ -3565,11 +3565,13 @@ export const contracts: Record<string, OperationContract> = {
       'target and cutover configuration resumes an already-existing migration with 200 and ' +
       '`resumed: true`; reusing the key for different inputs answers 409 ' +
       '`OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different active migration answers 409 ' +
-      '`OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.',
+      '`OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. The former 201 success response remains in the ' +
+      'documented contract for compatibility, but new creation does not reach it while the ' +
+      'capability is unavailable.',
     body: createContainerMigrationInput,
     // Keep the pre-refusal success contract visible for compatibility: 201 is
-    // the creation shape this operation returns when target preparation is
-    // installed, while 200 is the existing-row resume currently reachable.
+    // the creation shape this operation returns when creation is re-enabled,
+    // while 200 is the existing-row resume currently reachable.
     status: 201,
     alsoStatus: [200],
     response: z.looseObject({
