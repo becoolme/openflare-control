@@ -138,6 +138,76 @@ test('scale-to-zero failure redacts env-file secret values from the log and stor
   assert.ok(fx.job.log.some((line) => /error: .*\[redacted\]/.test(line)))
 })
 
+test('a failed chain recreate restores the previous env policy and re-converges the runtime', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
+  const envFile = join(dir, '.env')
+  const configRoot = join(dir, 'config')
+  await writeFile(envFile, 'OPENFLARE_SCALE_TO_ZERO=1\nCOMPOSE_PROFILES=tls,update\n')
+  const fx = fixtures()
+  const baseExec = fx.execTextImpl
+  let chainAttempts = 0
+  fx.execTextImpl = async (cmd, args, opts) => {
+    if (
+      cmd === 'docker' &&
+      args.includes('up') &&
+      args.includes('of-host') &&
+      ++chainAttempts === 1
+    ) {
+      fx.calls.push(`exec:${cmd} ${args.join(' ')}`)
+      throw new Error('docker compose up timed out')
+    }
+    return baseExec(cmd, args, opts)
+  }
+
+  await performScaleZeroSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetEnabled: false,
+    execTextImpl: fx.execTextImpl,
+  })
+
+  assert.equal(fx.job.status, 'FAILED')
+  assert.equal(fx.job.step, 'restart')
+  // The env file is the status payload's source of truth: it must describe
+  // the policy the runtime was rolled back to, never the failed target, or
+  // a retry would no-op as already-applied against a half-applied chain.
+  assert.match(await readFile(envFile, 'utf8'), /^OPENFLARE_SCALE_TO_ZERO=1$/m)
+  assert.match(fx.job.error ?? '', /previous scale-to-zero policy restored/)
+  const cellInitRuns = fx.calls.filter((line) => line.includes(' run --rm --no-deps -T cell-init'))
+  assert.equal(cellInitRuns.length, 2, 'cell-init re-renders for the rollback')
+  assert.equal(chainAttempts, 2, 'the chain is recreated again for the previous policy')
+})
+
+test('a failed reconcile restores the previous env policy', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
+  const envFile = join(dir, '.env')
+  await writeFile(envFile, 'OPENFLARE_SCALE_TO_ZERO=1\nCOMPOSE_PROFILES=tls,update\n')
+  const fx = fixtures()
+  const baseExec = fx.execTextImpl
+  fx.execTextImpl = async (cmd, args, opts) => {
+    if (cmd === 'node' && args.some((a) => a.endsWith('all-in-one-reconcile.mjs'))) {
+      fx.calls.push(`exec:${cmd} ${args.join(' ')}`)
+      throw new Error('reconcile exited 1')
+    }
+    return baseExec(cmd, args, opts)
+  }
+
+  await performScaleZeroSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot: join(dir, 'config'),
+    targetEnabled: false,
+    execTextImpl: fx.execTextImpl,
+  })
+
+  assert.equal(fx.job.status, 'FAILED')
+  assert.equal(fx.job.step, 'reconcile')
+  assert.match(await readFile(envFile, 'utf8'), /^OPENFLARE_SCALE_TO_ZERO=1$/m)
+})
+
 test('performScaleZeroSwitch is a no-op when the effective state already matches', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
   const envFile = join(dir, '.env')
