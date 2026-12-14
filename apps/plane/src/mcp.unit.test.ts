@@ -408,6 +408,91 @@ describe('MCP operation access policy', () => {
       ['GET /api/v1/cells/:cellId/logs']
     )
   })
+
+  it('applies member team grants to the route classes those grants can satisfy', async () => {
+    const catalog = buildManagementCatalog(app)
+    const fixtureKeys = [
+      'GET /api/v1/identity',
+      'GET /api/v1/teams/:teamId/usage',
+      'GET /api/v1/teams/:teamId/projects',
+      'POST /api/v1/teams/:teamId/projects',
+      'GET /api/v1/cells/:cellId/teams/:teamId/containers',
+      'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name',
+      'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations',
+      'GET /api/v1/cells/:cellId/logs',
+      'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/metrics',
+      'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-source',
+    ]
+    const allKeys = new Set(
+      catalog.operations.map((operation) => `${operation.method} ${operation.path}`)
+    )
+    for (const key of fixtureKeys) expect(allKeys.has(key), `fixture route ${key}`).toBe(true)
+
+    const filterFor = async (rows: Record<string, unknown>[]) => {
+      const pool = {
+        query: async (text: string) =>
+          text.includes('plane_team_members') ? { rows } : { rows: [] },
+      }
+      const filtered = await filterManagementCatalogForPrincipal(
+        catalog,
+        { type: 'member', id: 'member-login', credentialFingerprint: 'fingerprint' },
+        { pool: pool as never },
+        policy
+      )
+      return new Set(
+        filtered.operations.map((operation) => `${operation.method} ${operation.path}`)
+      )
+    }
+
+    const noGrants = await filterFor([])
+    expect(noGrants.has('GET /api/v1/identity')).toBe(true)
+    expect(noGrants.has('GET /api/v1/teams/:teamId/usage')).toBe(false)
+    expect(noGrants.has('GET /api/v1/cells/:cellId/logs')).toBe(false)
+
+    const viewer = await filterFor([
+      { team_id: 'team-a', role: 'viewer', allow_member_container_deploy: true },
+    ])
+    expect(viewer.has('GET /api/v1/teams/:teamId/usage')).toBe(true)
+    expect(viewer.has('GET /api/v1/teams/:teamId/projects')).toBe(true)
+    expect(viewer.has('POST /api/v1/teams/:teamId/projects')).toBe(false)
+    expect(viewer.has('GET /api/v1/cells/:cellId/teams/:teamId/containers')).toBe(true)
+    expect(viewer.has('DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name')).toBe(false)
+    expect(
+      viewer.has('GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations')
+    ).toBe(false)
+    expect(viewer.has('GET /api/v1/cells/:cellId/logs')).toBe(true)
+    expect(viewer.has('GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/metrics')).toBe(true)
+    expect(viewer.has('POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-source')).toBe(
+      false
+    )
+
+    const deployerWithoutContainerGrant = await filterFor([
+      { team_id: 'team-a', role: 'deployer', allow_member_container_deploy: false },
+    ])
+    expect(deployerWithoutContainerGrant.has('POST /api/v1/teams/:teamId/projects')).toBe(true)
+    expect(
+      deployerWithoutContainerGrant.has(
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name'
+      )
+    ).toBe(false)
+    expect(
+      deployerWithoutContainerGrant.has(
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-source'
+      )
+    ).toBe(true)
+
+    const deployerWithContainerGrant = await filterFor([
+      { team_id: 'team-a', role: 'deployer', allow_member_container_deploy: true },
+    ])
+    expect(
+      deployerWithContainerGrant.has('DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name')
+    ).toBe(true)
+    expect(
+      deployerWithContainerGrant.has(
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations'
+      )
+    ).toBe(true)
+  })
 })
 
 describe('OAuth client ID metadata documents', () => {

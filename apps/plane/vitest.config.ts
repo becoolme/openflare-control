@@ -32,11 +32,7 @@ export default defineConfig({
         'src/scale/seed.ts',
       ],
       reporter: ['text'],
-      // vitest 4's v8 coverage counts unloaded files and maps branches through
-      // the AST, so the same suite measures about 4 points lower on branches
-      // than under vitest 3 (81.7 -> 77.95). Raising it back to 80 is tracked
-      // separately.
-      thresholds: { statements: 80, branches: 76, functions: 80, lines: 80 },
+      thresholds: { statements: 80, branches: 80, functions: 80, lines: 80 },
     },
   },
 })

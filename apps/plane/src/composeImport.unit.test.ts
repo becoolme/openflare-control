@@ -510,6 +510,50 @@ services:
     expect(body.ports).toEqual([{ name: 'tcp-5432', containerPort: 5432, protocol: 'tcp' }])
   })
 
+  it('projects optional command, healthcheck, instance and read-only fields when present', () => {
+    const [service] = servicesOf(`
+services:
+  api:
+    image: example/api:1
+    entrypoint: ["node"]
+    command: ["server.js"]
+    ports: ["8080"]
+    volumes: ["data:/data:ro"]
+    healthcheck:
+      test: "true"
+      interval: 2s
+      timeout: 1s
+      retries: 2
+      start_period: 3s
+    read_only: true
+`)
+    const publicService = publicComposeService(service!)
+    expect(publicService.command).toEqual(['node'])
+    expect(publicService.args).toEqual(['server.js'])
+    expect(publicService.healthcheck).toMatchObject({ intervalSecs: 2, timeoutSecs: 1 })
+
+    const body = composeServiceCreateInput(service!, {
+      project: 'shop',
+      environment: 'production',
+      instance: 'standard-1',
+    })
+    expect(body).toMatchObject({
+      instance: 'standard-1',
+      command: ['node'],
+      args: ['server.js'],
+      readonlyRootfs: true,
+      volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1, readOnly: true }],
+      healthCheck: {
+        kind: 'tcp',
+        portName: 'tcp-8080',
+        intervalSecs: 2,
+        timeoutSecs: 1,
+        retries: 2,
+        startPeriodSecs: 3,
+      },
+    })
+  })
+
   it('orders services by dependencies while keeping authored order otherwise', () => {
     const services = servicesOf(`
 services:
