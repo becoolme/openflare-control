@@ -7,6 +7,7 @@
 import { OfControlError } from 'openflare-control'
 import { assertGitHubRepositoryBinding } from '../gitProviders/githubBinding.js'
 import { resolveInstallationPrivateKey } from '../githubAppCredentials.js'
+import { logPlaneEvent } from '../observability.js'
 import type { AdminDeps } from './context.js'
 
 export interface GitHubBindingCheckInput {
@@ -19,12 +20,23 @@ export interface GitHubBindingCheckInput {
   branch: string
 }
 
-export function githubCredentialsUnavailable(): OfControlError {
-  return new OfControlError(
+export function githubCredentialsUnavailable(cause?: unknown): OfControlError {
+  const error = new OfControlError(
     503,
     'GitHub App credentials are unavailable',
     'OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE'
   )
+  // Kept off the response body; the stable 503 is all a caller needs.
+  if (cause !== undefined) error.cause = cause
+  return error
+}
+
+/** Stable failure class for the credential-resolution log: an error name and,
+ * when present, a bounded machine code (for example a Postgres `code`). */
+function credentialFailureClass(error: unknown): { errorName: string; errorCode?: string } {
+  if (!(error instanceof Error)) return { errorName: 'unknown' }
+  const code = (error as { code?: unknown }).code
+  return { errorName: error.name, ...(typeof code === 'string' ? { errorCode: code } : {}) }
 }
 
 /**
@@ -52,8 +64,18 @@ export async function verifyGitHubBindingRepository(
           : {}),
       }
     )
-  } catch {
-    throw githubCredentialsUnavailable()
+  } catch (error) {
+    // The 503 stays stable for callers, but a transient database outage, a
+    // missing secret reference and corrupt key material must be distinguishable
+    // for triage. Log the failure class only: never key or secret material.
+    logPlaneEvent('error', 'GitHub App credential resolution failed', {
+      details: {
+        ...credentialFailureClass(error),
+        installationId: input.installationId,
+        appId: input.appId,
+      },
+    })
+    throw githubCredentialsUnavailable(error)
   }
   return assertGitHubRepositoryBinding(
     {
