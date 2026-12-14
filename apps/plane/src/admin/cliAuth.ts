@@ -3,7 +3,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, adminTokenValue, parse, readJson, requireMasterToken } from './context.js'
-import { adminCredentialFingerprint } from './authSessions.js'
+import { ADMIN_USER_COLUMNS, ADMIN_USER_JOIN, adminSessionLive } from './authSessions.js'
 import { auditHint } from '../audit.js'
 
 /**
@@ -153,14 +153,17 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     // approver tracking existed carry nulls and fail closed: the code
     // window is 120 seconds, so the operator simply reruns `of login`.
     if (row.approver_session_hash !== null && row.approver_session_hash !== undefined) {
-      const live = await deps.pool.query(
-        `select 1 from plane_console_sessions
-          where id_hash=$1 and principal_kind='admin' and revoked_at is null
-            and expires_at>now() and idle_expires_at>now()
-            and credential_fingerprint=$2`,
-        [String(row.approver_session_hash), adminCredentialFingerprint(deps)]
+      const {
+        rows: [live],
+      } = await deps.pool.query(
+        `select s.credential_fingerprint, ${ADMIN_USER_COLUMNS}
+           from plane_console_sessions s
+           ${ADMIN_USER_JOIN}
+          where s.id_hash=$1 and s.principal_kind='admin' and s.revoked_at is null
+            and s.expires_at>now() and s.idle_expires_at>now()`,
+        [String(row.approver_session_hash)]
       )
-      if ((live.rowCount ?? 0) === 0) throw fail()
+      if (!live || !adminSessionLive(deps, live)) throw fail()
     } else if (row.approver_fingerprint !== null && row.approver_fingerprint !== undefined) {
       const current = Buffer.from(approverTokenFingerprint(deps))
       const granted = Buffer.from(String(row.approver_fingerprint))

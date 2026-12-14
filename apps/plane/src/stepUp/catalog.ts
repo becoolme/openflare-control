@@ -191,6 +191,25 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   identity: [
     ['members.create', 'high', 'Create a member and its credential', ['POST /api/v1/members']],
     [
+      'users.password.change',
+      'critical',
+      'Set or change your own console password',
+      ['POST /api/v1/auth/password'],
+    ],
+    ['users.create', 'high', 'Create a console user', ['POST /api/v1/users']],
+    [
+      'users.update',
+      'high',
+      "Change a console user's role, status, email or display name",
+      ['PATCH /api/v1/users/:login'],
+    ],
+    [
+      'auth.profile.update',
+      'medium',
+      'Change your own email or display name',
+      ['PATCH /api/v1/auth/profile'],
+    ],
+    [
       'auth.passkey.rename',
       'medium',
       'Rename a passkey (its name identifies the operator in the audit trail)',

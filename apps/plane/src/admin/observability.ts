@@ -1,9 +1,13 @@
-import { timingSafeEqual } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, rows, type Row } from './context.js'
-import { adminCredentialFingerprint, legacyBasicPermitted } from './authSessions.js'
+import {
+  ADMIN_USER_COLUMNS,
+  ADMIN_USER_JOIN,
+  adminSessionLive,
+  legacyBasicPermitted,
+} from './authSessions.js'
 import { memberCredentialUsable } from '../mfa/store.js'
 import {
   LogWhereError,
@@ -767,21 +771,14 @@ export async function tailAuthorizationStillValid(
     } else {
       const [row] = await rows(
         deps,
-        `select s.credential_fingerprint from plane_console_sessions s
+        `select s.credential_fingerprint, ${ADMIN_USER_COLUMNS}
+           from plane_console_sessions s
+           ${ADMIN_USER_JOIN}
           where s.id_hash=$1 and s.principal_kind='admin' and s.login=$2
             and s.revoked_at is null and s.expires_at > now() and s.idle_expires_at > now()`,
         [session.idHash, session.login]
       )
-      if (!row) return false
-      const expected = adminCredentialFingerprint(deps)
-      const actual = row.credential_fingerprint
-      if (
-        !expected ||
-        typeof actual !== 'string' ||
-        actual.length !== expected.length ||
-        !timingSafeEqual(Buffer.from(actual), Buffer.from(expected))
-      )
-        return false
+      if (!row || !adminSessionLive(deps, row)) return false
       memberLogin = undefined
     }
   } else if (snapshot.memberKeyId) {

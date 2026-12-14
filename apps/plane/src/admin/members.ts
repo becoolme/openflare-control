@@ -109,6 +109,9 @@ const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]>
   ['POST', /^\/api\/v1\/auth\/mfa\/passkeys$/],
   ['PATCH', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
   ['DELETE', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
+  ['POST', /^\/api\/v1\/auth\/password$/],
+  ['GET', /^\/api\/v1\/auth\/profile$/],
+  ['PATCH', /^\/api\/v1\/auth\/profile$/],
 ]
 
 export function memberAuthRoute(method: string, pathname: string): boolean {
@@ -373,13 +376,26 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       details: { role: body.role },
     })
     const credential = newCredential()
+    // The login is shared with console users: an owner or admin user of the
+    // same name blocks it, and a new member is a member user too.
     const [created] = await rows(
       deps,
       `with account as (
-      insert into plane_members(login,credential_hash) select $1,$2 from plane_teams where team_id=$3
-      on conflict(login) do nothing returning login)
-      insert into plane_team_members(login,team_id,role) select login,$3,$4 from account returning login`,
-      [body.login, sha256(credential), body.teamId, body.role]
+      insert into plane_members(login,credential_hash)
+      select $1,$2 from plane_teams
+       where team_id=$3 and not exists (select 1 from plane_users where login=$1)
+      on conflict(login) do nothing returning login),
+      grant_row as (
+      insert into plane_team_members(login,team_id,role) select login,$3,$4 from account returning login)
+      insert into plane_users(login,platform_role,created_by)
+      select login,'member',$5 from grant_row returning login`,
+      [
+        body.login,
+        sha256(credential),
+        body.teamId,
+        body.role,
+        c.get('consoleSession')?.login ?? 'master',
+      ]
     )
     if (!created) throw new OfControlError(409, 'Login already exists or team no longer exists')
     return c.json({ data: { login: body.login, credential } }, 201)
@@ -426,6 +442,10 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
         [c.req.param('login')]
       )
       if (!account) throw new OfControlError(404, 'Member not found')
+      await db.query(
+        'update plane_users set disabled_at=coalesce(disabled_at,now()) where login=$1',
+        [account.login]
+      )
       const { rowCount: memberApiKeysRevoked } = await db.query(
         'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
         [account.login]

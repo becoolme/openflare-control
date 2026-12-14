@@ -284,6 +284,7 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
  * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
+  'users',
   'render-inputs',
   'audit-events',
   'token',

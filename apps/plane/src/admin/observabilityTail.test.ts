@@ -69,6 +69,18 @@ function fakePool(state: FakeState) {
         if (!state.session || state.session.revoked || state.memberRevoked) return { rows: [] }
         if (state.session.fingerprint !== state.credentialHash && sql.includes('plane_members'))
           return { rows: [] }
+        // Admin sessions join the `admin` owner user (no password yet).
+        if (sql.includes('plane_users'))
+          return {
+            rows: [
+              {
+                credential_fingerprint: state.session.fingerprint,
+                user_login: 'admin',
+                user_epoch: 'epoch-1',
+                user_has_password: false,
+              },
+            ],
+          }
         return { rows: [{ credential_fingerprint: state.session.fingerprint }] }
       }
       if (sql.includes('plane_member_api_keys')) {
