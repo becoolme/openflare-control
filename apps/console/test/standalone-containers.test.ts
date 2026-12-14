@@ -128,8 +128,11 @@ describe('standalone container validation', () => {
     expect(mountPathError('/data/')).toMatch(/normalized/)
     expect(mountPathError('/a/../b')).toMatch(/normalized/)
     expect(mountPathError('/proc/x')).toBe('Mount path cannot be under /proc.')
-    expect(mountPathError('/run/secrets')).toBe('Mount path cannot be under /run/secrets.')
-    expect(mountPathError('/run/data')).toBeNull()
+    // /run is forbidden wholesale: a volume mounted there shadows the secret
+    // files the runtime places under /run/secrets.
+    expect(mountPathError('/run')).toBe('Mount path cannot be under /run.')
+    expect(mountPathError('/run/secrets')).toBe('Mount path cannot be under /run.')
+    expect(mountPathError('/run/data')).toBe('Mount path cannot be under /run.')
   })
 })
 
