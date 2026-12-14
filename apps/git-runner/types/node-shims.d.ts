@@ -37,6 +37,13 @@ declare module 'node:fs' {
 }
 
 declare module 'node:fs/promises' {
+  export interface FileHandle {
+    writeFile(data: string | Uint8Array): Promise<void>
+    sync(): Promise<void>
+    close(): Promise<void>
+  }
+  export function open(path: string, flags: string): Promise<FileHandle>
+  export function unlink(path: string): Promise<void>
   export function chmod(path: string, mode: number): Promise<void>
   export function lstat(path: string): Promise<{
     isDirectory(): boolean
