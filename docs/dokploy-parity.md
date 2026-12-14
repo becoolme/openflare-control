@@ -438,8 +438,10 @@ Implemented since the first draft of this analysis:
   cleartext listener. MySQL and PostgreSQL require explicit opt-in on each
   exposed port for unverified public connections (`templateConnection` in
   `apps/plane/src/containerTemplates.ts`); the PostgreSQL URL carries
-  `sslmode=require` so libpq cannot silently fall back to plaintext, while the
-  server certificate remains unverified.
+  `sslmode=require` so libpq cannot silently fall back to plaintext, and the
+  template serves TLS with a self-signed certificate generated on the data
+  volume at first start. Traffic is encrypted, but the server identity is not
+  verified (no `verify-full`).
 - Raw TCP ports in the strict spec and per-cell capability gating
   (`packages/control/src/standaloneDesired.ts`,
   `apps/plane/src/store.ts`; becoolme/openflare#321).

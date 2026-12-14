@@ -99,6 +99,35 @@ function validatePostgresPublicConnection(template, outputName, output, form, er
 }
 
 /**
+ * A public PostgreSQL form demands TLS from the client, so the server has to
+ * offer it: every start command must enable `ssl`. Without it the hint could
+ * never connect (and plane hides public forms from containers whose stored
+ * command lacks `-c ssl=on`).
+ */
+function validatePostgresServerTls(template, errors) {
+  if (template.engine !== 'postgres') return
+  const hasPublicForm = Object.entries(template.outputs).some(
+    ([name, output]) =>
+      name !== 'environment' &&
+      output &&
+      typeof output === 'object' &&
+      (output.public || output.unverifiedPublic)
+  )
+  if (!hasPublicForm) return
+  const variants = Object.entries(template.command ?? {})
+  if (variants.length === 0) {
+    errors.push(`${template.id}: public PostgreSQL forms require a command that enables -c ssl=on`)
+    return
+  }
+  for (const [variant, argv] of variants)
+    if (!argv.some((part) => part.includes('-c ssl=on')))
+      errors.push(
+        `${template.id}: command.${variant} must start PostgreSQL with -c ssl=on because ` +
+          'public connection forms require TLS'
+      )
+}
+
+/**
  * Validate every template file with the JSON Schema plus the cross-template
  * invariants that a per-file schema cannot express.
  */
@@ -185,6 +214,7 @@ export function loadTemplates({ templatesDir } = {}) {
       for (const form of ['public', 'unverifiedPublic'])
         validatePostgresPublicConnection(template, outputName, output, form, errors)
     }
+    validatePostgresServerTls(template, errors)
     for (const [name, target] of Object.entries(template.outputs.environment ?? {})) {
       if (!Object.hasOwn(template.outputs, target))
         errors.push(

@@ -36,8 +36,17 @@ and image references that stay on the declared upstream repository.
   ports, provision certificates or authenticate the server's TLS identity.
   PostgreSQL public URLs must carry `sslmode=require` or stronger, so clients
   cannot silently fall back to plaintext; the public CLI must use that URL or
-  carry the same explicit guarantee. `require` still does not verify the
-  server certificate. MySQL traffic may be unencrypted. MySQL prompts for the
+  carry the same explicit guarantee. The PostgreSQL template therefore starts
+  the server with TLS on: the first start generates a self-signed certificate
+  on the data volume (`/var/lib/postgresql/openflare-tls`, key mode 0600,
+  owned by `postgres`) and later starts reuse it. Validation rejects a
+  PostgreSQL template whose public forms require TLS but whose start command
+  lacks `-c ssl=on`. The connection is encrypted, but the server's identity
+  is not verified: `require` accepts any certificate, so an active
+  man-in-the-middle is not detected. `verify-full` against a platform CA is a
+  separate follow-up. Containers created before the template enabled TLS show
+  no public form until redeployed from the current template. MySQL traffic
+  may be unencrypted. MySQL prompts for the
   password. Redis, MongoDB and MariaDB define no public
   form at all, so they always report `public: null`; templates with an
   ordinary `public` output are unaffected.

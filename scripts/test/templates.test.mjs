@@ -170,6 +170,52 @@ test('requires a non-downgrading sslmode in public PostgreSQL connection forms',
   }
 })
 
+test('requires server TLS when a PostgreSQL template offers a public form', () => {
+  const postgres = byId(loadTemplates(), 'postgres')
+  assert.match(postgres.command.persistent.join(' '), /-c ssl=on/)
+  assert.match(postgres.command.persistent.join(' '), /openssl req -x509/)
+  assert.match(postgres.command.persistent.join(' '), /chmod 600 "\$tls_dir\/server\.key"/)
+  const cases = [
+    [
+      'a start command without ssl',
+      (template) => {
+        template.command.persistent = template.command.persistent.map((part) =>
+          part.replace(/ \\\n\s*-c ssl=on[\s\S]*$/, '\n')
+        )
+      },
+      /command\.persistent must start PostgreSQL with -c ssl=on/,
+    ],
+    [
+      'an ephemeral variant without ssl',
+      (template) => {
+        template.command.ephemeral = ['docker-entrypoint.sh', 'postgres']
+      },
+      /command\.ephemeral must start PostgreSQL with -c ssl=on/,
+    ],
+    [
+      'no command at all',
+      (template) => {
+        delete template.command
+      },
+      /require a command that enables -c ssl=on/,
+    ],
+  ]
+  for (const [name, mutate, expected] of cases) {
+    const template = structuredClone(postgres)
+    template.id = 'potls'
+    template.order = 99
+    mutate(template)
+    const root = mkdtempSync(join(tmpdir(), 'of-template-test-'))
+    try {
+      mkdirSync(join(root, template.id))
+      writeFileSync(join(root, template.id, 'template.yaml'), YAML.stringify(template))
+      assert.throws(() => loadTemplates({ templatesDir: root }), expected, name)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
 test('parses Docker Hub and registry image references', () => {
   assert.deepEqual(parseImageReference('postgres:18'), {
     registry: 'registry-1.docker.io',
@@ -348,7 +394,7 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.equal(plan.health, 'pg_isready -U app -d app')
   assert.equal(
     plan.check,
-    'test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -Atc \'SELECT rolsuper FROM pg_roles WHERE rolname=current_user\')" = f && PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -c \'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke\' >/dev/null && ! PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U postgres -d app -c \'SELECT 1\' >/dev/null 2>&1'
+    'test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -Atc \'SELECT rolsuper FROM pg_roles WHERE rolname=current_user\')" = f && PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d app -c \'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke\' >/dev/null && ! PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U postgres -d app -c \'SELECT 1\' >/dev/null 2>&1 && test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql "host=$(hostname -i) user=app dbname=app sslmode=require" -Atc \'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()\')" = t'
   )
   const args = dockerRunArgs(plan)
   assert.ok(args.includes('postgres:18'))
@@ -361,6 +407,7 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   assert.match(plan.command?.[2] ?? '', /PG_VERSION.*openflare-application-role/s)
   assert.match(plan.command?.[2] ?? '', /touch "\$PGDATA\/\.openflare-application-role"/)
   assert.match(plan.command?.[2] ?? '', /exec docker-entrypoint\.sh postgres/)
+  assert.match(plan.check, /sslmode=require.*pg_stat_ssl.*= t$/s)
 
   const mysql = byId(templates, 'mysql')
   const mysqlPlan = smokePlan(mysql, mysql.versions[0], { suffix: 'sql', password: 'pw' })
