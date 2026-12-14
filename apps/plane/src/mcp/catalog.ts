@@ -74,6 +74,7 @@ const STATIC_TAGS = new Set([
   'secrets-store',
   'services',
   'teams',
+  'users',
   'vectorize',
   'workers',
   'workflows',

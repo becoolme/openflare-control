@@ -1,10 +1,11 @@
 import type { Hono } from 'hono'
+import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows } from './context.js'
 import { pruneRetention, retentionFromEnv } from '../retention.js'
 import { createBuildRegistryPushCredentialProvider } from '../buildRegistryCredentialIssuer.js'
 import { createBuildRegistryTagDeleter } from '../imageResolver.js'
-import { LOG_CURSOR_PATTERN } from '../logstore/index.js'
+import { LOG_CURSOR_PATTERN, LogWhereError, type LogPage } from '../logstore/index.js'
 
 const logId = z
   .string()
@@ -67,19 +68,27 @@ export async function listLogs(
   q: LogQuery
 ) {
   if (deps.logstore) {
-    const page = deps.logstore.query({
-      cellId: cell,
-      workerIds: owner ? [owner] : undefined,
-      level: q.level,
-      outcome: q.outcome,
-      kind: q.kind,
-      q: q.q,
-      since: q.since,
-      until: q.until,
-      before: q.before ? storeCursor(q.before) : undefined,
-      after: q.afterId && LOG_CURSOR_PATTERN.test(q.afterId) ? q.afterId : undefined,
-      limit: q.limit,
-    })
+    let page: LogPage
+    try {
+      page = deps.logstore.query({
+        cellId: cell,
+        workerIds: owner ? [owner] : undefined,
+        level: q.level,
+        outcome: q.outcome,
+        kind: q.kind,
+        q: q.q,
+        since: q.since,
+        until: q.until,
+        before: q.before ? storeCursor(q.before) : undefined,
+        after: q.afterId && LOG_CURSOR_PATTERN.test(q.afterId) ? q.afterId : undefined,
+        limit: q.limit,
+      })
+    } catch (error) {
+      // A caller-supplied window wider than the store allows is a bad
+      // request, not an internal failure.
+      if (error instanceof LogWhereError) throw new OfControlError(400, error.message)
+      throw error
+    }
     return {
       logs: page.logs.map((row) => ({
         id: row.id,

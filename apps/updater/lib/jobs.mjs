@@ -1,8 +1,24 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+/** A job staging file untouched this long is an orphan, not an in-flight save. */
+const STAGING_FILE_STALE_MS = 10 * 60 * 1000
 
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'INTERRUPTED'])
+
+async function fsyncDirectory(path) {
+  let handle
+  try {
+    handle = await open(path, 'r')
+    await handle.sync()
+  } catch {
+    // Some virtualized Docker filesystems do not support directory fsync.
+    // Rename atomicity is still provided by the filesystem namespace.
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
 
 export function jobSummary(job) {
   if (!job) return null
@@ -102,6 +118,22 @@ export class JobStore {
           removed += 1
         }
       }
+      // Orphaned staging files from saves killed mid-write (SIGKILL, OOM,
+      // container kill) never reached their rename and are invisible to the
+      // .json sweep above; without this they accumulate on every crash-loop
+      // restart. A staging file belonging to the active job, or a recent one,
+      // may still be an in-flight save, so it is kept. Age rather than pid
+      // decides "recent": in a container the updater is usually pid 1 on every
+      // restart, so a pid match would keep every orphan forever.
+      const staleBefore = Date.now() - STAGING_FILE_STALE_MS
+      for (const name of await readdir(this.jobsDir)) {
+        if (!name.endsWith('.tmp')) continue
+        if (active && name.startsWith(`${active.id}.json.`)) continue
+        const file = join(this.jobsDir, name)
+        const info = await stat(file).catch(() => null)
+        if (!info || info.mtimeMs > staleBefore) continue
+        await rm(file, { force: true })
+      }
     } catch (error) {
       console.error('[openflare-updater] artifact pruning failed (non-fatal):', error)
     }
@@ -131,12 +163,24 @@ export class JobStore {
     // Unique per call: concurrent saves of the same job must not share a
     // staging path, or one rename can move the other writer's file away.
     const tmp = `${file}.${process.pid}-${randomUUID()}.tmp`
+    let handle
     try {
-      await writeFile(tmp, `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
+      // Crash-durable like writeEnvAtomic: a job record renamed into place
+      // without syncing the file data and the directory entry can vanish or
+      // revert on host power loss, silently erasing the interrupted-job
+      // safety gate (or resurrecting a terminal verdict as RUNNING).
+      handle = await open(tmp, 'wx', 0o600)
+      await handle.writeFile(`${JSON.stringify(job, null, 2)}\n`, 'utf8')
+      await handle.sync()
+      await handle.close()
+      handle = undefined
       await rename(tmp, file)
+      await fsyncDirectory(dirname(file))
     } catch (error) {
       await rm(tmp, { force: true }).catch(() => {})
       throw error
+    } finally {
+      await handle?.close().catch(() => {})
     }
   }
 

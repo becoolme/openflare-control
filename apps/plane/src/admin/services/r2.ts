@@ -224,10 +224,6 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         ]
       )
       const opId = await queueMountProbe(db, cell, body.teamId, id, body.writeTest)
-      await db.query(
-        "update plane_cell_ops set expires_at=now()+interval '10 minutes' where id=$1",
-        [opId]
-      )
       await db.query('commit')
       return c.json({ data: { opId, prefix: target.prefix } }, 202)
     } catch (e) {
@@ -377,7 +373,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     const inserted = await deps.pool.query(
       `with bucket as (select b.team_id,b.bucket_id from plane_r2_buckets b where bucket_name=$1 and cluster_id=$2 and not exists(select 1 from plane_r2_mounts m where m.bucket_id=b.bucket_id and (not initialized or detach_op is not null)) for share)
        insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
-       select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),to_timestamp($6::double precision),bucket.team_id,$7,$8,$9 from bucket`,
+       select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),bucket.team_id,$7,$8,$9 from bucket`,
       [
         name,
         cell,

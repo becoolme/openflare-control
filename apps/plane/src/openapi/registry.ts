@@ -5,6 +5,13 @@ import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/membe
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
 import {
+  PLATFORM_ROLES,
+  changePasswordInput,
+  createUserInput,
+  updateProfileInput,
+  updateUserInput,
+} from '../admin/users.js'
+import {
   passkeyRegisterInput,
   passkeyRegistrationOptionsInput,
   passkeyRenameInput,
@@ -265,6 +272,23 @@ export const ConsoleSession = named(
 const SessionPrincipal = z.looseObject({
   kind: z.enum(['admin', 'member']),
   login: z.string(),
+})
+
+const User = z.looseObject({
+  login: z.string(),
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+  role: z.enum(PLATFORM_ROLES),
+  disabled: z.boolean(),
+  disabledAt: z.string().nullable(),
+  hasPassword: z
+    .boolean()
+    .describe('False while the user still signs in with a legacy credential.'),
+  hasSecondFactor: z.boolean(),
+  createdAt: z.string().nullable(),
+  createdBy: z.string().nullable(),
+  lastSignInAt: z.string().nullable(),
+  passwordUpdatedAt: z.string().nullable(),
 })
 
 const SecondFactorMethods = z
@@ -2537,7 +2561,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/auth/sign-in': {
     summary: 'Sign in to the console',
     description:
-      'Unauthenticated. The admin signs in as `admin` with the console password (CONSOLE_AUTH_PASSWORD); a member signs in with their login and `ofm_` credential. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Any Authorization header other than the master bearer is refused (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Failures are limited per login at one client address, per client address (IPv6 per /64) and per login across all addresses (429 with Retry-After). The session ends when the credential that opened it changes.',
+      'Unauthenticated. A console user signs in with its login and password. Until a user has set a password it signs in with its legacy credential instead: `admin` with the console password (CONSOLE_AUTH_PASSWORD), a member with its `ofm_` credential; the response then has `passwordSetupRequired: true`. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Any Authorization header other than the master bearer is refused (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Failures are limited per login at one client address, per client address (IPv6 per /64) and per login across all addresses (429 with Retry-After). Password checks run a bounded number at a time; past that, 429 OF_PASSWORD_BUSY. The session ends when the credential that opened it changes.',
     body: signInInput,
     status: 201,
     public: true,
@@ -2553,6 +2577,11 @@ export const contracts: Record<string, OperationContract> = {
             '`POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out` until verified.'
         ),
       secondFactorMethods: SecondFactorMethods,
+      passwordSetupRequired: z
+        .boolean()
+        .describe(
+          'True when a legacy credential signed in: set a password with `POST /api/v1/auth/password`.'
+        ),
       enrollmentRequired: z
         .boolean()
         .describe(
@@ -2573,6 +2602,9 @@ export const contracts: Record<string, OperationContract> = {
       'Also answers for the master token and member credentials (`session` is then null). API keys and worker tokens are refused.',
     response: z.looseObject({
       principal: SessionPrincipal,
+      passwordSetupRequired: z
+        .boolean()
+        .describe('True while the signed-in user has no password of its own.'),
       aal: z.number().int(),
       session: ConsoleSession.nullable(),
       secondFactorRequired: z
@@ -2844,6 +2876,50 @@ export const contracts: Record<string, OperationContract> = {
       recoveryCodesDeleted: z.number().int(),
       sessionsRevoked: z.number().int(),
     }),
+  },
+  // ---------------------------------------------------------------- users
+  'GET /api/v1/users': {
+    summary: 'List console users',
+    description:
+      'Owner or admin only (the master principal; API keys are refused). Owners first, then admins, then members.',
+    response: z.looseObject({ users: z.array(User) }),
+  },
+  'POST /api/v1/users': {
+    summary: 'Create a console user',
+    description:
+      'Owner or admin only; only an owner (or the master token) may create an owner or admin. The password must be at least 12 characters and not contain the login (400 OF_PASSWORD_WEAK). A member user also gets a member principal with no team grants and a random, never-revealed `ofm_` credential: grant teams with `PUT /api/v1/teams/:teamId/members/:login`. A login is never reused (409 OF_USER_EXISTS). Audited as `user.create`.',
+    body: createUserInput,
+    status: 201,
+    response: User,
+  },
+  'GET /api/v1/users/:login': {
+    summary: 'Get a console user',
+    description: 'Owner or admin only.',
+    response: User,
+  },
+  'PATCH /api/v1/users/:login': {
+    summary: 'Change a console user',
+    description:
+      "Owner or admin only; changing an owner or admin, or granting either role, needs an owner (403 OF_USERS_OWNER_REQUIRED). The last enabled owner can be neither demoted nor disabled (409 OF_LAST_OWNER), and nobody can disable themselves. Disabling ends the user's sessions (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included; for a member user its credential, member API keys and credential-derived MCP grants); re-enabling a member user gives it a fresh random credential. Moving between the member role and owner/admin is not supported yet (409 OF_ROLE_KIND_CHANGE). Audited as `user.update`.",
+    body: updateUserInput,
+    response: User,
+  },
+  'POST /api/v1/auth/password': {
+    summary: 'Set or change your own password',
+    description:
+      'Console session only. `currentPassword` is the current password, or while the user has none the legacy credential it signed in with (the console password for `admin`, the `ofm_` credential for a member; 401 OF_REAUTH_FAILED otherwise). Afterwards the legacy credential no longer signs in, every other session of the user ends and the current session continues. Wrong current passwords count against the same per-session, per-address and per-user buckets as MFA enrollment re-auth; past them, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After (failures audited as `auth.reauth.failed`). While too many password checks are already running, 429 OF_PASSWORD_BUSY. Audited as `auth.password.changed`.',
+    body: changePasswordInput,
+    response: z.looseObject({ changed: z.literal(true), sessionsRevoked: z.number().int() }),
+  },
+  'GET /api/v1/auth/profile': {
+    summary: 'Describe your own console user',
+    response: User,
+  },
+  'PATCH /api/v1/auth/profile': {
+    summary: 'Change your own email or display name',
+    description: 'Console session only. Emails are unique across users (409 OF_USER_EMAIL_TAKEN).',
+    body: updateProfileInput,
+    response: User,
   },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {
@@ -3279,7 +3355,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
     summary: 'Deploy a reviewed compose file',
     description:
-      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create.',
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. Services commit one by one: when a later service fails, the services this request already created are deleted newest first and the original error is returned, so the same file can be retried. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed.',
     body: composeDeployInput,
     status: 201,
     response: z.looseObject({
@@ -3506,7 +3582,9 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'A target whose image digest was collected by build-image garbage collection (§12.2) plans as ' +
       '`rollbackable: false` with reason `image-gone` unless the container is still present locally or the ' +
-      'deployment froze a source commit to rebuild from.',
+      'deployment froze a source commit to rebuild from. A frozen deployment whose sealed environment ' +
+      'snapshot cannot be decrypted with the current secrets key plans with reason `snapshot-corrupt`, ' +
+      'distinct from the `legacy-deployment` reason for rows that never froze one.',
     response: z.looseObject({
       plan: ContainerRollbackPlan,
       envDiff: ContainerRollbackEnvDiff,

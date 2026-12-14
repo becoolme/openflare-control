@@ -6,7 +6,7 @@ import type { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import type { CellReportInstanceSet, CellReportResources } from '../cellReport.js'
 import { latestReportTs, metricsAggregateFromStore } from '../metrics/aggregate.js'
-import { type AdminDeps, rows, workerId } from './context.js'
+import { type AdminDeps, rows, withAdvisoryLocks, workerId } from './context.js'
 import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
 
 /** Query-metrics chart windows, the same periods resource history offers. */
@@ -362,23 +362,37 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       const caps = (cellRow?.capabilities ?? {}) as Record<string, unknown>
       if (caps.r2 === true) {
         // Coalesce concurrent refreshes: wait on an in-flight op instead of
-        // enqueueing one scan per console request.
-        const [pendingOp] = await rows(
+        // enqueueing one scan per console request. The pending-select and the
+        // insert must be one critical section — separate awaits let every
+        // concurrent refresher see no pending op and mint its own scan.
+        const opId = await withAdvisoryLocks(
           deps,
-          `select id from plane_cell_ops
-            where cell_id=$1 and resource_key=$2 and kind='R2_STATS' and status='PENDING'
-              and (expires_at is null or expires_at > now())
-            order by seq desc limit 1`,
-          [cell, bucket.bucket_id]
+          [`r2-stats:${cell}:${String(bucket.bucket_id)}`],
+          async (client) => {
+            const {
+              rows: [pendingOp],
+            } = await client.query<{ id: string }>(
+              `select id from plane_cell_ops
+                where cell_id=$1 and resource_key=$2 and kind='R2_STATS' and status='PENDING'
+                  and (expires_at is null or expires_at > now())
+                order by seq desc limit 1`,
+              [cell, bucket.bucket_id]
+            )
+            if (pendingOp) return pendingOp.id
+            const created = randomUUID()
+            await client.query(
+              `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+               values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds')`,
+              [
+                created,
+                cell,
+                bucket.bucket_id,
+                { tenantId: bucket.team_id, bucketId: bucket.bucket_id },
+              ]
+            )
+            return created
+          }
         )
-        const opId = (pendingOp?.id as string | undefined) ?? randomUUID()
-        if (!pendingOp) {
-          await deps.pool.query(
-            `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-             values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds')`,
-            [opId, cell, bucket.bucket_id, { tenantId: bucket.team_id, bucketId: bucket.bucket_id }]
-          )
-        }
         pending = true
         const deadline = Date.now() + waitMs
         while (Date.now() < deadline) {

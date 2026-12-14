@@ -191,6 +191,25 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   identity: [
     ['members.create', 'high', 'Create a member and its credential', ['POST /api/v1/members']],
     [
+      'users.password.change',
+      'critical',
+      'Set or change your own console password',
+      ['POST /api/v1/auth/password'],
+    ],
+    ['users.create', 'high', 'Create a console user', ['POST /api/v1/users']],
+    [
+      'users.update',
+      'high',
+      "Change a console user's role, status, email or display name",
+      ['PATCH /api/v1/users/:login'],
+    ],
+    [
+      'auth.profile.update',
+      'medium',
+      'Change your own email or display name',
+      ['PATCH /api/v1/auth/profile'],
+    ],
+    [
       'auth.passkey.rename',
       'medium',
       'Rename a passkey (its name identifies the operator in the audit trail)',
@@ -537,6 +556,13 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'List volume backups with download links',
       ['GET /api/v1/backups/volumes/:volumeId/history'],
     ],
+    ['d1.database.export', 'high', 'Export a D1 database', [`POST ${D1}/export`]],
+    [
+      'd1.database.export.download',
+      'high',
+      'Create a D1 export download link',
+      [`POST ${D1}/exports/:opId/download-url`],
+    ],
     ['audit.read', 'high', 'Read or export the audit log', ['GET /api/v1/audit-events']],
     [
       // The POST only reads (fixed read-only templates, no shell), but its
@@ -882,13 +908,6 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Upload a D1 import file',
       [`POST ${D1}/import-assets`, `POST ${D1}/import-assets/csv`],
-    ],
-    ['d1.database.export', 'high', 'Export a D1 database', [`POST ${D1}/export`]],
-    [
-      'd1.database.export.download',
-      'high',
-      'Create a D1 export download link',
-      [`POST ${D1}/exports/:opId/download-url`],
     ],
     ['d1.database.migrations.apply', 'medium', 'Apply D1 migrations', [`POST ${D1}/migrations`]],
     ['d1.database.promote', 'high', 'Promote a D1 replica', [`POST ${D1}/promote`]],

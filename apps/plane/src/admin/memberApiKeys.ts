@@ -11,6 +11,7 @@ import {
   rows,
   sha256,
   teamId,
+  withAdvisoryLocks,
 } from './context.js'
 import { type ConsoleSession, limiterAddress, publicId, verifyCredentials } from './authSessions.js'
 import { authorizeMemberRoute } from './members.js'
@@ -73,6 +74,9 @@ const DEFAULT_POLICY = {
   maxExpiryDays: 90,
   maxKeysPerMember: 10,
 } as const
+
+/** Serializes read-modify-write on the single policy row across replicas. */
+const POLICY_LOCK_KEY = 'member-api-key-policy'
 
 export const createMemberApiKeyInput = z
   .object({
@@ -401,32 +405,40 @@ export function registerMemberApiKeys(app: Hono, deps: AdminDeps): void {
 
   app.put('/api/v1/member-api-keys/policy', async (c) => {
     const body = parse(memberApiKeyPolicyInput, await readJson(c, 8 * 1024))
-    const current = await loadPolicy(deps)
-    const next = {
-      enabled: body.enabled ?? current.enabled,
-      maxExpiryDays: body.maxExpiryDays ?? current.maxExpiryDays,
-      maxKeysPerMember: body.maxKeysPerMember ?? current.maxKeysPerMember,
-    }
-    await deps.pool.query(
-      `insert into plane_member_api_key_policy
-         (id, enabled, max_expiry_days, max_keys_per_member, updated_at, updated_by)
-       values (1,$1,$2,$3,now(),'admin')
-       on conflict (id) do update set enabled=excluded.enabled,
-         max_expiry_days=excluded.max_expiry_days,
-         max_keys_per_member=excluded.max_keys_per_member,
-         updated_at=now(), updated_by='admin'`,
-      [next.enabled, next.maxExpiryDays, next.maxKeysPerMember]
-    )
-    auditHint(c, {
-      action: 'member_api_key.policy_update',
-      details: {
+    // Read-modify-write on one row: two operators editing different fields at
+    // the same time must merge, not overwrite each other from a stale
+    // snapshot. The advisory lock serializes the load and the upsert, so the
+    // second writer reads what the first committed.
+    const { before, after } = await withAdvisoryLocks(deps, [POLICY_LOCK_KEY], async (client) => {
+      const [row] = await rows(client, 'select * from plane_member_api_key_policy where id=1')
+      const current = mapPolicy(row)
+      const next = {
+        enabled: body.enabled ?? current.enabled,
+        maxExpiryDays: body.maxExpiryDays ?? current.maxExpiryDays,
+        maxKeysPerMember: body.maxKeysPerMember ?? current.maxKeysPerMember,
+      }
+      await client.query(
+        `insert into plane_member_api_key_policy
+           (id, enabled, max_expiry_days, max_keys_per_member, updated_at, updated_by)
+         values (1,$1,$2,$3,now(),'admin')
+         on conflict (id) do update set enabled=excluded.enabled,
+           max_expiry_days=excluded.max_expiry_days,
+           max_keys_per_member=excluded.max_keys_per_member,
+           updated_at=now(), updated_by='admin'`,
+        [next.enabled, next.maxExpiryDays, next.maxKeysPerMember]
+      )
+      return {
         before: {
           enabled: current.enabled,
           maxExpiryDays: current.maxExpiryDays,
           maxKeysPerMember: current.maxKeysPerMember,
         },
         after: next,
-      },
+      }
+    })
+    auditHint(c, {
+      action: 'member_api_key.policy_update',
+      details: { before, after },
     })
     return c.json({ data: { policy: mapPolicyBody(await loadPolicy(deps)) } })
   })

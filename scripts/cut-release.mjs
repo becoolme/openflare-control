@@ -2,7 +2,7 @@
 // Cut a release: validate release readiness, tag, push, and verify what the
 // in-panel update check will see afterwards.
 //
-//   node scripts/cut-release.mjs v0.7.5           validate, tag, push
+//   node scripts/cut-release.mjs v0.7.5           validate, tag, push, dispatch
 //   node scripts/cut-release.mjs v0.7.5 --check   validate only, no side effects
 //   node scripts/cut-release.mjs v0.7.5 --verify  post-publish verification:
 //                                                 anonymous GHCR pulls plus the
@@ -302,7 +302,7 @@ if (!YES) {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   const answer = await new Promise((resolve) =>
     rl.question(
-      `release: tag and push ${tag} to origin? this triggers the image publish. [y/N] `,
+      `release: tag ${tag}, push it, and dispatch the Release images workflow from main? [y/N] `,
       resolve
     )
   )
@@ -312,11 +312,25 @@ if (!YES) {
 
 git(['tag', tag])
 git(['push', 'origin', tag])
-ok(`${tag} pushed — the Release images workflow is now building the train`)
+ok(`${tag} pushed at ${headSha}`)
+// A tag push alone publishes nothing. Publication starts only from a
+// dispatch of the Release images workflow on the default branch, which
+// re-verifies the tag against main and waits for release approval; see
+// docs/security/release-authorization.md.
+try {
+  gh(['workflow', 'run', 'release-images.yml', '--ref', 'main', '-f', `tag=${tag}`])
+} catch (error) {
+  fail(
+    `cannot dispatch release-images.yml from main for ${tag}: ${error instanceof Error ? error.message : String(error)}; ` +
+      'dispatch it manually from main with the tag input before announcing anything'
+  )
+}
+ok(`Release images workflow dispatched from main for ${tag}`)
 console.log(`
 next:
   1. watch the publish:  gh run list --workflow release-images.yml --limit 1
-     (the release-assets job then publishes ofctl, install.sh, the install
+     (approve the release-publish deployment when prompted; the
+     release-assets job then publishes ofctl, install.sh, the install
      bootstrap, their checksums and image-digests.txt onto the ${tag} release)
   2. when it completes:  node scripts/cut-release.mjs ${tag} --verify
 `)

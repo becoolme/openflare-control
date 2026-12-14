@@ -27,6 +27,10 @@ export interface ContainerRollbackTarget {
   hasSpec: boolean
   /** False for rows written before deployments froze their full resolved input. */
   frozen: boolean
+  /** The deployment claims frozen state but its sealed environment snapshot
+   * cannot be decrypted (key rotation or corrupted ciphertext). Distinct from
+   * "not frozen": the state exists but is unreadable. */
+  snapshotCorrupt?: boolean
   /** Bare `sha256:<64 hex>` digest recorded when the deployment was created. */
   imageDigest?: string | null
   /** Git source commit for build-produced images; absent for registry images. */
@@ -48,6 +52,7 @@ export type ContainerRollbackUnavailableReason =
   | 'deployment-not-active'
   | 'missing-deployment-spec'
   | 'legacy-deployment'
+  | 'snapshot-corrupt'
   | 'missing-image-digest'
   | 'image-unavailable'
   | 'image-gone'
@@ -87,6 +92,18 @@ export function planContainerRollback(
       mode: null,
       reason: 'missing-deployment-spec',
       explanation: 'This deployment does not contain a deployable spec.',
+    }
+  // A frozen deployment whose sealed snapshot cannot be read is not the same
+  // as a legacy row: the operator needs to know the state exists but is
+  // unreadable (for example after a secrets-key rotation), not that it never
+  // existed. Checked before the frozen flag, which is false for this state.
+  if (target.snapshotCorrupt)
+    return {
+      rollbackable: false,
+      mode: null,
+      reason: 'snapshot-corrupt',
+      explanation:
+        'This deployment froze an environment snapshot that cannot be decrypted with the current secrets key; the rollback state is corrupt and must be restored from another deployment.',
     }
   if (!target.frozen)
     return {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import {
+  createSingleFlightPass,
   deleteBatched,
   emptyRetentionReport,
   pruneAuditEvents,
@@ -452,5 +453,84 @@ describe('startRetentionSweeper', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('createSingleFlightPass', () => {
+  it('joins the pass in flight instead of starting a second copy', async () => {
+    const run = createSingleFlightPass()
+    let starts = 0
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const first = run('cfg', async () => {
+      starts++
+      await gate
+      return 'first'
+    })
+    // Let the pass start before the second caller arrives.
+    await Promise.resolve()
+    const second = run('cfg', async () => {
+      starts++
+      return 'second'
+    })
+    expect(starts).toBe(1)
+    release()
+    expect(await first).toBe('first')
+    expect(await second).toBe('first')
+    expect(starts).toBe(1)
+  })
+
+  it('runs a caller with a different config after the pass in flight, not instead of it', async () => {
+    const run = createSingleFlightPass()
+    const order: string[] = []
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const sweep = run('default', async () => {
+      order.push('sweep:start')
+      await gate
+      order.push('sweep:end')
+      return 'sweep'
+    })
+    await Promise.resolve()
+    const manual = run('tight', async () => {
+      order.push('manual')
+      return 'manual'
+    })
+    await Promise.resolve()
+    expect(order).toEqual(['sweep:start'])
+    release()
+    expect(await sweep).toBe('sweep')
+    expect(await manual).toBe('manual')
+    expect(order).toEqual(['sweep:start', 'sweep:end', 'manual'])
+  })
+
+  it('still runs a different-config caller when the pass in flight fails', async () => {
+    const run = createSingleFlightPass()
+    const failing = run('default', async () => {
+      throw new Error('boom')
+    })
+    const manual = run('tight', async () => 'manual')
+    await expect(failing).rejects.toThrow('boom')
+    expect(await manual).toBe('manual')
+  })
+
+  it('starts a fresh pass once the previous one settled', async () => {
+    const run = createSingleFlightPass()
+    expect(await run('cfg', async () => 1)).toBe(1)
+    expect(await run('cfg', async () => 2)).toBe(2)
+  })
+
+  it('clears the gate after a failed pass so the next one still runs', async () => {
+    const run = createSingleFlightPass()
+    await expect(
+      run('cfg', async () => {
+        throw new Error('boom')
+      })
+    ).rejects.toThrow('boom')
+    expect(await run('cfg', async () => 'recovered')).toBe('recovered')
   })
 })

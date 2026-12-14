@@ -565,6 +565,32 @@ maybe('container volume backups e2e', () => {
     expect(gone).toMatchObject({ deleted: true, containerName: 'ctr_gone', name: 'data' })
   })
 
+  it('bounds the orphan-archive listing instead of returning every archive ever taken', async () => {
+    const marker = `orphan-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const orphanCount = 2100
+    // Volumes whose row is gone entirely are listed from their denormalised
+    // backup rows. More of them than the volume-list cap must not grow the
+    // response (or the scan) past that cap.
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+          kind, status, sha256, bytes, finished_at)
+       select 'vbko_' || $2 || '_' || n, 'volo_' || $2 || '_' || n, 'vbteam', $1,
+              'ctro_' || n, 'data', $2, 'manual', 'DONE', $3, 1, now()
+         from generate_series(1, $4) n`,
+      [CELL, marker, SHA, orphanCount]
+    )
+    try {
+      const res = await call('GET', '/api/v1/backups/volumes')
+      expect(res.status).toBe(200)
+      const orphans = res.body.data.volumes.filter((v: any) => v.containerName === marker)
+      expect(orphans).toHaveLength(2000)
+      expect(orphans[0].lastSuccessAt).toBeTruthy()
+    } finally {
+      await pool.query('delete from plane_volume_backups where container_name=$1', [marker])
+    }
+  })
+
   it('sets and deletes batch policies', async () => {
     const both = await call('PUT', '/api/v1/backups/volumes/policies', {
       volumeIds: ['vol_pg'],
@@ -1334,6 +1360,38 @@ maybe('container volume backups e2e', () => {
     expect(await pruneVolumeBackups(deps())).toBe(0)
     s3Fail = false
     expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('prunes through a single-connection pool', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,1, now() - make_interval(days => $5))`,
+        [id, CELL, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_single_keep', 0)
+    await insert('vbk_single_victim', 1)
+    const single = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 500 })
+    try {
+      expect(await pruneVolumeBackups({ ...deps(), pool: single })).toBe(1)
+    } finally {
+      await single.end()
+    }
+    const { rows } = await pool.query(
+      `select deleted_at from plane_volume_backups where id='vbk_single_victim'`
+    )
+    expect(rows[0].deleted_at).not.toBeNull()
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/bk/ofb/volumes/vbk_single_victim',
+    ])
   })
 
   it('never leaves a backup protected and pruned when protection lands mid-delete', async () => {

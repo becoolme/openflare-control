@@ -973,31 +973,39 @@ export class DockerBuildExecutor {
     /** @type {unknown} */
     let primaryError = null
 
-    // Pre-attempt reconciliation: a crashed runner can leak the fixed-name
-    // containers, network or volume. Remove leftovers before creating; genuine
-    // removal failures fail the attempt honestly instead of colliding later.
     const cleanupOperations = dockerCleanupOperations(spec)
-    for (const cleanup of cleanupOperations) {
-      try {
-        const pre = await this.runDocker(cleanup.args, 15_000)
-        if ((pre.code !== 0 || pre.timedOut) && !missingDockerResource.test(pre.stderr)) {
-          throw new RunnerError(
-            'BUILD_INFRASTRUCTURE_FAILED',
-            `stale build ${cleanup.resource} could not be removed before retry`,
-            { step: 'build' }
-          )
-        }
-      } catch (cause) {
-        if (cause instanceof RunnerError) throw cause
-        throw new RunnerError(
-          'BUILD_INFRASTRUCTURE_FAILED',
-          'stale build resource cleanup could not be executed',
-          { cause, step: 'build' }
-        )
-      }
-    }
-
     try {
+      // Pre-attempt reconciliation: a crashed runner can leak the fixed-name
+      // containers, network or volume, and a hung build container survives the
+      // process that owned its timeout. Remove leftovers before creating;
+      // genuine removal failures fail the attempt honestly instead of colliding
+      // later. This is inside the main try so even a reconciliation failure
+      // reaches the unconditional cleanup below.
+      /** @type {RunnerError | null} */
+      let reconciliationError = null
+      for (const cleanup of cleanupOperations) {
+        try {
+          const pre = await this.runDocker(cleanup.args, 15_000)
+          if ((pre.code !== 0 || pre.timedOut) && !missingDockerResource.test(pre.stderr)) {
+            reconciliationError ??= new RunnerError(
+              'BUILD_INFRASTRUCTURE_FAILED',
+              `stale build ${cleanup.resource} could not be removed before retry`,
+              { step: 'build' }
+            )
+          }
+        } catch (cause) {
+          reconciliationError ??=
+            cause instanceof RunnerError
+              ? cause
+              : new RunnerError(
+                  'BUILD_INFRASTRUCTURE_FAILED',
+                  'stale build resource cleanup could not be executed',
+                  { cause, step: 'build' }
+                )
+        }
+      }
+      if (reconciliationError) throw reconciliationError
+
       await this.requiredDocker(networkArgs, 'docker network creation', 15_000, request.signal)
       await this.requiredDocker(
         volumeArgs,

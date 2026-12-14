@@ -1,15 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import {
-  chmod,
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import {
   accountBuildCacheSize,
@@ -113,6 +103,14 @@ export const DEFAULT_BUILD_CACHE_METADATA_SCAN_MAX_ENTRIES = 256
 export const BUILD_CACHE_MEASURE_MAX_ENTRIES = 200_000
 
 /**
+ * Retry delay for a failed idle worker stop: the first retry waits the base
+ * delay, every later one doubles, and no retry waits longer than the cap.
+ * Without a retry the container would stay up until its owner builds again.
+ */
+export const IDLE_STOP_RETRY_BASE_MS = 5_000
+export const IDLE_STOP_RETRY_MAX_MS = 60_000
+
+/**
  * Attach decision exposed to the executor for redacted build-log reporting.
  * It deliberately contains no storage id or secret generation.
  *
@@ -128,6 +126,8 @@ const BUILD_ID = /^bld_[0-9a-f]{24}$/
 const BUILD_HEX = /^[0-9a-f]{24}$/
 const META_FILE = /^([0-9a-f]{64})\.json$/
 const TEMP_META_PREFIX = '.tmp-'
+/** Temporary file used only while one process publishes the runner key. */
+const TEMP_KEY_PREFIX = '.tmp-runner-key-'
 /** Temporary name used only while one eviction renames a state directory. */
 export const EVICTION_DIR = /^\.evict-[0-9a-f]{64}-[0-9a-f]{16}$/
 const RUNNER_KEY_FILE = 'runner-cache.key'
@@ -517,23 +517,41 @@ export async function ensureBuildCacheRunnerKey(cacheRoot) {
     return Uint8Array.from(existing)
   }
   const key = randomBytes(BUILD_CACHE_RUNNER_KEY_BYTES)
+  // Publish the key through an already-synced temporary file: the key path
+  // only appears once its 32 bytes are durable, so a crash cannot leave an
+  // empty or short key that every later start refuses as invalid.
+  const temporary = join(layout.cacheRoot, `${TEMP_KEY_PREFIX}${randomBytes(8).toString('hex')}`)
   try {
-    await writeFile(keyPath, key, { mode: 0o600, flag: 'wx' })
-  } catch (error) {
-    if (isRecord(error) && /** @type {{ code?: unknown }} */ (error).code === 'EEXIST') {
-      const raced = await readFile(keyPath)
-      if (raced.byteLength !== BUILD_CACHE_RUNNER_KEY_BYTES) {
-        throw cacheError(
-          'BUILD_CACHE_RUNNER_KEY_INVALID',
-          'runner cache key file does not hold a 32-byte key'
-        )
-      }
-      return Uint8Array.from(raced)
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(key)
+      await handle.chmod(0o600)
+      await handle.sync()
+    } finally {
+      await handle.close()
     }
-    throw error
+    try {
+      // `link` publishes the inode without replacing a key another start
+      // created first; both processes then agree on one durable key.
+      await link(temporary, keyPath)
+    } catch (error) {
+      if (isRecord(error) && /** @type {{ code?: unknown }} */ (error).code === 'EEXIST') {
+        const raced = await readFile(keyPath)
+        if (raced.byteLength !== BUILD_CACHE_RUNNER_KEY_BYTES) {
+          throw cacheError(
+            'BUILD_CACHE_RUNNER_KEY_INVALID',
+            'runner cache key file does not hold a 32-byte key'
+          )
+        }
+        return Uint8Array.from(raced)
+      }
+      throw error
+    }
+    await syncDirectory(layout.cacheRoot)
+    return Uint8Array.from(key)
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {})
   }
-  await chmod(keyPath, 0o600)
-  return Uint8Array.from(key)
 }
 
 /**
@@ -543,12 +561,18 @@ export async function ensureBuildCacheRunnerKey(cacheRoot) {
  * lease, the runner cache key and any entry whose name is not a generated hex
  * id are left untouched, so a sweep can never widen into a cache prune.
  *
+ * The sweep is best-effort cleanup: one entry that cannot be removed (for
+ * example a leftover read-only or mounted tree) is skipped and logged, and
+ * the remaining entries are still swept. Otherwise a single undeletable
+ * entry would make the runner exit on every restart.
+ *
  * @param {string} cacheRoot
- * @param {{ now?: number }} [options]
+ * @param {{ now?: number, logger?: { warn(message: string): void } }} [options]
  * @returns {Promise<{ removedWorkDirs: number, removedTempFiles: number, removedEvictionDirs: number, clearedLeases: number, keptLiveLeases: number, skippedEntries: number }>}
  */
 export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
   const now = options.now ?? Date.now()
+  const logger = options.logger ?? { warn: () => {} }
   const layout = await ensureBuildCacheLayout(cacheRoot)
   const summary = {
     removedWorkDirs: 0,
@@ -557,6 +581,19 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
     clearedLeases: 0,
     keptLiveLeases: 0,
     skippedEntries: 0,
+  }
+
+  /**
+   * Count one entry the sweep could not clean. The error code is logged
+   * without its message or path: state directory names are storage ids,
+   * which must stay out of logs (§5.3).
+   *
+   * @param {unknown} error
+   */
+  const skipEntry = (error) => {
+    summary.skippedEntries += 1
+    const code = isRecord(error) && typeof error.code === 'string' ? error.code : 'unknown error'
+    logger.warn(`cache sweep skipped one entry it could not clean (${code})`)
   }
 
   // A crash between the state-directory rename and its removal leaves a
@@ -569,8 +606,12 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
       summary.skippedEntries += 1
       continue
     }
-    await rm(path, { recursive: true, force: true })
-    summary.removedEvictionDirs += 1
+    try {
+      await rm(path, { recursive: true, force: true })
+      summary.removedEvictionDirs += 1
+    } catch (error) {
+      skipEntry(error)
+    }
   }
 
   for (const entry of await readdir(layout.workDir, { withFileTypes: true })) {
@@ -590,16 +631,24 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
       summary.skippedEntries += 1
       continue
     }
-    await rm(path, { recursive: true, force: true })
-    summary.removedWorkDirs += 1
+    try {
+      await rm(path, { recursive: true, force: true })
+      summary.removedWorkDirs += 1
+    } catch (error) {
+      skipEntry(error)
+    }
   }
 
   for (const entry of await readdir(layout.metaDir, { withFileTypes: true })) {
     const path = join(layout.metaDir, entry.name)
     if (entry.name.startsWith(TEMP_META_PREFIX)) {
       if (entry.isFile()) {
-        await rm(path, { force: true })
-        summary.removedTempFiles += 1
+        try {
+          await rm(path, { force: true })
+          summary.removedTempFiles += 1
+        } catch (error) {
+          skipEntry(error)
+        }
       } else {
         summary.skippedEntries += 1
       }
@@ -632,8 +681,29 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
       summary.keptLiveLeases += 1
       continue
     }
-    await writeBuildCacheMetadataFile(path, { ...metadata, lease: null })
-    summary.clearedLeases += 1
+    try {
+      await writeBuildCacheMetadataFile(path, { ...metadata, lease: null })
+      summary.clearedLeases += 1
+    } catch (error) {
+      skipEntry(error)
+    }
+  }
+
+  // A crash while publishing the runner key leaves only its temporary file;
+  // the key path itself is created atomically from a synced file.
+  for (const entry of await readdir(layout.cacheRoot, { withFileTypes: true })) {
+    if (!entry.name.startsWith(TEMP_KEY_PREFIX)) continue
+    const path = join(layout.cacheRoot, entry.name)
+    if (!entry.isFile()) {
+      summary.skippedEntries += 1
+      continue
+    }
+    try {
+      await rm(path, { force: true })
+      summary.removedTempFiles += 1
+    } catch (error) {
+      skipEntry(error)
+    }
   }
 
   return summary
@@ -645,6 +715,7 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
  * @property {string} ownerKey
  * @property {string} storageId
  * @property {Promise<void>} chain serialization queue tail
+ * @property {number} pending queued or running chain tasks
  * @property {unknown} worker running worker value, or null
  * @property {string | null} workerKey factory key the worker was started with
  * @property {((context: BuildCacheSlotContext) => Promise<void>) | null} stopWorker
@@ -652,6 +723,9 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
  * @property {Promise<void> | null} activeDone resolves when the active
  *   handle's release cleanup has finished; queued acquires wait on it
  * @property {unknown} idleTimer
+ * @property {Promise<boolean> | null} stopping in-flight worker stop
+ * @property {number} idleStopFailures failed idle stops since the last
+ *   successful stop or acquire, used for the retry backoff
  */
 
 /**
@@ -752,7 +826,14 @@ export class BuildCacheSlotManager {
   /** @returns {Promise<ReturnType<typeof buildCacheLayoutPaths>>} */
   layout() {
     if (this.layoutPromise === null) {
-      this.layoutPromise = ensureBuildCacheLayout(this.cacheRoot)
+      const attempt = ensureBuildCacheLayout(this.cacheRoot)
+      this.layoutPromise = attempt
+      // A transient mkdir/chmod failure (a briefly unavailable mount, EACCES
+      // during setup) must not be cached for the life of the process: once
+      // this attempt rejects, the next caller retries the layout.
+      attempt.catch(() => {
+        if (this.layoutPromise === attempt) this.layoutPromise = null
+      })
     }
     return this.layoutPromise
   }
@@ -793,7 +874,10 @@ export class BuildCacheSlotManager {
    */
   async initialize() {
     await this.layout()
-    const sweep = await sweepBuildCacheRoot(this.cacheRoot, { now: this.clock.now() })
+    const sweep = await sweepBuildCacheRoot(this.cacheRoot, {
+      now: this.clock.now(),
+      logger: this.logger,
+    })
     const runnerCacheKey = await ensureBuildCacheRunnerKey(this.cacheRoot)
     return { runnerCacheKey, sweep }
   }
@@ -804,11 +888,19 @@ export class BuildCacheSlotManager {
    * @returns {Promise<void>}
    */
   enqueue(slot, task) {
+    slot.pending += 1
     const run = slot.chain.then(task)
     slot.chain = run.then(
       () => undefined,
       () => undefined
     )
+    const settled = () => {
+      slot.pending -= 1
+      // An acquire that never attached a worker (for example one aborted
+      // before it started) must not leave an empty slot in the map.
+      if (slot.pending === 0) this.releaseIdleSlot(slot)
+    }
+    run.then(settled, settled)
     return run
   }
 
@@ -824,28 +916,63 @@ export class BuildCacheSlotManager {
 
   /**
    * Stop the slot worker without deleting any state. Errors are logged and
-   * swallowed: an idle stop must never fail a completed build.
+   * reported to the caller: an idle stop must never fail a completed build,
+   * but a failed idle stop has to be retried by its caller.
    *
    * @param {BuildCacheSlotInternal} slot
    * @param {BuildCacheSlotContext} context
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} true when no worker is left running for this
+   *   stop attempt
    */
   async stopWorker(slot, context) {
     const stop = slot.stopWorker
     const worker = slot.worker
-    if (worker === null || stop === null) return
-    try {
-      await stop(context)
+    if (worker === null || stop === null) return true
+    const stopping = (async () => {
+      try {
+        await stop(context)
+      } catch (error) {
+        this.logger.warn(
+          `cache worker for owner ${slot.ownerKey} could not be stopped: ${this.describe(error)}`
+        )
+        return false
+      }
       if (slot.worker === worker) {
         slot.worker = null
         slot.workerKey = null
         slot.stopWorker = null
       }
-    } catch (error) {
-      this.logger.warn(
-        `cache worker for owner ${slot.ownerKey} could not be stopped: ${this.describe(error)}`
-      )
+      return true
+    })()
+    slot.stopping = stopping
+    try {
+      return await stopping
+    } finally {
+      if (slot.stopping === stopping) slot.stopping = null
     }
+  }
+
+  /**
+   * Run one idle stop and, when it fails, arm a bounded-backoff retry. A
+   * worker whose stop failed once must not be leaked until the owner builds
+   * again: the retry repeats until the stop succeeds, the slot is
+   * reacquired (which cancels the timer) or the manager closes.
+   *
+   * @param {BuildCacheSlotInternal} slot
+   * @param {BuildCacheSlotContext} context
+   * @returns {Promise<void>}
+   */
+  async stopIdleWorker(slot, context) {
+    const worker = slot.worker
+    const stopped = await this.stopWorker(slot, context)
+    if (stopped) {
+      slot.idleStopFailures = 0
+      this.releaseIdleSlot(slot)
+      return
+    }
+    if (this.closed || slot.activeHandle !== null || slot.worker !== worker) return
+    slot.idleStopFailures += 1
+    this.scheduleIdleStop(slot, context)
   }
 
   /**
@@ -980,15 +1107,16 @@ export class BuildCacheSlotManager {
    * @returns {Promise<void>}
    */
   async stopWorkerForReset(slot, context) {
+    if (slot.stopping !== null) await slot.stopping
     if (slot.worker === null || slot.storageId !== context.storageId) return
-    const stopping = slot.stopWorker
-    if (stopping === null) {
+    const stop = slot.stopWorker
+    if (stop === null) {
       throw cacheError(
         'BUILD_CACHE_WORKER_UNAVAILABLE',
         'cache state cannot be reset while its worker has no stop callback'
       )
     }
-    await stopping(context)
+    await stop(context)
     slot.worker = null
     slot.workerKey = null
     slot.stopWorker = null
@@ -1111,23 +1239,54 @@ export class BuildCacheSlotManager {
 
   /**
    * Arm the idle timer for a slot whose build has finished. Firing stops
-   * the worker only; the state directory and metadata stay for reuse.
+   * the worker and then drops the slot itself; the state directory and
+   * metadata stay for reuse. A failed stop is retried by `stopIdleWorker`
+   * with bounded backoff.
    *
    * @param {BuildCacheSlotInternal} slot
    * @param {BuildCacheSlotContext} context
    */
   scheduleIdleStop(slot, context) {
     this.cancelIdleTimer(slot)
+    const delay =
+      slot.idleStopFailures === 0
+        ? this.workerIdleMs
+        : Math.min(
+            IDLE_STOP_RETRY_MAX_MS,
+            IDLE_STOP_RETRY_BASE_MS * 2 ** (slot.idleStopFailures - 1)
+          )
     const timer = this.clock.setTimeout(() => {
       slot.idleTimer = null
-      if (slot.activeHandle !== null || slot.worker === null) return
-      void this.stopWorker(slot, context)
-    }, this.workerIdleMs)
+      if (this.closed || slot.activeHandle !== null || slot.worker === null) return
+      void this.stopIdleWorker(slot, context).catch((error) => {
+        this.logger.warn(
+          `cache idle stop for owner ${slot.ownerKey} failed unexpectedly: ${this.describe(error)}`
+        )
+      })
+    }, delay)
     slot.idleTimer = timer
     // An idle timer must never hold the runner process open at shutdown.
     if (timer !== null && typeof timer === 'object' && 'unref' in timer) {
       ;/** @type {{ unref(): void }} */ (timer).unref()
     }
+  }
+
+  /**
+   * Drop a slot that has no active build, no running worker and no queued or
+   * in-flight chain work. A long-running runner serves an unbounded sequence
+   * of owners (the owner tuple includes the container id, which rotates per
+   * deployment), so keeping every idle slot in the map would grow memory and
+   * lengthen every protected-set scan. The state directory and metadata stay
+   * on disk: the next acquire for this owner recreates the slot and attaches
+   * them normally.
+   *
+   * @param {BuildCacheSlotInternal} slot
+   */
+  releaseIdleSlot(slot) {
+    if (slot.activeHandle !== null || slot.worker !== null || slot.pending > 0) return
+    if (this.slots.get(slot.ownerKey) !== slot) return
+    this.cancelIdleTimer(slot)
+    this.slots.delete(slot.ownerKey)
   }
 
   /**
@@ -1166,12 +1325,15 @@ export class BuildCacheSlotManager {
         ownerKey,
         storageId,
         chain: Promise.resolve(),
+        pending: 0,
         worker: null,
         workerKey: null,
         stopWorker: null,
         activeHandle: null,
         activeDone: null,
         idleTimer: null,
+        stopping: null,
+        idleStopFailures: 0,
       }
       this.slots.set(ownerKey, slot)
     }
@@ -1250,6 +1412,11 @@ export class BuildCacheSlotManager {
       throw cacheError('BUILD_ABORTED', 'cache slot acquisition was aborted')
     }
     this.cancelIdleTimer(slot)
+    // A cancelled idle timer does not cancel a stop that already started.
+    // Wait for it so this acquire never reuses or replaces a worker that is
+    // being stopped right now.
+    if (slot.stopping !== null) await slot.stopping
+    slot.idleStopFailures = 0
     const layout = await this.layout()
     const stateDir = join(layout.stateDir, input.storageId)
     if (dirname(stateDir) !== layout.stateDir) {
@@ -1431,8 +1598,12 @@ export class BuildCacheSlotManager {
                 slot.activeHandle = null
                 slot.activeDone = null
               }
-              if (slot.worker !== null && slot.activeHandle === null) {
-                this.scheduleIdleStop(slot, context)
+              if (slot.activeHandle === null) {
+                if (slot.worker !== null) this.scheduleIdleStop(slot, context)
+                // A build whose worker was stopped for a safety reset (for
+                // example secret-leak quarantine) leaves an empty slot that
+                // nothing else would drop.
+                else this.releaseIdleSlot(slot)
               }
               resolveDone()
             }
@@ -1575,6 +1746,9 @@ export class BuildCacheSlotManager {
     const slots = [...this.slots.values()]
     for (const slot of slots) this.cancelIdleTimer(slot)
     await Promise.all(slots.map((slot) => slot.chain))
+    // An idle stop may already be running outside the chain; finish it
+    // before the shutdown stop so a worker is never stopped twice at once.
+    await Promise.all(slots.map((slot) => slot.stopping ?? Promise.resolve()))
     await Promise.all(
       slots.map(async (slot) => {
         if (slot.worker === null || slot.stopWorker === null) return

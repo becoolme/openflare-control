@@ -44,8 +44,8 @@ export const DEFAULT_BUILD_USER = '1000:1000'
  * @property {number} build.pidsLimit
  * @property {number} build.timeoutMs
  * @property {number} build.outputLimitBytes
- * @property {number} build.workspaceLimitBytes writable repo/artifact byte budget
- * @property {number} build.workspaceLimitEntries writable repo/artifact entry budget
+ * @property {number} build.workspaceLimitBytes writable clone/build workspace byte budget
+ * @property {number} build.workspaceLimitEntries writable clone/build workspace entry budget
  * @property {'internal' | 'bridge'} build.networkEgress
  * @property {string} build.user numeric `uid:gid` the untrusted build runs as
  */
@@ -427,8 +427,11 @@ export function loadConfig(env = process.env) {
         1024,
         4 * 1024 * 1024
       ),
-      // Bounds are wide enough for a large monorepo but always finite. They
-      // size the per-job tmpfs workspace volume; unlike a bind mount, that
+      // A failed budget terminates the job with GIT_CLONE_LIMIT_EXCEEDED or
+      // BUILD_LIMIT_EXCEEDED. Bounds are wide enough for a large monorepo but
+      // always finite. Clone-time host directories have no quota of their own,
+      // so the clone is sampled against this budget. The build sizes its
+      // per-job tmpfs workspace volume from it; unlike a bind mount, that
       // kernel filesystem accounts bytes and inodes even while an unlinked
       // file remains open. Because tmpfs is memory-backed, large values also
       // require memory/swap headroom rather than ordinary runner disk space.

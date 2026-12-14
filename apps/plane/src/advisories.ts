@@ -27,6 +27,16 @@ const FEED_TIMEOUT_MS = 8000
 const DEFAULT_REFRESH_MS = 6 * 60 * 60 * 1000
 export const ADVISORY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
+/** Rejected dismissal input. Callers map this (and only this) to a 400;
+ * database or pool failures must stay distinguishable from bad input so they
+ * surface as retryable infrastructure errors instead. */
+export class AdvisoryInputError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AdvisoryInputError'
+  }
+}
+
 export interface AdvisoryFeedConfig {
   enabled: boolean
   feedUrl: string
@@ -416,8 +426,8 @@ export class AdvisoryService {
   }
 
   async setDismissed(actor: string, advisoryId: string, dismissed: boolean): Promise<void> {
-    if (!ADVISORY_ID_PATTERN.test(advisoryId)) throw new Error('invalid advisory id')
-    if (!actor || actor.length > 200) throw new Error('invalid advisory actor')
+    if (!ADVISORY_ID_PATTERN.test(advisoryId)) throw new AdvisoryInputError('invalid advisory id')
+    if (!actor || actor.length > 200) throw new AdvisoryInputError('invalid advisory actor')
     if (dismissed) {
       await this.pool.query(
         `insert into plane_advisory_dismissals (actor, advisory_id)

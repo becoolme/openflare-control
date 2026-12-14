@@ -11,6 +11,7 @@ import {
   requireMasterToken,
   rows,
   sha256,
+  withTransaction,
 } from './context.js'
 import {
   type ConsoleSession,
@@ -22,6 +23,7 @@ import {
   revokePrincipalSessions,
   sessionTtls,
   verifyCredentials,
+  principalActor,
 } from './authSessions.js'
 import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
 import { enqueueNotification } from '../notifications/outbox.js'
@@ -293,14 +295,11 @@ function requireConsoleSession(c: Context): ConsoleSession {
   return session
 }
 
-function auditActorOf(principal: SessionPrincipal) {
-  return principal.kind === 'admin'
-    ? { kind: 'admin' as const, id: 'master' }
-    : { kind: 'member' as const, id: principal.login }
-}
+const auditActorOf = principalActor
 
 function principalLabel(principal: SessionPrincipal): string {
-  return principal.kind === 'admin' ? 'the admin' : `member ${principal.login}`
+  if (principal.kind === 'member') return `member ${principal.login}`
+  return principal.login === 'admin' ? 'the admin' : `admin ${principal.login}`
 }
 
 function recoveryHash(deps: AdminDeps, principal: SessionPrincipal, normalized: string): string {
@@ -396,24 +395,6 @@ async function principalPasskeys(
 function uniqueViolation(error: unknown, name: string): boolean {
   const e = error as { code?: string; constraint?: string } | null
   return e?.code === '23505' && e.constraint === name
-}
-
-async function withTransaction<T>(
-  deps: AdminDeps,
-  work: (db: PoolClient) => Promise<T>
-): Promise<T> {
-  const client = await deps.pool.connect()
-  try {
-    await client.query('begin')
-    const result = await work(client)
-    await client.query('commit')
-    return result
-  } catch (error) {
-    await client.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    client.release()
-  }
 }
 
 async function notify(
@@ -574,105 +555,134 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     let accepted = false
     let failure: { reason: string; passkeyId?: string; nickname?: string } | undefined
     let passkey: { id: string; nickname: string } | undefined
-    if (input.method === 'passkey') {
-      const challengePurpose: ChallengePurpose = purpose === 'sign_in' ? 'sign_in' : 'step_up'
-      const challenge = claimedChallenge(input.response)
-      const live = await consumeChallenge(
-        deps.pool,
-        challenge,
-        session.idHash,
-        challengePurpose,
-        binding
-      )
-      const [row] = live
-        ? await rows(
-            deps,
-            `select * from plane_mfa_passkeys
-              where principal_kind=$1 and login=$2 and credential_id=$3`,
-            [principal.kind, principal.login, input.response.id]
-          )
-        : []
-      if (!live) failure = { reason: 'unknown_challenge' }
-      else if (!row) failure = { reason: 'unknown_credential' }
-      else {
-        const stored = mapStoredPasskey(row)
-        const named = { passkeyId: stored.id, nickname: stored.nickname }
-        // The user handle, when the authenticator returns one, must be the
-        // one this principal's passkeys were created with.
-        const handle = input.response.response.userHandle
-        const expectedHandle = Buffer.from(
-          userHandle(deps.secrets.hmacSha256Hex, principal.kind, principal.login)
-        ).toString('base64url')
-        if (handle !== undefined && handle.replace(/=+$/, '') !== expectedHandle)
-          failure = { reason: 'user_handle_mismatch', ...named }
-        else {
-          const result = await verifyAssertion({
-            rp: rp!,
-            response: input.response,
-            challenge: challenge!,
-            passkey: stored,
-          })
-          if (!result.ok) failure = { reason: result.reason, ...named }
-          else {
-            // Atomic: the counter must still be below the new value (or
-            // zero on both sides) when we write it.
-            const [won] = await rows(
+    // The attempt was reserved before the proof was looked at. An unexpected
+    // throw (a transient DB error, an undecryptable secret, malformed
+    // authenticator data) proves nothing about the code, so give the reserved
+    // attempt back instead of letting server errors consume the user's
+    // failure budget and eventually lock out a legitimate sign-in.
+    try {
+      if (input.method === 'passkey') {
+        const challengePurpose: ChallengePurpose = purpose === 'sign_in' ? 'sign_in' : 'step_up'
+        const challenge = claimedChallenge(input.response)
+        const live = await consumeChallenge(
+          deps.pool,
+          challenge,
+          session.idHash,
+          challengePurpose,
+          binding
+        )
+        const [row] = live
+          ? await rows(
               deps,
-              `update plane_mfa_passkeys
+              `select * from plane_mfa_passkeys
+              where principal_kind=$1 and login=$2 and credential_id=$3`,
+              [principal.kind, principal.login, input.response.id]
+            )
+          : []
+        if (!live) failure = { reason: 'unknown_challenge' }
+        else if (!row) failure = { reason: 'unknown_credential' }
+        else {
+          const stored = mapStoredPasskey(row)
+          const named = { passkeyId: stored.id, nickname: stored.nickname }
+          // The user handle, when the authenticator returns one, must be the
+          // one this principal's passkeys were created with.
+          const handle = input.response.response.userHandle
+          const expectedHandle = Buffer.from(
+            userHandle(deps.secrets.hmacSha256Hex, principal.kind, principal.login)
+          ).toString('base64url')
+          if (handle !== undefined && handle.replace(/=+$/, '') !== expectedHandle)
+            failure = { reason: 'user_handle_mismatch', ...named }
+          else {
+            const result = await verifyAssertion({
+              rp: rp!,
+              response: input.response,
+              challenge: challenge!,
+              passkey: stored,
+            })
+            if (!result.ok) failure = { reason: result.reason, ...named }
+            else {
+              // Atomic: the counter must still be below the new value (or
+              // zero on both sides) when we write it.
+              const [won] = await rows(
+                deps,
+                `update plane_mfa_passkeys
                   set sign_count=$2, backed_up=$3, last_used_at=now()
                 where id=$1 and ((sign_count=0 and $2::bigint=0) or sign_count < $2::bigint)
                 returning id`,
-              [stored.id, result.newCounter, result.backedUp]
-            )
-            if (won) {
-              accepted = true
-              passkey = { id: stored.id, nickname: stored.nickname }
-            } else failure = { reason: 'sign_count_regression', ...named }
+                [stored.id, result.newCounter, result.backedUp]
+              )
+              if (won) {
+                accepted = true
+                passkey = { id: stored.id, nickname: stored.nickname }
+              } else failure = { reason: 'sign_count_regression', ...named }
+            }
           }
         }
-      }
-    } else if (input.method === 'totp') {
-      const [factor] = await rows(
-        deps,
-        `select secret_sealed, last_step from plane_mfa_totp
+      } else if (input.method === 'totp') {
+        const [factor] = await rows(
+          deps,
+          `select secret_sealed, last_step from plane_mfa_totp
           where principal_kind=$1 and login=$2 and confirmed_at is not null`,
-        [principal.kind, principal.login]
-      )
-      if (factor) {
-        const step = verifyTotp(deps.secrets.decrypt(String(factor.secret_sealed)), input.code, {
-          lastStep: factor.last_step == null ? null : Number(factor.last_step),
-        })
-        if (step !== null) {
-          // Atomic: of two concurrent requests with the same code, one wins.
-          const [won] = await rows(
-            deps,
-            `update plane_mfa_totp set last_step=$3
+          [principal.kind, principal.login]
+        )
+        if (factor) {
+          const step = verifyTotp(deps.secrets.decrypt(String(factor.secret_sealed)), input.code, {
+            lastStep: factor.last_step == null ? null : Number(factor.last_step),
+          })
+          if (step !== null) {
+            // Atomic: of two concurrent requests with the same code, one wins.
+            const [won] = await rows(
+              deps,
+              `update plane_mfa_totp set last_step=$3
               where principal_kind=$1 and login=$2 and confirmed_at is not null
                 and (last_step is null or last_step < $3)
               returning 1`,
-            [principal.kind, principal.login, step]
-          )
-          accepted = Boolean(won)
+              [principal.kind, principal.login, step]
+            )
+            accepted = Boolean(won)
+          }
         }
-      }
-    } else {
-      const normalized = normalizeRecoveryCode(input.code)
-      if (normalized) {
-        const [used] = await rows(
-          deps,
-          `update plane_mfa_recovery_codes set used_at=now()
+      } else {
+        const normalized = normalizeRecoveryCode(input.code)
+        if (normalized) {
+          const [used] = await rows(
+            deps,
+            `update plane_mfa_recovery_codes set used_at=now()
             where principal_kind=$1 and login=$2 and code_hash=$3 and used_at is null
             returning 1`,
-          [principal.kind, principal.login, recoveryHash(deps, principal, normalized)]
-        )
-        accepted = Boolean(used)
+            [principal.kind, principal.login, recoveryHash(deps, principal, normalized)]
+          )
+          accepted = Boolean(used)
+        }
       }
+    } catch (error) {
+      await releaseAttempt(deps.pool, key).catch(() => {})
+      throw error
     }
 
     if (accepted) {
-      await recordAttemptSuccess(deps.pool, key)
+      // The proof was valid and the credential/challenge is already consumed:
+      // resetting the counters is bookkeeping. Failing it must not deny the
+      // sign-in (the counters only ever make later checks stricter).
+      await recordAttemptSuccess(deps.pool, key).catch((error) => {
+        console.error(
+          '[openflare-plane] second-factor attempt reset failed:',
+          error instanceof Error ? error.message : error
+        )
+      })
       if (input.method === 'recovery') {
-        const remaining = await remainingRecoveryCodes(deps, principal)
+        // The code is already consumed and the proof was valid: the remaining
+        // count, the audit row and the notification are bookkeeping. A
+        // transient failure in any of them must not turn a valid sign-in into
+        // a 500, because the retry would present a dead code and count as a
+        // failure against the address lock.
+        const remaining = await remainingRecoveryCodes(deps, principal).catch((error) => {
+          console.error(
+            '[openflare-plane] recovery-code count failed:',
+            error instanceof Error ? error.message : error
+          )
+          return 0
+        })
         await insertAuditEvent(deps.pool, {
           actorKind: auditActorOf(principal).kind,
           actorId: auditActorOf(principal).id,
@@ -683,14 +693,14 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
           requestId: requestIdOf(c),
           sourceIp: requestIp(c),
           details: { purpose, remaining },
-        })
+        }).catch(logAuditError)
         await notify(deps, {
           type: 'auth.recovery_code.used',
           principal,
           title: 'Recovery code used',
           summary: `A recovery code was used for ${principalLabel(principal)}; ${remaining} remain.`,
           data: { purpose, remaining },
-        })
+        }).catch(logAuditError)
         return { ok: true, method: input.method, recoveryCodesRemaining: remaining }
       }
       return { ok: true, method: input.method, ...(passkey ? { passkey } : {}) }

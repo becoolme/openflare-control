@@ -135,6 +135,37 @@ test('execToFile writes fast command output normally with a deadline configured'
   assert.equal(await readFile(file, 'utf8'), 'file-ok')
 })
 
+test('execToFile rejects instead of crashing when the output stream fails, and terminates the child', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-proc-test-'))
+  // A path inside a nonexistent directory makes createWriteStream emit
+  // ENOENT — the same failure class as a full volume (ENOSPC) mid-dump.
+  // pipe() never forwards it, so without an error listener this is an
+  // uncaught exception that kills the updater process.
+  const file = join(dir, 'missing-subdir', 'out.sql')
+  const marker = join(dir, 'child-survived')
+  const script = [
+    `setTimeout(()=>require('node:fs').writeFileSync(${JSON.stringify(marker)},'alive'),300)`,
+    "process.stdout.write('x'.repeat(100000))",
+    'setInterval(()=>{},1000)',
+  ].join('\n')
+  const started = Date.now()
+  const error = await execToFile(process.execPath, ['-e', script], file, {
+    timeoutMs: 30_000,
+    killGraceMs: 100,
+  }).catch((caught) => caught)
+  assert.ok(error instanceof Error, 'the stream failure rejects the promise')
+  assert.equal(error.code, 'ENOENT', `the rejection is the stream error, got: ${error.message}`)
+  assert.ok(
+    Date.now() - started < 10_000,
+    'the rejection is prompt, not gated on the child deadline'
+  )
+  // The child must have been terminated with the rejected stream: had it
+  // survived, its 300ms timer would have written the marker by now.
+  await sleep(500)
+  const names = await readdir(dir)
+  assert.equal(names.includes('child-survived'), false, 'the child process was terminated')
+})
+
 test('execToFile rejects as a typed timeout when the child never exits', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-proc-test-'))
   const file = join(dir, 'partial.sql')

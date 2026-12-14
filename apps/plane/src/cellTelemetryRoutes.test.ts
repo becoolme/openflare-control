@@ -6,6 +6,7 @@ import { MAX_REPORT_AGE_MS, MAX_REPORT_FUTURE_SKEW_MS } from './cellReportScope.
 import type { CellReport } from './cellReport.js'
 import type { AppDeps } from './routes.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { TailHub, testLogStore } from './logstore/index.js'
 
 const CELL = 'cell-a'
 const OWNED_D1 = '0123456789abcdefghijklmnop'
@@ -570,5 +571,124 @@ describe('cell telemetry metrics report validation', () => {
     })
     expect(res.query).not.toHaveBeenCalled()
     expect(res.connect).not.toHaveBeenCalled()
+  })
+})
+
+describe('cell log ingest accounting and post-commit failures', () => {
+  function logsHarness(options: { fastDrainQueryFails?: boolean } = {}) {
+    const app = new Hono()
+    const logstore = testLogStore()
+    const tailHub = new TailHub()
+    const knownWorkers = new Set(['team-a:api'])
+    const query = vi.fn(async (text: string, values: unknown[] = []) => {
+      if (text.includes('select id,team_id from plane_workers')) {
+        return {
+          rows: (values[1] as string[])
+            .filter((id) => knownWorkers.has(id))
+            .map((id) => ({ id, team_id: id.split(':')[0] })),
+        }
+      }
+      if (text.includes('from plane_workers')) {
+        if (options.fastDrainQueryFails) throw new Error('postgres hiccup')
+        return { rows: (values[1] as string[]).map((id) => ({ id })) }
+      }
+      return { rows: [] }
+    })
+    const deps = {
+      pool: { query },
+      logstore,
+      tailHub,
+      metrics: testMetricsStore(),
+    } as unknown as AppDeps
+    registerCellTelemetryRoutes(
+      app,
+      deps,
+      async () => CELL,
+      (c, error) => {
+        const status = error instanceof OfControlError ? error.status : 500
+        return c.json(
+          {
+            data: null,
+            error: { message: error instanceof Error ? error.message : 'internal error' },
+          },
+          status as 400
+        )
+      }
+    )
+    return { app, logstore, tailHub }
+  }
+
+  const logRecord = (seq: number, workerId = 'team-a:api') => ({
+    workerId,
+    seq,
+    tsMs: Date.now(),
+    level: 'info',
+    kind: 'log',
+    message: `record ${seq}`,
+  })
+
+  async function push(app: Hono, records: unknown[]) {
+    const res = await app.request(`/api/internal/clusters/${CELL}/of/logs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ bootId: 'boot-a', records }),
+    })
+    return {
+      status: res.status,
+      body: (await res.json()) as {
+        data: { accepted: number; dropped: number; fastDrain: string[] }
+      },
+    }
+  }
+
+  it('counts records past the 500-record slice as dropped', async () => {
+    const h = logsHarness()
+    const records = Array.from({ length: 501 }, (_, i) => logRecord(i + 1))
+    const res = await push(h.app, records)
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({ accepted: 500, dropped: 1 })
+  })
+
+  it('warns with grouped reasons when records are malformed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const h = logsHarness()
+      const res = await push(h.app, [
+        logRecord(1),
+        logRecord(2, 'team-a:ghost'),
+        { workerId: 'team-a:api', seq: -1 },
+      ])
+      expect(res.status).toBe(200)
+      expect(res.body.data).toMatchObject({ accepted: 1, dropped: 2 })
+      const line = warn.mock.calls
+        .map((call) => String(call[0]))
+        .find((l) => l.includes('malformed'))
+      expect(line).toContain(CELL)
+      expect(line).toContain('unknown or missing workerId')
+      expect(line).toContain('seq must be a non-negative integer')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('returns the accepted count when post-commit tail and fast-drain work fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const h = logsHarness({ fastDrainQueryFails: true })
+      h.tailHub.subscribe({ workerIds: ['team-a:api'] }, () => {
+        throw new Error('subscriber gone')
+      })
+      const res = await push(h.app, [logRecord(1)])
+      expect(res.status).toBe(200)
+      expect(res.body.data).toMatchObject({ accepted: 1, dropped: 0, fastDrain: [] })
+      const stored = h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+      expect(stored.logs).toHaveLength(1)
+      expect(warn.mock.calls.some((call) => String(call[0]).includes('subscriber failed'))).toBe(
+        true
+      )
+      expect(warn.mock.calls.some((call) => String(call[0]).includes('fast-drain'))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

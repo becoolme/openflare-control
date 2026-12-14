@@ -156,19 +156,41 @@ maybe('vectorize', () => {
       acks: [{ seq: op!.seq, status: 'DONE', result: { complete: false, deletedKeys: 1 } }],
     })
     expect(firstAck.body.data.acked).toBe(1)
+    // The retry carries its attempt count and a backoff: it must not be
+    // delivered again on the next poll, and an ack loop must not grow the op
+    // table without bound.
+    const requeued = (
+      await pool.query(
+        `select id, seq, payload, not_before from plane_cell_ops
+          where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING' and resource_key=$2`,
+        [cell, purgeId]
+      )
+    ).rows[0] as {
+      id: string
+      seq: string
+      payload: { purgeAttempt?: number }
+      not_before: string
+    }
+    expect(requeued.payload.purgeAttempt).toBe(1)
+    expect(new Date(requeued.not_before).getTime()).toBeGreaterThan(Date.now())
+    const delivered = (await (
+      await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, { headers: auth })
+    ).json()) as { data: { ops: { id: string }[] } }
+    expect(delivered.data.ops.some((candidate) => candidate.id === requeued.id)).toBe(false)
     const pending = (await call('GET', `${base}/cell-ops?status=PENDING`)).body.data.ops as {
       id: string
       seq: number
       kind: string
       resourceKey: string
     }[]
-    const next = pending.find(
-      (candidate) =>
-        candidate.kind === 'STORAGE_PURGE' &&
-        candidate.resourceKey === purgeId &&
-        candidate.seq !== op!.seq
-    )
+    const next = pending.find((candidate) => candidate.id === requeued.id)
     expect(next).toBeTruthy()
+    // Once the backoff elapses the cell pulls the retry again.
+    await pool.query('update plane_cell_ops set not_before=now() where id=$1', [requeued.id])
+    const redelivered = (await (
+      await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, { headers: auth })
+    ).json()) as { data: { ops: { id: string }[] } }
+    expect(redelivered.data.ops.some((candidate) => candidate.id === requeued.id)).toBe(true)
     const finalAck = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [{ seq: next!.seq, status: 'DONE', result: { complete: true, deletedKeys: 1 } }],
     })

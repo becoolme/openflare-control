@@ -704,6 +704,160 @@ maybe('member api keys e2e', () => {
     expect(await tailAuthorizationStillValid(deps, sessionSnapshot)).toBe(false)
   })
 
+  it('merges concurrent policy edits instead of losing one to a stale read', async () => {
+    try {
+      for (let round = 0; round < 10; round += 1) {
+        await master('PUT', '/api/v1/member-api-keys/policy', {
+          enabled: true,
+          maxExpiryDays: 90,
+          maxKeysPerMember: 10,
+        })
+        // Two operators edit different fields from the same starting row.
+        const [disabled, raised] = await Promise.all([
+          call('PUT', '/api/v1/member-api-keys/policy', admin, { enabled: false }),
+          call('PUT', '/api/v1/member-api-keys/policy', admin, { maxKeysPerMember: 20 }),
+        ])
+        expect(disabled.status, disabled.text).toBe(200)
+        expect(raised.status, raised.text).toBe(200)
+        const policy = (await call('GET', '/api/v1/member-api-keys/policy', admin)).body.data.policy
+        // Both edits survive: neither writer overwrote the other's field.
+        expect(policy).toMatchObject({ enabled: false, maxKeysPerMember: 20 })
+      }
+    } finally {
+      await master('PUT', '/api/v1/member-api-keys/policy', {
+        enabled: true,
+        maxExpiryDays: 90,
+        maxKeysPerMember: 10,
+      })
+    }
+  })
+
+  it('rotation commits the new credential and every revocation together', async () => {
+    const member = await createMember('rotate-atomic')
+    const signed = await signIn(member.login, member.credential)
+    const key = await createKey(signed.token, {
+      label: 'rotate atomic',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+    })
+    const originalHash = createHash('sha256').update(member.credential).digest('hex')
+
+    // Fault injection: abort the transaction at the member's session
+    // revocation. A split write would already have replaced the credential
+    // and revoked the API key, leaving the member locked out with a random
+    // credential the failed request never returned.
+    const blocker = `ofc_rotate_block_${suffix}`.replaceAll('-', '_')
+    await pool.query(`
+      create or replace function ${blocker}() returns trigger as $func$
+      begin
+        if old.revoked_at is null and new.revoked_at is not null
+           and new.principal_kind='member' and new.login='${member.login}' then
+          raise exception 'ofc injected rotation failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    try {
+      await pool.query(
+        `create trigger ${blocker} before update on plane_console_sessions
+          for each row execute function ${blocker}()`
+      )
+      const failed = await call('POST', `/api/v1/members/${member.login}/rotate`, admin)
+      expect(failed.status, failed.text).toBeGreaterThanOrEqual(500)
+
+      const account = await pool.query(
+        'select credential_hash, revoked_at from plane_members where login=$1',
+        [member.login]
+      )
+      expect(account.rows[0].credential_hash).toBe(originalHash)
+      expect(account.rows[0].revoked_at).toBeNull()
+      const keyRow = await pool.query('select revoked_at from plane_member_api_keys where id=$1', [
+        key.body.data.key.id,
+      ])
+      expect(keyRow.rows[0].revoked_at).toBeNull()
+      // The failed rotation did not kill the credential it could not replace.
+      await signIn(member.login, member.credential)
+    } finally {
+      await pool.query(`drop trigger if exists ${blocker} on plane_console_sessions`)
+      await pool.query(`drop function if exists ${blocker}()`)
+    }
+
+    // Without the injection the rotation is the normal all-or-nothing commit.
+    const rotated = await master('POST', `/api/v1/members/${member.login}/rotate`)
+    expect(rotated.data.credential).toMatch(/^ofm_/)
+    const revokedKey = await pool.query(
+      'select revoked_at from plane_member_api_keys where id=$1',
+      [key.body.data.key.id]
+    )
+    expect(revokedKey.rows[0].revoked_at).not.toBeNull()
+  })
+
+  it('member deletion commits the account, key and session revocations together', async () => {
+    const member = await createMember('delete-atomic')
+    const signed = await signIn(member.login, member.credential)
+    const sessionHash = createHash('sha256').update(signed.token).digest('hex')
+    const key = await createKey(signed.token, {
+      label: 'delete atomic',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+    })
+    // A pending CLI login approved by that session: the revocation path
+    // deletes it after updating the session rows.
+    const codeHash = `cli_${suffix}_delete_atomic`
+    await pool.query(
+      `insert into plane_cli_auth_codes
+         (code_hash, challenge, label, expires_at, approver_session_hash)
+       values ($1,$2,'delete atomic', now() + interval '2 minutes', $3)`,
+      [codeHash, `challenge-${suffix}-delete-atomic`, sessionHash]
+    )
+
+    // Fault injection: abort the transaction at the CLI-code delete, after
+    // the member, key and session updates already ran in the same transaction.
+    const blocker = `ofc_delete_block_${suffix}`.replaceAll('-', '_')
+    await pool.query(`
+      create or replace function ${blocker}() returns trigger as $func$
+      begin
+        if old.approver_session_hash = '${sessionHash}' then
+          raise exception 'ofc injected deletion failure';
+        end if;
+        return old;
+      end;
+      $func$ language plpgsql`)
+    try {
+      await pool.query(
+        `create trigger ${blocker} before delete on plane_cli_auth_codes
+          for each row execute function ${blocker}()`
+      )
+      const failed = await call('DELETE', `/api/v1/members/${member.login}`, admin)
+      expect(failed.status, failed.text).toBeGreaterThanOrEqual(500)
+
+      const account = await pool.query('select revoked_at from plane_members where login=$1', [
+        member.login,
+      ])
+      expect(account.rows[0].revoked_at).toBeNull()
+      const keyRow = await pool.query('select revoked_at from plane_member_api_keys where id=$1', [
+        key.body.data.key.id,
+      ])
+      expect(keyRow.rows[0].revoked_at).toBeNull()
+      const session = await pool.query(
+        'select revoked_at from plane_console_sessions where id_hash=$1',
+        [sessionHash]
+      )
+      expect(session.rows[0]?.revoked_at ?? null).toBeNull()
+    } finally {
+      await pool.query(`drop trigger if exists ${blocker} on plane_cli_auth_codes`)
+      await pool.query(`drop function if exists ${blocker}()`)
+      await pool.query('delete from plane_cli_auth_codes where code_hash=$1', [codeHash])
+    }
+
+    const deleted = await master('DELETE', `/api/v1/members/${member.login}`)
+    expect(deleted.data.memberApiKeysRevoked).toBeGreaterThanOrEqual(1)
+    const account = await pool.query('select revoked_at from plane_members where login=$1', [
+      member.login,
+    ])
+    expect(account.rows[0].revoked_at).not.toBeNull()
+  })
+
   it('keys the concurrent-tail quota on the canonical team set, not the raw spelling', async () => {
     // ?team=a and ?team=a,a (or reordered spellings) are semantically the
     // same scope: each spelling must not mint its own five-stream budget.

@@ -33,11 +33,16 @@ function cosignArch(arch = process.arch) {
 }
 
 /** Exact Fulcio certificate SAN the release evidence must be signed with:
- *  the workflow identity at the exact release tag ref. Exactness is the
- *  replay/downgrade defense: a bundle legitimately signed for a different
- *  tag — even by the genuine release workflow — never satisfies this release. */
-export function releaseCertificateIdentity(tag) {
-  return `${SIGSTORE_RELEASE_WORKFLOW_URL}@refs/tags/${tag}`
+ *  the release workflow identity on the default branch. The workflow only
+ *  runs (and signs) when dispatched from main after verifying the release
+ *  tag resolves to a commit on main; the signed digest record still binds
+ *  the exact release commit, which the caller compares against the tag it
+ *  resolved. A bundle signed by a same-named workflow file carried by a
+ *  tag or branch ref therefore never satisfies this release. The `tag`
+ *  parameter is accepted for call-site compatibility and is intentionally
+ *  not part of the identity. */
+export function releaseCertificateIdentity() {
+  return `${SIGSTORE_RELEASE_WORKFLOW_URL}@refs/heads/main`
 }
 
 export function cosignDownloadUrl({ version = COSIGN_VERSION, override = null, arch } = {}) {

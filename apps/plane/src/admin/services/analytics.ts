@@ -42,13 +42,25 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     await requireTeam(deps, body.teamId)
+    // Fail closed like the cache-purge path: an unknown cell or one that
+    // cannot prove the AE_QUERY channel would leave the op PENDING until
+    // expiry — retention only reaps ops that carry an expiry, so an
+    // unguarded insert here leaks a permanent row per submission.
+    const cell = c.req.param('cellId')
+    if (!(await deps.store.cellCapabilities(cell))?.analyticsEngine) {
+      throw new OfControlError(
+        409,
+        'Cell does not support Analytics Engine queries',
+        'OF_CELL_CAPABILITY_MISSING'
+      )
+    }
     const opId = randomUUID()
     await deps.pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,null,$3,'AE_QUERY',$4,to_timestamp($5::double precision))`,
+       values ($1,$2,null,$3,'AE_QUERY',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'))`,
       [
         opId,
-        c.req.param('cellId'),
+        cell,
         `ae/${body.teamId}/${body.dataset}`,
         { tenant: body.teamId, dataset: body.dataset, sql: body.sql },
         body.expiresAt ?? null,

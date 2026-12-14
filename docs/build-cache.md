@@ -155,7 +155,9 @@ another attempt of itself.
 
 The worker stops after an idle period (default 10 minutes) or when its cache is
 evicted. Stopping a worker is not a cache deletion; the state directory stays
-for reuse until TTL or LRU eviction.
+for reuse until TTL or LRU eviction. A failed idle stop (for example a Docker
+daemon hiccup) is retried with bounded backoff until it succeeds, the owner
+builds again or the runner shuts down, so the container is not leaked.
 
 Permissions:
 
@@ -285,7 +287,9 @@ secretGeneration = HMAC-SHA256(
 ```
 
 - `runnerCacheKey` is a 32-byte random key created on first start, stored with
-  mode `0600` outside the cache state, and never logged or exported.
+  mode `0600` outside the cache state, and never logged or exported. It is
+  published atomically from a synced temporary file, so a crash cannot leave an
+  empty or short key that every later start would refuse as invalid.
 - The HMAC input exists only in runner memory. Only the HMAC output is stored in
   local metadata.
 - With no secrets, `secretGeneration` is the literal `none`.
@@ -415,6 +419,10 @@ cases:
   (registry garbage collection removes the unreferenced blobs) and quarantine
   the owner cache state so a leaked layer cannot be reused. This is a scoped
   deletion, not a global prune.
+- The registry reads that support the scan stream under a byte cap and a
+  client-side deadline, so an oversized or stalled registry response fails the
+  one build instead of buffering without limit or holding the runner's only
+  build loop.
 - Emit an audit event and a redacted error; never repeat the matched value.
 
 A build can always copy its own secret into its own private image; the guard
@@ -611,7 +619,9 @@ released. Protection is per `storageId`, not per owner name.
   deleting protected data.
 - A runner restart runs a startup sweep: remove temporary eviction directories,
   stale sockets and abandoned work dirs; clear only expired leases; keep valid
-  state and metadata.
+  state and metadata. The sweep is best-effort: an entry that cannot be removed
+  is skipped and logged, and the remaining entries are still swept, so one
+  undeletable leftover cannot stop the runner from starting.
 
 ### 8.6 No global prune
 

@@ -1,9 +1,13 @@
-import { timingSafeEqual } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, rows, type Row } from './context.js'
-import { adminCredentialFingerprint, legacyBasicPermitted } from './authSessions.js'
+import {
+  ADMIN_USER_COLUMNS,
+  ADMIN_USER_JOIN,
+  adminSessionLive,
+  legacyBasicPermitted,
+} from './authSessions.js'
 import { memberCredentialUsable } from '../mfa/store.js'
 import {
   LogWhereError,
@@ -663,6 +667,10 @@ function sseFrame(event: string, data: unknown, id?: string): Uint8Array {
 /** Heartbeat cadence of the live tail; also its re-authorization cadence. */
 export const TAIL_HEARTBEAT_MS = 15_000
 
+/** Bytes one tail may buffer for a consumer that stops reading. Frames past
+ * it are dropped and counted instead of queued in plane-process memory. */
+export const TAIL_QUEUE_BYTES = 256 * 1024
+
 const stringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
 
@@ -763,21 +771,14 @@ export async function tailAuthorizationStillValid(
     } else {
       const [row] = await rows(
         deps,
-        `select s.credential_fingerprint from plane_console_sessions s
+        `select s.credential_fingerprint, ${ADMIN_USER_COLUMNS}
+           from plane_console_sessions s
+           ${ADMIN_USER_JOIN}
           where s.id_hash=$1 and s.principal_kind='admin' and s.login=$2
             and s.revoked_at is null and s.expires_at > now() and s.idle_expires_at > now()`,
         [session.idHash, session.login]
       )
-      if (!row) return false
-      const expected = adminCredentialFingerprint(deps)
-      const actual = row.credential_fingerprint
-      if (
-        !expected ||
-        typeof actual !== 'string' ||
-        actual.length !== expected.length ||
-        !timingSafeEqual(Buffer.from(actual), Buffer.from(expected))
-      )
-        return false
+      if (!row || !adminSessionLive(deps, row)) return false
       memberLogin = undefined
     }
   } else if (snapshot.memberKeyId) {
@@ -1003,122 +1004,147 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     let revalidating = false
     let unsubscribe = () => {}
     let cleanupStream = () => {}
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const send = (chunk: Uint8Array) => {
-          if (closed) return
-          try {
-            controller.enqueue(chunk)
-          } catch {
-            // ignore: the client disconnected; the abort handler closes the stream
-            closed = true
-          }
-        }
-        const cleanup = () => {
-          if (cleanedUp) return
-          cleanedUp = true
-          closed = true
-          if (heartbeat) clearInterval(heartbeat)
-          if (expiryTimer) clearTimeout(expiryTimer)
-          unsubscribe()
-          counts.set(teamKey, Math.max(0, (counts.get(teamKey) ?? 1) - 1))
-        }
-        cleanupStream = cleanup
-        const closeStream = () => {
-          cleanup()
-          try {
-            controller.close()
-          } catch {
-            // ignore: the stream was already closed or cancelled
-            closed = true
-          }
-        }
-        // Cap the stream at the presenting key's expiry: arm a timer once the
-        // deadline falls inside the next heartbeat window (the heartbeat
-        // re-check covers every later expiry, and far deadlines never need a
-        // timer longer than the heartbeat interval).
-        const armExpiryTimer = () => {
-          if (expiryTimer) clearTimeout(expiryTimer)
-          expiryTimer = undefined
-          if (deadlineMs == null || closed) return
-          const remaining = deadlineMs - Date.now()
-          if (remaining <= 0) {
-            closeStream()
-            return
-          }
-          if (remaining <= TAIL_HEARTBEAT_MS) {
-            expiryTimer = setTimeout(() => closeStream(), remaining)
-            expiryTimer.unref?.()
-          }
-        }
-        send(encoder.encode(': connected\n\n'))
-        let sent = 0
-        let dropped = 0
-        let windowStart = Date.now()
-        const rateLimited = (record: WrittenLogRecord) => {
-          if (closed) return
-          const now = Date.now()
-          if (now - windowStart >= 1000) {
-            windowStart = now
-            sent = 0
-            if (dropped) {
-              send(sseFrame('dropped', { count: dropped }))
-              dropped = 0
-            }
-          }
-          if (sent >= 200) {
-            dropped++
-            return
-          }
-          sent++
-          send(sseFrame('log', mapRecord(record), record.id))
-        }
-        unsubscribe = deps.tailHub!.subscribe(filter, rateLimited)
-        const lastEventId = c.req.header('last-event-id')
-        if (lastEventId && LOG_CURSOR_PATTERN.test(lastEventId)) {
-          const backlog = deps.logstore!.query({
-            teamIds: filter.teamIds,
-            workerIds: filter.workerIds,
-            level: filter.level,
-            status: filter.status,
-            q: filter.q,
-            after: lastEventId,
-            limit: 1000,
-          }).logs
-          for (const row of backlog) rateLimited(row)
-        }
-        heartbeat = setInterval(() => {
-          if (closed || revalidating) return
-          revalidating = true
-          void (async () => {
-            let stillValid = false
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          // Enqueue only while the consumer keeps up. A stalled tail (paused
+          // tab, wedged proxy) holds the TCP connection open without reading;
+          // enqueueing regardless would buffer frames in this process for the
+          // life of the connection, one unbounded queue per stalled tail. When
+          // the queue is at its high-water mark the frame is dropped instead,
+          // and the existing `dropped` event accounts for it.
+          const send = (chunk: Uint8Array): boolean => {
+            if (closed) return false
+            if ((controller.desiredSize ?? 0) <= 0) return false
             try {
-              stillValid = await tailAuthorizationStillValid(deps, snapshot)
+              controller.enqueue(chunk)
+              return true
             } catch {
-              // ignore: fail closed when authorization cannot be re-proven
-              stillValid = false
-            } finally {
-              revalidating = false
+              // ignore: the client disconnected; the abort handler closes the stream
+              closed = true
+              return false
             }
-            if (closed) return
-            if (!stillValid) {
+          }
+          const cleanup = () => {
+            if (cleanedUp) return
+            cleanedUp = true
+            closed = true
+            if (heartbeat) clearInterval(heartbeat)
+            if (expiryTimer) clearTimeout(expiryTimer)
+            unsubscribe()
+            counts.set(teamKey, Math.max(0, (counts.get(teamKey) ?? 1) - 1))
+          }
+          cleanupStream = cleanup
+          const closeStream = () => {
+            cleanup()
+            try {
+              controller.close()
+            } catch {
+              // ignore: the stream was already closed or cancelled
+              closed = true
+            }
+          }
+          // Cap the stream at the presenting key's expiry: arm a timer once the
+          // deadline falls inside the next heartbeat window (the heartbeat
+          // re-check covers every later expiry, and far deadlines never need a
+          // timer longer than the heartbeat interval).
+          const armExpiryTimer = () => {
+            if (expiryTimer) clearTimeout(expiryTimer)
+            expiryTimer = undefined
+            if (deadlineMs == null || closed) return
+            const remaining = deadlineMs - Date.now()
+            if (remaining <= 0) {
               closeStream()
               return
             }
-            armExpiryTimer()
+            if (remaining <= TAIL_HEARTBEAT_MS) {
+              expiryTimer = setTimeout(() => closeStream(), remaining)
+              expiryTimer.unref?.()
+            }
+          }
+          send(encoder.encode(': connected\n\n'))
+          let sent = 0
+          let dropped = 0
+          let windowStart = Date.now()
+          const rateLimited = (record: WrittenLogRecord) => {
             if (closed) return
-            send(encoder.encode(': heartbeat\n\n'))
-          })()
-        }, TAIL_HEARTBEAT_MS)
-        heartbeat.unref?.()
-        armExpiryTimer()
-        c.req.raw.signal.addEventListener('abort', () => closeStream(), { once: true })
-        if (c.req.raw.signal.aborted) closeStream()
+            const now = Date.now()
+            if (now - windowStart >= 1000) {
+              windowStart = now
+              sent = 0
+              // Only forget the count once the notice itself reached the
+              // consumer; while the queue is full the notice is dropped too.
+              if (dropped && send(sseFrame('dropped', { count: dropped }))) dropped = 0
+            }
+            if (sent >= 200) {
+              dropped++
+              return
+            }
+            sent++
+            if (!send(sseFrame('log', mapRecord(record), record.id))) dropped++
+          }
+          unsubscribe = deps.tailHub!.subscribe(filter, rateLimited)
+          const lastEventId = c.req.header('last-event-id')
+          if (lastEventId && LOG_CURSOR_PATTERN.test(lastEventId)) {
+            const backlog = deps.logstore!.query({
+              teamIds: filter.teamIds,
+              workerIds: filter.workerIds,
+              level: filter.level,
+              status: filter.status,
+              q: filter.q,
+              after: lastEventId,
+              limit: 1000,
+            }).logs
+            // Replay through the same backpressure gate, yielding while the
+            // queue is full: a reconnect with a large backlog fills the bounded
+            // queue instead of overflowing it in one synchronous burst.
+            void (async () => {
+              for (const row of backlog) {
+                if (closed) return
+                rateLimited(row)
+                if ((controller.desiredSize ?? 0) <= 0) {
+                  await new Promise<void>((resolve) => setImmediate(resolve))
+                }
+              }
+            })()
+          }
+          heartbeat = setInterval(() => {
+            if (closed || revalidating) return
+            revalidating = true
+            void (async () => {
+              let stillValid = false
+              try {
+                stillValid = await tailAuthorizationStillValid(deps, snapshot)
+              } catch {
+                // ignore: fail closed when authorization cannot be re-proven
+                stillValid = false
+              } finally {
+                revalidating = false
+              }
+              if (closed) return
+              if (!stillValid) {
+                closeStream()
+                return
+              }
+              armExpiryTimer()
+              if (closed) return
+              send(encoder.encode(': heartbeat\n\n'))
+            })()
+          }, TAIL_HEARTBEAT_MS)
+          heartbeat.unref?.()
+          armExpiryTimer()
+          c.req.raw.signal.addEventListener('abort', () => closeStream(), { once: true })
+          if (c.req.raw.signal.aborted) closeStream()
+        },
+        cancel() {
+          cleanupStream()
+        },
       },
-      cancel() {
-        cleanupStream()
-      },
-    })
+      {
+        highWaterMark: TAIL_QUEUE_BYTES,
+        size: (chunk) => chunk.byteLength,
+      }
+    )
     return new Response(stream, {
       headers: {
         'content-type': 'text/event-stream; charset=utf-8',

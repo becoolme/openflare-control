@@ -7,7 +7,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../lib/jobs.mjs'
 import { execText as realExecText } from '../lib/proc.mjs'
-import { performRollback, performUpdate, rolloutStagePlan } from '../lib/update.mjs'
+import {
+  performRollback,
+  performUpdate,
+  readPendingContainerCleanups,
+  recordPendingContainerCleanup,
+  removeProjectServiceContainers,
+  retryPendingContainerCleanups,
+  rolloutStagePlan,
+} from '../lib/update.mjs'
 import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
 const baseServices = [
@@ -335,7 +343,7 @@ artifact="$1"
 [ -s "$bundle" ] || { echo "fixture cosign: missing bundle" >&2; exit 9; }
 [ -f "$artifact" ] || { echo "fixture cosign: missing artifact file" >&2; exit 9; }
 case "$identity" in
-  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/*) ;;
+  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main) ;;
   *) echo "fixture cosign: unexpected identity $identity" >&2; exit 9 ;;
 esac
 [ "$issuer" = "https://token.actions.githubusercontent.com" ] || { echo "fixture cosign: unexpected issuer" >&2; exit 9; }
@@ -2164,6 +2172,225 @@ test('a rollback cleanup failure does not block restoring the old services', asy
     ),
     'the cleanup failure is surfaced as an explicit warning in the job log'
   )
+  const pending = JSON.parse(await readFile(join(state, 'pending-container-cleanup.json'), 'utf8'))
+  assert.equal(pending.entries.length, 1, 'the failed removal is recorded for retry')
+  assert.deepEqual(pending.entries[0].handles, ['id-new-daemon'])
+  assert.deepEqual(pending.entries[0].services, ['new-daemon'])
+})
+
+test('retired-container removal retries transient stop failures with backoff', async () => {
+  const compose = async () => ({
+    stdout: JSON.stringify([
+      { ID: 'id-legacy-daemon', Service: 'legacy-daemon', Name: 'legacy-1', Project: 'p' },
+    ]),
+    stderr: '',
+  })
+  const sleeps = []
+  let stops = 0
+  const execTextImpl = async (cmd, args) => {
+    if (args[0] === 'stop' && ++stops < 3) throw new Error('daemon is busy')
+    return { stdout: '', stderr: '' }
+  }
+  const affected = await removeProjectServiceContainers({
+    compose,
+    composeEnv: {},
+    services: ['legacy-daemon'],
+    execTextImpl,
+    log: async () => {},
+    label: 'post-update cleanup',
+    sleepImpl: async (ms) => {
+      sleeps.push(ms)
+    },
+  })
+  assert.deepEqual(affected, ['legacy-daemon'])
+  assert.equal(stops, 3, 'stop was retried until the transient failure cleared')
+  assert.deepEqual(sleeps, [250, 500], 'retries back off between attempts')
+})
+
+test('a removal that exhausts its retries is persisted and retried by the next job', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const compose = async () => ({
+    stdout: JSON.stringify([
+      { ID: 'id-legacy-daemon', Service: 'legacy-daemon', Name: 'legacy-1', Project: 'p' },
+    ]),
+    stderr: '',
+  })
+  const failingExec = async (cmd, args) => {
+    if (args[0] === 'stop') throw new Error('daemon is temporarily unable to stop the container')
+    return { stdout: '', stderr: '' }
+  }
+  const failure = await removeProjectServiceContainers({
+    compose,
+    composeEnv: {},
+    services: ['legacy-daemon'],
+    execTextImpl: failingExec,
+    log: async () => {},
+    label: 'post-update cleanup',
+    sleepImpl: async () => {},
+  }).catch((error) => error)
+  assert.ok(failure.pendingCleanup, 'the failure carries a pending-cleanup record')
+  assert.deepEqual(failure.pendingCleanup.handles, ['id-legacy-daemon'])
+
+  assert.equal(
+    await recordPendingContainerCleanup(store, {
+      ...failure.pendingCleanup,
+      sourceJobId: 'job-1',
+    }),
+    true
+  )
+  assert.equal((await readPendingContainerCleanups(store)).length, 1)
+
+  // The next job retries by recorded handle and clears the record on success.
+  const retried = []
+  const remaining = await retryPendingContainerCleanups({
+    store,
+    compose: null,
+    composeEnv: {},
+    execTextImpl: async (cmd, args) => {
+      retried.push(args)
+      return { stdout: '', stderr: '' }
+    },
+    log: async () => {},
+  })
+  assert.equal(remaining, 0)
+  assert.deepEqual(retried, [
+    ['stop', 'id-legacy-daemon'],
+    ['rm', 'id-legacy-daemon'],
+  ])
+  assert.deepEqual(await readPendingContainerCleanups(store), [])
+})
+
+test('a pending cleanup never touches a service the compose file declares again', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  // A rollback recorded a target-only daemon without handles; a later update
+  // back to that target re-declared it, so its containers are live now.
+  await recordPendingContainerCleanup(store, {
+    services: ['edge-daemon'],
+    handles: [],
+    label: 'rollback cleanup',
+  })
+  // Mixed entry: one service is live again, the other is still retired, so
+  // the recorded handles (which may include the live container) are not used.
+  await recordPendingContainerCleanup(store, {
+    services: ['edge-daemon', 'legacy-daemon'],
+    handles: ['id-edge-daemon', 'id-legacy-daemon'],
+    label: 'post-update cleanup',
+  })
+  const composeCalls = []
+  const compose = async (args) => {
+    composeCalls.push(args)
+    if (args[0] === 'config') return { stdout: 'plane\nconsole\nedge-daemon\n', stderr: '' }
+    return {
+      stdout: JSON.stringify([
+        { ID: 'id-edge-daemon', Service: 'edge-daemon', Name: 'edge-1', Project: 'p' },
+        { ID: 'id-legacy-daemon', Service: 'legacy-daemon', Name: 'legacy-1', Project: 'p' },
+      ]),
+      stderr: '',
+    }
+  }
+  const removed = []
+  const remaining = await retryPendingContainerCleanups({
+    store,
+    compose,
+    composeEnv: {},
+    execTextImpl: async (cmd, args) => {
+      removed.push(args)
+      return { stdout: '', stderr: '' }
+    },
+    log: async () => {},
+  })
+  assert.equal(remaining, 0)
+  assert.deepEqual(removed, [
+    ['stop', 'id-legacy-daemon'],
+    ['rm', 'id-legacy-daemon'],
+  ])
+  assert.equal(
+    composeCalls.filter((args) => args[0] === 'config').length,
+    1,
+    'the declared service list is read once per sweep'
+  )
+  assert.deepEqual(await readPendingContainerCleanups(store), [])
+})
+
+test('a pending cleanup stays recorded when the declared services cannot be read', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  await recordPendingContainerCleanup(store, {
+    services: ['legacy-daemon'],
+    handles: ['id-legacy-daemon'],
+    label: 'post-update cleanup',
+  })
+  const removed = []
+  const remaining = await retryPendingContainerCleanups({
+    store,
+    compose: async () => {
+      throw new Error('compose config failed')
+    },
+    composeEnv: {},
+    execTextImpl: async (cmd, args) => {
+      removed.push(args)
+      return { stdout: '', stderr: '' }
+    },
+    log: async () => {},
+  })
+  assert.equal(remaining, 1)
+  assert.deepEqual(removed, [], 'nothing is removed without knowing which services are live')
+})
+
+test('a pending cleanup that still fails stays recorded with its attempt count', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  await recordPendingContainerCleanup(store, {
+    services: ['legacy-daemon'],
+    handles: ['id-legacy-daemon'],
+    label: 'post-update cleanup',
+    attempts: 3,
+    lastError: 'boom',
+  })
+  const remaining = await retryPendingContainerCleanups({
+    store,
+    compose: null,
+    composeEnv: {},
+    execTextImpl: async () => {
+      throw new Error('daemon still busy')
+    },
+    log: async () => {},
+  })
+  assert.equal(remaining, 1)
+  const [entry] = await readPendingContainerCleanups(store)
+  assert.equal(entry.attempts, 4)
+  assert.match(entry.lastError, /daemon still busy/)
+})
+
+test('an already-removed container is success, not a pending cleanup', async () => {
+  const compose = async () => ({
+    stdout: JSON.stringify([
+      { ID: 'id-legacy-daemon', Service: 'legacy-daemon', Name: 'legacy-1', Project: 'p' },
+    ]),
+    stderr: '',
+  })
+  const calls = []
+  const affected = await removeProjectServiceContainers({
+    compose,
+    composeEnv: {},
+    services: ['legacy-daemon'],
+    execTextImpl: async (cmd, args) => {
+      calls.push(args[0])
+      if (args[0] === 'stop') throw new Error('Error response from daemon: No such container: id-x')
+      return { stdout: '', stderr: '' }
+    },
+    log: async () => {},
+    label: 'post-update cleanup',
+    sleepImpl: async () => {},
+  })
+  assert.deepEqual(affected, ['legacy-daemon'])
+  assert.deepEqual(calls, ['stop', 'rm'], 'rm still runs for the handles stop could not report on')
 })
 
 test('the self-refresh pending state is durable before the helper container starts', async () => {

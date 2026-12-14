@@ -1108,7 +1108,9 @@ requires the cell to claim both `storagePurge` and `vectorizePurge`, queues a
 `STORAGE_PURGE {storage:"vectorize", storageId, tenantId}` cell op, and returns
 `202 {opId, channel:"cell", status:"PURGE_PENDING"}`. The index row is removed
 only when the cell ACKs a complete purge; an incomplete bounded pass is
-redispatched, and FAILED/EXPIRED leaves the row for the caller to retry.
+redispatched with exponential backoff, and after a fixed attempt cap the plane
+stops retrying and leaves the row in place for the caller to retry.
+FAILED/EXPIRED leaves the row for the caller to retry.
 New version bindings are rejected while purge is pending. Version creation, purge enqueueing and ACK-time catalog retirement serialize on `vectorize:<id>`, so deploy/delete is
 linearizable in the same way as the of-sql resources.
 Deploying a `VECTORIZE` binding requires a cell new enough to parse the
@@ -1420,11 +1422,17 @@ the input upload and the stored artifact are bounded by the transfer cap
 | Method | Path                                                                 | Purpose                                                                                                                   |
 | ------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/export`                      | enqueue an EXPORT op (`{mode?, tables?}`) producing a SQLite SQL artifact                                                 |
-| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/exports/{opId}/download-url` | mint a short-lived signed artifact download URL for a DONE export                                                         |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/exports/{opId}/download-url` | mint a short-lived signed artifact download URL for a DONE export                                                         |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets`               | upload raw SQL bytes as an import artifact; response attests `assetId`, `sha256`, `bytes`                                 |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets/csv?table=...` | stream UTF-8 CSV, convert it server-side into a SQL artifact, and return the same asset reference plus input attestations |
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import`                      | `{assetId}` — dispatch the unchanged IMPORT op path                                                                       |
 | GET    | `/api/v1/cells/{cell}/d1/databases/{id}/ops`                         | inspect pending/terminal transfer ops                                                                                     |
+
+For an interactive console session, creating an export and minting its
+download URL are the sensitive-read step-up actions `d1.database.export` and
+`d1.database.export.download` (Recommended `grace`). The signed artifact
+download URL itself is a short-lived bearer capability outside `/api/v1` and
+is not step-up checked; the control is on minting it.
 
 CSV import targets an **existing table only**. There is no create-table mode
 and no data-dependent type inference. The first record is required as a header

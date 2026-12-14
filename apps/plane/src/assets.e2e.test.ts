@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { bundleKeyFor, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
@@ -45,6 +45,7 @@ class MemoryBundles implements BundleStore {
 maybe('assets', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let deps: Parameters<typeof createApp>[0]
   let assets: MemoryAssetStore
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `assets-${suffix}`
@@ -72,7 +73,7 @@ maybe('assets', () => {
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     assets = new MemoryAssetStore()
     const store = createPlaneStore(pool)
-    app = createApp({
+    deps = {
       metrics: testMetricsStore(),
       store,
       pool,
@@ -81,7 +82,8 @@ maybe('assets', () => {
       signing: resolvePlaneSigningKey('assets-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('assets-secrets-key'),
       assetStore: assets,
-    })
+    }
+    app = createApp(deps)
     await provisionCellToken(cell)
     // The cell has acked with its inventory; null capabilities fail closed
     // (#911), so an ASSETS version needs the reported `assets` bit.
@@ -330,8 +332,28 @@ maybe('assets', () => {
       ).status
     ).toBe(404)
 
+    // A repeated miss must not re-read every manifest: the parsed manifest
+    // index is cached per app instance (the app above already warmed its own
+    // cache, so this uses a fresh instance).
+    const cacheApp = createApp(deps)
+    const manifestReads = vi.spyOn(assets, 'getManifest')
+    try {
+      const absentDigest = 'd'.repeat(64)
+      const missUrl = `/api/internal/clusters/${cell}/of/assets/objects/${absentDigest}`
+      expect((await cacheApp.request(missUrl, { headers: auth })).status).toBe(404)
+      const firstPass = manifestReads.mock.calls.length
+      expect(firstPass).toBeGreaterThan(0)
+      expect((await cacheApp.request(missUrl, { headers: auth })).status).toBe(404)
+      expect(manifestReads.mock.calls.length).toBe(firstPass)
+    } finally {
+      manifestReads.mockRestore()
+    }
+
     // A corrupt manifest digest stored inside a publication must skip the
-    // row, not throw a 500 out of assertDigest inside the asset store.
+    // row, not throw a 500 out of assertDigest inside the asset store. A cold
+    // app is used because the cached manifest of the valid binding would
+    // otherwise still satisfy the lookup after the publication is edited
+    // behind the plane's back.
     await pool.query(
       `update plane_publications
           set envelope = jsonb_set(envelope, '{payload,tenants,0,workers,0,bindings,0,manifestDigest}', '"garbage"')
@@ -340,9 +362,10 @@ maybe('assets', () => {
     )
     expect(
       (
-        await app.request(`/api/internal/clusters/${cell}/of/assets/objects/${objectDigest}`, {
-          headers: auth,
-        })
+        await createApp(deps).request(
+          `/api/internal/clusters/${cell}/of/assets/objects/${objectDigest}`,
+          { headers: auth }
+        )
       ).status
     ).toBe(404)
 
@@ -457,5 +480,44 @@ maybe('assets', () => {
     const pruneWon = created.status === 400 && pruned.manifestsDeleted === 1
     expect(deployWon || pruneWon).toBe(true)
     expect(await assets.hasManifest(raceTeam, manifestDigest)).toBe(deployWon)
+  })
+
+  it('serializes team deletion with asset uploads and removes the collected bytes', async () => {
+    const doomed = `asset-delete-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: doomed, name: 'Asset delete' })).status
+    ).toBe(201)
+    const blocker = await pool.connect()
+    try {
+      // Stand in for an upload holding the per-team asset lock: the delete
+      // must wait for it before it collects digests, otherwise an upload that
+      // commits in this window has its row deleted but its bytes leaked.
+      await blocker.query('begin')
+      await blocker.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-assets:${doomed}`])
+      let settled = false
+      const deleting = call('DELETE', `/api/v1/teams/${doomed}`).finally(() => {
+        settled = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      expect(settled).toBe(false)
+
+      const object = new TextEncoder().encode('<h1>late</h1>')
+      const objectDigest = sha256(object)
+      await blocker.query(
+        `insert into plane_asset_objects (team_id, digest, bytes, last_referenced_at)
+         values ($1,$2,$3,now())`,
+        [doomed, objectDigest, object.byteLength]
+      )
+      await assets.putObject(doomed, objectDigest, object)
+      await blocker.query('commit')
+
+      expect((await deleting).status).toBe(200)
+      expect(await assets.hasObject(doomed, objectDigest)).toBe(false)
+      expect(
+        (await pool.query('select 1 from plane_asset_objects where team_id=$1', [doomed])).rowCount
+      ).toBe(0)
+    } finally {
+      blocker.release()
+    }
   })
 })

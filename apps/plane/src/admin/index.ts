@@ -1,5 +1,6 @@
 import { registerRuntimeSettings } from './runtimeSettings.js'
 import { authorizeMember, registerMembers } from './members.js'
+import { registerUsers } from './users.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
@@ -196,6 +197,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
 
   registerCells(app, normalizedDeps)
   registerMembers(app, normalizedDeps)
+  registerUsers(app, normalizedDeps)
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)

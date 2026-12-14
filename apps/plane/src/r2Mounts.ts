@@ -60,8 +60,20 @@ export async function queueMountProbe(
 ) {
   const probe = randomUUID()
   const probeKey = 'ofp_probe_' + probe.replaceAll('-', '').slice(0, 26)
+  // A mount has one probe incarnation. A superseded probe can only report on
+  // a probe key this row no longer references, so leaving it PENDING wastes a
+  // FIFO dispatch slot on the cell and, without an expiry, the row never gets
+  // pruned. Retire earlier probes for the same bucket before queueing this one.
   await db.query(
-    "insert into plane_cell_ops(id,cell_id,resource_key,kind,payload) values($1,$2,$3,'R2_PROXY_PROBE',$4)",
+    `update plane_cell_ops
+        set status='EXPIRED', error='superseded by a newer mount probe',
+            finished_at=coalesce(finished_at, clock_timestamp())
+      where cell_id=$1 and resource_key=$2 and kind='R2_PROXY_PROBE' and status='PENDING'`,
+    [cell, id]
+  )
+  await db.query(
+    `insert into plane_cell_ops(id,cell_id,resource_key,kind,payload,expires_at)
+     values($1,$2,$3,'R2_PROXY_PROBE',$4,now()+interval '10 minutes')`,
     [
       probe,
       cell,

@@ -27,6 +27,11 @@ declare const process: {
 }
 
 declare module 'node:fs' {
+  export const constants: {
+    O_RDONLY: number
+    O_NOFOLLOW?: number
+    O_NONBLOCK?: number
+  }
   export function readFileSync(path: string, encoding: 'utf8'): string
   export interface ReadStream {
     [Symbol.asyncIterator](): AsyncIterator<Buffer>
@@ -40,9 +45,16 @@ declare module 'node:fs/promises' {
   export interface FileHandle {
     writeFile(data: string | Uint8Array): Promise<void>
     sync(): Promise<void>
+    stat(): Promise<{ isFile(): boolean; size: number }>
+    read(
+      buffer: Uint8Array,
+      offset: number,
+      length: number,
+      position: number | null
+    ): Promise<{ bytesRead: number }>
     close(): Promise<void>
   }
-  export function open(path: string, flags: string): Promise<FileHandle>
+  export function open(path: string, flags: string | number): Promise<FileHandle>
   export function unlink(path: string): Promise<void>
   export function link(existingPath: string, newPath: string): Promise<void>
   export function truncate(path: string, length?: number): Promise<void>
@@ -66,6 +78,14 @@ declare module 'node:fs/promises' {
     path: string,
     options: { withFileTypes: true }
   ): Promise<{ name: string; isDirectory(): boolean; isSymbolicLink(): boolean }[]>
+  export interface DirEntry {
+    name: string
+  }
+  export interface Dir {
+    read(): Promise<DirEntry | null>
+    close(): Promise<void>
+  }
+  export function opendir(path: string): Promise<Dir>
   export function lchown(path: string, uid: number, gid: number): Promise<void>
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
   export function realpath(path: string): Promise<string>
@@ -296,18 +316,24 @@ declare module 'node:assert/strict' {
 }
 
 declare module 'node:http' {
+  interface IncomingMessage {
+    method?: string
+    url?: string
+    headers: { authorization?: string }
+    once(event: 'close', listener: () => void): void
+    off(event: 'close', listener: () => void): void
+  }
   interface ServerResponse {
+    writableEnded: boolean
     setHeader(name: string, value: string): void
     writeHead(status: number): ServerResponse
     end(body?: string): void
   }
   export function createServer(
-    handler: (
-      req: { method?: string; url?: string; headers: { authorization?: string } },
-      res: ServerResponse
-    ) => Promise<void>
+    handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   ): {
-    listen(port: number, host: string): void
-    close(): void
+    listen(port: number, host: string, callback?: () => void): void
+    close(callback?: () => void): void
+    address(): { port: number } | null
   }
 }

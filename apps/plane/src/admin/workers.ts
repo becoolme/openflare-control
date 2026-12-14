@@ -238,7 +238,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           versionId: version.versionId,
           requestTeamId: team,
         }),
-        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, versionAdmissionLockKeys(id, body)),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+          id,
+          versionAdmissionLockKeys(id, body),
+          deps.advisoryLockTimeoutMs
+        ),
       },
       async (client, tx) => {
         const current = await client.query(
@@ -316,7 +320,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           versionId: result.version.versionId,
           requestTeamId: team,
         }),
-        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, admissionKeys),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+          id,
+          admissionKeys,
+          deps.advisoryLockTimeoutMs
+        ),
       },
       async (client, tx) => {
         const { version, created } = await createVersion(deps, id, body, { client })
@@ -508,7 +516,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           versionId: result.version.versionId,
           requestTeamId: team,
         }),
-        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, admissionKeys),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+          id,
+          admissionKeys,
+          deps.advisoryLockTimeoutMs
+        ),
       },
       async (client, tx, revision) => {
         if (tokenId) {

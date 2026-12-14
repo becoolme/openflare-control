@@ -486,6 +486,41 @@ maybe('reference plane routes', () => {
     })
     expect(bundle.status).toBe(413)
 
+    // A backend that reports no length must still enforce the cap while the
+    // object streams and cancel the source on overflow, instead of buffering
+    // the whole object into plane memory first.
+    let cancelled = false
+    const streaming: BundleStore = {
+      put: async () => {
+        throw new Error('unused')
+      },
+      get: async () => ({
+        bytes: null,
+        stream: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.enqueue(new Uint8Array(8).fill(120))
+          },
+          cancel() {
+            cancelled = true
+          },
+        }),
+      }),
+    }
+    const streamingApp = createApp({
+      metrics: testMetricsStore(),
+      store,
+      pool,
+      bundleStore: streaming,
+      maxBundleBytes: 16,
+      secrets: TEST_SECRETS_CIPHER,
+    })
+    const streamedBundle = await streamingApp.request(
+      `/api/internal/clusters/${cluster}/of/bundles/${digest}`,
+      { headers: auth }
+    )
+    expect(streamedBundle.status).toBe(413)
+    expect(cancelled).toBe(true)
+
     const tooBig = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json', 'content-length': '999999' },

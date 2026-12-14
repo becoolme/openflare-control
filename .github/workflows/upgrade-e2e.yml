@@ -35,18 +35,17 @@ concurrency:
 
 jobs:
   resolve:
-    # A "Release images" run is also started by rc tags and by
-    # workflow_dispatch builds on a branch; only a successful push of a stable
-    # vX.Y.Z tag has a stable candidate release, so every other run is skipped.
-    # Expressions have no regex, so this is a coarse pre-filter and the resolve
-    # step below applies the strict stable-tag pattern before using the ref.
+    # A "Release images" run is a manual dispatch from main that may
+    # publish a stable release, an rc digest record, or (with a custom
+    # registry) no release assets at all. Only a successful main dispatch
+    # proceeds; the resolve step below then requires a published stable
+    # candidate, so asset-less runs resolve to the newest published
+    # release instead of failing.
     if: >-
       github.event_name != 'workflow_run' || (
         github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        startsWith(github.event.workflow_run.head_branch, 'v') &&
-        !contains(github.event.workflow_run.head_branch, '-') &&
-        !contains(github.event.workflow_run.head_branch, '/'))
+        github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.versions.outputs.matrix }}
@@ -66,16 +65,11 @@ jobs:
           INPUT_BASELINES: ${{ inputs.baselines }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
-          WORKFLOW_REF: ${{ github.event.workflow_run.head_branch }}
         run: |
           node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
           import { execFileSync } from 'node:child_process'
           const STABLE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
           const env = process.env
-          if (env.EVENT_NAME === 'workflow_run' && !STABLE.test(env.WORKFLOW_REF || '')) {
-            console.error(`::notice::skipping upgrade e2e: ${env.WORKFLOW_REF || '(none)'} is not a stable release tag`)
-            process.exit(0)
-          }
           const published = execFileSync(
             'gh',
             [
@@ -96,7 +90,6 @@ jobs:
             })
           const isPublished = (tag) => published.includes(tag)
           let candidate = env.INPUT_CANDIDATE || ''
-          if (!candidate && env.EVENT_NAME === 'workflow_run') candidate = env.WORKFLOW_REF || ''
           if (!candidate && env.REF_TYPE === 'tag') candidate = env.REF_NAME
           if (!candidate) candidate = published[0] ?? ''
           if (!STABLE.test(candidate)) {

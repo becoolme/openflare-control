@@ -95,7 +95,12 @@ export function registerCellTelemetryRoutes(
         bootId?: unknown
         records?: unknown
       }
-      const records = Array.isArray(body.records) ? body.records.slice(0, 500) : []
+      // The 500-record slice is a storage bound, not a way to forget the
+      // excess: `dropped` is computed from the whole submitted batch so a
+      // cell that clears its buffer on a successful response knows records
+      // past the slice were not stored.
+      const submitted = Array.isArray(body.records) ? body.records : []
+      const records = submitted.slice(0, 500)
       const bootId = typeof body.bootId === 'string' ? body.bootId.slice(0, 128) : ''
       // Production writes the plane-local observability store; the PostgreSQL
       // fallback remains only for legacy unit tests that construct AppDeps
@@ -132,35 +137,67 @@ export function registerCellTelemetryRoutes(
           requestBodyMode: settings.requestBody,
           retentionDays: settings.logRetentionDays,
         })
+        // A whole batch can be malformed (offline past retention, oversize,
+        // unknown worker). The response only carries a count, so operators
+        // would otherwise have no plane-side record of why a cell's logs
+        // vanished. Group by reason instead of logging per record.
+        if (parsed.malformed.length > 0) {
+          const reasons: Record<string, number> = {}
+          for (const entry of parsed.malformed) {
+            reasons[entry.reason] = (reasons[entry.reason] ?? 0) + 1
+          }
+          console.warn(
+            `[openflare-plane] log ingest from ${cellId} dropped ${parsed.malformed.length} malformed records: ${JSON.stringify(reasons)}`
+          )
+        }
         const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
-        deps.tailHub?.publish(written)
-        const drainCandidates = deps.tailHub?.fastDrain() ?? []
-        const fastDrain: string[] = []
-        if (drainCandidates.length) {
-          const direct = drainCandidates.filter((worker) => !worker.startsWith('ctr:'))
-          const containers = drainCandidates
-            .filter((worker) => worker.startsWith('ctr:'))
-            .map((worker) => worker.slice(4))
-          if (direct.length) {
-            const owned = await deps.pool.query<{ id: string }>(
-              'select id from plane_workers where cluster_id=$1 and id=any($2::text[])',
-              [cellId, direct]
-            )
-            fastDrain.push(...owned.rows.map((row) => row.id))
+        // The batch is committed. Live-tail fanout and fast-drain enrichment
+        // are best-effort post-commit work: a secondary failure must not turn
+        // a stored ingest into a failed push the cell retries forever.
+        try {
+          deps.tailHub?.publish(written)
+        } catch (error) {
+          console.warn('[openflare-plane] log tail fanout failed after a stored batch', {
+            cellId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        let fastDrain: string[] = []
+        try {
+          const drainCandidates = deps.tailHub?.fastDrain() ?? []
+          if (drainCandidates.length) {
+            const owned: string[] = []
+            const direct = drainCandidates.filter((worker) => !worker.startsWith('ctr:'))
+            const containers = drainCandidates
+              .filter((worker) => worker.startsWith('ctr:'))
+              .map((worker) => worker.slice(4))
+            if (direct.length) {
+              const rows = await deps.pool.query<{ id: string }>(
+                'select id from plane_workers where cluster_id=$1 and id=any($2::text[])',
+                [cellId, direct]
+              )
+              owned.push(...rows.rows.map((row) => row.id))
+            }
+            if (containers.length) {
+              const rows = await deps.pool.query<{ container_id: string }>(
+                'select container_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
+                [cellId, containers]
+              )
+              owned.push(...rows.rows.map((row) => `ctr:${row.container_id}`))
+            }
+            fastDrain = owned.sort()
           }
-          if (containers.length) {
-            const owned = await deps.pool.query<{ container_id: string }>(
-              'select container_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
-              [cellId, containers]
-            )
-            fastDrain.push(...owned.rows.map((row) => `ctr:${row.container_id}`))
-          }
+        } catch (error) {
+          console.warn('[openflare-plane] fast-drain enrichment failed after a stored batch', {
+            cellId,
+            error: error instanceof Error ? error.message : String(error),
+          })
         }
         return c.json({
           data: {
             accepted: written.length,
-            dropped: records.length - written.length,
-            fastDrain: fastDrain.sort(),
+            dropped: submitted.length - written.length,
+            fastDrain,
           },
         })
       }
@@ -206,7 +243,7 @@ export function registerCellTelemetryRoutes(
             return insert.rowCount ?? 0
           })
         : 0
-      return c.json({ data: { accepted, dropped: records.length - accepted } })
+      return c.json({ data: { accepted, dropped: submitted.length - accepted } })
     } catch (error) {
       return respondError(c, error)
     }

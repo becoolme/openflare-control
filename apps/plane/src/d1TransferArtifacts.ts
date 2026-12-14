@@ -78,7 +78,8 @@ export function d1TransferExportRef(
 
 export interface D1TransferArtifactStore {
   /** Stream bytes into the content-addressed object, returning the observed
-   * digest and byte count. Fails closed past maxBytes. */
+   * digest and byte count. Fails closed past maxBytes with
+   * D1TransferArtifactTooLargeError. */
   putStream(
     cellId: string,
     artifactId: string,
@@ -89,6 +90,16 @@ export interface D1TransferArtifactStore {
   stat(cellId: string, artifactId: string): Promise<{ bytes: number } | null>
   delete(cellId: string, artifactId: string): Promise<void>
   list(): Promise<{ cellId: string; artifactId: string }[]>
+}
+
+/** The stream exceeded the caller's byte cap. Distinguished from storage
+ * failures so the upload route can answer 413 for oversized bytes without
+ * masking a disk/backend outage as a client error. */
+export class D1TransferArtifactTooLargeError extends Error {
+  constructor() {
+    super('d1 transfer artifact exceeds the byte cap')
+    this.name = 'D1TransferArtifactTooLargeError'
+  }
 }
 
 function validKey(cellId: string, artifactId: string): boolean {
@@ -124,7 +135,7 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
         bytes += buf.byteLength
         if (bytes > maxBytes) {
           overflow = true
-          throw new Error('d1 transfer artifact exceeds the byte cap')
+          throw new D1TransferArtifactTooLargeError()
         }
         hash.update(buf)
         yield buf
@@ -139,7 +150,7 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
     }
     if (overflow) {
       await rm(tmp, { force: true }).catch(() => undefined)
-      throw new Error('d1 transfer artifact exceeds the byte cap')
+      throw new D1TransferArtifactTooLargeError()
     }
     await rename(tmp, path)
     return { sha256: hash.digest('hex'), bytes }
@@ -213,7 +224,7 @@ export class MemoryD1TransferArtifactStore implements D1TransferArtifactStore {
     for await (const chunk of source) {
       const buf = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
       bytes += buf.byteLength
-      if (bytes > maxBytes) throw new Error('d1 transfer artifact exceeds the byte cap')
+      if (bytes > maxBytes) throw new D1TransferArtifactTooLargeError()
       hash.update(buf)
       chunks.push(buf)
     }

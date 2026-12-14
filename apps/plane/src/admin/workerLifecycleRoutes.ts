@@ -504,7 +504,11 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         cause: 'DELETE',
         target: { workerId: id, requestTeamId: team },
         allocateRevisionFirst: true,
-        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, [doWorkerLockKey(id)]),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+          id,
+          [doWorkerLockKey(id)],
+          deps.advisoryLockTimeoutMs
+        ),
       },
       async (client, tx, publicationRevision) => {
         // Lock the worker before any dependency predicate is evaluated. An

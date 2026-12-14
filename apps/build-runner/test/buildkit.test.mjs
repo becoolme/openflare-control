@@ -1730,7 +1730,11 @@ test('startup reconciliation removes a crashed runner leftover and spares active
   const activeId = 'b'.repeat(64)
   const activeBuildId = 'bld_abcdef0123456789abcdef01'
   const processes = fakeProcesses(async (command, args) => {
-    if (command === 'docker' && args[0] === 'ps') {
+    if (
+      command === 'docker' &&
+      args[0] === 'ps' &&
+      args.includes('label=openflare.component=image-buildkit')
+    ) {
       return processResult({
         stdout: `${orphanId}\t${BUILD_ID}\n${activeId}\t${activeBuildId}\n`,
       })
@@ -1748,6 +1752,8 @@ test('startup reconciliation removes a crashed runner leftover and spares active
     removed: [orphanId],
     skipped: 1,
     failed: [],
+    holders: { listed: 0, removed: [], skipped: 0, failed: [] },
+    networks: { listed: 0, removed: [], skipped: 0, failed: [] },
   })
   const ps = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'ps')
   assert.ok(ps)
@@ -1766,16 +1772,114 @@ test('startup reconciliation removes a crashed runner leftover and spares active
   )
 })
 
+test('startup reconciliation removes crashed holders and bridges after the daemons', async () => {
+  const daemonId = 'a'.repeat(64)
+  const holderId = 'b'.repeat(64)
+  const networkId = 'c'.repeat(64)
+  const processes = fakeProcesses(async (command, args) => {
+    if (command !== 'docker') return undefined
+    if (args[0] === 'ps' && args.includes('label=openflare.component=image-buildkit')) {
+      return processResult({ stdout: `${daemonId}\t${BUILD_ID}\n` })
+    }
+    if (args[0] === 'ps' && args.includes('label=openflare.component=image-build-network-holder')) {
+      return processResult({ stdout: `${holderId}\t${BUILD_ID}\n` })
+    }
+    if (args[0] === 'network' && args[1] === 'ls') {
+      return processResult({ stdout: `${networkId}\t${BUILD_ID}\n` })
+    }
+    return undefined
+  })
+
+  const result = await executor(processes).sweepOrphanedDaemons({ runnerId: 'build-runner-test' })
+
+  assert.deepEqual(result, {
+    listed: 1,
+    removed: [daemonId],
+    skipped: 0,
+    failed: [],
+    holders: { listed: 1, removed: [holderId], skipped: 0, failed: [] },
+    networks: { listed: 1, removed: [networkId], skipped: 0, failed: [] },
+  })
+
+  const holderList = processes.calls.find(
+    (call) =>
+      call.command === 'docker' &&
+      call.args[0] === 'ps' &&
+      call.args.includes('label=openflare.component=image-build-network-holder')
+  )
+  assert.ok(holderList)
+  assert.ok(holderList.args.includes('label=openflare.runner=build-runner-test'))
+  const networkList = processes.calls.find(
+    (call) => call.command === 'docker' && call.args[0] === 'network' && call.args[1] === 'ls'
+  )
+  assert.ok(networkList)
+  assert.ok(networkList.args.includes('label=openflare.component=image-build-network'))
+  assert.ok(networkList.args.includes('label=openflare.runner=build-runner-test'))
+
+  // Dependency order: the daemon goes first, then the holder, then its bridge.
+  const removals = processes.calls
+    .filter(
+      (call) =>
+        call.command === 'docker' &&
+        (call.args[0] === 'rm' || (call.args[0] === 'network' && call.args[1] === 'rm'))
+    )
+    .map((call) => call.args.at(-1))
+  assert.deepEqual(removals, [daemonId, holderId, networkId])
+})
+
+test('startup reconciliation spares holders and bridges of an active build', async () => {
+  const activeBuildId = 'bld_abcdef0123456789abcdef01'
+  const holderId = 'b'.repeat(64)
+  const networkId = 'c'.repeat(64)
+  const processes = fakeProcesses(async (command, args) => {
+    if (command !== 'docker') return undefined
+    if (args[0] === 'ps' && args.includes('label=openflare.component=image-build-network-holder')) {
+      return processResult({ stdout: `${holderId}\t${activeBuildId}\n` })
+    }
+    if (args[0] === 'network' && args[1] === 'ls') {
+      return processResult({ stdout: `${networkId}\t${activeBuildId}\n` })
+    }
+    return undefined
+  })
+
+  const result = await executor(processes).sweepOrphanedDaemons({
+    runnerId: 'build-runner-test',
+    activeBuildIds: [activeBuildId],
+  })
+
+  assert.deepEqual(result.holders, { listed: 1, removed: [], skipped: 1, failed: [] })
+  assert.deepEqual(result.networks, { listed: 1, removed: [], skipped: 1, failed: [] })
+  assert.equal(
+    processes.calls.some(
+      (call) =>
+        call.command === 'docker' &&
+        (call.args[0] === 'rm' || (call.args[0] === 'network' && call.args[1] === 'rm'))
+    ),
+    false
+  )
+})
+
 test('startup reconciliation is scoped by runner label and never removes another runner directly', async () => {
   const otherRunnerId = 'build-runner-other'
   const processes = fakeProcesses()
   const result = await executor(processes).sweepOrphanedDaemons({ runnerId: otherRunnerId })
-  assert.deepEqual(result, { listed: 0, removed: [], skipped: 0, failed: [] })
+  assert.deepEqual(result, {
+    listed: 0,
+    removed: [],
+    skipped: 0,
+    failed: [],
+    holders: { listed: 0, removed: [], skipped: 0, failed: [] },
+    networks: { listed: 0, removed: [], skipped: 0, failed: [] },
+  })
   const ps = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'ps')
   assert.ok(ps)
   assert.ok(ps.args.includes(`label=openflare.runner=${otherRunnerId}`))
   assert.equal(
-    processes.calls.some((call) => call.command === 'docker' && call.args[0] === 'rm'),
+    processes.calls.some(
+      (call) =>
+        call.command === 'docker' &&
+        (call.args[0] === 'rm' || (call.args[0] === 'network' && call.args[1] === 'rm'))
+    ),
     false
   )
 })
@@ -3180,6 +3284,47 @@ test('an unreadable pushed image configuration fails closed before reporting a d
   } finally {
     await cleanup()
   }
+})
+
+test('a stalled registry read in the secret scan is bounded by the claim deadline', async () => {
+  /** @type {{ signal: AbortSignal | null }} */
+  const seen = { signal: null }
+  const client = {
+    /** @param {{ signal: AbortSignal }} input */
+    async readImageConfiguration(input) {
+      seen.signal = input.signal
+      return new Promise((_resolve, reject) => {
+        // A registry that stalls without honoring the signal would otherwise
+        // hold this test (and the build) forever; fail with a clear message.
+        const fallback = setTimeout(
+          () => reject(new Error('registry read was not bounded by the claim deadline')),
+          5_000
+        )
+        input.signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(fallback)
+            reject(input.signal.reason)
+          },
+          { once: true }
+        )
+      })
+    },
+  }
+  const exec = executor(fakeProcesses(), { registryClient: client })
+  await assert.rejects(
+    () =>
+      exec.enforceSecretLeakGuard({
+        claim: buildClaim(),
+        digest: DIGEST,
+        slotHandle: null,
+        signal: new AbortController().signal,
+        deadline: Date.now() + 60,
+      }),
+    (error) => isRunnerError(error, 'BUILD_TIMEOUT')
+  )
+  assert.ok(seen.signal)
+  assert.equal(seen.signal.aborted, true)
 })
 
 test('a leak quarantines the owner cache state through the scoped deletion path', async () => {

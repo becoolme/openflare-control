@@ -107,6 +107,8 @@ const RECOMMENDED_GRACE = [
   'containers.domain.remove',
   // sensitive reads
   'backups.download',
+  'd1.database.export',
+  'd1.database.export.download',
   'audit.read',
 ]
 
@@ -154,6 +156,20 @@ describe('step-up action catalog', () => {
       mutation: false,
       recommended: 'grace',
     })
+    for (const [method, route, id] of [
+      ['POST', '/api/v1/cells/:cellId/d1/databases/:databaseId/export', 'd1.database.export'],
+      [
+        'POST',
+        '/api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url',
+        'd1.database.export.download',
+      ],
+    ] as const)
+      expect(stepUpActionForRoute(method, route)).toMatchObject({
+        id,
+        category: 'sensitive_reads',
+        mutation: false,
+        recommended: 'grace',
+      })
   })
 
   it('binds only registered routes, each to exactly one action', () => {

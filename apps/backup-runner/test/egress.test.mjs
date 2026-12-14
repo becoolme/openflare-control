@@ -247,7 +247,9 @@ test('every multipart request resolves the destination again at connect time', a
         return
       }
       res.writeHead(200)
-      res.end('<CompleteMultipartUploadResult/>')
+      res.end(
+        '<CompleteMultipartUploadResult><Bucket>backups</Bucket><Key>ofb/artifact.tar.gz</Key><ETag>opaque-complete</ETag></CompleteMultipartUploadResult>'
+      )
     })
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))

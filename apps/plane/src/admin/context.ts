@@ -112,6 +112,9 @@ export interface AdminDeps {
     imageStorageBytes?: number
     /** Runner lease in milliseconds (default 15 minutes, bounded). */
     leaseMs?: number
+    /** Deadline for one build-context read from the upload store (default 2
+     * minutes); a stalled store is aborted instead of hanging the fetch. */
+    contextFetchTimeoutMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('../buildLimits.js').BuildLimits
     /** First-party build registry settings. Present: the plane mints the
@@ -401,6 +404,29 @@ export async function withAdvisoryLocks<T>(
   }
 }
 
+/**
+ * Run `work` in one transaction: every statement either commits together or
+ * rolls back together. Use it when a handler writes more than one row and a
+ * partial commit would leave a credential or its revocations half-applied.
+ */
+export async function withTransaction<T>(
+  deps: AdminDeps,
+  work: (db: PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    const result = await work(client)
+    await client.query('commit')
+    return result
+  } catch (error) {
+    await client.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 const advisoryLockBusy = () =>
   new OfControlError(
     503,
@@ -604,7 +630,12 @@ export function opSubmitter(c: Context): OpSubmitter {
   if (workerToken) return { kind: 'worker_token', id: workerToken.id, label: null }
   const member = c.get('member') as { login?: unknown } | undefined
   if (member?.login) return { kind: 'member', id: String(member.login), label: null }
-  if (c.get('masterPrincipal') === true) return { kind: 'admin', id: 'master', label: null }
+  if (c.get('masterPrincipal') === true) {
+    // An admin user other than the installation owner is named by login.
+    const session = c.get('consoleSession')
+    const id = session?.kind === 'admin' && session.login !== 'admin' ? session.login : 'master'
+    return { kind: 'admin', id, label: null }
+  }
   return { kind: 'system', id: null, label: null }
 }
 

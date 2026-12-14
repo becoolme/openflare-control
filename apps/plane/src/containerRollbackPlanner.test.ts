@@ -83,6 +83,17 @@ describe('container rollback planner', () => {
     expect(plan).toMatchObject({ rollbackable: false, reason: 'legacy-deployment' })
   })
 
+  it('reports a frozen row whose sealed snapshot cannot be decrypted as corrupt', () => {
+    // Distinguishable from legacy state: the deployment did freeze a
+    // snapshot, but the plane cannot read it with the current secrets key.
+    const plan = planContainerRollback(
+      { ...target, snapshotCorrupt: true },
+      { containerPresent: true, imageCached: true, registryDigestAvailable: true }
+    )
+    expect(plan).toMatchObject({ rollbackable: false, mode: null, reason: 'snapshot-corrupt' })
+    expect(plan.explanation).toContain('cannot be decrypted')
+  })
+
   it('reports a frozen row with no usable digest', () => {
     const plan = planContainerRollback({ ...target, imageDigest: null }, facts)
     expect(plan).toMatchObject({ rollbackable: false, reason: 'missing-image-digest' })

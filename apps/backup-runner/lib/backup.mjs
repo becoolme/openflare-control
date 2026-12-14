@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { chmod, chown, mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
+import { chmod, chown, mkdir, readdir, rename, stat, writeFile, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { backupEncryptionRefusal } from './config.mjs'
@@ -408,20 +408,18 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
 }
 
 /**
- * Retention sweep over local artifact files. An artifact is pruned when it
- * falls outside the newest `retentionCount` OR is older than `retentionDays`
- * (0 = no age rule) — either rule is enough — but the newest artifact is
- * never pruned: whatever the settings, one restore point always survives.
- * Only successful jobs write artifacts, so "newest file" is "newest
- * successful backup". Returns the pruned filenames; the caller drops their
- * plane rows and offsite copies.
+ * Read-only retention selection over local artifact files. An artifact is a
+ * victim when it falls outside the newest `retentionCount` OR is older than
+ * `retentionDays` (0 = no age rule) — either rule is enough — but the newest
+ * artifact is never selected: whatever the settings, one restore point always
+ * survives. Only successful jobs write artifacts, so "newest file" is
+ * "newest successful backup".
  */
-export async function sweepRetention({
+export async function retentionVictims({
   backupDir,
   retentionCount,
   retentionDays = 0,
   now = Date.now(),
-  logger = console,
 }) {
   const entries = await readdir(backupDir)
   const artifacts = []
@@ -434,14 +432,39 @@ export async function sweepRetention({
   // honest ordering when files were restored/copied around.
   artifacts.sort((a, b) => b.mtimeMs - a.mtimeMs)
   const cutoff = retentionDays > 0 ? now - retentionDays * 86_400_000 : -Infinity
-  const pruned = []
+  const victims = []
   for (const [index, victim] of artifacts.entries()) {
     if (index === 0) continue
     if (index < retentionCount && victim.mtimeMs >= cutoff) continue
-    await unlink(join(backupDir, victim.name))
-    await rm(join(backupDir, checksumSidecarName(victim.name)), { force: true })
-    pruned.push(victim.name)
-    logger.log(`[backup-runner] retention pruned ${victim.name}`)
+    victims.push(victim.name)
+  }
+  return victims
+}
+
+/** Idempotently remove one artifact and its checksum sidecar from the local dir. */
+export async function removeLocalArtifact({ backupDir, name }) {
+  await rm(join(backupDir, name), { force: true })
+  await rm(join(backupDir, checksumSidecarName(name)), { force: true })
+}
+
+/**
+ * Retention sweep over local artifact files. Returns the pruned filenames;
+ * the caller drops their plane rows and offsite copies. New orchestration
+ * should use retentionVictims plus removeLocalArtifact so the destructive
+ * local step can be ordered after confirmed offsite deletion.
+ */
+export async function sweepRetention({
+  backupDir,
+  retentionCount,
+  retentionDays = 0,
+  now = Date.now(),
+  logger = console,
+}) {
+  const entries = await readdir(backupDir)
+  const pruned = await retentionVictims({ backupDir, retentionCount, retentionDays, now })
+  for (const victim of pruned) {
+    await removeLocalArtifact({ backupDir, name: victim })
+    logger.log(`[backup-runner] retention pruned ${victim}`)
   }
   await sweepStale({ backupDir, entries })
   return pruned

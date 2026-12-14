@@ -744,7 +744,7 @@ async function pruneVictim(
       return false
     }
     if (row.object_key && row.destination_id) {
-      const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+      const target = await loadDestination(client, deps.secrets, String(row.destination_id))
       if (target) {
         try {
           await deleteObject(target.dest, String(row.object_key))

@@ -10,7 +10,7 @@ import {
   normalizeHostname,
   privateNetworkOrPublicIp,
 } from './egress.mjs'
-import { HttpRequestTimeoutError } from './fetchWithTimeout.mjs'
+import { bindResponseTimeout, createHttpTimeout } from './fetchWithTimeout.mjs'
 
 /**
  * HTTP transport for S3 requests that resolves the destination through a
@@ -83,14 +83,7 @@ export function createPinnedRequest({
       headers['content-length'] = String(length)
     }
 
-    const controller = new AbortController()
-    let timer
-    const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort()
-        reject(new HttpRequestTimeoutError(timeoutMs))
-      }, timeoutMs)
-    })
+    const timeout = createHttpTimeout(timeoutMs)
 
     const request = new Promise((resolve, reject) => {
       let settled = false
@@ -104,7 +97,7 @@ export function createPinnedRequest({
         method: init.method ?? 'GET',
         headers,
         lookup,
-        signal: controller.signal,
+        signal: timeout.controller.signal,
         agent: false,
       })
       req.on('error', fail)
@@ -124,7 +117,13 @@ export function createPinnedRequest({
       }
     })
 
-    return Promise.race([request, timeout]).finally(() => clearTimeout(timer))
+    return Promise.race([request, timeout.promise]).then(
+      (response) => bindResponseTimeout(response, timeout),
+      (error) => {
+        timeout.clear()
+        throw error
+      }
+    )
   }
 }
 

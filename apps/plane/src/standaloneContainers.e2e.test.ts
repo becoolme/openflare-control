@@ -1381,6 +1381,37 @@ maybe('standalone containers e2e', () => {
       reason: 'legacy-deployment',
     })
 
+    // A frozen deployment whose sealed snapshot cannot be decrypted is not a
+    // legacy row: the plan says so explicitly instead of reporting it as
+    // unfrozen (for example after a secrets-key rotation).
+    const {
+      rows: [snapshot],
+    } = await pool.query(
+      `select snap.snapshot_id, snap.ciphertext from plane_container_deployments dep
+         join plane_container_env_snapshots snap on snap.snapshot_id=dep.env_snapshot_id
+        where dep.deployment_id=$1`,
+      [first]
+    )
+    await pool.query(
+      'update plane_container_env_snapshots set ciphertext=$2 where snapshot_id=$1',
+      [snapshot.snapshot_id, 'not-a-sealed-envelope']
+    )
+    try {
+      const corruptPlan = await call('GET', `${base}/shop/rollback/${first}/plan`)
+      expect(corruptPlan.status).toBe(200)
+      expect(corruptPlan.body.data.plan).toMatchObject({
+        rollbackable: false,
+        mode: null,
+        reason: 'snapshot-corrupt',
+      })
+      expect(corruptPlan.body.data.plan.explanation).toContain('cannot be decrypted')
+    } finally {
+      await pool.query(
+        'update plane_container_env_snapshots set ciphertext=$2 where snapshot_id=$1',
+        [snapshot.snapshot_id, snapshot.ciphertext]
+      )
+    }
+
     for (const invalid of [
       { retention: 0 },
       { retention: null },

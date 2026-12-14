@@ -873,7 +873,7 @@ test('bridge egress is explicit opt-in while the default network remains interna
 })
 
 /**
- * @param {{ runResult?: object, scanResult?: object, scannerRunResult?: object, copyInputResult?: object, copyArtifactResult?: object, volumeCreateResult?: object, networkResult?: object, onBuild?: () => void | Promise<void> }} [behavior]
+ * @param {{ runResult?: object, scanResult?: object, scannerRunResult?: object, copyInputResult?: object, copyArtifactResult?: object, volumeCreateResult?: object, networkResult?: object, networkRmResult?: object, rmResult?: object | ((args: readonly string[]) => object), onBuild?: () => void | Promise<void> }} [behavior]
  */
 function fakeDockerRunner(behavior = {}) {
   /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
@@ -894,10 +894,14 @@ function fakeDockerRunner(behavior = {}) {
     async run(command, args, options = {}) {
       calls.push({ command, args, options })
       if (args[0] === 'rm') {
-        return result({ code: 1, stderr: 'Error: No such container: ofgb-test' })
+        const override =
+          typeof behavior.rmResult === 'function' ? behavior.rmResult(args) : behavior.rmResult
+        return result(override ?? { code: 1, stderr: 'Error: No such container: ofgb-test' })
       }
       if (args[0] === 'network' && args[1] === 'rm') {
-        return result({ code: 1, stderr: 'Error: network ofgb-net-test not found' })
+        return result(
+          behavior.networkRmResult ?? { code: 1, stderr: 'Error: network ofgb-net-test not found' }
+        )
       }
       if (args[0] === 'volume' && args[1] === 'rm') {
         return result({ code: 1, stderr: 'Error: No such volume: ofgb-vol-test' })
@@ -974,6 +978,50 @@ test('executor creates and removes per-job docker resources and never passes sec
   assert.equal(
     runner.calls.some((call) => call.args[0] === 'volume' && call.args[1] === 'rm'),
     true
+  )
+})
+
+test('failed stale-container reconciliation still attempts every resource cleanup', async () => {
+  const runner = fakeDockerRunner({
+    rmResult: () => ({ code: 1, stderr: 'docker daemon unavailable\n' }),
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /stale build container could not be removed/.test(error.message)
+  )
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'rm', 'network', 'volume', 'rm', 'rm', 'network', 'volume'],
+    'reconciliation is best-effort across every resource, then unconditional cleanup repeats it'
+  )
+})
+
+test('an absent network during cleanup is not reported as a cleanup failure', async () => {
+  const runner = fakeDockerRunner({
+    networkResult: { code: 1, stderr: 'docker daemon unavailable\n' },
+    networkRmResult: {
+      code: 1,
+      stderr: 'Error response from daemon: network ofgb-test not found\n',
+    },
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => {
+      assert.equal(/** @type {any} */ (error).code, 'BUILD_INFRASTRUCTURE_FAILED')
+      assert.equal(/** @type {any} */ (error).metadata?.cleanupFailed, undefined)
+      return true
+    }
   )
 })
 

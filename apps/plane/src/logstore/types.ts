@@ -117,4 +117,8 @@ export interface LogMaintainReport {
   bytesBefore: number
   bytesAfter: number
   trimmedForSize: boolean
+  /** The current UTC day file alone exceeds the size cap and was kept: its
+   * rows include logs the plane already acknowledged, so size maintenance
+   * must never delete it. Operators see this as an over-cap warning. */
+  currentDayOverCap: boolean
 }

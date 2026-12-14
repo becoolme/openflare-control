@@ -276,7 +276,13 @@ export class BuildCacheEvictionManager {
   /** @returns {Promise<Awaited<ReturnType<typeof ensureBuildCacheLayout>>>} */
   layout() {
     if (this.layoutPromise === null) {
-      this.layoutPromise = ensureBuildCacheLayout(this.cacheRoot)
+      const promise = ensureBuildCacheLayout(this.cacheRoot)
+      this.layoutPromise = promise
+      // A transient layout failure must not poison every later pass: clear
+      // the cached rejection so the next pass retries the layout.
+      promise.catch(() => {
+        if (this.layoutPromise === promise) this.layoutPromise = null
+      })
     }
     return this.layoutPromise
   }
@@ -607,6 +613,13 @@ export class BuildCacheEvictionManager {
         break
       }
       for (const dirent of dirents) {
+        // A single flat directory can hold far more entries than the cap, so
+        // the bound must be re-checked inside the directory, not only before
+        // it is walked.
+        if (stats.length >= this.measureMaxEntries || this.clock.now() > deadline) {
+          truncated = true
+          break
+        }
         const child = join(directory, dirent.name)
         let stat
         try {
@@ -626,7 +639,7 @@ export class BuildCacheEvictionManager {
           kind: stat.isSymbolicLink() ? 'symlink' : stat.isFile() ? 'file' : 'other',
         })
       }
-      if (unreadable) break
+      if (truncated || unreadable) break
     }
 
     // Metadata is part of the state's accounting even though it lives in

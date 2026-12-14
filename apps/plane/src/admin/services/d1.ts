@@ -143,10 +143,19 @@ async function assertNoPendingD1Work(
   database: string,
   options: { exceptLegacyOpId?: string; exceptKinds?: readonly string[] } = {}
 ): Promise<void> {
+  // An expired PENDING op is no longer offered to the cell (the d1-ops feed
+  // and the generic ops feed both filter on expires_at), so it must not
+  // wedge new work either: the reads below ignore it. Its row is left
+  // PENDING on purpose. A cell that started the op before the deadline may
+  // still be running it and will ack it later; flipping the row terminal
+  // here would drop that ack (acks match status='PENDING' only) and, for
+  // MIGRATIONS_APPLY, skip the ledger update so a retry re-applies
+  // migrations. Retention reaps expired PENDING rows a day after expiry.
   const [legacy] = await rows(
     client,
     `select id from plane_d1_ops
       where cell_id=$1 and database_id=$2 and status='PENDING'
+        and (expires_at is null or expires_at > now())
         and ($3::text is null or id<>$3::text)
         and ($4::text[] is null or kind<>all($4::text[])) limit 1`,
     [cell, database, options.exceptLegacyOpId ?? null, options.exceptKinds ?? null]
@@ -156,6 +165,7 @@ async function assertNoPendingD1Work(
     client,
     `select id from plane_cell_ops
       where cell_id=$1 and resource_key=$2 and status='PENDING'
+        and (expires_at is null or expires_at > now())
         and kind in ('EXPORT','IMPORT','DROP') limit 1`,
     [cell, database]
   )
@@ -436,7 +446,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       })
       await client.query(
         `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,'EXECUTE',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
+         values ($1,$2,$3,'EXECUTE',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'),$6,$7,$8,$9)`,
         [
           opId,
           c.req.param('cellId'),
@@ -540,7 +550,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       const opId = randomUUID()
       const inserted = await client.query(
         `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,'MIGRATIONS_APPLY',$4,to_timestamp($5::double precision),$6,$7,$8,$9)
+         values ($1,$2,$3,'MIGRATIONS_APPLY',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'),$6,$7,$8,$9)
          returning seq`,
         [
           opId,
@@ -764,7 +774,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       await assertNoPendingD1Work(client, c.req.param('cellId'), id)
       await client.query(
         `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,'PROMOTE',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
+         values ($1,$2,$3,'PROMOTE',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'),$6,$7,$8,$9)`,
         [
           opId,
           c.req.param('cellId'),
@@ -823,7 +833,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       await assertNoPendingD1Work(client, c.req.param('cellId'), id)
       await client.query(
         `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,'TIME_TRAVEL',$4,to_timestamp($5::double precision),$6,$7,$8,$9)`,
+         values ($1,$2,$3,'TIME_TRAVEL',$4,coalesce(to_timestamp($5::double precision), now() + interval '1 hour'),$6,$7,$8,$9)`,
         [
           opId,
           c.req.param('cellId'),
@@ -890,7 +900,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       await assertNoPendingD1Work(client, cell, id)
       await client.query(
         `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,'',$3,'EXPORT',$4,$5,$6,$7,$8,$9)`,
+         values ($1,$2,'',$3,'EXPORT',$4,coalesce($5, now() + interval '1 hour'),$6,$7,$8,$9)`,
         [
           opId,
           cell,
@@ -998,13 +1008,21 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(400, 'import script is empty')
       }
       // The reservation is released only after the row exists: at no point
-      // may the bytes sit on disk covered by neither ledger.
-      await deps.pool.query(
-        `insert into plane_d1_transfer_artifacts
-             (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
-           values ($1,$2,$3,$4,'import',null,$5,$6)`,
-        [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
-      )
+      // may the bytes sit on disk covered by neither ledger. If the row
+      // insert fails, the stored bytes are orphaned outside the quota
+      // ledger (which counts rows plus reservations) — delete them before
+      // rethrowing so a DB outage cannot fill the shared transfer store.
+      try {
+        await deps.pool.query(
+          `insert into plane_d1_transfer_artifacts
+               (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+             values ($1,$2,$3,$4,'import',null,$5,$6)`,
+          [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
+        )
+      } catch (error) {
+        await store.delete(cell, artifactId).catch(() => undefined)
+        throw error
+      }
     } finally {
       releaseQuota()
     }
@@ -1120,12 +1138,19 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         await store.delete(cell, artifactId)
         throw new OfControlError(400, 'CSV input produced no SQL rows', 'OF_D1_CSV_NO_ROWS')
       }
-      await deps.pool.query(
-        `insert into plane_d1_transfer_artifacts
-           (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
-         values ($1,$2,$3,$4,'import',null,$5,$6)`,
-        [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
-      )
+      // Same orphan guard as the plain import-assets path: bytes whose
+      // metadata row failed to land must not sit outside the quota ledger.
+      try {
+        await deps.pool.query(
+          `insert into plane_d1_transfer_artifacts
+               (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+             values ($1,$2,$3,$4,'import',null,$5,$6)`,
+          [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
+        )
+      } catch (error) {
+        await store.delete(cell, artifactId).catch(() => undefined)
+        throw error
+      }
     } finally {
       releaseQuota()
     }
@@ -1187,7 +1212,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       // double-bound.
       await client.query(
         `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,'',$3,'IMPORT',$4,$5,$6,$7,$8,$9)`,
+         values ($1,$2,'',$3,'IMPORT',$4,coalesce($5, now() + interval '1 hour'),$6,$7,$8,$9)`,
         [
           opId,
           cell,
@@ -1312,9 +1337,14 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!artifact) {
         throw new OfControlError(404, 'artifact not found', 'OF_ARTIFACT_NOT_FOUND')
       }
+      // Validate before opening the stream: an fd opened for a request
+      // that is about to fail 410 would leak per request until EMFILE.
       const stat = await store.stat(String(artifact.cell_id), artifactId)
+      if (!stat || stat.bytes !== Number(artifact.bytes)) {
+        throw new OfControlError(410, 'artifact bytes are no longer available')
+      }
       const stream = store.createReadStream(String(artifact.cell_id), artifactId)
-      if (!stat || !stream || stat.bytes !== Number(artifact.bytes)) {
+      if (!stream) {
         throw new OfControlError(410, 'artifact bytes are no longer available')
       }
       const { Readable } = await import('node:stream')

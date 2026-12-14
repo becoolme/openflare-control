@@ -135,6 +135,14 @@ maybe('backup module e2e', () => {
     expect(res.headers.get('content-disposition')).toContain(file)
     expect(await res.text()).toBe('fixture-artifact')
 
+    // retention first reads the recorded keys without deleting the row, so
+    // the runner can journal them before any destructive step (#1609)
+    const internalRow = await call('GET', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+    expect(internalRow.status).toBe(200)
+    expect(internalRow.body.data.job.uploads).toEqual([
+      { destinationId: 'dest-1', name: 'offsite', status: 'done', key: `pref/${file}` },
+    ])
+
     // retention prune: internal delete drops finished rows and returns the
     // recorded upload keys so the runner deletes by key, not by recompute (#872)
     const pruned = await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
@@ -144,6 +152,9 @@ maybe('backup module e2e', () => {
     ])
     const gone = await call('GET', '/api/v1/backups')
     expect(gone.body.data.backups.some((b: any) => b.id === jobId)).toBe(false)
+    const missing = await call('GET', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('OF_BACKUP_JOB_NOT_FOUND')
   })
 
   it('accepts age-sealed artifacts, flags them encrypted and serves them opaque', async () => {

@@ -50,20 +50,27 @@ test('upgrade e2e runs one git-deploy leg from the closest previous release (#81
   assert.match(script, /root-owned 0600 before upgrade/)
 })
 
-test('upgrade e2e skips release-image runs that are not a stable tag push', () => {
+test('upgrade e2e follows successful default-branch release dispatches', () => {
   const workflow = load('.github/workflows/upgrade-e2e.yml')
   const gate = workflow.jobs.resolve.if
   assert.match(gate, /github\.event\.workflow_run\.conclusion == 'success'/)
-  assert.match(gate, /github\.event\.workflow_run\.event == 'push'/)
-  assert.match(gate, /startsWith\(github\.event\.workflow_run\.head_branch, 'v'\)/)
-  assert.match(gate, /!contains\(github\.event\.workflow_run\.head_branch, '-'\)/, 'rc tags skip')
-  const resolve = commands(workflow.jobs.resolve)
-  assert.match(resolve, /EVENT_NAME === 'workflow_run' && !STABLE\.test\(env\.WORKFLOW_REF/)
   assert.match(
-    resolve,
-    /process\.exit\(0\)/,
-    'non-stable workflow_run refs skip instead of failing'
+    gate,
+    /github\.event\.workflow_run\.event == 'workflow_dispatch'/,
+    'release images now publish from a manual dispatch, not a tag push'
   )
+  assert.match(
+    gate,
+    /github\.event\.workflow_run\.head_branch == 'main'/,
+    'only default-branch dispatches can publish a candidate release'
+  )
+  const resolve = commands(workflow.jobs.resolve)
+  assert.doesNotMatch(
+    resolve,
+    /WORKFLOW_REF/,
+    'the candidate must come from published releases, not the dispatch ref'
+  )
+  assert.match(resolve, /published\[0\]/, 'the newest published stable release is the candidate')
   assert.equal(workflow.jobs.upgrade.if, "needs.resolve.outputs.matrix != ''")
 })
 
