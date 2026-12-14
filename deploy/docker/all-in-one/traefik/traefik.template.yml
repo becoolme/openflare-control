@@ -55,7 +55,9 @@
 #   Cloudflare proxied mode the installer renders the complete current IPv4
 #   and IPv6 Cloudflare edge ranges. In DNS-only/direct mode it must be empty;
 #   trusting internet-supplied forwarding headers would allow client-IP
-#   spoofing. Never render 0.0.0.0/0 or ::/0 here.
+#   spoofing. Never render 0.0.0.0/0 or ::/0 here. The template always emits
+#   trustedIPs as an explicit YAML sequence so the empty DNS-only allowlist is
+#   a deliberate render result, not an omitted-default assumption.
 # - TRAEFIK_LOG_LEVEL: WARN by default; DEBUG/INFO may be selected explicitly
 #   for diagnosis.
 #
@@ -96,13 +98,15 @@ entryPoints:
       # sanitization rejects encoded traversal/backslash tricks before
       # routing ever sees them.
       sanitizePath: true
-    # @template:if OPENFLARE_TRAEFIK_TRUSTED_IPS
     forwardedHeaders:
-      trustedIPs:
-        # @template:each OPENFLARE_TRAEFIK_TRUSTED_IPS
-        - '{{.}}'
-        # @template:endeach OPENFLARE_TRAEFIK_TRUSTED_IPS
-    # @template:endif OPENFLARE_TRAEFIK_TRUSTED_IPS
+      # A multi-line YAML flow sequence is valid both empty and populated.
+      # Keeping the key unconditional makes DNS-only no-trust explicit while
+      # preserving one parseable template source without duplicate keys.
+      trustedIPs: [
+          # @template:each OPENFLARE_TRAEFIK_TRUSTED_IPS
+          '{{.}}',
+          # @template:endeach OPENFLARE_TRAEFIK_TRUSTED_IPS
+        ]
 
 providers:
   file:

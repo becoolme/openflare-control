@@ -307,13 +307,19 @@ function validateStaticConfig(config, input) {
   })
   assert.equal(config.entryPoints?.websecure?.address, ':443')
 
-  if (input.trustedIps.length > 0) {
-    assert.deepEqual(config.entryPoints.websecure.forwardedHeaders?.trustedIPs, input.trustedIps)
-  } else {
-    assert.equal(
-      config.entryPoints.websecure.forwardedHeaders,
-      undefined,
-      'DNS-only mode must not trust forwarding headers'
+  const forwardedHeaders = config.entryPoints.websecure.forwardedHeaders
+  assert.ok(forwardedHeaders, 'forwarded-header trust must be explicit')
+  assert.deepEqual(
+    Object.keys(forwardedHeaders),
+    ['trustedIPs'],
+    'forwardedHeaders must contain only the trusted-IP allowlist, never insecure trust'
+  )
+  assert.deepEqual(forwardedHeaders.trustedIPs, input.trustedIps)
+  if (input.trustedIps.length === 0) {
+    assert.deepEqual(
+      forwardedHeaders.trustedIPs,
+      [],
+      'DNS-only mode must explicitly trust no forwarding proxy'
     )
   }
 
@@ -546,6 +552,17 @@ if (emitIndex !== -1) {
       }
     })
   }
+
+  test('dns-only mode renders an explicit empty trusted-IP list', () => {
+    const input = renderCases.dnsOnlyNoApiIndependentWorkerZone
+    const config = parseYaml(renderCase(input).staticConfig)
+    assert.deepEqual(config.entryPoints.websecure.forwardedHeaders, { trustedIPs: [] })
+    assert.equal(
+      config.entryPoints.websecure.forwardedHeaders.insecure,
+      undefined,
+      'DNS-only mode must never enable Traefik insecure forwarded-header trust'
+    )
+  })
 
   test('renderer fails closed for missing values', () => {
     assert.throws(() => renderTemplate(staticTemplate, {}), /missing template value/)

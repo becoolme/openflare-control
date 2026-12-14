@@ -44,6 +44,33 @@ test('prepare-tls-edge-e2e renders the split-horizon CoreDNS custom-domain fixtu
   assert.match(zone, /^ns1 IN A 172\.31\.42\.249/m)
   assert.equal(zone.includes(' CNAME '), false, 'initial zone must not pre-seed customer records')
   assert.equal(zone.includes(' TXT '), false, 'initial zone must not pre-seed ownership proofs')
+
+  const forwardedRoute = parseYaml(
+    readFileSync(
+      join(configRoot, 'config', 'traefik-dynamic', 'forwarded-header-check.yml'),
+      'utf8'
+    )
+  )
+  assert.deepEqual(forwardedRoute, {
+    http: {
+      routers: {
+        'forwarded-header-check': {
+          rule: 'Host(`forwarded-header-check.workers.edge.example.com`)',
+          entryPoints: ['websecure'],
+          service: 'forwarded-header-check',
+          tls: {},
+        },
+      },
+      services: {
+        'forwarded-header-check': {
+          loadBalancer: {
+            passHostHeader: true,
+            servers: [{ url: 'http://forwarded-header-echo:8799' }],
+          },
+        },
+      },
+    },
+  })
 })
 
 test('tls-e2e compose override wires plane ownership and TLS probes to the CoreDNS fixture', () => {
@@ -91,6 +118,16 @@ test('tls-e2e compose override wires plane ownership and TLS probes to the CoreD
     '127.0.0.1:${CUSTOM_DOMAIN_DNS_PORT:-15355}:53/tcp',
     '127.0.0.1:${CUSTOM_DOMAIN_DNS_PORT:-15355}:53/udp',
   ])
+
+  const echo = doc.services?.['forwarded-header-echo']
+  assert.ok(echo, 'forwarded-header echo fixture missing')
+  assert.deepEqual(echo.profiles, ['tls'])
+  assert.equal(echo.image, 'openflare-plane:local')
+  assert.equal(echo.pull_policy, 'never')
+  assert.deepEqual(echo.entrypoint, ['node', '/fixtures/forwarded-header-echo.mjs'])
+  assert.deepEqual(echo.networks, ['default'])
+  assert.equal(echo.volumes?.[0]?.source, './scripts/test/tls-edge/forwarded-header-echo.mjs')
+  assert.equal(echo.volumes?.[0]?.read_only, true)
 })
 
 test('verify-custom-domain uses the real verification chain and keeps the wrong-CNAME negative typed', () => {

@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { join, resolve } from 'node:path'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 import { verifyCustomDomain } from './verify-custom-domain.mjs'
@@ -360,6 +361,65 @@ await waitFor(
   1000
 )
 console.log('tls-edge e2e: tenant wildcard HTTPS route reaches workerd')
+
+// A direct DNS-only client must not be able to choose forwarding identity.
+// The exact-host echo fixture sits immediately behind Traefik because the
+// production tenant path intentionally strips and rewrites x-forwarded-* in
+// of-host; this fixture directly observes which values the pinned edge itself
+// accepted, removed or rewrote.
+{
+  const checkHost = `forwarded-header-check.${workerBaseDomain}`
+  await waitFor(
+    () => {
+      const response = curlEdge(checkHost, '/')
+      if (response.status !== 200) return false
+      const seen = JSON.parse(response.body)
+      return seen.forwardedProto === 'https' && response
+    },
+    'forwarded-header echo fixture through Traefik',
+    90_000,
+    1000
+  )
+
+  const spoofedIp = '198.51.100.87'
+  const spoofedHost = 'attacker-controlled.edge.example.com'
+  const spoofed = curlEdge(checkHost, '/', {
+    headers: [
+      `x-forwarded-for: ${spoofedIp}`,
+      `x-real-ip: ${spoofedIp}`,
+      `x-forwarded-host: ${spoofedHost}`,
+      'x-forwarded-proto: http',
+    ],
+  })
+  assert.equal(spoofed.status, 200, `spoofed-header probe: ${spoofed.status} ${spoofed.body}`)
+  const seen = JSON.parse(spoofed.body)
+  const forwardedFor = String(seen.forwardedFor ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  assert.ok(forwardedFor.length > 0, 'edge did not append a verified X-Forwarded-For hop')
+  assert.ok(
+    forwardedFor.every((part) => isIP(part) !== 0),
+    `edge forwarded a malformed X-Forwarded-For chain: ${seen.forwardedFor}`
+  )
+  assert.ok(
+    !forwardedFor.includes(spoofedIp),
+    `backend received spoofed X-Forwarded-For: ${seen.forwardedFor}`
+  )
+  assert.ok(isIP(String(seen.realIp)) !== 0, `edge did not rewrite X-Real-IP: ${seen.realIp}`)
+  assert.notEqual(seen.realIp, spoofedIp, 'backend received spoofed X-Real-IP')
+  assert.equal(
+    seen.forwardedHost,
+    checkHost,
+    'backend did not receive the real edge host in X-Forwarded-Host'
+  )
+  assert.equal(
+    seen.forwardedProto,
+    'https',
+    'backend did not receive the real TLS scheme in X-Forwarded-Proto'
+  )
+}
+console.log('tls-edge e2e: client-supplied forwarded headers are not trusted in DNS-only mode')
 
 // (f)+(g) Custom-domain materialization is verified against the lane's real
 // management/DNS/ACME/edge chain by the focused verifier: API registration,

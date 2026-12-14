@@ -286,7 +286,11 @@ test('reconcile renders Traefik config, validates compose, and preserves the env
   const staticRendered = readFileSync(fixture.staticConfig, 'utf8')
   const dynamicRendered = readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8')
   assert.match(staticRendered, /provider: 'cloudflare'/)
-  assert.doesNotMatch(staticRendered, /forwardedHeaders/)
+  assert.match(
+    staticRendered,
+    /forwardedHeaders:[\s\S]*?trustedIPs: \[\n\s*\]/,
+    'DNS-only reconcile must explicitly trust no forwarding proxy'
+  )
   assert.match(dynamicRendered, /Host\(`console\.example\.com`\)/)
   assert.match(dynamicRendered, /Host`\*\.example\.com`|Host\(`\*\.example\.com`\)/)
   assert.match(dynamicRendered, /PathPrefix\(`\/api\/internal\/`\)/)
@@ -327,8 +331,8 @@ test('proxied trusted CIDR state is rendered from the external env file', () => 
   runFixture(fixture)
   const staticRendered = readFileSync(fixture.staticConfig, 'utf8')
   assert.match(staticRendered, /forwardedHeaders:/)
-  assert.match(staticRendered, /- '104\.16\.0\.0\/13'/)
-  assert.match(staticRendered, /- '2400:cb00::\/32'/)
+  assert.match(staticRendered, /'104\.16\.0\.0\/13',/)
+  assert.match(staticRendered, /'2400:cb00::\/32',/)
 })
 
 test('unchanged and dynamic-only republishes do not recreate traefik', () => {
