@@ -344,13 +344,13 @@ describe('evaluateUserRules', () => {
     expect(logs).toEqual(['alert rule truncated'])
   })
 
-  it('emits no partial aggregate when input series exceed the rule room', async () => {
+  it('emits no partial aggregate when input series exceed the per-rule input cap', async () => {
     for (const id of ['ctr-1', 'ctr-2', 'ctr-3', 'ctr-4']) {
       writeMemRatio(6, 0.95, { ...ctrLabels, container_id: id })
     }
     const logs: Array<[string, object | undefined]> = []
     const out = await evaluateUserRules(store, rulesPool([rule()]), ROUND, {
-      limits: { candidatesPerRule: 2 },
+      limits: { inputSeriesPerRule: 3 },
       log: (msg, extra) => logs.push([msg, extra]),
     })
     expect(out.candidates).toEqual([])
@@ -358,6 +358,35 @@ describe('evaluateUserRules', () => {
     expect(logs).toEqual([
       ['alert rule truncated', { ruleId: 'ar_test', inputTruncated: true, seriesLimit: 3 }],
     ])
+  })
+
+  it('fires an aggregating rule whose input series outnumber its subject room', async () => {
+    for (const id of ['ctr-1', 'ctr-2', 'ctr-3', 'ctr-4']) {
+      writeMemRatio(6, 0.95, { ...ctrLabels, container_id: id })
+    }
+    const logs: string[] = []
+    const out = await evaluateUserRules(store, rulesPool([rule({ groupBy: ['team_id'] })]), ROUND, {
+      limits: { candidatesPerRule: 1 },
+      log: (msg) => logs.push(msg),
+    })
+    expect(out.candidates.map((c) => c.subject)).toEqual(['container:team-a'])
+    expect(out.held.size).toBe(0)
+    expect(logs).toEqual([])
+  })
+
+  it('caps a non-aggregating rule to its subject room when inputs fit the input cap', async () => {
+    for (const id of ['ctr-1', 'ctr-2', 'ctr-3', 'ctr-4']) {
+      writeMemRatio(6, 0.95, { ...ctrLabels, container_id: id })
+    }
+    const out = await evaluateUserRules(store, rulesPool([rule()]), ROUND, {
+      limits: { candidatesPerRule: 2 },
+      log: () => {},
+    })
+    expect(out.candidates.map((c) => c.subject)).toEqual([
+      'container:team-a:ctr-1:i-0',
+      'container:team-a:ctr-2:i-0',
+    ])
+    expect([...out.held]).toEqual(['user:ar_test'])
   })
 
   it('stops at the per-round subject budget and holds the rules it skipped', async () => {

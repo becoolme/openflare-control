@@ -21,7 +21,8 @@
  * default five minutes); the window itself is still read in one-minute
  * slots. Evaluation is bounded: at most `MAX_RULES_PER_SCOPE` rules per team
  * (platform-global rules count as one scope), `MAX_CANDIDATES_PER_RULE`
- * subjects per rule and a per-round candidate and time budget. A rule that
+ * subjects per rule, a separate cap on the stored series one rule reads,
+ * and a per-round candidate and time budget. A rule that
  * throws, is truncated or is skipped for budget is reported in `held`, so
  * the shared diff keeps its previous alert state instead of resolving it.
  */
@@ -54,6 +55,9 @@ export interface UserRuleLimits {
   candidatesPerRule: number
   /** Subjects all rules together may yield per round. */
   candidatesPerRound: number
+  /** Stored series one rule may read per round. Independent of the subject
+   * caps: `groupBy` can fold many input series into one subject. */
+  inputSeriesPerRule: number
   /** Wall-clock budget for one round of user rules. */
   roundBudgetMs: number
 }
@@ -62,6 +66,7 @@ export const USER_RULE_LIMITS: UserRuleLimits = {
   rulesPerScope: 50,
   candidatesPerRule: 200,
   candidatesPerRound: 5_000,
+  inputSeriesPerRule: 5_000,
   roundBudgetMs: 5_000,
 }
 
@@ -531,9 +536,10 @@ export async function evaluateUserRules(
     let evaluation: RuleEvaluationResult
     try {
       evaluation = evaluateRuleDetailed(store, rule, now, {
-        // One probe beyond the output room proves whether this rule exceeds
-        // its cap while accumulation itself stays bounded.
-        seriesLimit: room + 1,
+        // Bounds the series one rule reads, not the subjects it yields: an
+        // aggregating rule may fold many series into a few subjects, so the
+        // output room cannot bound its input. Subjects are capped below.
+        seriesLimit: limits.inputSeriesPerRule,
         shouldStop: () => clock() - started >= limits.roundBudgetMs,
       })
     } catch (error) {
@@ -556,7 +562,7 @@ export async function evaluateUserRules(
       log('alert rule truncated', {
         ruleId: rule.ruleId,
         inputTruncated: true,
-        seriesLimit: room + 1,
+        seriesLimit: limits.inputSeriesPerRule,
       })
       continue
     }
