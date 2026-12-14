@@ -278,6 +278,9 @@ function materializeDeploymentEnv({
   text = setEnvValue(text, 'OF_NET_SUBNET', `172.31.${subnetOctet}.0/24`)
   text = setEnvValue(text, 'OF_TRAEFIK_IP', traefikIp)
   text = setEnvValue(text, 'OF_TRUSTED_CIDR', `${traefikIp}/32`)
+  // cell-router is pinned inside the same subnet; candidates that pin it
+  // need the address moved with the lane's subnet.
+  text = setEnvValue(text, 'OF_CELL_ROUTER_IP', `172.31.${subnetOctet}.248`)
   // The drill does not hold a backup identity and does not exercise backup
   // artifacts, so the candidate backup-runner explicitly opts in to plaintext
   // instead of relying on the removed insecure default.

@@ -579,6 +579,10 @@ services:
       # Trusted-XFF scope is the pinned Traefik address — nothing else on
       # the net is a legitimate proxy. Keep in sync with OF_TRAEFIK_IP.
       OF_TRUSTED_CIDR: ${OF_TRUSTED_CIDR:-172.31.42.250/32}
+      # Tenant traffic is Traefik -> cell-router -> of-host, so of-host's TCP
+      # peer is the cell-router. cell-init always adds this pinned address to
+      # the trusted list. Keep in sync with the cell-router ipv4_address.
+      OF_CELL_ROUTER_IP: ${OF_CELL_ROUTER_IP:-172.31.42.248}
       # Installer-persisted edge contract. In proxied/mixed mode these are
       # the Cloudflare edge CIDRs also rendered into Traefik trustedIPs;
       # cell-init uses them for of-host's cloudflare client-IP policy.
@@ -974,7 +978,12 @@ services:
       EDGE_UPSTREAM_HOLD_MAX_REQUESTS: ${OPENFLARE_EDGE_UPSTREAM_HOLD_MAX_REQUESTS:-2000}
     volumes:
       - edge-secrets:/run/edge:ro
-    networks: ['default']
+    # Pinned inside OF_NET_SUBNET: of-host sees this address as the TCP peer
+    # of every tenant request and trusts its X-Forwarded-For (cell-init adds
+    # OF_CELL_ROUTER_IP to [ingress.clientIp].trustedCidrs).
+    networks:
+      default:
+        ipv4_address: ${OF_CELL_ROUTER_IP:-172.31.42.248}
     restart: unless-stopped
     healthcheck:
       # Process-alive + listener-open check. There is deliberately no HTTP
