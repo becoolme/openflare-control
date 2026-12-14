@@ -451,8 +451,17 @@ apply() {
 
   require_docker
   prune_expired_prerestore
-  DOCKER_VOLUME="$target"
-  resolve_target_volume
+  if [ -n "$volume_id" ]; then
+    VOLUME_ID="$volume_id"
+    DOCKER_VOLUME=''
+    resolve_target_volume
+    [ "$TARGET_VOLUME" = "$target" ] \
+      || die "plan dockerVolume ${target} does not match the volume labelled openflare.volume=${volume_id} (${TARGET_VOLUME}) — refusing to apply a mismatched plan"
+  else
+    VOLUME_ID=''
+    DOCKER_VOLUME="$target"
+    resolve_target_volume
+  fi
   assert_target_not_in_use
   acquire_apply_lock
   docker volume inspect "$stage" >/dev/null 2>&1 \

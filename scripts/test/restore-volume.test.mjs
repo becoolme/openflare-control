@@ -294,6 +294,35 @@ test('prepare stages and validates the payload without touching the target', () 
   }
 })
 
+test('prepare and apply with --docker-volume bind the stage by docker volume name', () => {
+  const f = fixture()
+  try {
+    const prepared = f.run([
+      f.archive,
+      '--sha256',
+      f.sha,
+      '--identity',
+      f.identity,
+      '--docker-volume',
+      f.target,
+      '--prepare',
+      '--plan-out',
+      f.plan,
+    ])
+    assert.equal(prepared.status, 0, prepared.stderr)
+    assert.match(prepared.calls, /docker volume create .*openflare\.restore\.of=ofv-t-vol_1/)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    assert.equal(plan.volumeId, '')
+    assert.equal(plan.dockerVolume, f.target)
+    const applied = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.equal(applied.status, 0, applied.stderr)
+    assert.equal(existsSync(join(f.state, f.target, 'payload.txt')), true)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('prepare recognises a PostgreSQL data directory', () => {
   const f = fixture()
   try {
@@ -386,6 +415,34 @@ test('apply refuses a plan whose staging volume targets a different volume ident
     const r = f.run(['--apply', '--plan', f.plan, '--confirm'])
     assert.notEqual(r.status, 0)
     assert.match(r.stderr, /labelled for 'vol_other'/)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('apply refuses a plan whose docker volume was substituted away from the console volume id (#993)', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+    const victim = 'ofv-t-vol_2'
+    mkdirSync(join(f.state, victim))
+    writeFileSync(join(f.state, victim, 'victim.txt'), 'victim data')
+    writeFileSync(f.plan, JSON.stringify({ ...plan, dockerVolume: victim }))
+    chmodSync(f.plan, 0o600)
+    let r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /does not match the volume labelled openflare\.volume=vol_1/)
+    assert.equal(readFileSync(join(f.state, victim, 'victim.txt'), 'utf8'), 'victim data')
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+
+    writeFileSync(f.plan, JSON.stringify({ ...plan, dockerVolume: victim, volumeId: '' }))
+    chmodSync(f.plan, 0o600)
+    r = f.run(['--apply', '--plan', f.plan, '--confirm'])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, new RegExp(`labelled for 'vol_1', not '${victim}'`))
+    assert.equal(readFileSync(join(f.state, victim, 'victim.txt'), 'utf8'), 'victim data')
     assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
   } finally {
     f.cleanup()
