@@ -6,6 +6,7 @@ import {
   validateHyperdrivePinnedTcpEgressSource,
   validateHyperdriveTcpCallersSource,
   validatePostgresHttpPinnedEgressSource,
+  validatePublicOnlyResolverSource,
 } from '../lib/openflare-runtime-contract.mjs'
 
 describe('runtime contract source parser', () => {
@@ -226,6 +227,65 @@ describe('runtime contract source parser', () => {
           pg.replace('creds, true, None', 'creds, false, None')
         ),
       /production constructor/
+    )
+  })
+
+  it('requires the HTTP public-only resolver to reject mixed answers before dialing', () => {
+    const resolver = `
+      impl Resolve for SystemResolver {
+        fn resolve(&self, name: Name) -> Resolving {
+          let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+          Ok(Box::new(addrs.into_iter()) as Addrs)
+        }
+      }
+      impl PublicOnlyResolver {
+        pub fn system() -> Self {
+          Self::with_inner(Arc::new(SystemResolver))
+        }
+      }
+      impl Resolve for PublicOnlyResolver {
+        fn resolve(&self, name: Name) -> Resolving {
+          let lookup = self.inner.resolve(name);
+          Box::pin(async move {
+            let addrs: Vec<SocketAddr> = lookup.await?.collect();
+            if addrs.is_empty() {
+              return Err(Box::new(EgressDenied { code: "no_address" }) as _);
+            }
+            if let Some(code) = addrs.iter().find_map(|a| deny_code(a.ip())) {
+              return Err(Box::new(EgressDenied { code }) as _);
+            }
+            Ok(Box::new(addrs.into_iter()) as Addrs)
+          })
+        }
+      }
+    `
+    validatePublicOnlyResolverSource(resolver)
+    assert.throws(
+      () =>
+        validatePublicOnlyResolverSource(
+          resolver.replace('addrs.iter().find_map(|a| deny_code(a.ip()))', 'None')
+        ),
+      /non-public resolved IPs/
+    )
+    assert.throws(
+      () =>
+        validatePublicOnlyResolverSource(
+          resolver.replace(
+            'return Err(Box::new(EgressDenied { code }) as _);',
+            'tracing::warn!("non-public answer");'
+          )
+        ),
+      /before returning them for dialing/
+    )
+    assert.throws(
+      () =>
+        validatePublicOnlyResolverSource(
+          resolver.replace(
+            'Self::with_inner(Arc::new(SystemResolver))',
+            'Self::with_inner(Arc::new(Fixed))'
+          )
+        ),
+      /wraps SystemResolver/
     )
   })
 })

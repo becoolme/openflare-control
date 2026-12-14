@@ -238,6 +238,77 @@ function validateEgressGuardTcpResolver(egressGuardSource) {
   return missing
 }
 
+function rustImplBody(source, pattern, label) {
+  const match = pattern.exec(source)
+  if (!match) throw new Error(`${label} impl not found`)
+  return rustBlockBody(source, match.index).body
+}
+
+/** `PublicOnlyResolver` is the connect-time guard used by the sibling
+ * PostgreSQL HTTP binding. Checking only its call site would miss a regression
+ * inside the resolver itself, so validate the resolution ordering here too. */
+export function validatePublicOnlyResolverSource(egressGuardSource) {
+  const missing = []
+  try {
+    const systemImpl = rustImplBody(
+      egressGuardSource,
+      /impl\s+Resolve\s+for\s+SystemResolver\s*\{/,
+      'SystemResolver'
+    )
+    const systemResolve = rustFunctionBody(systemImpl, 'resolve')
+    if (!/tokio::net::lookup_host/.test(systemResolve)) {
+      missing.push('egress_guard.rs SystemResolver no longer resolves through the system resolver')
+    }
+  } catch {
+    missing.push('egress_guard.rs SystemResolver implementation not found')
+  }
+  try {
+    const constructor = rustFunctionBody(egressGuardSource, 'system')
+    if (!/Self::with_inner\(Arc::new\(SystemResolver\)\)/.test(constructor)) {
+      missing.push('egress_guard.rs PublicOnlyResolver::system no longer wraps SystemResolver')
+    }
+  } catch {
+    missing.push('egress_guard.rs PublicOnlyResolver::system not found')
+  }
+
+  let resolveBody
+  try {
+    const publicImpl = rustImplBody(
+      egressGuardSource,
+      /impl\s+Resolve\s+for\s+PublicOnlyResolver\s*\{/,
+      'PublicOnlyResolver'
+    )
+    resolveBody = rustFunctionBody(publicImpl, 'resolve')
+  } catch {
+    missing.push('egress_guard.rs PublicOnlyResolver resolve implementation not found')
+    return missing
+  }
+  const collect = resolveBody.search(/lookup\.await\?\s*\.collect\(\)/)
+  const validation = resolveBody.search(
+    /addrs\.iter\(\)\.find_map\(\|a\|\s*deny_code\(a\.ip\(\)\)\)/
+  )
+  if (collect === -1) missing.push('egress_guard.rs PublicOnlyResolver no longer collects answers')
+  if (!/addrs\.is_empty\(\)/.test(resolveBody)) {
+    missing.push('egress_guard.rs PublicOnlyResolver no longer rejects empty answers')
+  }
+  if (validation === -1) {
+    missing.push('egress_guard.rs PublicOnlyResolver does not reject non-public resolved IPs')
+  }
+  if (
+    collect === -1 ||
+    validation === -1 ||
+    collect > validation ||
+    !/addrs\.iter\(\)\.find_map\(\|a\|\s*deny_code\(a\.ip\(\)\)\)[\s\S]*?return\s+Err\(Box::new\(EgressDenied[\s\S]*?Ok\(Box::new\(addrs\.into_iter\(\)\)\s+as\s+Addrs\)/.test(
+      resolveBody
+    )
+  ) {
+    missing.push(
+      'egress_guard.rs PublicOnlyResolver does not reject non-public answers before returning them for dialing'
+    )
+  }
+  if (missing.length > 0) throw new Error(missing.join('; '))
+}
+
 export function validateHyperdrivePinnedTcpEgressSource(pgwireSource, egressGuardSource) {
   const missing = [
     ...validatePgwirePinnedDial(pgwireSource),
@@ -323,5 +394,8 @@ export function readHyperdrivePinnedTcpEgress(upstream) {
   )
   validatePostgresHttpPinnedEgressSource(
     readFileSync(join(upstream, 'of-provider/src/pg.rs'), 'utf8')
+  )
+  validatePublicOnlyResolverSource(
+    readFileSync(join(upstream, 'of-provider/src/egress_guard.rs'), 'utf8')
   )
 }

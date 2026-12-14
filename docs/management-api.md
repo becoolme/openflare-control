@@ -1081,7 +1081,7 @@ same `OF_ALLOW_PRIVATE_PG_ORIGIN=1` escape hatch as Hyperdrive. A PATCH that
 leaves the endpoint unchanged revalidates the stored endpoint because it still
 advances the credential generation, and credential rotation does the same
 before replacing the token. The provider also resolves under the public-only
-policy at connect time and follows no redirects or ambient proxy. `PATCH
+policy at connect time, follows no redirects, and uses no ambient proxy. `PATCH
 .../{id}` changes endpoint, tenantSlug, or readOnly intentionally; token
 rotation and connection-affecting PATCHes increment `credential_version` so
 cells observe a new credential generation.

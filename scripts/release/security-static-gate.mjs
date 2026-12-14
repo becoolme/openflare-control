@@ -206,7 +206,11 @@ const requiredTokens = [
     tokens: [
       'resolvesGloballyRoutable',
       'globally routable addresses',
-      'assertPublicHyperdriveHost(originShape.parts.host, resolveHyperdriveHost)',
+      {
+        token: 'assertPublicHyperdriveHost(originShape.parts.host, resolveHyperdriveHost)',
+        min: 2,
+      },
+      'assertPublicHyperdriveHost(connectionShape.parts.host, resolveHyperdriveHost)',
     ],
   },
   {
@@ -215,7 +219,8 @@ const requiredTokens = [
     tokens: [
       'resolvesGloballyRoutable',
       'globally routable addresses',
-      'assertPublicPgEndpoint(String(existing.endpoint), resolvePgHost)',
+      { token: 'assertPublicPgEndpoint(body.endpoint, resolvePgHost)', min: 2 },
+      { token: 'assertPublicPgEndpoint(String(existing.endpoint), resolvePgHost)', min: 2 },
     ],
   },
   {
