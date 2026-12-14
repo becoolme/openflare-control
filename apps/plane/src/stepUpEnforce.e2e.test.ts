@@ -630,12 +630,13 @@ maybe('step-up enforcement e2e', () => {
         events: ['deploy.succeeded'],
       })
       expect(created.status, created.text).toBe(201)
+      const createdId = String(created.body.data.id)
+      createdIds.push(createdId)
       expect(created.body.data.secret).toMatch(/^whsec_/)
-      createdIds.push(String(created.body.data.id))
       const createdSealed = (
         await pool.query(
           'select secret_sealed from plane_notification_channels where channel_id=$1',
-          [created.body.data.id]
+          [createdId]
         )
       ).rows[0].secret_sealed as string
       expect(cipher.decrypt(createdSealed)).toBe(created.body.data.secret)
