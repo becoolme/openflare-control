@@ -109,6 +109,47 @@ const MANAGEMENT_OP_KINDS = [
   ...QUEUE_OP_KINDS,
 ] as const
 
+const REDACTED_CELL_PAYLOAD_SQL = `
+  case
+    when o.kind in (${KV_KIND_SQL}) or o.kind in (${R2_KIND_SQL}) then
+      jsonb_strip_nulls(jsonb_build_object(
+        'key', o.payload->'key',
+        'prefix', o.payload->'prefix',
+        'keys', o.payload->'keys',
+        'entries', case
+          when o.kind = 'KV_BULK_PUT' and jsonb_typeof(o.payload->'entries') = 'array' then
+            (select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('key', entry.value->'key')))
+               from jsonb_array_elements(o.payload->'entries') as entry)
+        end
+      ))
+    when o.kind = 'QUEUE_SEND' then
+      jsonb_strip_nulls(jsonb_build_object(
+        'messageCount', case
+          when jsonb_typeof(o.payload->'messages') = 'array'
+            then jsonb_array_length(o.payload->'messages')
+        end
+      ))
+    when o.kind in ('EXPORT','IMPORT') then
+      jsonb_strip_nulls(jsonb_build_object(
+        'tableCount', case
+          when jsonb_typeof(o.payload->'tables') = 'array'
+            then jsonb_array_length(o.payload->'tables')
+        end
+      ))
+    else null
+  end`
+const REDACTED_D1_PAYLOAD_SQL = `
+  case
+    when o.kind = 'MIGRATIONS_APPLY' then
+      jsonb_strip_nulls(jsonb_build_object(
+        'migrationCount', case
+          when jsonb_typeof(o.payload->'migrations') = 'array'
+            then jsonb_array_length(o.payload->'migrations')
+        end
+      ))
+    else null
+  end`
+
 export const operationsQuery = z.object({
   team: listValue.optional(),
   cell: listValue.optional(),
@@ -192,15 +233,16 @@ function operationTarget(
     return Object.keys(out).length ? out : null
   }
   if (kind === 'QUEUE_SEND') {
-    const messages = Array.isArray(p.messages) ? p.messages.length : undefined
+    const messages = typeof p.messageCount === 'number' ? p.messageCount : undefined
     return messages === undefined ? null : { messageCount: messages }
   }
   if (kind === 'MIGRATIONS_APPLY') {
-    const migrations = Array.isArray(p.migrations) ? p.migrations.length : undefined
+    const migrations = typeof p.migrationCount === 'number' ? p.migrationCount : undefined
     return migrations === undefined ? null : { migrationCount: migrations }
   }
-  if ((kind === 'EXPORT' || kind === 'IMPORT') && Array.isArray(p.tables)) {
-    return { tableCount: p.tables.length }
+  if (kind === 'EXPORT' || kind === 'IMPORT') {
+    const tables = typeof p.tableCount === 'number' ? p.tableCount : undefined
+    return tables === undefined ? null : { tableCount: tables }
   }
   return null
 }
@@ -212,8 +254,11 @@ function operationsSql(
   const values: unknown[] = []
   const param = (value: unknown) => `$${values.push(value)}`
   const where: string[] = []
+  let teamPrefilter = ''
   if (scope.teamIds) {
-    where.push(`team_id = any(${param(scope.teamIds)}::text[])`)
+    const teamParam = param(scope.teamIds)
+    where.push(`team_id = any(${teamParam}::text[])`)
+    teamPrefilter = `(o.team_id is null or o.team_id = any(${teamParam}::text[]))`
   }
   const cells = names(q.cell)
   if (cells.length) where.push(`cell_id = any(${param(cells)}::text[])`)
@@ -281,7 +326,7 @@ function operationsSql(
             then queue.name
           else d1.name
         end as resource_name,
-        o.payload,
+        (${REDACTED_CELL_PAYLOAD_SQL}) as payload,
         o.submitter_kind,
         o.submitter_id,
         o.submitter_label
@@ -298,8 +343,9 @@ function operationsSql(
       left join plane_d1_databases d1
         on d1.cluster_id = o.cell_id and d1.database_id = o.resource_key
        and (o.kind in ('EXPORT','IMPORT') or (o.kind = 'DROP' and o.payload->>'kind' = 'd1'))
-      where o.kind in (${cellKinds})
-         or (o.kind = 'DROP' and o.payload->>'kind' in ('d1','queue'))
+      where (o.kind in (${cellKinds})
+         or (o.kind = 'DROP' and o.payload->>'kind' in ('d1','queue')))
+        ${teamPrefilter ? `and ${teamPrefilter}` : ''}
 
       union all
 
@@ -325,7 +371,7 @@ function operationsSql(
         coalesce(o.team_id, d1.team_id) as team_id,
         o.database_id as resource_id,
         d1.name as resource_name,
-        o.payload,
+        (${REDACTED_D1_PAYLOAD_SQL}) as payload,
         o.submitter_kind,
         o.submitter_id,
         o.submitter_label
@@ -333,6 +379,7 @@ function operationsSql(
       left join plane_d1_databases d1
         on d1.cluster_id = o.cell_id and d1.database_id = o.database_id
       where o.kind in (${D1_KIND_SQL})
+        ${teamPrefilter ? `and ${teamPrefilter}` : ''}
     )
     select *
       from operations

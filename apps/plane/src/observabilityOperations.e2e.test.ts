@@ -192,6 +192,28 @@ maybe('management operation observability e2e', () => {
     )
     expect(bulkPut.status).toBe(202)
 
+    await pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, team_id)
+       values ($1,$2,$3,'MIGRATIONS_APPLY',$4::jsonb,$5)`,
+      [
+        randomUUID(),
+        cell,
+        databaseId,
+        JSON.stringify({
+          migrations: [
+            { name: '001.sql', sql: 'select secret-migration-sql' },
+            { name: '002.sql', sql: 'select secret-migration-sql-2' },
+          ],
+        }),
+        team,
+      ]
+    )
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, resource_key, kind, payload, team_id)
+       values ($1,$2,$3,'EXPORT',$4::jsonb,$5)`,
+      [randomUUID(), cell, databaseId, JSON.stringify({ tables: ['one', 'two'] }), team]
+    )
+
     const unfiltered = await operations()
     expect(unfiltered.operations.length).toBeGreaterThan(0)
 
@@ -219,6 +241,8 @@ maybe('management operation observability e2e', () => {
     expect(byKind.get('QUEUE_SEND').target.messageCount).toBe(1)
     expect(byKind.get('KV_BULK_PUT').target.keyCount).toBe(101)
     expect(byKind.get('KV_BULK_PUT').target.keys).toHaveLength(100)
+    expect(byKind.get('MIGRATIONS_APPLY').target).toEqual({ migrationCount: 2 })
+    expect(byKind.get('EXPORT').target).toEqual({ tableCount: 2 })
 
     const wire = JSON.stringify(data)
     for (const secret of [
@@ -227,6 +251,7 @@ maybe('management operation observability e2e', () => {
       'secret-queue-body',
       'secret-sql-text',
       'secret-bulk-value',
+      'secret-migration-sql',
       'bodyBase64',
       '"payload"',
     ]) {
@@ -313,6 +338,93 @@ maybe('management operation observability e2e', () => {
     )
     expect(second.operations.length).toBeGreaterThan(0)
     expect(second.operations.map((op: any) => op.id)).not.toContain(first.operations[0].id)
+  })
+
+  it('narrows member-key history to its team grants', async () => {
+    const otherTeam = `obother-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: otherTeam, name: 'Other' })).status).toBe(
+      201
+    )
+    const otherKv = await call('POST', `${base}/kv/namespaces`, {
+      teamId: otherTeam,
+      title: `other-kv-${suffix}`,
+    })
+    expect(otherKv.status).toBe(201)
+    const otherOp = await call(
+      'POST',
+      `${base}/kv/namespaces/${otherKv.body.data.namespace.namespace_id}/ops`,
+      { kind: 'KV_PUT', payload: { key: 'other-team-key', value: 'other-team-secret' } }
+    )
+    expect(otherOp.status).toBe(202)
+
+    const login = `obops${createHash('sha256').update(`member-${suffix}`).digest('hex').slice(0, 16)}`
+    const credentialHash = createHash('sha256').update(`credential-${suffix}`).digest('hex')
+    await pool.query('insert into plane_members (login, credential_hash) values ($1,$2)', [
+      login,
+      credentialHash,
+    ])
+    await pool.query('insert into plane_team_members (team_id, login, role) values ($1,$2,$3)', [
+      team,
+      login,
+      'viewer',
+    ])
+    const token = `ofp_${createHash('sha256').update(`member-key-${suffix}`).digest('hex').slice(0, 48)}`
+    await pool.query(
+      `insert into plane_member_api_keys
+         (id, login, label, token_hash, token_prefix, scopes, team_ids, expires_at)
+       values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,now()+interval '1 hour')`,
+      [
+        randomUUID(),
+        login,
+        'team observability',
+        createHash('sha256').update(token).digest('hex'),
+        token.slice(0, 12),
+        JSON.stringify(['observability:read']),
+        JSON.stringify([team]),
+      ]
+    )
+    const memberAuth = { authorization: `Bearer ${token}` }
+
+    const legacyId = randomUUID()
+    const otherLegacyId = randomUUID()
+    const {
+      rows: [namespaceRow],
+    } = await pool.query('select physical_id from plane_kv_namespaces where namespace_id=$1', [
+      namespaceId,
+    ])
+    const {
+      rows: [otherNamespaceRow],
+    } = await pool.query('select physical_id from plane_kv_namespaces where namespace_id=$1', [
+      otherKv.body.data.namespace.namespace_id,
+    ])
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, resource_key, kind, payload, status)
+       values ($1,$2,$3,'KV_GET',$4::jsonb,'DONE'),($5,$2,$6,'KV_GET',$7::jsonb,'DONE')`,
+      [
+        legacyId,
+        cell,
+        namespaceRow.physical_id,
+        JSON.stringify({ tenantId: team }),
+        otherLegacyId,
+        otherNamespaceRow.physical_id,
+        JSON.stringify({ tenantId: otherTeam }),
+      ]
+    )
+
+    const visible = await operations('', memberAuth)
+    expect(visible.operations.length).toBeGreaterThan(0)
+    expect(visible.operations.every((op: any) => op.teamId === team)).toBe(true)
+    expect(visible.operations.map((op: any) => op.id)).toContain(legacyId)
+    expect(visible.operations.map((op: any) => op.id)).not.toContain(otherOp.body.data.opId)
+    expect(visible.operations.map((op: any) => op.id)).not.toContain(otherLegacyId)
+
+    const denied = await call(
+      'GET',
+      `/api/v1/observability/operations?team=${otherTeam}`,
+      undefined,
+      memberAuth
+    )
+    expect(denied.status).toBe(403)
   })
 
   it('does not widen worker log tokens into management operation history', async () => {
