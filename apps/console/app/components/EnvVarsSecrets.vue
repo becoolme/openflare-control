@@ -76,6 +76,28 @@ async function removeVar(key: string) {
   if (done !== undefined) emit('changed')
 }
 
+// One row at a time is in edit mode; Save PUTs the same key (the endpoint upserts).
+const editingVar = ref<string | null>(null)
+const editVarValue = ref('')
+function startEditVar(v: { key: string; value: string }) {
+  editingSecret.value = null
+  editingVar.value = v.key
+  editVarValue.value = v.value
+}
+async function saveVar(key: string) {
+  const done = await action.run(
+    () =>
+      writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'PUT', {
+        value: editVarValue.value,
+      }),
+    { success: `var ${key} updated` }
+  )
+  if (done !== undefined) {
+    editingVar.value = null
+    emit('changed')
+  }
+}
+
 /* ---------- secrets ---------- */
 const newSecretKey = ref('')
 const newSecretValue = ref('')
@@ -111,6 +133,35 @@ async function removeSecret(key: string) {
     { success: `secret ${key} removed` }
   )
   if (done !== undefined) emit('changed')
+}
+
+// Secrets are write-only, so "edit" means setting a new value; a file-mounted
+// secret stays file-mounted.
+const editingSecret = ref<string | null>(null)
+const editSecretValue = ref('')
+function startEditSecret(key: string) {
+  editingVar.value = null
+  editingSecret.value = key
+  editSecretValue.value = ''
+}
+async function saveSecret(key: string) {
+  if (!editSecretValue.value) {
+    toasts.err('Secret value is empty.')
+    return
+  }
+  const body =
+    props.fileSecrets && props.fileSecretKeys.includes(key)
+      ? { value: editSecretValue.value, asFile: true }
+      : { value: editSecretValue.value }
+  const done = await action.run(
+    () => writeEnv(`${props.path}/secrets/${encodeURIComponent(key)}`, 'PUT', body),
+    { success: `secret ${key} updated` }
+  )
+  if (done !== undefined) {
+    editingSecret.value = null
+    editSecretValue.value = ''
+    emit('changed')
+  }
 }
 
 /* ---------- .env bulk paste ---------- */
@@ -187,10 +238,33 @@ async function copyEnv() {
       <tbody>
         <tr v-for="v in vars" :key="v.key">
           <td class="mono" style="width: 220px">{{ v.key }}</td>
-          <td class="mono sm" style="word-break: break-all">{{ v.value }}</td>
-          <td style="text-align: right; width: 80px"
-            ><UiButton variant="secondary" size="sm" @click="removeVar(v.key)">Remove</UiButton></td
-          >
+          <td v-if="editingVar === v.key" class="mono sm">
+            <input
+              v-model="editVarValue"
+              class="mono kv-edit"
+              :aria-label="`New value for ${v.key}`"
+              autofocus
+              @keydown.enter.prevent="saveVar(v.key)"
+              @keydown.esc.prevent="editingVar = null"
+            />
+          </td>
+          <td v-else class="mono sm" style="word-break: break-all">{{ v.value }}</td>
+          <td class="kv-acts">
+            <template v-if="editingVar === v.key">
+              <UiButton
+                variant="primary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="saveVar(v.key)"
+                >Save</UiButton
+              >
+              <UiButton variant="secondary" size="sm" @click="editingVar = null">Cancel</UiButton>
+            </template>
+            <template v-else>
+              <UiButton variant="secondary" size="sm" @click="startEditVar(v)">Edit</UiButton>
+              <UiButton variant="secondary" size="sm" @click="removeVar(v.key)">Remove</UiButton>
+            </template>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -219,14 +293,42 @@ async function copyEnv() {
       <tbody>
         <tr v-for="k in secretKeys" :key="k">
           <td class="mono" style="width: 220px">{{ k }}</td>
-          <td class="mono sm dim"
+          <td v-if="editingSecret === k" class="mono sm">
+            <input
+              v-model="editSecretValue"
+              type="password"
+              class="mono kv-edit"
+              placeholder="new secret value"
+              :aria-label="`New value for secret ${k}`"
+              autocomplete="new-password"
+              autofocus
+              @keydown.enter.prevent="saveSecret(k)"
+              @keydown.esc.prevent="editingSecret = null"
+            />
+          </td>
+          <td v-else class="mono sm dim"
             >••••••••<span v-if="fileSecretKeys.includes(k)" class="muted" style="margin-left: 10px"
               >file · /run/secrets/{{ k }}</span
             ></td
           >
-          <td style="text-align: right; width: 80px"
-            ><UiButton variant="secondary" size="sm" @click="removeSecret(k)">Remove</UiButton></td
-          >
+          <td class="kv-acts">
+            <template v-if="editingSecret === k">
+              <UiButton
+                variant="primary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="saveSecret(k)"
+                >Save</UiButton
+              >
+              <UiButton variant="secondary" size="sm" @click="editingSecret = null"
+                >Cancel</UiButton
+              >
+            </template>
+            <template v-else>
+              <UiButton variant="secondary" size="sm" @click="startEditSecret(k)">Replace</UiButton>
+              <UiButton variant="secondary" size="sm" @click="removeSecret(k)">Remove</UiButton>
+            </template>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -297,6 +399,17 @@ async function copyEnv() {
   border-top: 1px solid var(--b1);
 }
 .kv-add input:not([type='checkbox']) {
+  width: 100%;
+}
+.kv-acts {
+  text-align: right;
+  width: 160px;
+  white-space: nowrap;
+}
+.kv-acts > * + * {
+  margin-left: 6px;
+}
+.kv-edit {
   width: 100%;
 }
 .kv-file {
