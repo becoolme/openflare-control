@@ -1,6 +1,11 @@
 import { fetchWithTimeout } from './fetchWithTimeout.mjs'
+import { readResponseTextPrefix } from './httpResponse.mjs'
 
 export const PLANE_API_TIMEOUT_MS = 15_000
+// Internal backup responses are small JSON documents (the largest is the
+// bounded destination list or a row's bounded upload report). The cap exists
+// for a hostile or broken peer that streams forever after timely headers.
+export const PLANE_API_RESPONSE_MAX_BYTES = 1024 * 1024
 
 export function createPlaneApi({
   planeUrl,
@@ -9,6 +14,12 @@ export function createPlaneApi({
   fetchImpl = fetch,
 }) {
   return async function api(method, path, body) {
+    const timeoutError = (cause) => {
+      const error = new Error(`plane ${method} ${path}: timeout after ${timeoutMs} ms`)
+      error.code = cause.code
+      error.cause = cause
+      return error
+    }
     let res
     try {
       res = await fetchWithTimeout(
@@ -25,20 +36,37 @@ export function createPlaneApi({
         timeoutMs
       )
     } catch (error) {
-      if (error?.code === 'HTTP_REQUEST_TIMEOUT') {
-        const timeoutError = new Error(`plane ${method} ${path}: timeout after ${timeoutMs} ms`)
-        timeoutError.code = error.code
-        timeoutError.cause = error
-        throw timeoutError
-      }
+      if (error?.code === 'HTTP_REQUEST_TIMEOUT') throw timeoutError(error)
       throw error
     }
-    const json = await res.json().catch(() => null)
+
+    let text
+    try {
+      text = await readResponseTextPrefix(res, PLANE_API_RESPONSE_MAX_BYTES)
+    } catch (error) {
+      if (error?.code === 'HTTP_REQUEST_TIMEOUT') throw timeoutError(error)
+      throw error
+    }
     if (!res.ok) {
+      let json = null
+      if (text) {
+        try {
+          json = JSON.parse(text)
+        } catch {
+          json = null
+        }
+      }
       const error = new Error(`plane ${method} ${path}: HTTP ${res.status}`)
       error.status = res.status
       error.body = json
       throw error
+    }
+    if (!text) throw new Error(`plane ${method} ${path}: empty JSON response`)
+    let json
+    try {
+      json = JSON.parse(text)
+    } catch {
+      throw new Error(`plane ${method} ${path}: invalid or oversized JSON response`)
     }
     return json?.data
   }

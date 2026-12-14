@@ -48,3 +48,60 @@ test('plane api unwraps data and preserves http error status and body', async ()
   assert.equal(error.status, 409)
   assert.deepEqual(error.body, { error: { code: 'OF_BACKUP_BUSY' } })
 })
+
+test('plane api keeps the deadline active while the response body stalls', async () => {
+  let canceled = false
+  const stream = new ReadableStream(
+    {
+      pull() {
+        return new Promise(() => {})
+      },
+      cancel() {
+        canceled = true
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 20,
+    fetchImpl: async () => new Response(stream, { status: 200 }),
+  })
+
+  await assert.rejects(
+    api('GET', '/api/internal/backup/settings'),
+    /plane GET \/api\/internal\/backup\/settings: timeout after 20 ms/
+  )
+  assert.equal(canceled, true)
+})
+
+test('plane api caps response bodies instead of buffering them unbounded', async () => {
+  let pulls = 0
+  let canceled = false
+  const stream = new ReadableStream(
+    {
+      pull(controller) {
+        pulls += 1
+        controller.enqueue(new Uint8Array(600 * 1024).fill(120))
+      },
+      cancel() {
+        canceled = true
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const api = createPlaneApi({
+    planeUrl: 'http://plane.example',
+    backupToken: 'x'.repeat(32),
+    timeoutMs: 1000,
+    fetchImpl: async () => new Response(stream, { status: 200 }),
+  })
+
+  await assert.rejects(
+    api('GET', '/api/internal/backup/settings'),
+    /invalid or oversized JSON response/
+  )
+  assert.equal(canceled, true)
+  assert.ok(pulls <= 3, `expected bounded reads, got ${pulls}`)
+})

@@ -4,26 +4,14 @@ import {
   loadConfig,
   scheduleDue,
 } from './lib/config.mjs'
-import {
-  ARTIFACT_JOB_ID,
-  checksumSidecarName,
-  checkAgeRecipients,
-  executeBackup,
-  sweepRetention,
-  sweepStale,
-} from './lib/backup.mjs'
-import { scrubCredentialValues, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
-import {
-  destinationStillEnabled,
-  loadRetentionSettings,
-  pruneOffsite,
-  throttledDestinationCheck,
-} from './lib/retentionOps.mjs'
+import { checkAgeRecipients, retentionVictims, sweepStale } from './lib/backup.mjs'
+import { loadRetentionSettings, pruneOffsite } from './lib/retentionOps.mjs'
 import { mkdir } from 'node:fs/promises'
 import { sweepDeletedBackups } from './lib/deletedSweep.mjs'
-import { startJobHeartbeat } from './lib/heartbeat.mjs'
 import { createPlaneApi } from './lib/planeApi.mjs'
+import { pruneRetainedArtifacts } from './lib/retentionPrune.mjs'
 import { createBackupJobPoller } from './lib/poll.mjs'
+import { executeBackupJob } from './lib/executeJob.mjs'
 
 /**
  * backup-runner composition. Pull model like every OpenFlare integration:
@@ -72,129 +60,19 @@ if (encryptionRefusal) {
 const api = createPlaneApi(config)
 
 async function executeOne(job) {
-  const heartbeat = startJobHeartbeat({ api, job })
-  try {
-    const artifact = await executeBackup({ config, kind: job.kind, jobId: job.id })
-    // Offsite copies are dynamic: the destination set is pulled fresh for
-    // every job, so operator changes through the console apply to the very
-    // next backup without touching this service. Uploads run concurrently
-    // and report per destination — the artifact decides done/failed, while
-    // a failing target neither blocks nor hides the others; its red row is
-    // the honest signal the operator acts on.
-    let uploads = []
-    try {
-      const destinations =
-        (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
-      // A destination is a stale authorization snapshot: the operator can
-      // disable it while a job — or a long multipart upload — is in flight.
-      // Revalidate against the live list immediately before each upload and,
-      // for multipart copies, between parts (throttled: one revalidation per
-      // destination per few seconds, never one per part).
-      const stillEnabled = (destinationId) => destinationStillEnabled(api, destinationId)
-      const throttledContinue = (destinationId) => throttledDestinationCheck(api, destinationId)
-      uploads = await Promise.all(
-        destinations.map(async (dest) => {
-          try {
-            if (!(await stillEnabled(dest.id))) {
-              console.log(
-                `[backup-runner] job ${job.id}: destination '${dest.name}' disabled before upload, skipping`
-              )
-              return {
-                destinationId: dest.id,
-                name: dest.name,
-                status: 'failed',
-                error: 'destination disabled before upload',
-              }
-            }
-            const s3Target = {
-              endpoint: dest.endpoint,
-              bucket: dest.bucket,
-              accessKey: dest.accessKey,
-              secretKey: dest.secretKey,
-              region: dest.region,
-              prefix: dest.prefix,
-            }
-            const uploaded = await uploadToS3(
-              s3Target,
-              `${config.backupDir}/${artifact.file}`,
-              artifact.file,
-              { shouldContinue: throttledContinue(dest.id) }
-            )
-            // The checksum sidecar travels with the offsite copy as a
-            // corruption check only. It is uploaded under the same
-            // credentials and prefix as the artifact, so it is not a trust
-            // gate: scripts/restore.sh requires the independently recorded
-            // console/API artifactSha256 (--sha256) for a root restore.
-            if (!(await stillEnabled(dest.id))) {
-              throw new Error('destination disabled while the artifact upload was in flight')
-            }
-            await uploadToS3(
-              s3Target,
-              `${config.backupDir}/${checksumSidecarName(artifact.file)}`,
-              checksumSidecarName(artifact.file)
-            )
-            console.log(
-              `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
-            )
-            return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
-          } catch (error) {
-            // Scrub with this destination's exact credentials, not only URL
-            // userinfo: the plane-side scrub list is built from rows that
-            // exist at completion time, so a destination deleted mid-job
-            // would otherwise echo its keys into backup history. Exact-match
-            // scrubbing here is race-free because the credentials in play are
-            // the ones this attempt actually used.
-            const message = scrubCredentialValues(
-              scrubUrlCredentials(error instanceof Error ? error.message : String(error)),
-              [dest.accessKey, dest.secretKey]
-            ).slice(0, 500)
-            console.error(
-              `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
-            )
-            return { destinationId: dest.id, name: dest.name, status: 'failed', error: message }
-          }
-        })
-      )
-    } catch (error) {
-      // The destination LIST failing is not a backup failure — the artifact
-      // exists locally. Report zero uploads and let the log carry the why.
-      console.error(
-        `[backup-runner] job ${job.id}: destination fetch failed: ${scrubUrlCredentials(error.message)}`
-      )
-    }
-    await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
-      outcome: 'done',
-      artifact,
-      uploads,
-    })
-  } catch (error) {
-    const message = scrubUrlCredentials(
-      error instanceof Error ? error.message : String(error)
-    ).slice(0, 2000)
-    console.error(`[backup-runner] job ${job.id} failed: ${message}`)
-    await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
-      outcome: 'failed',
-      error: message,
-    }).catch((reportError) => {
-      console.error(
-        `[backup-runner] job ${job.id}: failure report itself failed: ${reportError.message}`
-      )
-    })
-  } finally {
-    heartbeat.stop()
-  }
-  // Awaited so the retention sweep stays inside the poller's single-flight window;
-  // every request it makes is now bounded by a timeout.
-  await sweepAfterAttempt()
+  await executeBackupJob({ config, job, api, sweepAfterAttempt })
 }
 
 async function sweepAfterAttempt() {
-  // Retention follows every attempt: artifact files pruned here, rows dropped
-  // plane-side through the internal API (job ids ride in the filenames), and
-  // the offsite copies deleted from every current destination. The sweep is
-  // destructive, so it fails closed: unless the authoritative settings are
-  // confirmed — or the plane is confirmed to predate the settings endpoint —
-  // nothing is deleted on the strength of a guess.
+  // Pending journal entries and newly selected victims go through the same
+  // prune pass. Journals represent prune decisions already confirmed by an
+  // earlier sweep; finishing or retrying them is what makes a crash between
+  // offsite, local and row deletion safe. New victim selection still fails
+  // closed until retention settings are confirmed.
+  const log = (message, level) =>
+    level === 'error'
+      ? console.error(`[backup-runner] ${message}`)
+      : console.warn(`[backup-runner] ${message}`)
   try {
     const settings = await loadRetentionSettings({
       api,
@@ -204,39 +82,27 @@ async function sweepAfterAttempt() {
           ? console.error(`[backup-runner] ${message}`)
           : console.log(`[backup-runner] ${message}`),
     })
+    const victims = settings
+      ? await retentionVictims({
+          backupDir: config.backupDir,
+          retentionCount: settings.retentionCount,
+          retentionDays: settings.retentionDays,
+        })
+      : []
+    await pruneRetainedArtifacts({
+      backupDir: config.backupDir,
+      api,
+      names: victims,
+      pruneOffsite,
+      log,
+    })
+    // sweepRetention used to pair victim selection with stale cleanup. The
+    // durable prune path is split now, but failed jobs still leave plaintext
+    // work dirs and tmp artifacts that must not wait for the next restart.
+    await sweepStale({ backupDir: config.backupDir })
     if (!settings) {
       console.error('[backup-runner] retention sweep skipped: settings unconfirmed')
       return
-    }
-    const pruned = await sweepRetention({
-      backupDir: config.backupDir,
-      retentionCount: settings.retentionCount,
-      retentionDays: settings.retentionDays,
-    })
-    if (pruned.length > 0) {
-      // Row deletions return the upload keys the job actually recorded —
-      // the only authoritative evidence of where the copies landed. They are
-      // captured before the rows go away and drive the offsite deletion.
-      const recorded = []
-      for (const name of pruned) {
-        const m = ARTIFACT_JOB_ID.exec(name)
-        if (!m) continue
-        const res = await api('DELETE', `/api/internal/backup/jobs/${m[1]}`).catch(() => null)
-        for (const up of res?.uploads ?? []) {
-          if (up && typeof up.key === 'string' && typeof up.destinationId === 'string') {
-            recorded.push({ destinationId: up.destinationId, key: up.key })
-          }
-        }
-      }
-      await pruneOffsite({
-        api,
-        names: pruned,
-        recorded,
-        log: (message, level) =>
-          level === 'error'
-            ? console.error(`[backup-runner] ${message}`)
-            : console.warn(`[backup-runner] ${message}`),
-      })
     }
     await sweepDeletedBackups({ backupDir: config.backupDir, api, pruneOffsite })
   } catch (error) {

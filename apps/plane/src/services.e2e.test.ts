@@ -209,6 +209,29 @@ maybe('service resource API e2e', () => {
       `/api/v1/cells/${cell}/ops/${query.body.data.opId}?waitMs=1000`
     )
     expect(waited.body.data.op.status).toBe('DONE')
+
+    // Long-poll: a client disconnect must stop the wait promptly instead
+    // of polling the database until the 30s deadline.
+    const pendingQuery = await call(
+      'POST',
+      `/api/v1/cells/${cell}/d1/databases/${databaseId}/query`,
+      {
+        sql: 'select 2 as n',
+      }
+    )
+    expect(pendingQuery.status).toBe(202)
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    const abortTimer = setTimeout(() => controller.abort(), 300)
+    const abortedRes = await app.request(
+      `/api/v1/cells/${cell}/ops/${pendingQuery.body.data.opId}?waitMs=8000`,
+      { method: 'GET', headers: json, signal: controller.signal }
+    )
+    clearTimeout(abortTimer)
+    expect(Date.now() - startedAt).toBeLessThan(4_000)
+    expect(abortedRes.status).toBe(200)
+    const abortedBody = await abortedRes.json()
+    expect(abortedBody.data.op.status).toBe('PENDING')
     expect(
       (await call('GET', `/api/v1/cells/${cell}/d1/databases`)).body.data.databases
     ).toHaveLength(1)
