@@ -1019,6 +1019,11 @@ services:
       # Retention by age (days, 0 = off). These three are DEFAULTS: settings
       # saved in the console (备份 → 系统备份) override them.
       BACKUP_RETENTION_DAYS: ${OPENFLARE_BACKUP_RETENTION_DAYS:-0}
+      # Hard wedge bounds for the two local execution phases, in
+      # milliseconds. They are deployment-level safety limits (not console
+      # policy): changing them recreates the runner through Compose.
+      BACKUP_PG_DUMP_TIMEOUT_MS: ${OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS:-3600000}
+      BACKUP_ARCHIVE_TIMEOUT_MS: ${OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS:-21600000}
       # Public age recipients (age1… or ssh-ed25519 …, comma-separated). Set,
       # every artifact is sealed as .tar.gz.age; the matching identity stays
       # OFF this host and is only needed by scripts/restore.sh. Empty makes

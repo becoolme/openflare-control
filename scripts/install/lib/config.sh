@@ -70,7 +70,8 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_SIGSTORE_TRUSTED_ROOT
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
   OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
-  OPENFLARE_BACKUP_ALLOW_PLAINTEXT
+  OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
+  OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -331,6 +332,8 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
   reconfigure_load_env_key OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_AGE_RECIPIENTS
   reconfigure_load_env_key OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_ALLOW_PLAINTEXT
+  reconfigure_load_env_key OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
   reconfigure_load_env_key OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
   reconfigure_load_env_key OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_SIGSTORE_TRUSTED_ROOT
   reconfigure_load_env_key OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_BIN
@@ -1296,6 +1299,21 @@ render_env_content() {
     *) die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_ALLOW_PLAINTEXT must be 1 or 0, got $allow_plaintext" ;;
   esac
   content+="OPENFLARE_BACKUP_ALLOW_PLAINTEXT=$allow_plaintext"$'\n'
+  # Local backup execution wedge bounds are hard deployment safety limits.
+  # Persist them like the rest of operator intent so installer/updater
+  # rewrites never silently return a tuned installation to the defaults.
+  local pg_dump_timeout_ms=${OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS:-3600000}
+  local archive_timeout_ms=${OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS:-21600000}
+  if [[ ! $pg_dump_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$pg_dump_timeout_ms < 1000 || 10#$pg_dump_timeout_ms > 86400000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS must be 1000..86400000, got $pg_dump_timeout_ms"
+  fi
+  if [[ ! $archive_timeout_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$archive_timeout_ms < 1000 || 10#$archive_timeout_ms > 86400000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS must be 1000..86400000, got $archive_timeout_ms"
+  fi
+  content+="OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=$((10#$pg_dump_timeout_ms))"$'\n'
+  content+="OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=$((10#$archive_timeout_ms))"$'\n'
   # Sigstore verification policy is durable operator intent: an installation
   # created with the unsigned-evidence hatch or air-gap verifier overrides
   # must keep exactly that policy across in-panel updates, because the
@@ -1381,6 +1399,7 @@ validate_rendered_env_or_die() {
     OPENFLARE_ACME_EMAIL WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OF_TLS_EMAIL
     OPENFLARE_TRUST_MODE
     OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
+    OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
     OF_PORT WORKERS_DNS_PORT PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
     OPENFLARE_UPDATER_URL
     PLANE_ADMIN_TOKEN PLANE_SIGNING_SECRET PLANE_SECRETS_KEY CONSOLE_AUTH_PASSWORD

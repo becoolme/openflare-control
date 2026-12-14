@@ -21,11 +21,18 @@ export function createHttpTimeout(timeoutMs) {
   // until the deadline, so a request that never settles still rejects.
   const controller = new AbortController()
   let timer
+  let settled = false
+  let rejectPromise
+  const expire = (error) => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    controller.abort()
+    rejectPromise(error)
+  }
   const promise = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort()
-      reject(new HttpRequestTimeoutError(timeoutMs))
-    }, timeoutMs)
+    rejectPromise = reject
+    timer = setTimeout(() => expire(new HttpRequestTimeoutError(timeoutMs)), timeoutMs)
   })
   // Promise.race callers abandon this promise when the response arrives first;
   // the catch marks the later deadline rejection as observed in that case.
@@ -35,7 +42,12 @@ export function createHttpTimeout(timeoutMs) {
     promise,
     timeoutMs,
     clear() {
+      settled = true
       clearTimeout(timer)
+    },
+    /** Fail early with a transport-specific timeout while preserving one terminal error. */
+    fail(error) {
+      expire(error instanceof Error ? error : new Error(String(error)))
     },
   }
 }

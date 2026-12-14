@@ -6,14 +6,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod, stat } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
+import { ChildProcess, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import {
   ARTIFACT_FILE,
   ARTIFACT_JOB_ID,
+  CHILD_STDERR_TAIL_BYTES,
   JOB_KINDS,
+  appendStderrTail,
   artifactName,
   archiveSources,
   backupSources,
@@ -24,6 +26,7 @@ import {
   isExecutableJob,
   packEncrypted,
   packPlaintext,
+  publishArtifact,
   shareArtifactWithReader,
   sweepRetention,
   sweepStale,
@@ -261,6 +264,70 @@ exit 1
     else process.env.PATH = prevPath
     if (prevRecord === undefined) delete process.env.BR_RECORD
     else process.env.BR_RECORD = prevRecord
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('executeBackup publishes the artifact and checksum sidecar it acknowledges', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-job-publish-'))
+  const prevPath = process.env.PATH
+  try {
+    const backupDir = join(dir, 'backups')
+    const bin = join(dir, 'bin')
+    await mkdir(backupDir)
+    await mkdir(bin)
+    // A successful pg_dump stand-in: write the dump exactly where the runner
+    // asked, then let the real tar pack the staged tree.
+    await writeFile(
+      join(bin, 'pg_dump'),
+      `#!/bin/sh
+out=''
+for a in "$@"; do
+  case "$a" in
+    --file=*) out=\${a#--file=} ;;
+  esac
+done
+[ -n "$out" ] || exit 2
+printf 'dump' > "$out"
+`
+    )
+    await chmod(join(bin, 'pg_dump'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+
+    const artifact = await executeBackup({
+      config: {
+        backupDir,
+        stateDir: join(dir, 'state'),
+        pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+        ageRecipients: [],
+        allowPlaintext: true,
+        ageBin: 'age',
+      },
+      kind: 'manual',
+      jobId: 'ab12cd34ef56ab78cd90ef1234',
+      logger: { log() {} },
+    })
+
+    const artifactPath = join(backupDir, artifact.file)
+    const sidecarPath = join(backupDir, checksumSidecarName(artifact.file))
+    assert.deepEqual(
+      (await readdir(backupDir)).sort(),
+      [artifact.file, basename(sidecarPath)].sort()
+    )
+    assert.equal((await stat(artifactPath)).size, artifact.bytes)
+    const artifactBytes = await readFile(artifactPath)
+    assert.equal(createHash('sha256').update(artifactBytes).digest('hex'), artifact.sha256)
+    assert.equal(
+      await readFile(sidecarPath, 'utf8'),
+      checksumSidecarContent(artifact.file, artifact.sha256)
+    )
+    assert.equal((await stat(artifactPath)).mode & 0o777, 0o600)
+    const listing = execFileSync('tar', ['-tzf', artifactPath], { encoding: 'utf8' })
+    assert.match(listing, /^plane\.pgdump$/m)
+    assert.match(listing, /^manifest\.json$/m)
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -521,6 +588,265 @@ test('BACKUP_ARTIFACT_GID is optional and validated', () => {
   assert.equal(loadConfig({ ...base, BACKUP_ARTIFACT_GID: '1000' }).artifactGid, 1000)
   assert.throws(() => loadConfig({ ...base, BACKUP_ARTIFACT_GID: '-1' }), /BACKUP_ARTIFACT_GID/)
   assert.throws(() => loadConfig({ ...base, BACKUP_ARTIFACT_GID: 'node' }), /BACKUP_ARTIFACT_GID/)
+})
+
+test('child stderr collection keeps only a bounded tail', () => {
+  let tail = ''
+  tail = appendStderrTail(tail, Buffer.from(`head${'x'.repeat(CHILD_STDERR_TAIL_BYTES)}`))
+  tail = appendStderrTail(tail, Buffer.from('tail-end'))
+  assert.equal(tail.length, CHILD_STDERR_TAIL_BYTES)
+  assert.ok(tail.endsWith('tail-end'))
+  assert.equal(tail.includes('head'), false)
+  assert.equal(appendStderrTail('abc', 'defghij', 5), 'fghij')
+  const multibyte = appendStderrTail('', '界'.repeat(CHILD_STDERR_TAIL_BYTES))
+  assert.ok(Buffer.byteLength(multibyte, 'utf8') <= CHILD_STDERR_TAIL_BYTES)
+  const invalidUtf8 = appendStderrTail('', Buffer.alloc(CHILD_STDERR_TAIL_BYTES, 0xff))
+  assert.ok(Buffer.byteLength(invalidUtf8, 'utf8') <= CHILD_STDERR_TAIL_BYTES)
+})
+
+test('backup child stderr handlers retain recent diagnostics instead of the whole stream', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-stderr-tail-'))
+  const prevPath = process.env.PATH
+  try {
+    const bin = join(dir, 'bin')
+    await mkdir(bin)
+    const noisyScript = `#!/usr/bin/env node
+for (let i = 0; i < 100; i += 1) {
+  const prefix = 'chunk-' + String(i).padStart(4, '0') + ':'
+  process.stderr.write(prefix + 'x'.repeat(128 - prefix.length - 1) + '\\n')
+}
+process.exitCode = 1
+`
+    process.env.PATH = `${bin}:${prevPath}`
+
+    const assertBoundedReport = (error, prefix) => {
+      assert.ok(error.message.includes(prefix))
+      // Every diagnostic line is 128 bytes, so more than 8 KiB of output
+      // pushes the first lines out of the retained tail. With the old
+      // unbounded accumulation the 500-byte report still began at chunk 0.
+      assert.match(error.message, /chunk-00(?:3[6-9]|4[0-9])/)
+      assert.doesNotMatch(error.message, /chunk-0000/)
+      return true
+    }
+
+    for (const noisyChild of ['tar', 'age']) {
+      await writeFile(
+        join(bin, 'tar'),
+        noisyChild === 'tar' ? noisyScript : '#!/usr/bin/env node\n'
+      )
+      await chmod(join(bin, 'tar'), 0o755)
+      const ageBin = join(dir, `fake-age-${noisyChild}`)
+      await writeFile(ageBin, noisyChild === 'age' ? noisyScript : '#!/usr/bin/env node\n')
+      await chmod(ageBin, 0o755)
+      await assert.rejects(
+        packEncrypted({
+          dir,
+          output: join(dir, `out-${noisyChild}.age`),
+          recipients: [AGE_A],
+          ageBin,
+        }),
+        (error) => assertBoundedReport(error, `${noisyChild} exited 1`)
+      )
+    }
+
+    const checkAgeBin = join(dir, 'fake-age-check')
+    await writeFile(checkAgeBin, noisyScript)
+    await chmod(checkAgeBin, 0o755)
+    await assert.rejects(
+      checkAgeRecipients({ recipients: [AGE_A], ageBin: checkAgeBin }),
+      (error) => assertBoundedReport(error, 'age rejected the recipients')
+    )
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('backup child process timeouts are configurable and validated', () => {
+  const base = { BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'pw' }
+  assert.equal(loadConfig(base).pgDumpTimeoutMs, 60 * 60_000)
+  assert.equal(loadConfig(base).archiveTimeoutMs, 6 * 60 * 60_000)
+  assert.equal(loadConfig({ ...base, BACKUP_PG_DUMP_TIMEOUT_MS: '5000' }).pgDumpTimeoutMs, 5000)
+  assert.equal(loadConfig({ ...base, BACKUP_ARCHIVE_TIMEOUT_MS: '7000' }).archiveTimeoutMs, 7000)
+  assert.throws(
+    () => loadConfig({ ...base, BACKUP_PG_DUMP_TIMEOUT_MS: '0' }),
+    /BACKUP_PG_DUMP_TIMEOUT_MS/
+  )
+  assert.throws(
+    () => loadConfig({ ...base, BACKUP_ARCHIVE_TIMEOUT_MS: 'abc' }),
+    /BACKUP_ARCHIVE_TIMEOUT_MS/
+  )
+})
+
+test('a wedged pg_dump child is killed at its configured deadline', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-pg-timeout-'))
+  const prevPath = process.env.PATH
+  try {
+    const backupDir = join(dir, 'backups')
+    const bin = join(dir, 'bin')
+    await mkdir(backupDir)
+    await mkdir(bin)
+    await writeFile(join(bin, 'pg_dump'), '#!/bin/sh\nsleep 30\n')
+    await chmod(join(bin, 'pg_dump'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+    const started = Date.now()
+    await assert.rejects(
+      executeBackup({
+        config: {
+          backupDir,
+          stateDir: join(dir, 'state'),
+          pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'p' },
+          pgDumpTimeoutMs: 40,
+          ageRecipients: [],
+          allowPlaintext: true,
+          ageBin: 'age',
+        },
+        kind: 'manual',
+        jobId: 'ab12cd34ef56ab78cd90ef1234',
+        logger: { log() {} },
+      }),
+      /Command failed: pg_dump/
+    )
+    assert.ok(Date.now() - started < 2000, 'pg_dump must not keep running past its deadline')
+    assert.deepEqual(await readdir(backupDir), [])
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('packPlaintext kills a wedged tar child at its deadline', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-plain-timeout-'))
+  const prevPath = process.env.PATH
+  try {
+    const bin = join(dir, 'bin')
+    await mkdir(bin)
+    await writeFile(join(bin, 'tar'), '#!/bin/sh\nsleep 30\n')
+    await chmod(join(bin, 'tar'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+    const started = Date.now()
+    await assert.rejects(
+      packPlaintext({
+        sources: [{ parent: dir, base: 'missing', name: 'missing' }],
+        output: join(dir, 'out.tar.gz'),
+        timeoutMs: 40,
+      }),
+      /Command failed/
+    )
+    assert.ok(Date.now() - started < 2000, 'tar must not keep running past its deadline')
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('packEncrypted kills both pipeline children at its deadline', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-age-timeout-'))
+  const prevPath = process.env.PATH
+  const originalKill = ChildProcess.prototype.kill
+  const kills = []
+  ChildProcess.prototype.kill = function (signal) {
+    kills.push({ file: this.spawnfile, args: this.spawnargs, signal })
+    return originalKill.call(this, signal)
+  }
+  try {
+    const bin = join(dir, 'bin')
+    await mkdir(bin)
+    await writeFile(join(bin, 'tar'), '#!/bin/sh\nsleep 2\n')
+    await writeFile(join(dir, 'fake-age'), '#!/bin/sh\nsleep 2\n')
+    await chmod(join(bin, 'tar'), 0o755)
+    await chmod(join(dir, 'fake-age'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+    const ageBin = join(dir, 'fake-age')
+    const started = Date.now()
+    await assert.rejects(
+      packEncrypted({
+        dir,
+        output: join(dir, 'out.age'),
+        recipients: [AGE_A],
+        ageBin,
+        timeoutMs: 40,
+      }),
+      /backup archive timed out after 40 ms/
+    )
+    assert.ok(
+      Date.now() - started < 1500,
+      'the pipeline must not wait for inherited pipes to close'
+    )
+    assert.equal(kills.filter((kill) => kill.file === 'tar' && kill.signal === 'SIGKILL').length, 1)
+    assert.equal(
+      kills.filter(
+        (kill) => kill.file === 'sh' && kill.args?.includes(ageBin) && kill.signal === 'SIGKILL'
+      ).length,
+      1
+    )
+  } finally {
+    ChildProcess.prototype.kill = originalKill
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('publishArtifact flushes file bodies before renames and the directory after them', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'publish-fsync-'))
+  try {
+    const backupDir = join(dir, 'backups')
+    await mkdir(backupDir)
+    const file = `openflare-backup-2026-01-02T00-00-00-000Z-manual-${'a'.repeat(26)}.tar.gz`
+    const tmpPath = join(backupDir, `${file}.tmp`)
+    await writeFile(tmpPath, 'artifact')
+    const sha256 = createHash('sha256').update('artifact').digest('hex')
+    const calls = []
+    const result = await publishArtifact({
+      backupDir,
+      file,
+      tmpPath,
+      sha256,
+      syncFile: async (path) => calls.push(['file', basename(path)]),
+      syncDirectory: async (path) => calls.push(['dir', basename(path)]),
+    })
+    assert.deepEqual(calls, [
+      ['file', `${file}.tmp`],
+      ['file', `${file}.sha256.tmp`],
+      ['dir', 'backups'],
+    ])
+    assert.equal((await stat(result.path)).size, 'artifact'.length)
+    assert.equal(await readFile(result.sidecarPath, 'utf8'), checksumSidecarContent(file, sha256))
+    assert.deepEqual((await readdir(backupDir)).sort(), [file, `${file}.sha256`].sort())
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('publishArtifact removes a partial visible pair when final publication fails', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'publish-fsync-fail-'))
+  try {
+    const backupDir = join(dir, 'backups')
+    await mkdir(backupDir)
+    const file = `openflare-backup-2026-01-02T00-00-00-000Z-manual-${'b'.repeat(26)}.tar.gz`
+    const tmpPath = join(backupDir, `${file}.tmp`)
+    await writeFile(tmpPath, 'artifact')
+    await assert.rejects(
+      publishArtifact({
+        backupDir,
+        file,
+        tmpPath,
+        sha256: createHash('sha256').update('artifact').digest('hex'),
+        syncFile: async () => {},
+        syncDirectory: async () => {
+          throw new Error('directory flush failed')
+        },
+      }),
+      /directory flush failed/
+    )
+    assert.deepEqual(await readdir(backupDir), [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('packEncrypted pipes tar straight into age with every recipient', async () => {

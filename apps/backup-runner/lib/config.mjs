@@ -11,6 +11,15 @@ const envSecret = (name, env) => {
   return env[name] ?? ''
 }
 
+// Wedged backup children must not hold the single-flight runner forever. The
+// defaults are deliberately far beyond healthy runtimes; operators with very
+// large installations can raise them in deployment configuration. Zero is not
+// accepted: every child keeps a finite deadline.
+export const BACKUP_PG_DUMP_TIMEOUT_DEFAULT_MS = 60 * 60_000
+export const BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS = 6 * 60 * 60_000
+const BACKUP_TIMEOUT_MIN_MS = 1000
+const BACKUP_TIMEOUT_MAX_MS = 24 * 60 * 60_000
+
 const booleanFlag = (value, name) => {
   if (value === undefined || value === '') return false
   if (value === '1') return true
@@ -153,6 +162,24 @@ export function loadConfig(env = process.env) {
     // Retention by age in days; 0 disables the age rule. Either rule prunes,
     // the newest artifact always survives.
     retentionDays: integerInRange(env.BACKUP_RETENTION_DAYS, 'BACKUP_RETENTION_DAYS', 0, 0, 3650),
+    // Wall-clock bounds for the two local execution phases. These are wedge
+    // bounds, not healthy-operation targets: a child that is making progress
+    // still gets hours, while one stuck in a read cannot block every later
+    // backup indefinitely.
+    pgDumpTimeoutMs: integerInRange(
+      env.BACKUP_PG_DUMP_TIMEOUT_MS,
+      'BACKUP_PG_DUMP_TIMEOUT_MS',
+      BACKUP_PG_DUMP_TIMEOUT_DEFAULT_MS,
+      BACKUP_TIMEOUT_MIN_MS,
+      BACKUP_TIMEOUT_MAX_MS
+    ),
+    archiveTimeoutMs: integerInRange(
+      env.BACKUP_ARCHIVE_TIMEOUT_MS,
+      'BACKUP_ARCHIVE_TIMEOUT_MS',
+      BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS,
+      BACKUP_TIMEOUT_MIN_MS,
+      BACKUP_TIMEOUT_MAX_MS
+    ),
   }
 }
 

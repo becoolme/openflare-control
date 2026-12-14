@@ -1,12 +1,72 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { chmod, chown, mkdir, readdir, rename, stat, writeFile, rm } from 'node:fs/promises'
+import { chmod, chown, mkdir, open, readdir, rename, stat, writeFile, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { backupEncryptionRefusal } from './config.mjs'
+import {
+  BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS,
+  BACKUP_PG_DUMP_TIMEOUT_DEFAULT_MS,
+  backupEncryptionRefusal,
+} from './config.mjs'
 
 const run = promisify(execFile)
+
+/** Bounded child diagnostic memory: enough for a useful failure tail, never job-sized. */
+export const CHILD_STDERR_TAIL_BYTES = 8 * 1024
+
+const utf8Continuation = (byte) => (byte & 0xc0) === 0x80
+
+const utf8SequenceLength = (byte) => {
+  if (byte < 0x80) return 1
+  if (byte >= 0xc2 && byte <= 0xdf) return 2
+  if (byte >= 0xe0 && byte <= 0xef) return 3
+  if (byte >= 0xf0 && byte <= 0xf4) return 4
+  return 0
+}
+
+/**
+ * Decode at most maxBytes as complete UTF-8 characters. Child stderr is
+ * arbitrary bytes, not necessarily valid UTF-8; decoding and re-encoding
+ * first canonicalizes invalid bytes as U+FFFD. The final slice then drops
+ * partial edge characters instead of letting those replacements expand the
+ * returned string beyond the advertised byte cap.
+ */
+const boundedUtf8String = (bytes, maxBytes) => {
+  let encoded = Buffer.from(bytes.toString('utf8'), 'utf8')
+  if (encoded.length > maxBytes) encoded = encoded.subarray(encoded.length - maxBytes)
+  let start = 0
+  while (start < encoded.length && utf8Continuation(encoded[start])) start += 1
+  let end = encoded.length
+  if (end > start) {
+    let sequenceStart = end - 1
+    while (sequenceStart > start && utf8Continuation(encoded[sequenceStart])) sequenceStart -= 1
+    const sequenceLength = utf8SequenceLength(encoded[sequenceStart])
+    if (sequenceLength === 0 || sequenceStart + sequenceLength > end) end = sequenceStart
+  }
+  return encoded.subarray(start, end).toString('utf8')
+}
+
+/**
+ * Append one stderr chunk while keeping only the tail. tar can emit one
+ * warning per file for a large tree; retaining the whole stream can exhaust
+ * the runner before the backup itself fails.
+ */
+export function appendStderrTail(current, chunk, maxBytes = CHILD_STDERR_TAIL_BYTES) {
+  const piece = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk)
+  const combined =
+    piece.length >= maxBytes
+      ? piece.subarray(piece.length - maxBytes)
+      : Buffer.concat([Buffer.from(current, 'utf8'), piece])
+  return boundedUtf8String(combined, maxBytes)
+}
+
+const validChildTimeout = (timeoutMs, name = 'child timeout') => {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    throw new Error(`${name} must be a positive integer number of milliseconds`)
+  }
+  return timeoutMs
+}
 
 /**
  * Backup execution. The artifact is one gzipped tar:
@@ -85,6 +145,67 @@ export async function shareArtifactWithReader(path, gid) {
   if (gid === null || gid === undefined) return
   await chown(path, -1, gid)
   await chmod(path, 0o640)
+}
+
+/** Flush one file's data and metadata before publishing it atomically. */
+export async function fsyncFile(path) {
+  const handle = await open(path, 'r')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Flush a directory's entries after the artifact and sidecar renames. */
+export async function fsyncDirectory(path) {
+  const handle = await open(path, 'r')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Publish a finished tmp artifact and its checksum sidecar. Both file bodies
+ * are flushed before their renames and the backup directory is flushed after
+ * them, so the plane must never acknowledge a completed sha256 that a power
+ * loss can roll back to a missing or torn artifact. A failure anywhere in
+ * the sequence removes the partial visible pair: an unacknowledged artifact
+ * must not remain behind as an orphaned restore point.
+ */
+export async function publishArtifact({
+  backupDir,
+  file,
+  tmpPath,
+  sha256,
+  syncFile = fsyncFile,
+  syncDirectory = fsyncDirectory,
+}) {
+  const finalPath = join(backupDir, file)
+  const sidecarPath = join(backupDir, checksumSidecarName(file))
+  const sidecarTmp = `${sidecarPath}.tmp`
+  let sidecarRenamed = false
+  let artifactRenamed = false
+  try {
+    await writeFile(sidecarTmp, checksumSidecarContent(file, sha256), { mode: 0o600 })
+    await syncFile(tmpPath)
+    await syncFile(sidecarTmp)
+    // Sidecar lands before the artifact (tmp + rename, like the artifact):
+    // a visible artifact always has its checksum next to it.
+    await rename(sidecarTmp, sidecarPath)
+    sidecarRenamed = true
+    await rename(tmpPath, finalPath)
+    artifactRenamed = true
+    await syncDirectory(backupDir)
+  } catch (error) {
+    await rm(sidecarTmp, { force: true }).catch(() => {})
+    if (sidecarRenamed) await rm(sidecarPath, { force: true }).catch(() => {})
+    if (artifactRenamed) await rm(finalPath, { force: true }).catch(() => {})
+    throw error
+  }
+  return { path: finalPath, sidecarPath }
 }
 
 /** Every artifact the runner may have written, encrypted or not. */
@@ -194,9 +315,12 @@ export const archiveSources = (work, config) => [
 
 /** tar|gzip the sources straight into `output` — created 0600 from its
  * first byte, see privateCreateArgs. */
-export function packPlaintext({ sources, output }) {
+export function packPlaintext({ sources, output, timeoutMs = BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS }) {
+  const timeout = validChildTimeout(timeoutMs, 'archive timeout')
   return run('sh', privateCreateArgs('tar', tarSourceArgs(sources, output)), {
     maxBuffer: 1024 * 1024,
+    timeout,
+    killSignal: 'SIGKILL',
   })
 }
 
@@ -206,7 +330,15 @@ export function packPlaintext({ sources, output }) {
  * volume. Both exit codes must be zero — a tar failure that still let age
  * seal a truncated stream would otherwise pass as a good backup.
  */
-export function packEncrypted({ dir, sources, output, recipients, ageBin = 'age' }) {
+export function packEncrypted({
+  dir,
+  sources,
+  output,
+  recipients,
+  ageBin = 'age',
+  timeoutMs = BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS,
+}) {
+  const timeout = validChildTimeout(timeoutMs, 'archive timeout')
   return new Promise((resolve, reject) => {
     const tarArgs = sources ? tarSourceArgs(sources) : ['-czf', '-', '-C', dir, '.']
     const tar = spawn('tar', tarArgs, { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -216,20 +348,38 @@ export function packEncrypted({ dir, sources, output, recipients, ageBin = 'age'
       stdio: ['pipe', 'ignore', 'pipe'],
     })
     const stderr = { tar: '', age: '' }
-    tar.stderr.on('data', (c) => (stderr.tar += c))
-    age.stderr.on('data', (c) => (stderr.age += c))
+    tar.stderr.on('data', (c) => (stderr.tar = appendStderrTail(stderr.tar, c)))
+    age.stderr.on('data', (c) => (stderr.age = appendStderrTail(stderr.age, c)))
     tar.stdout.pipe(age.stdin)
     // age dying first makes the pipe write fail; the exit code reports why.
     age.stdin.on('error', () => {})
     let pending = 2
     let failure = null
+    let promiseSettled = false
+    const settlePromise = () => {
+      if (promiseSettled) return
+      promiseSettled = true
+      clearTimeout(timer)
+      failure ? reject(failure) : resolve()
+    }
+    // Neither child nor a read-only mount may hold the single-flight runner
+    // forever: on expiry kill both sides of the pipe and settle immediately.
+    // Waiting for close here would still be unbounded — a descendant holding
+    // the inherited pipes (or a child stuck in an uninterruptible read) can
+    // prevent close even after SIGKILL reaches the direct child.
+    const timer = setTimeout(() => {
+      if (!failure) failure = new Error(`backup archive timed out after ${timeout} ms`)
+      tar.kill('SIGKILL')
+      age.kill('SIGKILL')
+      settlePromise()
+    }, timeout)
     const settle = (name, error) => {
       if (error && !failure) failure = error
       if (error && name === 'age') tar.kill()
       // tar failing to spawn never emits 'end' on its stdout, so age would
       // wait on stdin forever; close the pipe so age exits and we settle.
       if (error && name === 'tar') age.stdin.end()
-      if (--pending === 0) failure ? reject(failure) : resolve()
+      if (--pending === 0) settlePromise()
     }
     for (const [name, child] of [
       ['tar', tar],
@@ -268,7 +418,7 @@ export function checkAgeRecipients({ recipients, ageBin = 'age' }) {
       stdio: ['pipe', 'ignore', 'pipe'],
     })
     let err = ''
-    age.stderr.on('data', (c) => (err += c))
+    age.stderr.on('data', (c) => (err = appendStderrTail(err, c)))
     // ending the pipe of an age that never started (or died at once) errors;
     // the 'error'/'close' handlers below carry the real reason.
     age.stdin.on('error', () => {})
@@ -304,7 +454,6 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
   await mkdir(work, { recursive: true, mode: 0o700 })
   const started = new Date()
   let tmpPath = null
-  let sidecarPath = null
   try {
     // 1. database dump — custom format, the restore-flexible one. pg_dump
     //    connects over TCP with the same credentials the plane uses; the
@@ -326,6 +475,11 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
       {
         env: { ...process.env, PGPASSWORD: config.pg.password },
         maxBuffer: 8 * 1024 * 1024,
+        timeout: validChildTimeout(
+          config.pgDumpTimeoutMs ?? BACKUP_PG_DUMP_TIMEOUT_DEFAULT_MS,
+          'pg_dump timeout'
+        ),
+        killSignal: 'SIGKILL',
       }
     )
 
@@ -374,20 +528,19 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
         output: tmpPath,
         recipients,
         ageBin: config.ageBin,
+        timeoutMs: config.archiveTimeoutMs ?? BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS,
       })
     } else {
-      await packPlaintext({ sources, output: tmpPath })
+      await packPlaintext({
+        sources,
+        output: tmpPath,
+        timeoutMs: config.archiveTimeoutMs ?? BACKUP_ARCHIVE_TIMEOUT_DEFAULT_MS,
+      })
     }
     await shareArtifactWithReader(tmpPath, config.artifactGid ?? null)
     const bytes = (await stat(tmpPath)).size
     const sha256 = await sha256File(tmpPath)
-    // Sidecar lands before the artifact (tmp + rename, like the artifact):
-    // a visible artifact always has its checksum next to it.
-    sidecarPath = join(config.backupDir, checksumSidecarName(file))
-    await writeFile(`${sidecarPath}.tmp`, checksumSidecarContent(file, sha256), { mode: 0o600 })
-    await rename(`${sidecarPath}.tmp`, sidecarPath)
-    await run('mv', [tmpPath, finalPath])
-    sidecarPath = null
+    await publishArtifact({ backupDir: config.backupDir, file, tmpPath, sha256 })
     await rm(work, { recursive: true, force: true })
     logger.log(
       `[backup-runner] job ${jobId}: artifact ${file} (${bytes} bytes${encrypted ? ', age-encrypted' : ', NOT encrypted'})`
@@ -398,11 +551,6 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     // A half-written <artifact>.tmp is invisible to retention (ARTIFACT_FILE
     // never matches it) and, unencrypted, holds every secret: drop it.
     if (tmpPath) await rm(tmpPath, { force: true }).catch(() => {})
-    // A sidecar whose artifact never landed describes nothing.
-    if (sidecarPath) {
-      await rm(sidecarPath, { force: true }).catch(() => {})
-      await rm(`${sidecarPath}.tmp`, { force: true }).catch(() => {})
-    }
     throw error
   }
 }

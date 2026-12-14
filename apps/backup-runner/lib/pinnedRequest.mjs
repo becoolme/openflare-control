@@ -10,7 +10,11 @@ import {
   normalizeHostname,
   privateNetworkOrPublicIp,
 } from './egress.mjs'
-import { bindResponseTimeout, createHttpTimeout } from './fetchWithTimeout.mjs'
+import {
+  bindResponseTimeout,
+  createHttpTimeout,
+  HttpRequestTimeoutError,
+} from './fetchWithTimeout.mjs'
 
 /**
  * HTTP transport for S3 requests that resolves the destination through a
@@ -26,6 +30,9 @@ import { bindResponseTimeout, createHttpTimeout } from './fetchWithTimeout.mjs'
  */
 
 const NULL_BODY_STATUS = new Set([204, 205, 304])
+// Even when an upload is allowed minutes for a large artifact, a socket that
+// produces no bytes for a minute is dead rather than merely slow.
+const PINNED_SOCKET_IDLE_TIMEOUT_MAX_MS = 60_000
 
 function bodyLength(body) {
   return body instanceof Uint8Array ? body.length : null
@@ -45,7 +52,8 @@ function responseFromNode(res) {
  *   Promise<Array<{ address: string, family: number }>>,
  *   isAllowed?: (address: string) => boolean,
  *   isHostnameBlocked?: (hostname: string) => boolean,
- *   label?: string }} [policy]
+ *   label?: string,
+ *   socketIdleTimeoutMaxMs?: number }} [policy]
  * @returns {(url: string, init?: RequestInit, timeoutMs?: number) => Promise<Response>}
  */
 export function createPinnedRequest({
@@ -53,7 +61,11 @@ export function createPinnedRequest({
   isAllowed = privateNetworkOrPublicIp,
   isHostnameBlocked = loopbackOrMetadataHostname,
   label = 'S3 endpoint',
+  socketIdleTimeoutMaxMs = PINNED_SOCKET_IDLE_TIMEOUT_MAX_MS,
 } = {}) {
+  if (!Number.isSafeInteger(socketIdleTimeoutMaxMs) || socketIdleTimeoutMaxMs < 1) {
+    throw new Error('socket idle timeout must be a positive integer')
+  }
   const lookup = createPinnedLookup(resolve, {
     label,
     isAllowed,
@@ -84,6 +96,7 @@ export function createPinnedRequest({
     }
 
     const timeout = createHttpTimeout(timeoutMs)
+    const socketIdleTimeoutMs = Math.min(timeoutMs, socketIdleTimeoutMaxMs)
 
     const request = new Promise((resolve, reject) => {
       let settled = false
@@ -99,6 +112,13 @@ export function createPinnedRequest({
         lookup,
         signal: timeout.controller.signal,
         agent: false,
+      })
+      // The absolute deadline alone can be minutes for a large upload. Bound
+      // silence much more tightly, while any steady trickle still gets the
+      // original total budget. This stays active after response headers, so a
+      // stalled response body cannot pin the single-flight backup runner.
+      req.setTimeout(socketIdleTimeoutMs, () => {
+        timeout.fail(new HttpRequestTimeoutError(socketIdleTimeoutMs))
       })
       req.on('error', fail)
       req.on('response', (res) => {

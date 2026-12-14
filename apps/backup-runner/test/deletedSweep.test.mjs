@@ -34,7 +34,7 @@ async function fixture(files) {
  * transport swapped out — so the sweep is held to pruneOffsite's actual
  * `({ api, names, recorded, log })` contract, not a permissive stub.
  */
-function harness({ feed, failDelete = false, failDestinations = false } = {}) {
+function harness({ feed, failDelete = false, failDestinations = false, failS3 = false } = {}) {
   const calls = { deletes: [], s3: [] }
   const api = async (method, path) => {
     if (method === 'GET' && path === '/api/internal/backup/jobs/deleted') return { deleted: feed }
@@ -54,9 +54,11 @@ function harness({ feed, failDelete = false, failDestinations = false } = {}) {
       ...input,
       deleteImpl: async (target, name) => {
         calls.s3.push({ by: 'name', object: `${target.prefix}/${name}` })
+        if (failS3) throw new Error('s3 503')
       },
       deleteKeyImpl: async (_target, key) => {
         calls.s3.push({ by: 'key', object: key })
+        if (failS3) throw new Error('s3 503')
       },
     })
   const logger = { error() {}, warn() {} }
@@ -144,6 +146,25 @@ test('a failed destination fetch keeps the tombstone for the next sweep', async 
     await sweep(dir, h)
     // No offsite delete was attempted, so the row must survive to retry it.
     assert.deepEqual(h.calls.s3, [])
+    assert.deepEqual(h.calls.deletes, [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed offsite object delete keeps the tombstone for the next sweep', async () => {
+  const dir = await fixture([ARTIFACT, `${ARTIFACT}.sha256`])
+  const h = harness({
+    feed: [{ id: 'job-offsite-failure', artifactFile: ARTIFACT, uploads: [] }],
+    failS3: true,
+  })
+  try {
+    await sweep(dir, h)
+    // The local propagation already happened, but the offsite copy may still
+    // exist. The tombstone is the only retry mechanism, so the plane row must
+    // survive even though the artifact files are gone locally.
+    assert.deepEqual(await readdir(dir), [])
+    assert.equal(h.calls.s3.length, 2)
     assert.deepEqual(h.calls.deletes, [])
   } finally {
     await rm(dir, { recursive: true, force: true })
