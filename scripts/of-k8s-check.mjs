@@ -307,7 +307,8 @@ function selectedPodPortNames(np, docs) {
     ) {
       continue
     }
-    if (!labelSelectorMatches(np.spec?.podSelector, template?.metadata?.labels ?? {})) continue
+    if (!labelSelectorMatches(np.spec?.podSelector ?? {}, template?.metadata?.labels ?? {}))
+      continue
     const spec = template?.spec ?? {}
     for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
       for (const p of c?.ports ?? []) {

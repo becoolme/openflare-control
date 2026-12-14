@@ -181,6 +181,25 @@ ${policyDoc({
   }
 })
 
+test('named ports resolve when podSelector is defaulted to empty', () => {
+  const rendered = `${workloadDoc('of-sql', [['sql-data', 8082]])}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: probe-default-selector
+spec:
+  ingress:
+    - ports:
+        - { port: sql-data, protocol: TCP }
+`
+  const failures = dataPlaneProbeIngressNetpolFailures(rendered)
+  assert.ok(
+    failures.some((f) => /probe ingress rule.*no `from:`/.test(f)),
+    `expected a bare probe finding, got: ${JSON.stringify(failures)}`
+  )
+})
+
 test('a bare of-host :9090 rule is reported once, by the of-host probe check', () => {
   for (const port of ['9090', 'health', '9000, endPort: 9100']) {
     const rendered = `${HOST_DEPLOYMENT}
