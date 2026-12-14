@@ -482,6 +482,72 @@ describe('cell telemetry metrics report validation', () => {
     ).toBe(sampledAtMs)
   })
 
+  it('stores volume usage only for containers the cell owns', async () => {
+    const sampledAtMs = Date.now()
+    const report = scopingReport(sampledAtMs)
+    report.containers = [
+      {
+        containerId: 'ctr-owned',
+        teamId: 'team-a',
+        instance: 'i-0',
+        sampledAtMs,
+        volumes: [{ volumeId: 'vol_data', usedBytes: 100 }],
+      },
+      {
+        containerId: 'ctr-owned',
+        teamId: 'team-a',
+        instance: 'i-1',
+        sampledAtMs,
+        volumes: [{ volumeId: 'vol_data', usedBytes: 300 }],
+      },
+      {
+        containerId: 'ctr-foreign',
+        teamId: 'team-b',
+        instance: 'i-0',
+        sampledAtMs,
+        volumes: [{ volumeId: 'vol_foreign', usedBytes: 999 }],
+      },
+    ]
+    const res = await post(
+      report,
+      harness({
+        ownedWorkers: ['team-a:api'],
+        ownedTeams: ['team-a'],
+        ownedDatabases: [OWNED_D1],
+        ownedContainers: [{ container_id: 'ctr-owned', team_id: 'team-a' }],
+      })
+    )
+    expect(res.status).toBe(200)
+    const update = res.clientCalls.find((call) => call.text.includes('plane_container_volumes'))
+    expect(update?.values[2]).toBe(CELL)
+    expect(JSON.parse(update?.values[0] as string)).toEqual([
+      { container_id: 'ctr-owned', volume_id: 'vol_data', used_bytes: 300 },
+    ])
+  })
+
+  it('skips the volume update when no container reports volumes', async () => {
+    const res = await post(scopingReport(Date.now()), harness({ ownedTeams: ['team-a'] }))
+    expect(res.status).toBe(200)
+    expect(res.clientCalls.some((call) => call.text.includes('plane_container_volumes'))).toBe(
+      false
+    )
+  })
+
+  it('rejects a malformed volume usage entry', async () => {
+    const report = scopingReport(Date.now())
+    report.containers = [
+      {
+        containerId: 'ctr-owned',
+        teamId: 'team-a',
+        instance: 'i-0',
+        sampledAtMs: Date.now(),
+        volumes: [{ volumeId: 'vol_data', usedBytes: -1 }],
+      },
+    ]
+    const res = await post(report)
+    expect(res.status).toBe(400)
+  })
+
   it('refuses a report sampled in the future before any lookup or write', async () => {
     const res = await post({
       ...scopingReport(Date.now() + MAX_REPORT_FUTURE_SKEW_MS + 1_000),

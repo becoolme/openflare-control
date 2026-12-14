@@ -141,6 +141,40 @@ async function storeD1QueryShapes(
   }
 }
 
+/** Latest bytes used per container volume, from the scoped report. Only a
+ * live volume on the reporting cell (`cluster_id`) for the container the
+ * entry names is updated, and an older sample never overwrites a newer one. */
+async function storeVolumeUsage(
+  connection: PoolClient,
+  cellId: string,
+  report: CellReport,
+  sampledAt: Date
+): Promise<void> {
+  const latest = new Map<string, { container_id: string; volume_id: string; used_bytes: number }>()
+  for (const container of report.containers ?? []) {
+    for (const volume of container.volumes ?? []) {
+      const key = `${container.containerId}\u0000${volume.volumeId}`
+      const seen = latest.get(key)
+      // Replicas can share a volume; keep the largest reading of this report.
+      if (!seen || volume.usedBytes > seen.used_bytes) {
+        latest.set(key, {
+          container_id: container.containerId,
+          volume_id: volume.volumeId,
+          used_bytes: volume.usedBytes,
+        })
+      }
+    }
+  }
+  if (latest.size === 0) return
+  await connection.query(
+    `update plane_container_volumes v set used_bytes=u.used_bytes, used_bytes_at=$2
+       from jsonb_to_recordset($1::jsonb) as u(container_id text, volume_id text, used_bytes bigint)
+      where v.volume_id=u.volume_id and v.container_id=u.container_id and v.cluster_id=$3
+        and v.deleted_at is null and (v.used_bytes_at is null or v.used_bytes_at < $2)`,
+    [JSON.stringify([...latest.values()]), sampledAt, cellId]
+  )
+}
+
 export interface StoredCellReport {
   stored: boolean
   dropped: CellReportDrops
@@ -169,6 +203,7 @@ export async function storeCellReport(
       join plane_teams t on t.team_id=s.team_id and $2>=t.created_at on conflict do nothing`,
       [{ pods: scoped.report.pods }, sampledAt, report.cellId]
     )
+    await storeVolumeUsage(connection, report.cellId, scoped.report, sampledAt)
     if (resources) {
       const resourceAt = new Date(resources.sampledAtMs)
       if (Number.isFinite(resourceAt.getTime())) {

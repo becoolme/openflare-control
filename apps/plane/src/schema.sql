@@ -3250,6 +3250,10 @@ create table if not exists plane_container_volumes (
   purged_at timestamptz,
   unique (container_id, name)
 );
+-- Latest bytes used, from the hosting cell's report (`containers[].volumes`).
+-- Null until a cell that samples volume usage reports it.
+alter table plane_container_volumes add column if not exists used_bytes bigint;
+alter table plane_container_volumes add column if not exists used_bytes_at timestamptz;
 -- Container tombstones (CONTRACT CHANGE 1): emitted as top-level
 -- `containerDeletions` for 7 days after they are recorded. `delivered_revision`
 -- is the publication that most recently carried the row. Rows from a PENDING
