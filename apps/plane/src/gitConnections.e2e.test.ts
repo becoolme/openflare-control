@@ -303,6 +303,32 @@ maybe('self-hosted forge connections', () => {
     ).toEqual([])
   })
 
+  it('keeps a disabled forge binding as the connection claim', async () => {
+    const { connection } = await createConnection('gitlab')
+    const owner = await createWorker()
+    const foreign = await createWorker()
+    const name = `disabled-${randomUUID().slice(0, 8)}`
+    const bind = (
+      target: { cell: string; team: string; worker: string },
+      status?: 'ACTIVE' | 'DISABLED'
+    ) =>
+      api('PUT', bindingPath(target), {
+        provider: 'gitlab',
+        connectionId: connection.connectionId,
+        repositoryOwner: 'platform',
+        repositoryName: name,
+        branch: 'main',
+        rootDirectory: '.',
+        ...(status === undefined ? {} : { status }),
+      })
+
+    expect((await bind(owner)).status).toBe(201)
+    expect((await bind(owner, 'DISABLED')).status).toBe(200)
+    const foreignBind = await bind(foreign)
+    expect(foreignBind.status).toBe(403)
+    expect(foreignBind.body.error.code).toBe('OF_GIT_CONNECTION_NOT_OWNED')
+  })
+
   it('serializes a concurrent first claim of a forge connection to one team', async () => {
     const { connection } = await createConnection('gitea')
     const first = await createWorker()

@@ -881,7 +881,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     try {
       await client.query('begin')
       // Serialize the first-use claim of the credential scope with every other
-      // binding path, then repeat the ownership check under the lock.
+      // binding path, then apply the ownership check under the lock.
       if (body.provider === 'github' && body.installationId !== undefined) {
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [
           `plane-git-installation:${body.installationId}`,
