@@ -525,9 +525,10 @@ misconfiguration from allowing unbounded growth.
 - Directory sizes are necessarily retrospective and cannot see space held only
   through an open unlinked file. While a cache-enabled build runs, the runner
   therefore also samples filesystem free space beneath the state mount. It
-  enforces both high-watermark allocation since the pre-build baseline, up to
-  the claim's `diskMb` budget, and that budget as minimum free-space headroom.
-  Crossing either boundary stops the owner worker, fails the build with
+  enforces high-watermark allocation since the pre-build baseline, up to the
+  claim's `diskMb` byte budget and a hard 200,000-entry allocation ceiling.
+  Those same values are minimum free-space headroom. Crossing either boundary
+  stops the owner worker, fails the build with
   `BUILD_LIMIT_EXCEEDED`, and preserves the cache state. Filesystem counters
   are shared rather than per-job, so unrelated writes during the same window
   can fail a build closed; that conservative behaviour is deliberate because

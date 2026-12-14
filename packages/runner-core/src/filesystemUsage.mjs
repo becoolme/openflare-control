@@ -1,4 +1,4 @@
-import { lstat, statfs } from 'node:fs/promises'
+import { stat, statfs } from 'node:fs/promises'
 
 /**
  * Filesystem-level free-space counters for the filesystems beneath a set of
@@ -68,7 +68,7 @@ export async function sampleFileSystemSpace(roots) {
   /** @type {Set<number>} */
   const devices = new Set()
   for (const root of roots) {
-    const info = await lstat(root)
+    const info = await stat(root)
     if (devices.has(info.dev)) continue
     devices.add(info.dev)
     const stats = await statfs(root)

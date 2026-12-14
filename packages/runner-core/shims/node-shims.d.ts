@@ -80,9 +80,14 @@ declare module 'node:fs/promises' {
     data: string | Uint8Array,
     options?: { mode?: number }
   ): Promise<void>
-  export function stat(
-    path: string
-  ): Promise<{ isDirectory(): boolean; isFile(): boolean; mode: number; size: number; uid: number }>
+  export function stat(path: string): Promise<{
+    isDirectory(): boolean
+    isFile(): boolean
+    mode: number
+    size: number
+    uid: number
+    dev: number
+  }>
   export function symlink(target: string, path: string, type?: string): Promise<void>
 }
 

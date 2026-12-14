@@ -2075,6 +2075,73 @@ test('a cache-mode build stops its worker when filesystem-accounted usage crosse
   }
 })
 
+test('a cache-mode build stops its worker when hidden entry allocation crosses the budget', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-fentries-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    workerIdleMs: 600_000,
+    leaseMs: 120_000,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
+  const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  const stateDir = join(cacheRoot, 'state', identity.storageId)
+  const slotName = buildCacheSlotContainerName(identity.owner, identity.storageId)
+  let workerStarted = false
+  let workerStopRequested = false
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'run' && args.includes(`--name=${slotName}`)) {
+      workerStarted = true
+    }
+    if (command === 'docker' && args[0] === 'rm' && args.includes(slotName) && workerStarted) {
+      workerStopRequested = true
+    }
+    if (command === 'buildctl' && args.includes('rawjson')) {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    }
+    return undefined
+  })
+  let samples = 0
+  const freeBytes = claim.limits.diskMb * 1024 * 1024 * 3
+  const exec = executor(processes, {
+    cacheSlots: slots,
+    runnerCacheKey: RUNNER_CACHE_KEY,
+    filesystemMonitorIntervalMs: 1,
+    sampleFilesystemSpace: async () => {
+      samples += 1
+      return {
+        freeBytes,
+        freeInodes: samples === 1 ? 1_000_000 : 799_999,
+        filesystems: 1,
+      }
+    },
+  })
+  try {
+    await assert.rejects(
+      exec.execute(executeInput({ processes, workspace, claim })),
+      (error) =>
+        isRunnerError(error, 'BUILD_LIMIT_EXCEEDED') &&
+        /filesystem-accounted entry budget/.test(error.message)
+    )
+    assert.equal(workerStopRequested, true, 'the entry-accounting breach stops the writer')
+    assert.equal(
+      processes.calls.filter((call) => call.command === 'buildctl').length,
+      1,
+      'the push pass never starts after the first-pass breach'
+    )
+    assert.equal(
+      (await stat(stateDir)).isDirectory(),
+      true,
+      'the reusable cache state is preserved'
+    )
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
 test('a cache-mode enforcement stop failure is not reported as a completed budget stop', async () => {
   const { workspace, cleanup } = await fixture()
   const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-fspace-stop-error-'))

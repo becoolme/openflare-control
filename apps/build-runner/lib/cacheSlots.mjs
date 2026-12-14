@@ -110,6 +110,7 @@ export const BUILD_CACHE_RUNNER_KEY_BYTES = 32
  * another tenant's metadata history.
  */
 export const DEFAULT_BUILD_CACHE_METADATA_SCAN_MAX_ENTRIES = 256
+export const BUILD_CACHE_MEASURE_MAX_ENTRIES = 200_000
 
 /**
  * Attach decision exposed to the executor for redacted build-log reporting.
@@ -427,7 +428,7 @@ function metadataString(metadata, field) {
  * @returns {Promise<ReturnType<typeof accountBuildCacheSize>>}
  */
 export async function measureBuildCacheStateSize(stateDir, options = {}) {
-  const maxEntries = options.maxEntries ?? 200_000
+  const maxEntries = options.maxEntries ?? BUILD_CACHE_MEASURE_MAX_ENTRIES
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
     throw cacheError('BUILD_CACHE_CONFIG_INVALID', 'cache size traversal limit is invalid')
   }

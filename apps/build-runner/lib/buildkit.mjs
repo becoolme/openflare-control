@@ -15,7 +15,11 @@ import {
   SpawnProcessRunner,
 } from 'openflare-runner-core'
 import { claimCacheEnabled, deriveCacheIdentityForClaim } from './cacheIdentity.mjs'
-import { buildCacheSlotContainerName, measureBuildCacheStateSize } from './cacheSlots.mjs'
+import {
+  BUILD_CACHE_MEASURE_MAX_ENTRIES,
+  buildCacheSlotContainerName,
+  measureBuildCacheStateSize,
+} from './cacheSlots.mjs'
 import { RegistryClient } from './registryClient.mjs'
 import {
   findImageSecretLeaks,
@@ -63,6 +67,14 @@ const IMAGE_NAME = /^[A-Za-z0-9._:/-]+$/
 
 /** Exact bytes accepted by plane_image_builds.effective_dockerfile. */
 export const EFFECTIVE_DOCKERFILE_BYTES = 256 * 1024
+
+/**
+ * Hard per-build allocation ceiling for filesystem entries under a persistent
+ * cache-state filesystem. It matches the runner's default retrospective cache
+ * measurement bound: larger trees are already treated as unmeasurable and
+ * unsafe to retain.
+ */
+export const BUILD_CACHE_FILESYSTEM_MAX_ENTRIES = BUILD_CACHE_MEASURE_MAX_ENTRIES
 
 /**
  * The executor image and the client binary copied into the runner image are
@@ -1025,7 +1037,10 @@ export class BuildKitExecutor {
    * @returns {import('openflare-runner-core').FileSystemSpaceLimits}
    */
   cacheFilesystemLimits(claim) {
-    return { minFreeBytes: claim.limits.diskMb * 1024 * 1024, minFreeInodes: null }
+    return {
+      minFreeBytes: claim.limits.diskMb * 1024 * 1024,
+      minFreeInodes: BUILD_CACHE_FILESYSTEM_MAX_ENTRIES,
+    }
   }
 
   /**
@@ -1033,7 +1048,10 @@ export class BuildKitExecutor {
    * @returns {import('openflare-runner-core').FileSystemSpaceUsageLimits}
    */
   cacheFilesystemUsageLimits(claim) {
-    return { maxBytes: claim.limits.diskMb * 1024 * 1024, maxEntries: null }
+    return {
+      maxBytes: claim.limits.diskMb * 1024 * 1024,
+      maxEntries: BUILD_CACHE_FILESYSTEM_MAX_ENTRIES,
+    }
   }
 
   /**
@@ -1059,10 +1077,13 @@ export class BuildKitExecutor {
    * @returns {RunnerError}
    */
   cacheFilesystemFailure(dimension, claim) {
-    const usageDimension = dimension === 'filesystem-bytes' || dimension === 'filesystem-entries'
+    const filesystemDimension =
+      dimension === 'filesystem-bytes' || dimension === 'filesystem-entries'
+    const floors = this.cacheFilesystemLimits(claim)
+    const usageLimits = this.cacheFilesystemUsageLimits(claim)
     return new RunnerError(
       'BUILD_LIMIT_EXCEEDED',
-      usageDimension
+      filesystemDimension
         ? `build cache exceeded its filesystem-accounted ${dimension === 'filesystem-entries' ? 'entry' : 'byte'} budget; the build was stopped before it could fill the runner filesystem`
         : 'build cache exhausted the runner filesystem safety margin; the build was stopped before it could fill the runner filesystem',
       {
@@ -1070,7 +1091,10 @@ export class BuildKitExecutor {
         metadata: {
           cacheFilesystemBudget: {
             dimension,
-            minFreeBytes: this.cacheFilesystemLimits(claim).minFreeBytes,
+            minFreeBytes: floors.minFreeBytes,
+            minFreeInodes: floors.minFreeInodes,
+            maxAllocatedBytes: usageLimits.maxBytes,
+            maxAllocatedEntries: usageLimits.maxEntries,
           },
         },
       }
@@ -1206,18 +1230,18 @@ export class BuildKitExecutor {
    * @returns {RunnerError | null}
    */
   cacheFilesystemWatchFailure(watch, claim) {
-    if (watch.measurementError !== null && watch.measurementError !== undefined) {
-      return new RunnerError(
-        'BUILD_INFRASTRUCTURE_FAILED',
-        'build cache filesystem usage could not be measured',
-        { cause: watch.measurementError, step: 'build' }
-      )
-    }
     if (watch.actionError !== null && watch.actionError !== undefined) {
       return new RunnerError(
         'BUILD_INFRASTRUCTURE_FAILED',
         'build cache writer could not be stopped after filesystem enforcement',
         { cause: watch.actionError, step: 'build' }
+      )
+    }
+    if (watch.measurementError !== null && watch.measurementError !== undefined) {
+      return new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build cache filesystem usage could not be measured',
+        { cause: watch.measurementError, step: 'build' }
       )
     }
     if (watch.breach !== null) return this.cacheFilesystemFailure(watch.breach, claim)

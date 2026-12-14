@@ -749,7 +749,7 @@ export class DockerBuildExecutor {
         measure: measureWithFileSystemSpace,
         onExceeded: () => this.killBuildContainer(spec.containerName),
       }).start()
-      /** @type {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown } | null} */
+      /** @type {{ breach: import('./workspaceBudget.mjs').WorkspaceUsage | null, measurementError: unknown, actionError: unknown } | null} */
       let watch = null
       try {
         result = await this.runDocker(runArgs, this.resources.timeoutMs, request.signal, {
