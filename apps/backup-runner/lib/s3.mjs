@@ -327,18 +327,17 @@ function validateCompleteMultipartResult(text, s3, key, parts) {
   if (!xmlHasTag(text, 'CompleteMultipartUploadResult')) {
     throw completeMultipartError('missing CompleteMultipartUploadResult', text, s3)
   }
+  // AWS always echoes Bucket and Key, but some S3-compatible stores omit
+  // them. Absence is not evidence of a wrong object; only a present value
+  // that disagrees is.
   const bucket = xmlTagText(text, 'Bucket')
-  if (bucket !== s3.bucket) {
-    throw completeMultipartError(
-      `result bucket ${bucket ?? '<missing>'} does not match ${s3.bucket}`,
-      text,
-      s3
-    )
+  if (bucket !== null && bucket !== s3.bucket) {
+    throw completeMultipartError(`result bucket ${bucket} does not match ${s3.bucket}`, text, s3)
   }
   const resultKey = xmlTagText(text, 'Key')
-  if (resultKey !== key) {
+  if (resultKey !== null && resultKey !== key) {
     throw completeMultipartError(
-      `result key ${resultKey ?? '<missing>'} does not match the uploaded object`,
+      `result key ${resultKey} does not match the uploaded object ${key}`,
       text,
       s3
     )

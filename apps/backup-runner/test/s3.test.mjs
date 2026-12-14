@@ -520,6 +520,38 @@ test('multipart complete rejects a wrong bucket, key or standard ETag', async ()
   }
 })
 
+test('multipart complete accepts a result that omits Bucket and Key', async () => {
+  const { dir, file } = await artifactFile()
+  const partEtags = []
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url)
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return new Response('<UploadId>up-sparse</UploadId>', { status: 200 })
+    }
+    if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      const etag = md5Hex(init.body)
+      partEtags.push(etag)
+      return new Response('', { status: 200, headers: { etag: `"${etag}"` } })
+    }
+    if (init.method === 'POST' && parsed.searchParams.get('uploadId') === 'up-sparse') {
+      return new Response(
+        `<CompleteMultipartUploadResult><ETag>"${compositeEtag(partEtags)}"</ETag></CompleteMultipartUploadResult>`,
+        { status: 200 }
+      )
+    }
+    throw new Error(`unexpected request ${init.method} ${url}`)
+  }
+  try {
+    await uploadToS3(target, file, 'artifact.tar.gz', {
+      fetchImpl,
+      multipartThresholdBytes: 1,
+      partBytes: 3,
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('multipart initiate response-body reads are bounded by the request deadline', async () => {
   const { dir, file } = await artifactFile()
   let canceled = false
