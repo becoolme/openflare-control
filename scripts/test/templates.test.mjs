@@ -96,11 +96,25 @@ test('requires a non-downgrading sslmode in public PostgreSQL connection forms',
     return root
   }
 
-  const validRoot = writeCase(base())
-  try {
-    assert.doesNotThrow(() => loadTemplates({ templatesDir: validRoot }))
-  } finally {
-    rmSync(validRoot, { recursive: true, force: true })
+  const validCases = [
+    ['a public CLI inheriting the validated publicUrl', () => {}],
+    [
+      'a direct public CLI with verify-full',
+      (template) => {
+        template.outputs.cli.unverifiedPublic =
+          'psql "postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=verify-full"'
+      },
+    ],
+  ]
+  for (const [name, mutate] of validCases) {
+    const template = base()
+    mutate(template)
+    const validRoot = writeCase(template)
+    try {
+      assert.doesNotThrow(() => loadTemplates({ templatesDir: validRoot }), undefined, name)
+    } finally {
+      rmSync(validRoot, { recursive: true, force: true })
+    }
   }
 
   const cases = [
@@ -111,6 +125,13 @@ test('requires a non-downgrading sslmode in public PostgreSQL connection forms',
           'sslmode=require',
           'sslmode=prefer'
         )
+      },
+    ],
+    [
+      'a downgradable sslmode in the ordinary public URL form',
+      (template) => {
+        template.outputs.url.public =
+          'postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer'
       },
     ],
     [

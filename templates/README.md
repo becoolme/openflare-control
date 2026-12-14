@@ -35,7 +35,8 @@ and image references that stay on the declared upstream repository.
   (`showUnverifiedConnection` on POST/PATCH). This setting does not open
   ports, provision certificates or authenticate the server's TLS identity.
   PostgreSQL public URLs must carry `sslmode=require` or stronger, so clients
-  cannot silently fall back to plaintext; `require` still does not verify the
+  cannot silently fall back to plaintext; the public CLI must use that URL or
+  carry the same explicit guarantee. `require` still does not verify the
   server certificate. MySQL traffic may be unencrypted. MySQL prompts for the
   password. Redis, MongoDB and MariaDB define no public
   form at all, so they always report `public: null`; templates with an
