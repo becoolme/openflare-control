@@ -1708,6 +1708,10 @@ create unique index if not exists plane_worker_placements_open
   on plane_worker_placements (worker_id) where removed_at is null;
 create index if not exists plane_worker_placements_cell_worker
   on plane_worker_placements (cell_id, worker_id);
+-- Tenant labels are validated against placement history on every cell report;
+-- keep that lookup bounded as the append-only history grows.
+create index if not exists plane_worker_placements_cell_team
+  on plane_worker_placements (cell_id, split_part(worker_id, ':', 1));
 
 -- Workers that predate the history table have an unknown start: their open
 -- placement covers all past windows. A worker that already has history but no
