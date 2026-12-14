@@ -118,6 +118,30 @@ function firstRefusedThenHangingHttpRequest(starts) {
   }
 }
 
+/** HTTP double: a reused pooled socket that resets, then fresh connects that are refused. */
+function staleSocketThenRefusedHttpRequest(starts) {
+  let calls = 0
+  return (options) => {
+    calls += 1
+    starts.push(`${options.host}:${options.port}`)
+    const upstream = new PassThrough()
+    upstream.reusedSocket = calls === 1
+    if (calls === 1) {
+      const socket = new EventEmitter()
+      socket.connecting = false
+      process.nextTick(() => {
+        upstream.emit('socket', socket)
+        process.nextTick(() =>
+          upstream.destroy(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }))
+        )
+      })
+      return upstream
+    }
+    process.nextTick(() => upstream.destroy(connectRefusedError()))
+    return upstream
+  }
+}
+
 /** TCP double whose first connect fails fast and whose later connects never finish. */
 function firstRefusedThenHangingNetConnect(starts, timeouts) {
   let calls = 0
@@ -301,6 +325,24 @@ test('the HTTP hold deadline bounds the last multi-endpoint reconnect', async ()
   assert.ok(Date.now() - started < 1200, 'the fixed per-attempt cap does not extend the hold')
   assert.equal(hold.heldCount(), 0)
   await router.close()
+})
+
+test('a stale pooled socket followed by a refused reconnect is still held', async () => {
+  const starts = []
+  const hold = createUpstreamHold({ holdMs: 300, maxHeld: 10 })
+  const router = await startRouter(tableFor(['recreated.test:1']), hold, {
+    connectTimeoutMs: 2000,
+    httpRequest: staleSocketThenRefusedHttpRequest(starts),
+  })
+  try {
+    const res = await request(router.port)
+    assert.equal(res.status, 503, 'held until the deadline, not an immediate 502')
+    assert.equal(res.headers['retry-after'], '5')
+    assert.ok(starts.length >= 3, 'the stale reset is retried fresh, then held and retried')
+    assert.equal(hold.heldCount(), 0)
+  } finally {
+    await router.close()
+  }
 })
 
 test('holding disabled keeps the immediate 502', async () => {

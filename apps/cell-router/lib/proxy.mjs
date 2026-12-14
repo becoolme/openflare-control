@@ -399,6 +399,9 @@ export function createHttpHandler({
         attempt(0)
       })
       if (verdict) failConnect(verdict, endpoint)
+      // Held again (a stale pooled socket after an earlier connect): the
+      // request is back to waiting for a connect, under the hold deadline.
+      else awaitingFirstConnect = true
     }
     /**
      * @param {number} index endpoint to try
@@ -449,7 +452,9 @@ export function createHttpHandler({
         awaitingFirstConnect = false
         if (connectTimer) clearTimeout(connectTimer)
         connectTimer = null
-        session.end()
+        // Only give the slot back: a reused pooled socket also lands here,
+        // and if it turns out stale the fresh retry may still need to hold.
+        session.releaseSlot()
         // Only now may the body leave the client request: until a socket is
         // connected, a failed attempt can still be retried elsewhere.
         if (!replayable && !piped) {
