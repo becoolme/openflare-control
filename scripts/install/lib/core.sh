@@ -538,7 +538,7 @@ atomic_copy_file_bounded() {
     # Copy at most limit+1 bytes. The extra byte is the oversize witness:
     # even a source that grows after validation can never stream unbounded
     # bytes into installer staging or the target filesystem.
-    if ! head -c $((max_bytes + 1)) "$source" >"$tmp" 2>/dev/null; then
+    if ! head -c $((max_bytes + 1)) -- "$source" >"$tmp" 2>/dev/null; then
       rm -f -- "$tmp" 2>/dev/null || true
       die_unavailable 'E_CONFIG_WRITE' "unable to copy $source"
     fi

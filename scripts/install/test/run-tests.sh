@@ -2214,6 +2214,13 @@ test_atomic_writes() {
   expect_failure_with '4-byte copy limit'     atomic_copy_file_bounded "$TEST_TMP/atomic/bounded-oversize" "$TEST_TMP/atomic/bounded-oversize-copy" 0600 4 || return 1
   [[ ! -e $TEST_TMP/atomic/bounded-oversize-copy ]] || {
     test_fail 'oversize bounded copy published a truncated prefix'; return 1; }
+  (
+    cd "$TEST_TMP/atomic" || exit 1
+    printf 'z' >./-dash-source
+    atomic_copy_file_bounded '-dash-source' "$TEST_TMP/atomic/dash-copy" 0600 1
+  ) || {
+    test_fail 'bounded copy rejected a dash-leading relative source path'; return 1; }
+  assert_eq z "$(cat "$TEST_TMP/atomic/dash-copy")" 'dash-leading bounded copy content' || return 1
 
   local symlink_target="$TEST_TMP/atomic/link"
   ln -s "$target" "$symlink_target"
@@ -7768,6 +7775,23 @@ EOF_TIMEOUT_DOUBLE
   expect_failure_with 'sigstore verification timed out after 120 seconds' \
     sigstore_verify_with_timeout_double || return 1
   unset -f sigstore_verify_with_timeout_double
+
+  # When no bounded executor exists at all, the verifier must fail closed with
+  # that precise reason rather than a misleading cosign execution failure.
+  mkdir -p "$work/restricted-bin"
+  local restricted_tool restricted_path
+  for restricted_tool in sed head cat tail tr; do
+    restricted_path=$(command -v "$restricted_tool") || {
+      test_fail "test host lacks $restricted_tool for the restricted-PATH fixture"; return 1; }
+    ln -s "$restricted_path" "$work/restricted-bin/$restricted_tool"
+  done
+  sigstore_verify_without_bounded_executor() {
+    PATH="$work/restricted-bin" sigstore_verify_blob_or_die \
+      "$work/clean.txt" "$work/bundle.json" v9.9.9 'test evidence'
+  }
+  expect_failure_with 'unable to bound sigstore verification' \
+    sigstore_verify_without_bounded_executor || return 1
+  unset -f sigstore_verify_without_bounded_executor
 
   # a missing bundle never reaches cosign at all
   SIGSTORE_COSIGN_BIN_RESOLVED=''

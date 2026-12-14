@@ -47,6 +47,7 @@ restore_archive_validate_members() {
     "${OPENFLARE_RESTORE_MAX_TOTAL_BYTES:-${RESTORE_ARCHIVE_MAX_BYTES:-}}" \
     "${OPENFLARE_RESTORE_MIN_FREE_BYTES:-}" <<'PY' || rc=$?
 import os
+import resource
 import signal
 import sys
 import tarfile
@@ -57,8 +58,10 @@ allowed_exact = {"manifest.json", "plane.pgdump"}
 allowed_roots = {"bundles", "assets", "state"}
 
 VALIDATION_TIMEOUT_SECONDS = 120
+VALIDATION_MEMORY_LIMIT_BYTES = 1024 * 1024 * 1024
 MAX_MEMBER_NAME_LENGTH = 1024
 MAX_MEMBER_PATH_DEPTH = 64
+MAX_EXTENDED_HEADER_BYTES = 1024 * 1024
 
 
 def reject(message):
@@ -78,6 +81,29 @@ def validation_timeout(_signum, _frame):
 
 signal.signal(signal.SIGALRM, validation_timeout)
 signal.setitimer(signal.ITIMER_REAL, VALIDATION_TIMEOUT_SECONDS)
+
+
+def apply_validation_memory_limit():
+    # Python's tar parser materializes extended-header payloads before the
+    # member-name checks below can see the path they describe. Cap the whole
+    # validator's address space so malformed metadata cannot turn a small
+    # gzip into an unbounded root-memory allocation.
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if soft == resource.RLIM_INFINITY or soft > VALIDATION_MEMORY_LIMIT_BYTES:
+            resource.setrlimit(
+                resource.RLIMIT_AS, (VALIDATION_MEMORY_LIMIT_BYTES, hard)
+            )
+    except (OSError, ValueError) as error:
+        # macOS reports unlimited RLIMIT_AS/RLIMIT_DATA but rejects attempts
+        # to lower them; the shell restore tests run there even though the
+        # supported root restore target is Linux. Keep those developer runs
+        # useful, but fail closed if the Linux target cannot enforce the cap.
+        if sys.platform != "darwin":
+            reject(f"unable to enforce the validation memory limit ({error})")
+
+
+apply_validation_memory_limit()
 
 
 def bounded_limit(name, raw, default, maximum):
@@ -116,6 +142,38 @@ min_free_bytes = bounded_limit(
     2**63 - 1,
 )
 
+member_count = 0
+
+
+def count_archive_member():
+    global member_count
+    member_count += 1
+    if member_count > max_members:
+        reject(f"archive has more than {max_members} members")
+
+
+class BoundedTarInfo(tarfile.TarInfo):
+    # Python consumes pax and GNU long-name metadata internally and returns
+    # only the following file member to iteration. Those hidden headers are
+    # still attacker-controlled member-table entries, and their payloads are
+    # materialized before the path checks below can run. Count and cap them at
+    # the parser hook before tarfile allocates or concatenates their payload.
+    def guard_extended_header(self, label):
+        count_archive_member()
+        if self.size < 0 or self.size > MAX_EXTENDED_HEADER_BYTES:
+            reject(
+                f"{label} metadata is {self.size} bytes, above the "
+                f"{MAX_EXTENDED_HEADER_BYTES}-byte limit"
+            )
+
+    def _proc_pax(self, tarfile_object):
+        self.guard_extended_header("pax extended header")
+        return super()._proc_pax(tarfile_object)
+
+    def _proc_gnulong(self, tarfile_object):
+        self.guard_extended_header("GNU long-name header")
+        return super()._proc_gnulong(tarfile_object)
+
 
 def normalize(name):
     if len(name) > MAX_MEMBER_NAME_LENGTH:
@@ -149,14 +207,15 @@ def normalize(name):
 
 
 try:
-    tar = tarfile.open(archive, mode="r:gz")
+    tar = tarfile.open(archive, mode="r:gz", tarinfo=BoundedTarInfo)
+except MemoryError:
+    reject("validation exceeded the 1 GiB memory limit")
 except (OSError, EOFError, tarfile.TarError) as error:
     reject(f"not a readable gzipped tar ({error})")
 
 entries = []
 extracted_paths = set()
 total_bytes = 0
-member_count = 0
 
 
 def track_extracted_path(path):
@@ -173,9 +232,7 @@ try:
             # Root and otherwise unrestorable members are still attacker-
             # controlled member-table entries. Count every header before any
             # normalization branch can skip it.
-            member_count += 1
-            if member_count > max_members:
-                reject(f"archive has more than {max_members} members")
+            count_archive_member()
             if member.isreg():
                 kind = "file"
             elif member.isdir():
@@ -212,6 +269,8 @@ try:
                     )
             track_extracted_path(path)
             entries.append((path, kind, member.name))
+except MemoryError:
+    reject("validation exceeded the 1 GiB memory limit")
 except (EOFError, tarfile.TarError) as error:
     reject(f"damaged tar member table ({error})")
 

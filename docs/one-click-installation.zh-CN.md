@@ -798,11 +798,13 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 
 `OPENFLARE_ACME_CA_CERTIFICATES` 是逗号分隔的**宿主机 PEM 路径**（对应 `--acme-ca-certificates`）。installer 不假定这些路径在容器内可见：
 
-- 安装前 fail-closed 校验：文件必须存在、非 symlink、可读，内容是可解析的 PEM 证书 bundle，且不包含私钥材料；
+- 安装前 fail-closed 校验：文件必须存在、非 symlink、可读、不超过 32 MiB，内容是可解析的 PEM 证书 bundle，且不包含私钥材料；
 - installer 用原子写入把 PEM 复制到 `$OPENFLARE_CONFIG_ROOT/acme-ca/ca-<index>.pem`（目录 `0700`、文件 `0600`），多余的旧 index 副本会被清理，operator 自己放的其他文件不受影响；
 - compose 把该目录只读挂载到 Traefik 的 `/acme-ca`（`create_host_path: false`，缺失时 fail closed）；渲染器只接受 `/acme-ca/ca-N.pem` 形式的 installer 托管路径，operator 主机路径永远不会进入渲染配置或 `.env`；
 - `.env` 中持久化的是容器路径，reconfigure/重复安装不显式传参时会沿用已复制的副本；副本被人工删除时 fail closed，提示用 `--acme-ca-certificates` 重新提供主机 PEM 路径；
 - 信任范围严格分离：installer 为 TLS 校验构建两份 CA bundle——纯系统根的 bundle 用于一切公网下载与探测（Docker 仓库 key、sigstore 材料、release digest、GitHub/GHCR/Cloudflare 连通性），追加了 staged CA 的 bundle 只用于校验该 ACME CA 合法背书的证书（ACME server 连通性探测、以及由它签发的 edge 证书）。staged 私有 CA 永远不会扩大对公网下载的信任，因此即使它被人植入或密钥泄漏，也无法用于中间人攻击 installer 的下载路径。
+
+GitHub App private key 与 webhook secret 文件必须是非 symlink 的可读普通文件、包含非空白内容，并且各自不得超过 1 MiB。
 
 ### 10.2 installer → compose/Traefik 映射
 

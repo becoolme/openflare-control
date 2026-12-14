@@ -162,12 +162,14 @@ but because it sits in the same trust domain as the archive it is never
 restore authorization; `restore.sh --verify-only` may use it only with the
 explicit `--trust-adjacent-sidecar` inspection flag. Archive member validation
 before extraction uses the host `python3` tar parser. It also bounds the
-inventory before anything is written as root: 100,000 archive or extracted
-filesystem entries, 64 GiB per member and 256 GiB of expanded files by default, with at least 1 GiB left
-free on the extraction filesystem after the member payload and per-member
-filesystem-entry overhead estimate. Validation itself is limited to 120
-seconds, member names and normalized paths to 1,024 characters, and normalized
-paths to 64 components. Raise `OPENFLARE_RESTORE_MAX_MEMBERS`,
+inventory before anything is written as root: 100,000 raw archive
+member-table or extracted filesystem entries, 64 GiB per member and 256 GiB
+of expanded files by default, with at least 1 GiB left free on the
+extraction filesystem after the member payload and per-member filesystem-entry
+overhead estimate. Validation itself is limited to 120
+seconds and 1 GiB of memory, member names and normalized paths to 1,024
+characters, normalized paths to 64 components, and each pax/GNU long-name
+metadata header to 1 MiB. Raise `OPENFLARE_RESTORE_MAX_MEMBERS`,
 `OPENFLARE_RESTORE_MAX_MEMBER_BYTES` or `OPENFLARE_RESTORE_MAX_TOTAL_BYTES`
 when restoring a legitimately larger control-plane backup; hard ceilings of
 1,000,000 members, 1 TiB per member and 4 TiB total fail closed rather than

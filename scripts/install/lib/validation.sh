@@ -1080,8 +1080,8 @@ validate_input_configuration() {
         die_input 'E_GITDEPLOY_INPUT' 'GitHub App secret input paths must not be symlinks'
       validate_github_secret_file_or_die 'GitHub App private key' "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
       validate_github_secret_file_or_die 'GitHub webhook secret' "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
-      register_secret_value "$(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
-      register_secret_value "$(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
+      register_secret_value "$(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) -- "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
+      register_secret_value "$(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) -- "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
       # Redaction is line-oriented, so a whole-file anchor can never match a
       # multi-line PEM echoed one line at a time. Register each substantial
       # line individually as well — base64 payload lines are long and unique,
@@ -1090,7 +1090,7 @@ validate_input_configuration() {
       # validation must not turn redaction registration into an unbounded read.
       while IFS= read -r pem_line; do
         ((${#pem_line} >= 32)) && register_secret_value "$pem_line"
-      done < <(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 2>/dev/null)
+      done < <(head -c $((INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES + 1)) -- "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 2>/dev/null)
     fi
     [[ $OPENFLARE_GIT_VERIFY_PROBE == public || $OPENFLARE_GIT_VERIFY_PROBE == off ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_VERIFY_PROBE must be public or off'

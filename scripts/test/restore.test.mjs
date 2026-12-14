@@ -94,6 +94,19 @@ function paxLongFileEntry(name, content) {
   ])
 }
 
+// GNU tar uses an L header plus payload for long names. The fixture writes
+// that form explicitly so the validator cannot treat it as invisible metadata.
+function gnuLongFileEntry(name, content) {
+  const encodedName = Buffer.concat([Buffer.from(name), Buffer.alloc(1)])
+  const body = Buffer.from(content)
+  return Buffer.concat([
+    tarHeader({ name: '././@LongLink', type: 'L', size: encodedName.length }),
+    paddedTarBody(encodedName),
+    tarHeader({ name: name.slice(-99), type: '0', size: body.length }),
+    paddedTarBody(body),
+  ])
+}
+
 function backupBytesWithAppendedTarEntry(entryBytes) {
   const tar = gunzipSync(backupBytes())
   return gzipSync(
@@ -441,6 +454,55 @@ test('root members count against the member-table bound before normalization ski
   }
 })
 
+test('hidden pax extended headers count against the member-table bound', () => {
+  const f = fixture()
+  try {
+    // The fixture has 11 ordinary members. The appended file is the twelfth
+    // iterated member, but its pax extended header is a thirteenth raw tar
+    // member-table header even though Python consumes it internally.
+    const bytes = backupBytesWithAppendedTarEntry(paxLongFileEntry('state/pax-file', 'x'))
+    const sha = f.writeArchive(bytes)
+    const result = f.run([f.archive, '--sha256', sha], { OPENFLARE_RESTORE_MAX_MEMBERS: '12' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /more than 12 members/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('hidden GNU long-name headers count against the member-table bound', () => {
+  const f = fixture()
+  try {
+    const longName = `state/${'a'.repeat(120)}`
+    const bytes = backupBytesWithAppendedTarEntry(gnuLongFileEntry(longName, 'x'))
+    const sha = f.writeArchive(bytes)
+    const result = f.run([f.archive, '--sha256', sha], { OPENFLARE_RESTORE_MAX_MEMBERS: '12' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /more than 12 members/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('oversized pax metadata is rejected before tarfile materializes it', () => {
+  const f = fixture()
+  try {
+    const bytes = backupBytesWithAppendedTarEntry(
+      tarHeader({ name: 'PaxHeader', type: 'x', size: 1024 * 1024 + 1 })
+    )
+    const sha = f.writeArchive(bytes)
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /pax extended header metadata is 1048577 bytes/)
+    assert.match(result.stderr, /1048576-byte limit/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('raw member names are rejected even when normalization would collapse them', () => {
   const f = fixture()
   try {
@@ -491,13 +553,32 @@ for (const [name, value] of [
   })
 }
 
-test('the validator carries fixed wall-clock and member shape bounds', () => {
+test('an outer validator timeout is a validation failure before extraction', () => {
+  const f = fixture()
+  try {
+    const timeoutDouble = join(f.dir, 'bin', 'timeout')
+    writeFileSync(timeoutDouble, '#!/usr/bin/env bash\nexit 124\n')
+    chmodSync(timeoutDouble, 0o755)
+    const sha = f.writeArchive()
+    const result = f.run([f.archive, '--sha256', sha])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /validation exceeded the 120-second time limit/)
+    assert.equal(existsSync(f.configRoot), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('the validator carries fixed wall-clock, memory, and member shape bounds', () => {
   const source = readFileSync(join(root, 'scripts/install/lib/restorearchive.sh'), 'utf8')
   assert.match(source, /VALIDATION_TIMEOUT_SECONDS = 120/)
+  assert.match(source, /VALIDATION_MEMORY_LIMIT_BYTES = 1024 \* 1024 \* 1024/)
+  assert.match(source, /resource\.RLIMIT_AS/)
   assert.match(source, /python_cmd=\(timeout -k 5 130 python3\)/)
   assert.match(source, /setitimer\(signal\.ITIMER_REAL/)
   assert.match(source, /MAX_MEMBER_NAME_LENGTH = 1024/)
   assert.match(source, /MAX_MEMBER_PATH_DEPTH = 64/)
+  assert.match(source, /MAX_EXTENDED_HEADER_BYTES = 1024 \* 1024/)
 })
 
 function checksumPairFixture() {
