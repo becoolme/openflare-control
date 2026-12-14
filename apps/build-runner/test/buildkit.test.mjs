@@ -252,6 +252,11 @@ function executor(processes, options = {}) {
     resolveHost: async () => ['203.0.113.10'],
     redactor,
     registryClient: fakeRegistryClient().client,
+    sampleFilesystemSpace: async () => ({
+      freeBytes: 1024 * 1024 * 1024 * 1024,
+      freeInodes: null,
+      filesystems: 1,
+    }),
     ...options,
   })
 }
@@ -1988,6 +1993,123 @@ test('two builds for the same owner reuse the slot worker and keep its state', a
       assert.equal(dockerConfig.startsWith(cacheRoot), false)
       await assert.rejects(() => stat(dockerConfig))
     }
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
+test('a cache-mode build stops its worker when filesystem-accounted usage crosses the budget', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-fspace-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    workerIdleMs: 600_000,
+    leaseMs: 120_000,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
+  const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  const stateDir = join(cacheRoot, 'state', identity.storageId)
+  const slotName = buildCacheSlotContainerName(identity.owner, identity.storageId)
+  let workerStarted = false
+  let workerStopRequested = false
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'run' && args.includes(`--name=${slotName}`)) {
+      workerStarted = true
+    }
+    if (command === 'docker' && args[0] === 'rm' && args.includes(slotName) && workerStarted) {
+      workerStopRequested = true
+    }
+    if (command === 'buildctl' && args.includes('rawjson')) {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      if (workerStopRequested) {
+        return processResult({ code: 1, stderr: 'buildkit worker unavailable\n' })
+      }
+    }
+    return undefined
+  })
+  let samples = 0
+  const high = {
+    freeBytes: claim.limits.diskMb * 1024 * 1024 * 3,
+    freeInodes: null,
+    filesystems: 1,
+  }
+  const low = {
+    freeBytes: claim.limits.diskMb * 1024 * 1024 * 2 - 1,
+    freeInodes: null,
+    filesystems: 1,
+  }
+  const exec = executor(processes, {
+    cacheSlots: slots,
+    runnerCacheKey: RUNNER_CACHE_KEY,
+    filesystemMonitorIntervalMs: 1,
+    sampleFilesystemSpace: async () => {
+      samples += 1
+      return samples === 1 ? high : low
+    },
+  })
+  try {
+    await assert.rejects(
+      exec.execute(executeInput({ processes, workspace, claim })),
+      (error) =>
+        isRunnerError(error, 'BUILD_LIMIT_EXCEEDED') &&
+        /filesystem-accounted byte budget/.test(error.message)
+    )
+    assert.equal(workerStopRequested, true, 'the safety breach stops the writer')
+    assert.equal(
+      processes.calls.filter((call) => call.command === 'buildctl').length,
+      1,
+      'the push pass never starts after the first-pass breach'
+    )
+    assert.equal(
+      (await stat(stateDir)).isDirectory(),
+      true,
+      'the reusable cache state is preserved'
+    )
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
+test('a cache-mode build fails closed when cache filesystem headroom cannot be measured', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-fspace-error-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    workerIdleMs: 600_000,
+    leaseMs: 120_000,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const processes = fakeProcesses()
+  const exec = executor(processes, {
+    cacheSlots: slots,
+    runnerCacheKey: RUNNER_CACHE_KEY,
+    sampleFilesystemSpace: async () => {
+      throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' })
+    },
+  })
+  try {
+    await assert.rejects(
+      exec.execute(
+        executeInput({
+          processes,
+          workspace,
+          claim: buildClaim({ cachePolicy: { mode: 'per-project' } }),
+        })
+      ),
+      (error) =>
+        isRunnerError(error, 'BUILD_INFRASTRUCTURE_FAILED') &&
+        /filesystem usage could not be measured/.test(error.message)
+    )
+    assert.equal(
+      processes.calls.some((call) => call.command === 'buildctl'),
+      false,
+      'tenant-controlled build steps never start without a measurement'
+    )
   } finally {
     await slots.close().catch(() => {})
     await cleanup()

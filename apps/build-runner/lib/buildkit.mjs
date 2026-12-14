@@ -6,8 +6,12 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { BuildKitRawJsonProgressParser, formatBuildCacheSummaryLine } from 'openflare-build-cache'
 import {
   conciseText,
+  FileSystemSpaceWatcher,
+  fileSystemSpaceExceeded,
+  fileSystemSpaceUsageExceeded,
   hasControlCharacters,
   RunnerError,
+  sampleFileSystemSpace,
   SpawnProcessRunner,
 } from 'openflare-runner-core'
 import { claimCacheEnabled, deriveCacheIdentityForClaim } from './cacheIdentity.mjs'
@@ -898,6 +902,8 @@ export class BuildKitExecutor {
    *   runnerCacheKey?: Uint8Array | null,
    *   cacheAdmission?: { admitNewWrites(): boolean } | null,
    *   cacheMetrics?: import('openflare-build-cache').BuildCacheMetrics | null,
+   *   sampleFilesystemSpace?: typeof sampleFileSystemSpace,
+   *   filesystemMonitorIntervalMs?: number,
    *   logger?: { info(message: string): void, warn(message: string): void, error(message: string): void },
    * }} [options]
    */
@@ -915,6 +921,8 @@ export class BuildKitExecutor {
     this.runnerCacheKey = options.runnerCacheKey ?? null
     this.cacheAdmission = options.cacheAdmission ?? null
     this.cacheMetrics = options.cacheMetrics ?? null
+    this.sampleFilesystemSpace = options.sampleFilesystemSpace ?? sampleFileSystemSpace
+    this.filesystemMonitorIntervalMs = options.filesystemMonitorIntervalMs
     this.logger = options.logger ?? { info: () => {}, warn: () => {}, error: () => {} }
     if (this.cacheSlots !== null && this.runnerCacheKey === null) {
       throw new Error('BuildKitExecutor cache slots require the runner cache key')
@@ -1001,6 +1009,157 @@ export class BuildKitExecutor {
     if (this.cacheSlots === null || this.runnerCacheKey === null) return null
     if (!claimCacheEnabled(claim)) return null
     return deriveCacheIdentityForClaim(claim, this.runnerCacheKey, this.image)
+  }
+
+  /**
+   * Filesystem floors for one cache-enabled build. `diskMb` is the claim's
+   * per-build scratch budget. The same size is also enforced as allocation
+   * since the pre-build baseline (measured from its highest free-space
+   * watermark). Those filesystem-wide counters charge blocks held through
+   * unlinked open files, unlike a directory walk. They are conservative
+   * rather than perfect attribution: unrelated writes can
+   * fail the build closed, while the absolute floor still bounds host impact
+   * when unrelated frees move the counters in the other direction.
+   *
+   * @param {BuildClaim} claim
+   * @returns {import('openflare-runner-core').FileSystemSpaceLimits}
+   */
+  cacheFilesystemLimits(claim) {
+    return { minFreeBytes: claim.limits.diskMb * 1024 * 1024, minFreeInodes: null }
+  }
+
+  /**
+   * @param {BuildClaim} claim
+   * @returns {import('openflare-runner-core').FileSystemSpaceUsageLimits}
+   */
+  cacheFilesystemUsageLimits(claim) {
+    return { maxBytes: claim.limits.diskMb * 1024 * 1024, maxEntries: null }
+  }
+
+  /**
+   * @param {import('openflare-runner-core').FileSystemSpace} space
+   * @param {BuildClaim} claim
+   * @param {import('openflare-runner-core').FileSystemSpaceUsageTracker | null} usageTracker
+   * @returns {import('openflare-runner-core').FileSystemSpaceDimension | null}
+   */
+  cacheFilesystemBreach(space, claim, usageTracker) {
+    if (usageTracker !== null) {
+      const usageBreach = fileSystemSpaceUsageExceeded(
+        usageTracker.observe(space),
+        this.cacheFilesystemUsageLimits(claim)
+      )
+      if (usageBreach !== null) return usageBreach
+    }
+    return fileSystemSpaceExceeded(space, this.cacheFilesystemLimits(claim))
+  }
+
+  /**
+   * @param {import('openflare-runner-core').FileSystemSpaceDimension} dimension
+   * @param {BuildClaim} claim
+   * @returns {RunnerError}
+   */
+  cacheFilesystemFailure(dimension, claim) {
+    const usageDimension = dimension === 'filesystem-bytes' || dimension === 'filesystem-entries'
+    return new RunnerError(
+      'BUILD_LIMIT_EXCEEDED',
+      usageDimension
+        ? `build cache exceeded its filesystem-accounted ${dimension === 'filesystem-entries' ? 'entry' : 'byte'} budget; the build was stopped before it could fill the runner filesystem`
+        : 'build cache exhausted the runner filesystem safety margin; the build was stopped before it could fill the runner filesystem',
+      {
+        step: 'build',
+        metadata: {
+          cacheFilesystemBudget: {
+            dimension,
+            minFreeBytes: this.cacheFilesystemLimits(claim).minFreeBytes,
+          },
+        },
+      }
+    )
+  }
+
+  /**
+   * Measure cache filesystem headroom as part of the enforcement boundary.
+   * Unsupported or unreadable counters fail closed rather than silently
+   * re-enabling the directory-accounting blind spot.
+   *
+   * @param {string} stateDir
+   * @returns {Promise<import('openflare-runner-core').FileSystemSpace>}
+   */
+  async measureCacheFilesystemSpace(stateDir) {
+    try {
+      return await this.sampleFilesystemSpace([stateDir])
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build cache filesystem usage could not be measured',
+        { cause, step: 'build' }
+      )
+    }
+  }
+
+  /**
+   * @param {string} stateDir
+   * @param {BuildClaim} claim
+   * @param {import('openflare-runner-core').FileSystemSpaceUsageTracker | null} [usageTracker]
+   * @returns {Promise<import('openflare-runner-core').FileSystemSpace>}
+   */
+  async assertCacheFilesystemSpace(stateDir, claim, usageTracker = null) {
+    const space = await this.measureCacheFilesystemSpace(stateDir)
+    /** @type {import('openflare-runner-core').FileSystemSpaceDimension | null} */
+    let breach
+    try {
+      breach = this.cacheFilesystemBreach(space, claim, usageTracker)
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build cache filesystem usage could not be measured',
+        { cause, step: 'build' }
+      )
+    }
+    if (breach !== null) throw this.cacheFilesystemFailure(breach, claim)
+    return space
+  }
+
+  /**
+   * Poll cache filesystem headroom while tenant-controlled build steps can
+   * write through the owner's state mount. A breach stops the worker through
+   * the slot manager (preserving the state directory), which closes the open
+   * files that made the allocation invisible to a directory walk.
+   *
+   * @param {import('./cacheSlots.mjs').BuildCacheSlotHandle} slotHandle
+   * @param {BuildClaim} claim
+   * @param {import('openflare-runner-core').FileSystemSpace} baseline
+   * @returns {FileSystemSpaceWatcher}
+   */
+  startCacheFilesystemWatcher(slotHandle, claim, baseline) {
+    return new FileSystemSpaceWatcher({
+      roots: [slotHandle.stateDir],
+      limits: this.cacheFilesystemLimits(claim),
+      baseline,
+      usageLimits: this.cacheFilesystemUsageLimits(claim),
+      intervalMs: this.filesystemMonitorIntervalMs,
+      sample: this.sampleFilesystemSpace,
+      onExceeded: async () => {
+        if (this.cacheSlots !== null) await this.cacheSlots.stopWorkerForBuild(slotHandle)
+      },
+    }).start()
+  }
+
+  /**
+   * @param {{ breach: import('openflare-runner-core').FileSystemSpaceDimension | null, measurementError: unknown }} watch
+   * @param {BuildClaim} claim
+   * @returns {RunnerError | null}
+   */
+  cacheFilesystemWatchFailure(watch, claim) {
+    if (watch.breach !== null) return this.cacheFilesystemFailure(watch.breach, claim)
+    if (watch.measurementError !== null && watch.measurementError !== undefined) {
+      return new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'build cache filesystem usage could not be measured',
+        { cause: watch.measurementError, step: 'build' }
+      )
+    }
+    return null
   }
 
   /**
@@ -2005,6 +2164,10 @@ export class BuildKitExecutor {
     const cleanupFailures = []
     /** @type {import('./cacheSlots.mjs').BuildCacheSlotHandle | null} */
     let slotHandle = null
+    /** @type {FileSystemSpaceWatcher | null} */
+    let cacheFilesystemWatcher = null
+    /** @type {import('openflare-runner-core').FileSystemSpaceUsageTracker | null} */
+    let cacheFilesystemUsageTracker = null
 
     try {
       input.assertActive('build')
@@ -2241,6 +2404,16 @@ export class BuildKitExecutor {
         daemonContainerName = containerName
       }
 
+      if (slotHandle !== null) {
+        // Cache mode replaced the kernel-sized tmpfs with a persistent bind
+        // mount, so diskMb no longer has a hard mount enforcement boundary.
+        // Prove headroom before tenant steps run, then keep polling it while
+        // they can write through BuildKit's state mount.
+        const baseline = await this.assertCacheFilesystemSpace(slotHandle.stateDir, claim)
+        cacheFilesystemWatcher = this.startCacheFilesystemWatcher(slotHandle, claim, baseline)
+        cacheFilesystemUsageTracker = cacheFilesystemWatcher.usageTracker
+      }
+
       const shared = {
         claim,
         repoDir: workspace.repoDir,
@@ -2271,6 +2444,16 @@ export class BuildKitExecutor {
           cause,
           step: 'build',
         })
+      }
+      if (cacheFilesystemWatcher !== null) {
+        const limit = this.cacheFilesystemWatchFailure(
+          {
+            breach: cacheFilesystemWatcher.breach,
+            measurementError: cacheFilesystemWatcher.measurementError,
+          },
+          claim
+        )
+        if (limit !== null) throw limit
       }
       const { stats: cacheStats, logOutput: buildLogOutput } = this.rawJsonBuildLog(
         buildResult,
@@ -2324,6 +2507,27 @@ export class BuildKitExecutor {
         })
       }
       await input.recordOutput('push', pushResult)
+      if (cacheFilesystemWatcher !== null) {
+        const live = this.cacheFilesystemWatchFailure(
+          {
+            breach: cacheFilesystemWatcher.breach,
+            measurementError: cacheFilesystemWatcher.measurementError,
+          },
+          claim
+        )
+        if (live !== null) throw live
+        const watch = await cacheFilesystemWatcher.stop()
+        cacheFilesystemWatcher = null
+        const terminal = this.cacheFilesystemWatchFailure(watch, claim)
+        if (terminal !== null) throw terminal
+        if (slotHandle !== null) {
+          await this.assertCacheFilesystemSpace(
+            slotHandle.stateDir,
+            claim,
+            cacheFilesystemUsageTracker
+          )
+        }
+      }
       this.assertBuildctlOutcome(pushResult, 'push', 'buildctl push')
       this.remainingMs(deadline)
 
@@ -2369,6 +2573,18 @@ export class BuildKitExecutor {
           'build exceeded the configured wall-clock timeout',
           { step: primaryError.step ?? 'build' }
         )
+      }
+    } finally {
+      if (cacheFilesystemWatcher !== null) {
+        const watch = await cacheFilesystemWatcher.stop()
+        cacheFilesystemWatcher = null
+        const limit = this.cacheFilesystemWatchFailure(watch, claim)
+        // A stopped worker often makes buildctl fail as an ordinary build or
+        // infrastructure error. The safety measurement is the primary fact:
+        // it must win over that secondary symptom, and even over a nonzero
+        // tenant build result, because the runner can no longer prove the
+        // write stayed within the host-safety boundary.
+        if (limit !== null) primaryError = limit
       }
     }
 

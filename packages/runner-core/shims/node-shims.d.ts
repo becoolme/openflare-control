@@ -37,6 +37,16 @@ declare module 'node:fs/promises' {
     uid: number
     mode: number
     size: number
+    dev: number
+  }>
+  export function statfs(path: string): Promise<{
+    bsize: number
+    frsize: number
+    blocks: number
+    bfree: number
+    bavail: number
+    files: number
+    ffree: number
   }>
   export function mkdir(
     path: string,

@@ -941,6 +941,34 @@ export class BuildCacheSlotManager {
   }
 
   /**
+   * Stop the worker attached to one live build without deleting its cache
+   * state. Safety stops use the same serialized worker reference as a reset
+   * so the slot never points at a container that has already been removed;
+   * the next acquire simply starts a fresh worker on the preserved state.
+   *
+   * @param {BuildCacheSlotHandle} handle
+   * @returns {Promise<boolean>} true when a running worker was stopped
+   */
+  async stopWorkerForBuild(handle) {
+    const storageId = validateBuildCacheStorageId(handle.storageId)
+    const ownerKey = buildCacheOwnerKey(handle.owner)
+    const slot = this.slots.get(ownerKey)
+    if (!slot || slot.storageId !== storageId || slot.worker === null) return false
+    this.cancelIdleTimer(slot)
+    const layout = await this.layout()
+    await this.stopWorkerForReset(slot, {
+      owner: handle.owner,
+      ownerKey,
+      storageId,
+      cacheRoot: this.cacheRoot,
+      stateDir: join(layout.stateDir, storageId),
+      metadataPath: join(layout.metaDir, `${storageId}.json`),
+      workDir: handle.workDir,
+    })
+    return true
+  }
+
+  /**
    * Stop a running worker before its state is reset. Unlike the best-effort
    * idle stop this is fail-closed: deleting a state directory while its
    * BuildKit process still has it mounted would not be a cold cache, it

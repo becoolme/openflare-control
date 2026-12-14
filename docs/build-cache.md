@@ -522,6 +522,16 @@ misconfiguration from allowing unbounded growth.
 - Sizes are refreshed at the end of every build and during each eviction pass.
 - Traversal is bounded by time and entry count. If a directory cannot be
   measured, it is treated as eviction-eligible and is never assumed to be small.
+- Directory sizes are necessarily retrospective and cannot see space held only
+  through an open unlinked file. While a cache-enabled build runs, the runner
+  therefore also samples filesystem free space beneath the state mount. It
+  enforces both high-watermark allocation since the pre-build baseline, up to
+  the claim's `diskMb` budget, and that budget as minimum free-space headroom.
+  Crossing either boundary stops the owner worker, fails the build with
+  `BUILD_LIMIT_EXCEEDED`, and preserves the cache state. Filesystem counters
+  are shared rather than per-job, so unrelated writes during the same window
+  can fail a build closed; that conservative behaviour is deliberate because
+  the alternative is missing writes a directory walk cannot see.
 - Where the host provides a filesystem project quota for the cache root, that
   quota is the hard backstop; eviction keeps usage below the normal cap.
 

@@ -239,6 +239,11 @@ test('executor hands both bind-mount sources to the build uid before docker run'
     chown: async (path, uid, gid) => {
       order.push(`chown ${path} ${uid}:${gid}`)
     },
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes * 3,
+      freeInodes: resources.workspaceLimitEntries * 3,
+      filesystems: 1,
+    }),
   })
   await executor.execute({
     job: testJob(),
@@ -318,6 +323,108 @@ test('executor refuses to start a container whose workspace has too many entries
   assert.equal(runner.calls.length, 0)
 })
 
+test('executor rejects hidden workspace growth that only filesystem counters can see', async () => {
+  let samples = 0
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 60_000,
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => {
+      samples += 1
+      return samples <= 2
+        ? {
+            freeBytes: resources.workspaceLimitBytes * 3,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+        : {
+            freeBytes: resources.workspaceLimitBytes * 2 - 1,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED' &&
+      /filesystem-accounted byte budget/.test(error.message)
+  )
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'network', 'run', 'rm', 'network'],
+    'cleanup still runs after the final accounting rejects the build'
+  )
+})
+
+test('executor kills a running build when filesystem counters cross the budget', async () => {
+  let samples = 0
+  const runner = fakeDockerRunner({
+    onRun: () => new Promise((resolve) => setTimeout(resolve, 40)),
+    runResult: { code: 137, signal: 'SIGKILL' },
+  })
+  const executor = executorWith(runner, new Redactor(), {
+    workspaceMonitorIntervalMs: 1,
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => {
+      samples += 1
+      return samples <= 2
+        ? {
+            freeBytes: resources.workspaceLimitBytes * 3,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+        : {
+            freeBytes: resources.workspaceLimitBytes * 2 - 1,
+            freeInodes: resources.workspaceLimitEntries * 3,
+            filesystems: 1,
+          }
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) => error instanceof Error && /** @type {any} */ (error).code === 'BUILD_LIMIT_EXCEEDED'
+  )
+  const kill = runner.calls.find((call) => call.args[0] === 'kill')
+  assert.ok(kill, 'the untrusted container is killed on a filesystem-counter breach')
+  assert.equal(kill.args[1], `ofgb-${testDeploymentId}`)
+})
+
+test('executor fails closed when filesystem usage cannot be measured', async () => {
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    sampleFilesystem: async () => {
+      throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' })
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /filesystem usage could not be measured/.test(error.message)
+  )
+  assert.equal(
+    runner.calls.some((call) => call.args[0] === 'run'),
+    false,
+    'the untrusted container never starts without a filesystem measurement'
+  )
+  assert.equal(runner.calls.length, 0, 'no docker resource is created without a measurement')
+})
+
 test('executor kills a running build once the workspace crosses the byte budget', async () => {
   let measured = 0
   const runner = fakeDockerRunner({
@@ -328,7 +435,7 @@ test('executor kills a running build once the workspace crosses the byte budget'
     workspaceMonitorIntervalMs: 1,
     measureWorkspace: async () => {
       measured += 1
-      return measured === 1
+      return measured <= 2
         ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
         : { bytes: resources.workspaceLimitBytes + 1, entries: 10, exceeded: 'bytes' }
     },
@@ -358,7 +465,7 @@ test('executor rejects a finished build that exceeded its budget between samples
     workspaceMonitorIntervalMs: 60_000,
     measureWorkspace: async () => {
       measured += 1
-      return measured === 1
+      return measured <= 2
         ? { bytes: 0, entries: 0, exceeded: /** @type {null} */ (null) }
         : { bytes: 1024, entries: 20_000, exceeded: 'entries' }
     },
@@ -467,6 +574,11 @@ function executorWith(processRunner, redactor = new Redactor(), extra = {}) {
     redactor,
     hostEnv: { PATH: '/usr/bin', PLANE_ADMIN_TOKEN: 'must-not-inherit' },
     chown: async () => {},
+    sampleFilesystem: async () => ({
+      freeBytes: resources.workspaceLimitBytes * 3,
+      freeInodes: resources.workspaceLimitEntries * 3,
+      filesystems: 1,
+    }),
     ...extra,
   })
 }
