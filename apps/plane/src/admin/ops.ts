@@ -222,8 +222,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     // when the pool can least afford it — so the interval doubles from
     // 100ms to a 500ms cap. A client disconnect (deploy, load-balancer
     // timeout) aborts the sleep immediately instead of burning queries
-    // until the deadline; the last known state is returned to a gone
-    // client and no further DB queries run.
+    // until the deadline; the loop exits after at most one more lookup.
     let delayMs = 100
     for (;;) {
       const found = await findOp(deps, cell, id)

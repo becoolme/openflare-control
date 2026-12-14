@@ -335,7 +335,8 @@ export async function syncR2PublicAccess(
         'select public_access from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
         [bucket.bucket_name, cell]
       )
-      const publicAccess = freshBucket ? freshBucket.public_access === true : bucket.public_access
+      if (!freshBucket) throw new OfControlError(404, 'R2 bucket not found')
+      const publicAccess = freshBucket.public_access === true
       const { rows: domainTableRows } = await client.query(
         'select hostname from plane_r2_bucket_domains where bucket_name=$1 order by hostname',
         [bucket.bucket_name]
