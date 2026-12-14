@@ -21,9 +21,19 @@ verifies both checksums, copies them over SSH, and runs one of three modes:
 1. A dedicated host (currently `colo001`) on **Ubuntu 24.04**. The old CentOS
    7 image is unsupported; the workflow fails closed on a different OS.
 2. A GitHub **Environment** named `real-install` with required reviewers.
-   The `install` mode is destructive; the environment approval is the
-   primary human gate.
-3. Repository/environment secrets:
+   In the environment settings, set **Deployment branches and tags** to
+   _Selected branches and tags_ with exactly one branch rule, `main`. The
+   `install` mode is destructive; the environment approval is the primary human
+   gate. Together with environment-only secrets, the branch policy is the
+   protection a workflow edited on another branch cannot drop without losing
+   access to the secrets. The workflow itself is also main-only and re-verifies
+   that the dispatcher is an `admin`/`maintain` collaborator before checkout or
+   secret use.
+3. Store these four values as **environment secrets** on `real-install`,
+   **not repository secrets**. Add them to the environment first, then delete any
+   repository-level copies (in that order, so the credential exists somewhere
+   at all times). A repository-level copy would remain available to a branch
+   workflow revision that removed the `environment` reference.
 
 | Secret                     | Meaning                                    |
 | -------------------------- | ------------------------------------------ |
@@ -53,7 +63,8 @@ redacting secrets from its own output.
 
 ## Running it
 
-Use **Actions → Real-machine installer verification → Run workflow**:
+Use **Actions → Real-machine installer verification → Run workflow** from
+`main` (a dispatch attempted from another ref is refused before checkout):
 
 ```text
 release_tag:        v0.14.1
