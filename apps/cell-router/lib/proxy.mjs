@@ -393,7 +393,7 @@ export function createHttpHandler({
      * @param {boolean} staleRetried whether this endpoint was already retried
      *   after a stale pooled socket
      */
-    const attempt = (index, staleRetried = false) => {
+    const attemptConnect = (index, staleRetried = false) => {
       const { host, port } = endpoints[index]
       let connected = false
       /** @type {ReturnType<typeof setTimeout> | null} */
@@ -482,6 +482,24 @@ export function createHttpHandler({
         if (!piped) req.resume()
       })
       if (replayable) upstream.end()
+    }
+    // Endpoint objects normally come from a strictly validated route index.
+    // Still contain a synchronous connect-construction throw here: failover
+    // and hold retries call this function from emitter/timer callbacks, where
+    // an uncaught throw would kill the shared router process.
+    const attempt = (index, staleRetried = false) => {
+      try {
+        attemptConnect(index, staleRetried)
+      } catch {
+        if (res.writableEnded || res.destroyed) return
+        if (index + 1 < endpoints.length) {
+          attempt(index + 1)
+          return
+        }
+        session.end()
+        writeError(res, 502, 'cell-router: upstream endpoint is unusable\n')
+        if (!piped) req.resume()
+      }
     }
     attempt(0)
   }
@@ -621,7 +639,7 @@ export function createUpgradeHandler({
       )
     }
     /** @param {number} index */
-    const connect = (index) => {
+    const connectOnce = (index) => {
       const { host: upHost, port } = endpoints[index]
       const upstream = net.connect({ host: upHost, port })
       current = upstream
@@ -666,6 +684,24 @@ export function createUpgradeHandler({
       upstream.once('close', () => {
         if (connected) socket.destroy()
       })
+    }
+    // Same containment as the HTTP failover path: net.connect throws
+    // synchronously for a malformed endpoint port, and this function can run
+    // inside an upstream error callback or a hold timer.
+    const connect = (index) => {
+      try {
+        connectOnce(index)
+      } catch {
+        if (socket.destroyed) return
+        if (index + 1 < endpoints.length) {
+          connect(index + 1)
+          return
+        }
+        session.end()
+        socket.end(
+          'HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: upstream websocket endpoint is unusable\n'
+        )
+      }
     }
     connect(0)
   }
