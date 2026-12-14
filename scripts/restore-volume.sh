@@ -32,7 +32,7 @@
 #     which downgrades the check to corruption-only;
 #   * the archive must be age-encrypted (volume backups always are);
 #   * prepare never writes the target volume — it extracts into a volume
-#     labelled `openflare.restore.of=<target>`;
+#     labelled `openflare.restore.of=<target docker volume>`;
 #   * apply needs a plan written by prepare, the target must exist and have no
 #     running container using it, and the staged volume must still exist;
 #   * only one apply per volume can run at a time (an atomic lock directory);
@@ -331,10 +331,10 @@ prepare() {
   [ -f "$IDENTITY" ] && [ -r "$IDENTITY" ] || die "identity file not readable: $IDENTITY"
   resolve_target_volume
 
-  local target_key="${VOLUME_ID:-$TARGET_VOLUME}"
-  local stage="openflare-restore-$(safe_name "$target_key")-$(date +%s)-$$"
+  local stage_key="${VOLUME_ID:-$TARGET_VOLUME}"
+  local stage="openflare-restore-$(safe_name "$stage_key")-$(date +%s)-$$"
   docker volume create \
-    --label "openflare.restore.of=${target_key}" \
+    --label "openflare.restore.of=${TARGET_VOLUME}" \
     --label "openflare.restore.created=$(date +%s)" \
     --label "openflare.restore.sha256=${EXPECTED_SHA256}" \
     "$stage" >/dev/null
@@ -438,12 +438,14 @@ apply() {
     || die 'python3 is required to parse a restore plan before modifying a live volume'
   assert_plan_file_trusted
   [ "$(plan_field version)" = 1 ] || die 'unsupported restore plan version'
-  local sha target stage validation volume_id
+  local sha target stage validation volume_id volume_id_status
   sha="$(plan_field sha256)"
   target="$(plan_field dockerVolume)"
   stage="$(plan_field stageVolume)"
   validation="$(plan_field validation)"
-  volume_id="$(plan_field volumeId || true)"
+  volume_id_status=0
+  volume_id="$(plan_field volumeId)" || volume_id_status=$?
+  [ "$volume_id_status" -ne 1 ] || die 'refusing to apply a plan with an invalid volumeId'
   printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$' || die 'plan has no valid archive sha256'
   [ -n "$target" ] || die 'plan names no target docker volume'
   [ -n "$stage" ] || die 'plan names no staging volume'
@@ -473,7 +475,7 @@ apply() {
   local stage_sha stage_of expect_of
   stage_sha=$(docker volume inspect -f '{{index .Labels "openflare.restore.sha256"}}' "$stage" 2>/dev/null || true)
   stage_of=$(docker volume inspect -f '{{index .Labels "openflare.restore.of"}}' "$stage" 2>/dev/null || true)
-  expect_of="${volume_id:-$target}"
+  expect_of="$target"
   [ "$stage_sha" = "$sha" ] \
     || die "staging volume ${stage} does not carry the plan's archive sha256 label — it was not staged by prepare for this plan; refusing to apply"
   [ "$stage_of" = "$expect_of" ] \
