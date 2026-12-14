@@ -434,22 +434,34 @@ export function retentionTruncatedPoints(
 
 /**
  * One pass at a time per process. The scheduled sweeper and the manual prune
- * endpoint share it: a manual prune issued while a sweep is running joins the
- * pass in flight (and reports its result) instead of starting a second
- * concurrent copy, so the unbounded pre-budget deletes and the batched passes
- * never compete for the same rows and locks. Callers that arrive after the
- * pass settled start a fresh one.
+ * endpoint share it, so the unbounded pre-budget deletes and the batched
+ * passes never compete for the same rows and locks. A caller whose `key`
+ * (the effective retention config) matches the pass in flight joins it and
+ * reports its result. A caller with a different key waits for that pass to
+ * settle and then runs its own, so a manual prune with tighter windows is
+ * never silently answered with the scheduled sweep's report. Callers that
+ * arrive after the pass settled start a fresh one.
  */
-export function createSingleFlightPass(): <T>(pass: () => Promise<T>) => Promise<T> {
-  let running: Promise<unknown> | null = null
-  return <T>(pass: () => Promise<T>): Promise<T> => {
-    if (running) return running as Promise<T>
-    const started = Promise.resolve().then(pass)
-    running = started
-    return started.finally(() => {
-      if (running === started) running = null
-    })
+export function createSingleFlightPass(): <T>(key: string, pass: () => Promise<T>) => Promise<T> {
+  let running: { key: string; settled: Promise<unknown> } | null = null
+  const run = <T>(key: string, pass: () => Promise<T>): Promise<T> => {
+    const current = running
+    if (current) {
+      if (current.key === key) return current.settled as Promise<T>
+      const ignore = (): void => undefined
+      return current.settled.then(ignore, ignore).then(() => run(key, pass))
+    }
+    const entry: { key: string; settled: Promise<unknown> } = { key, settled: Promise.resolve() }
+    const settled = Promise.resolve()
+      .then(pass)
+      .finally(() => {
+        if (running === entry) running = null
+      })
+    entry.settled = settled
+    running = entry
+    return settled
   }
+  return run
 }
 
 const runRetentionPass = createSingleFlightPass()
@@ -470,7 +482,7 @@ export async function pruneRetention(
     buildImages?: BuildImageGcDeps
   } = {}
 ): Promise<RetentionReport> {
-  return runRetentionPass(() =>
+  return runRetentionPass(JSON.stringify(cfg), () =>
     pruneRetentionPass(
       pool,
       store,
