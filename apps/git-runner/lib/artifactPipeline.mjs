@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
-import { dirname, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import {
   assertVerifySummaryMatchesManifest,
   MAX_MANIFEST_BYTES,
@@ -14,6 +14,7 @@ import {
   UnimplementedBoundaryError,
   maskBuildOutput,
 } from 'openflare-runner-core'
+import { resolveContainedArtifactRoot } from './artifactRoot.mjs'
 /**
  * Artifact/deploy boundary contract. This object is the only place allowed to
  * interpret artifact bytes or use plane deployment credentials for artifact
@@ -132,44 +133,6 @@ export function verifierEnvironment(homeDir, hostEnv = {}) {
 }
 
 /**
- * Resolve `artifactDir` to its real path, proving the artifact root itself is
- * a genuine directory contained under its parent workspace mount. The build
- * container share-controls the mount: it can replace the nested `artifact`
- * directory with a symlink, and every trusted read downstream — the verifier
- * binary, the manifest parse, the payload uploads — would follow it outside
- * the job workspace. The lstat rejects a symlinked root outright; the
- * realpath prefix check is the defense-in-depth half for symlinked path
- * components above it.
- *
- * @param {string} artifactDir job artifact root (`<artifact mount>/artifact`)
- */
-async function containedArtifactRoot(artifactDir) {
-  /** @type {{ isDirectory(): boolean, isSymbolicLink(): boolean }} */
-  let info
-  try {
-    info = /** @type {never} */ (await lstat(artifactDir))
-  } catch (cause) {
-    throw new RunnerError('ARTIFACT_ROOT_INVALID', 'artifact directory is missing', {
-      step: 'artifact',
-      cause,
-    })
-  }
-  if (info.isSymbolicLink() || !info.isDirectory()) {
-    throw new RunnerError('ARTIFACT_ROOT_INVALID', 'artifact directory is not a real directory', {
-      step: 'artifact',
-    })
-  }
-  const real = await realpath(artifactDir)
-  const parent = await realpath(dirname(artifactDir))
-  if (real !== parent && !real.startsWith(parent + sep)) {
-    throw new RunnerError('ARTIFACT_ROOT_INVALID', 'artifact directory escapes its job workspace', {
-      step: 'artifact',
-    })
-  }
-  return real
-}
-
-/**
  * Read one manifest-declared payload file and re-verify its exact digest and
  * size against the validated manifest. The trusted verifier already scanned
  * the tree; this re-check binds the uploaded bytes to the attested digest at
@@ -195,7 +158,8 @@ export async function readVerifiedPayload(
       step: 'upload',
     })
   }
-  const fullPath = join(artifactDir, safe)
+  const realRoot = await resolveContainedArtifactRoot(artifactDir, { step: 'upload' })
+  const fullPath = join(realRoot, safe)
   /** @type {{ isFile(): boolean, isSymbolicLink(): boolean, size: number }} */
   let info
   try {
@@ -215,7 +179,6 @@ export async function readVerifiedPayload(
   // directory inside the artifact tree would still resolve the payload
   // outside the job workspace, publishing bytes the tenant never built.
   const realPayload = await realpath(fullPath)
-  const realRoot = await realpath(artifactDir)
   if (!realPayload.startsWith(realRoot + sep)) {
     throw new RunnerError(
       'ARTIFACT_PAYLOAD_INVALID',
@@ -520,9 +483,9 @@ export class GitArtifactPipeline {
     const { job, artifactDir, signal } = input
     const homeDir = input.homeDir ?? artifactDir
     throwIfAborted(signal, 'ARTIFACT_VALIDATE_CANCELED', 'artifact')
-    await containedArtifactRoot(artifactDir)
+    const artifactRoot = await resolveContainedArtifactRoot(artifactDir, { step: 'artifact' })
     const summary = await this.executeVerifier(
-      artifactDir,
+      artifactRoot,
       homeDir,
       signal,
       input.recordOutput,
@@ -533,7 +496,7 @@ export class GitArtifactPipeline {
     /** @type {unknown} */
     let decoded
     try {
-      const manifestPath = join(artifactDir, 'manifest.json')
+      const manifestPath = join(artifactRoot, 'manifest.json')
       const info = await lstat(manifestPath)
       if (info.isSymbolicLink() || !info.isFile()) {
         throw new RunnerError('ARTIFACT_MANIFEST_INVALID', 'manifest.json is not a regular file', {
@@ -613,6 +576,7 @@ export class GitArtifactPipeline {
     const { job, artifactDir, validated, signal } = input
     const manifest = validated.manifest
     throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
+    const artifactRoot = await resolveContainedArtifactRoot(artifactDir, { step: 'upload' })
 
     /** @type {Record<string, unknown>} */
     let resolution
@@ -635,7 +599,7 @@ export class GitArtifactPipeline {
 
     throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
     const bundleBytes = await readVerifiedPayload(
-      artifactDir,
+      artifactRoot,
       manifest.bundle.path,
       manifest.bundle.sha256,
       manifest.bundle.size,
@@ -653,7 +617,7 @@ export class GitArtifactPipeline {
       for (const object of manifest.assets.objects) {
         throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
         const objectBytes = await readVerifiedPayload(
-          artifactDir,
+          artifactRoot,
           object.path,
           object.sha256,
           object.size,
@@ -674,7 +638,7 @@ export class GitArtifactPipeline {
       }
       throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
       const manifestPayload = await readVerifiedPayload(
-        artifactDir,
+        artifactRoot,
         manifest.assets.manifest.path,
         manifest.assets.manifest.sha256,
         manifest.assets.manifest.size,

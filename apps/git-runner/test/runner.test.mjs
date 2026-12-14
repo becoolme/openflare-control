@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { UnimplementedArtifactPipeline } from '../lib/artifactPipeline.mjs'
 import { RunnerError, Redactor } from 'openflare-runner-core'
 import { GitHubProvider } from '../lib/providers/github.mjs'
@@ -115,13 +118,21 @@ function workspaceMock() {
     /** @param {string} deploymentId */
     async create(deploymentId) {
       state.created += 1
+      const rootDir = await mkdtemp(join(tmpdir(), `ofgit-${deploymentId}-`))
+      const repoDir = join(rootDir, 'repo')
+      const artifactDir = join(rootDir, 'artifact')
+      const homeDir = join(rootDir, 'home')
+      await mkdir(repoDir)
+      await mkdir(join(artifactDir, 'artifact'), { recursive: true })
+      await mkdir(homeDir)
       return {
-        rootDir: `/tmp/ofgit/${deploymentId}`,
-        repoDir: `/tmp/ofgit/${deploymentId}/repo`,
-        artifactDir: `/tmp/ofgit/${deploymentId}/artifact`,
-        homeDir: `/tmp/ofgit/${deploymentId}/home`,
+        rootDir,
+        repoDir,
+        artifactDir,
+        homeDir,
         async cleanup() {
           state.cleaned += 1
+          await rm(rootDir, { recursive: true, force: true })
         },
       }
     },
@@ -245,6 +256,67 @@ test('successful execution claims once, transitions in order, completes with dep
     fixture.github.calls.some((call) => call.type === 'status'),
     false
   )
+})
+
+test('runner rejects a symlinked artifact mount before validation or upload', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ofgit-runner-artifact-root-'))
+  try {
+    const outsideMount = join(root, 'outside-mount')
+    await mkdir(join(outsideMount, 'artifact'), { recursive: true })
+    const artifactMount = join(root, 'artifact-mount')
+    await symlink(outsideMount, artifactMount)
+    let validateCalls = 0
+    const workspace = {
+      state: { created: 0, cleaned: 0 },
+      /** @param {string} _deploymentId */
+      async create(_deploymentId) {
+        void _deploymentId
+        this.state.created += 1
+        return {
+          rootDir: root,
+          repoDir: join(root, 'repo'),
+          artifactDir: artifactMount,
+          homeDir: join(root, 'home'),
+          async cleanup() {
+            workspace.state.cleaned += 1
+          },
+        }
+      },
+    }
+    const fixture = serviceFixture({
+      plane: planeMock({ claim: testJob() }),
+      workspace,
+      artifactPipeline: {
+        async validateArtifact() {
+          validateCalls += 1
+          return { validated: true }
+        },
+        async uploadArtifact() {
+          return { uploaded: true }
+        },
+        async deployArtifact() {
+          return {
+            versionId: 'version-1',
+            artifactDigest: sha256Hex(),
+            planeRevision: 42,
+          }
+        },
+        async verifyDeployment() {
+          return { probe: 'ok' }
+        },
+      },
+    })
+    const result = await fixture.service.runOnce()
+    assert.equal(result.outcome, 'failed')
+    assert.equal(result.errorCode, 'ARTIFACT_ROOT_INVALID')
+    assert.equal(validateCalls, 0)
+    const failure = fixture.plane.calls.find((call) => call.type === 'fail')
+    const failureBody = /** @type {Record<string, unknown>} */ (failure?.failure)
+    assert.equal(failureBody.errorCode, 'ARTIFACT_ROOT_INVALID')
+    assert.equal(workspace.state.cleaned, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('artifact validation receives the build environment so its failure text can mask build secrets', async () => {

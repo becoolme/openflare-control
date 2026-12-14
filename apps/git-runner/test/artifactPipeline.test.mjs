@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_MANIFEST_BYTES } from '../lib/artifact.mjs'
@@ -184,7 +184,13 @@ test('validateArtifact executes the trusted verifier with exact argv and a crede
     assert.equal(proc.calls.length, 1)
     const call = proc.calls[0]
     assert.equal(call?.command, '/usr/local/bin/of')
-    assert.deepEqual(call?.args, ['artifact', 'verify', '--json', '--', dirs.artifactDir])
+    assert.deepEqual(call?.args, [
+      'artifact',
+      'verify',
+      '--json',
+      '--',
+      await realpath(dirs.artifactDir),
+    ])
     const env = /** @type {Record<string, string>} */ (call?.options.env)
     assert.deepEqual(Object.keys(env).sort(), ['CI', 'HOME', 'NO_COLOR', 'PATH', 'TMPDIR'])
     assert.equal(env.HOME, dirs.homeDir)
@@ -230,6 +236,101 @@ test('validateArtifact rejects a symlinked artifact root before invoking the ver
     )
     // The trusted verifier binary never ran on the attacker-shaped path.
     assert.equal(proc.calls.length, 0)
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('validateArtifact rejects an artifact root beneath a symlinked workspace mount', async () => {
+  const dirs = await makeDirs()
+  try {
+    const outsideMount = join(dirs.root, 'outside-mount')
+    const outsideArtifact = join(outsideMount, 'artifact')
+    await mkdir(outsideArtifact, { recursive: true })
+    const fixture = await writeArtifactFixture(outsideArtifact)
+    const mountLink = join(dirs.root, 'artifact-mount')
+    await symlink(outsideMount, mountLink)
+    const proc = processRunnerMock(verifySuccess(fixture.summary))
+    const pipeline = new GitArtifactPipeline({
+      planeClient: /** @type {never} */ (planePipelineMock()),
+      runnerId: 'runner-test',
+      ofBinary: '/usr/local/bin/of',
+      processRunner: /** @type {never} */ (proc),
+      statFile: /** @type {never} */ (executableStat),
+      hostEnv: {},
+    })
+    await assert.rejects(
+      pipeline.validateArtifact({
+        job: /** @type {never} */ (testJob()),
+        artifactDir: join(mountLink, 'artifact'),
+        homeDir: dirs.homeDir,
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_ROOT_INVALID')
+        return true
+      }
+    )
+    assert.equal(proc.calls.length, 0)
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('uploadArtifact revalidates the artifact root before resolving resources', async () => {
+  const dirs = await makeDirs()
+  try {
+    const fixture = await writeArtifactFixture(dirs.artifactDir)
+    const plane = planePipelineMock()
+    const pipeline = new GitArtifactPipeline({
+      planeClient: /** @type {never} */ (plane),
+      runnerId: 'runner-test',
+      ofBinary: '/usr/local/bin/of',
+      processRunner: /** @type {never} */ (processRunnerMock(verifySuccess(fixture.summary))),
+      statFile: /** @type {never} */ (executableStat),
+    })
+    const validated = await pipeline.validateArtifact({
+      job: /** @type {never} */ (testJob()),
+      artifactDir: dirs.artifactDir,
+      homeDir: dirs.homeDir,
+    })
+    const outsideRoot = join(dirs.root, 'outside-root')
+    await mkdir(outsideRoot)
+    await rm(dirs.artifactDir, { recursive: true, force: true })
+    await symlink(outsideRoot, dirs.artifactDir)
+    await assert.rejects(
+      pipeline.uploadArtifact({
+        job: /** @type {never} */ (testJob()),
+        artifactDir: dirs.artifactDir,
+        validated,
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_ROOT_INVALID')
+        return true
+      }
+    )
+    assert.equal(plane.calls.length, 0)
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
+test('readVerifiedPayload rejects a symlinked artifact root', async () => {
+  const dirs = await makeDirs()
+  try {
+    const payload = Buffer.from('payload bytes')
+    const outsideRoot = join(dirs.root, 'outside-root')
+    await mkdir(outsideRoot)
+    await writeFile(join(outsideRoot, 'payload'), payload)
+    const rootLink = join(dirs.root, 'linked-root')
+    await symlink(outsideRoot, rootLink)
+    const sha256 = createHash('sha256').update(payload).digest('hex')
+    await assert.rejects(
+      readVerifiedPayload(rootLink, 'payload', sha256, payload.length, 1024),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_ROOT_INVALID')
+        return true
+      }
+    )
   } finally {
     await dirs.cleanup()
   }

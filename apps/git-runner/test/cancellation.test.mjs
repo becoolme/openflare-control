@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PlaneApiError, RunnerError, Redactor } from 'openflare-runner-core'
 import { GitRunnerService } from '../lib/runner.mjs'
 import {
@@ -200,13 +203,21 @@ function harnessFixture(options = {}) {
   const workspace = {
     /** @param {string} deploymentId */
     async create(deploymentId) {
+      const rootDir = await mkdtemp(join(tmpdir(), `ofgit-${deploymentId}-`))
+      const repoDir = join(rootDir, 'repo')
+      const artifactDir = join(rootDir, 'artifact')
+      const homeDir = join(rootDir, 'home')
+      await mkdir(repoDir)
+      await mkdir(join(artifactDir, 'artifact'), { recursive: true })
+      await mkdir(homeDir)
       return {
-        rootDir: `/tmp/ofgit/${deploymentId}`,
-        repoDir: `/tmp/ofgit/${deploymentId}/repo`,
-        artifactDir: `/tmp/ofgit/${deploymentId}/artifact`,
-        homeDir: `/tmp/ofgit/${deploymentId}/home`,
+        rootDir,
+        repoDir,
+        artifactDir,
+        homeDir,
         async cleanup() {
           workspaceState.cleaned += 1
+          await rm(rootDir, { recursive: true, force: true })
         },
       }
     },
