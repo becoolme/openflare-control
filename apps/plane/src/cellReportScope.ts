@@ -109,14 +109,66 @@ async function ownedContainers(
   return rows
 }
 
-/** Teams with a Worker currently placed in the cell. */
-async function currentTeams(pool: Pool, cellId: string, ids: string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set()
-  const { rows } = await pool.query<{ team_id: string }>(
-    'select distinct team_id from plane_workers where cluster_id=$1 and team_id=any($2::text[])',
-    [cellId, ids]
+interface WorkerPlacementSpan {
+  worker_id: string
+  placed_at: unknown
+  removed_at: unknown
+}
+
+/** node-pg represents infinite timestamptz values as numbers in some rows and
+ * strings in handcrafted fixtures; every comparison below is in milliseconds. */
+function timestampMs(value: unknown): number {
+  if (value instanceof Date) return value.getTime()
+  if (typeof value === 'number') return value
+  if (typeof value === 'string') {
+    if (value === '-infinity') return -Infinity
+    if (value === 'infinity') return Infinity
+    return new Date(value).getTime()
+  }
+  return Number.NaN
+}
+
+function teamOfWorker(workerId: string): string {
+  const separator = workerId.indexOf(':')
+  return separator > 0 ? workerId.slice(0, separator) : ''
+}
+
+/** Placement rows for the reported tenants that overlap the outermost report
+ * window. Tenant CPU is a window counter, so the current Worker row is not
+ * evidence enough: the team must have belonged to this cell for the pod's
+ * whole window. Rows are evaluated per pod because their windows can differ. */
+async function tenantPlacementSpans(
+  pool: Pool,
+  cellId: string,
+  tenantIds: string[],
+  earliestStartMs: number,
+  latestEndMs: number
+): Promise<WorkerPlacementSpan[]> {
+  if (tenantIds.length === 0) return []
+  const { rows } = await pool.query<WorkerPlacementSpan>(
+    `select worker_id, placed_at, removed_at from plane_worker_placements
+      where cell_id=$1
+        and split_part(worker_id, ':', 1)=any($2::text[])
+        and placed_at <= $3
+        and (removed_at is null or removed_at >= $4)`,
+    [
+      cellId,
+      tenantIds,
+      new Date(latestEndMs + PLACEMENT_SKEW_MS),
+      new Date(earliestStartMs - PLACEMENT_SKEW_MS),
+    ]
   )
-  return new Set(rows.map((row) => row.team_id))
+  return rows
+}
+
+function coversWindow(span: WorkerPlacementSpan, tenantId: string, startMs: number, endMs: number) {
+  if (teamOfWorker(span.worker_id) !== tenantId) return false
+  const placed = timestampMs(span.placed_at)
+  const removed = span.removed_at === null ? null : timestampMs(span.removed_at)
+  return (
+    placed <= startMs + PLACEMENT_SKEW_MS &&
+    (removed === null || removed >= endMs - PLACEMENT_SKEW_MS)
+  )
 }
 
 /** D1 databases the cell may report on (a database lives in exactly one
@@ -192,32 +244,32 @@ export async function scopeCellReport(
   for (const container of report.containers ?? []) containerRefs.add(container.containerId)
   const directWorkers = [...workerIds].filter((id) => !id.startsWith('ctr:'))
   const sampledAt = new Date(report.sampledAtMs)
-  const [placed, containers, databases, current] = await Promise.all([
+  const windowStart = (windowMs: number) => Math.max(0, report.sampledAtMs - windowMs)
+  const tenantWindowStarts = report.pods.flatMap((pod) =>
+    pod.tenants.length === 0 ? [] : [windowStart(pod.windowMs)]
+  )
+  const earliestTenantStartMs = tenantWindowStarts.length
+    ? Math.min(...tenantWindowStarts)
+    : report.sampledAtMs
+  const [placed, containers, databases, tenantPlacements] = await Promise.all([
     placedWorkerIds(pool, cellId, directWorkers, sampledAt),
     ownedContainers(pool, cellId, [...containerRefs]),
     ownedDatabaseIds(pool, cellId, databaseIds),
-    currentTeams(pool, cellId, [...tenantIds]),
+    tenantPlacementSpans(pool, cellId, [...tenantIds], earliestTenantStartMs, report.sampledAtMs),
   ])
 
   const ownedWorkers = new Set(placed)
-  const ownedTeams = new Set(current)
-  for (const container of containers) {
-    ownedWorkers.add('ctr:' + container.container_id)
-    ownedTeams.add(container.team_id)
-  }
-  // A placement outlives a deleted Worker row, so the owning team is also the
-  // id prefix the control plane assigns (`<team>:<name>`). Container ids are
-  // not team names and use their own assignment above.
-  for (const id of ownedWorkers) {
-    const separator = id.indexOf(':')
-    if (separator > 0 && !id.startsWith('ctr:')) ownedTeams.add(id.slice(0, separator))
-  }
+  for (const container of containers) ownedWorkers.add('ctr:' + container.container_id)
 
   const pods = report.pods.map((pod) => {
     const workers = pod.workers.filter((worker) => ownedWorkers.has(worker.workerId))
     dropped.workers += pod.workers.length - workers.length
+    const startMs = windowStart(pod.windowMs)
     const tenants = pod.tenants.flatMap((tenant) => {
-      if (!ownedTeams.has(tenant.tenantId)) {
+      const owned = tenantPlacements.some((span) =>
+        coversWindow(span, tenant.tenantId, startMs, report.sampledAtMs)
+      )
+      if (!owned) {
         dropped.tenants++
         return []
       }

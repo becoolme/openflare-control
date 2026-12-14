@@ -270,7 +270,11 @@ describe('storeCellReport', () => {
     }
     const ownershipPool = {
       query: vi.fn(async (text: string) => {
-        if (text.includes('plane_worker_placements')) return { rows: [{ worker_id: 'team-a:api' }] }
+        if (text.includes('plane_worker_placements')) {
+          return {
+            rows: [{ worker_id: 'team-a:api', placed_at: new Date(0), removed_at: null }],
+          }
+        }
         if (text.includes('plane_containers')) {
           return { rows: [{ container_id: 'ctr-owned', team_id: 'team-a' }] }
         }
