@@ -604,6 +604,65 @@ test('child stderr collection keeps only a bounded tail', () => {
   assert.ok(Buffer.byteLength(invalidUtf8, 'utf8') <= CHILD_STDERR_TAIL_BYTES)
 })
 
+test('backup child stderr handlers retain recent diagnostics instead of the whole stream', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-stderr-tail-'))
+  const prevPath = process.env.PATH
+  try {
+    const bin = join(dir, 'bin')
+    await mkdir(bin)
+    const noisyScript = `#!/usr/bin/env node
+for (let i = 0; i < 100; i += 1) {
+  const prefix = 'chunk-' + String(i).padStart(4, '0') + ':'
+  process.stderr.write(prefix + 'x'.repeat(128 - prefix.length - 1) + '\\n')
+}
+process.exitCode = 1
+`
+    process.env.PATH = `${bin}:${prevPath}`
+
+    const assertBoundedReport = (error, prefix) => {
+      assert.ok(error.message.includes(prefix))
+      // Every diagnostic line is 128 bytes, so more than 8 KiB of output
+      // pushes the first lines out of the retained tail. With the old
+      // unbounded accumulation the 500-byte report still began at chunk 0.
+      assert.match(error.message, /chunk-00(?:3[6-9]|4[0-9])/)
+      assert.doesNotMatch(error.message, /chunk-0000/)
+      return true
+    }
+
+    for (const noisyChild of ['tar', 'age']) {
+      await writeFile(
+        join(bin, 'tar'),
+        noisyChild === 'tar' ? noisyScript : '#!/usr/bin/env node\n'
+      )
+      await chmod(join(bin, 'tar'), 0o755)
+      const ageBin = join(dir, `fake-age-${noisyChild}`)
+      await writeFile(ageBin, noisyChild === 'age' ? noisyScript : '#!/usr/bin/env node\n')
+      await chmod(ageBin, 0o755)
+      await assert.rejects(
+        packEncrypted({
+          dir,
+          output: join(dir, `out-${noisyChild}.age`),
+          recipients: [AGE_A],
+          ageBin,
+        }),
+        (error) => assertBoundedReport(error, `${noisyChild} exited 1`)
+      )
+    }
+
+    const checkAgeBin = join(dir, 'fake-age-check')
+    await writeFile(checkAgeBin, noisyScript)
+    await chmod(checkAgeBin, 0o755)
+    await assert.rejects(
+      checkAgeRecipients({ recipients: [AGE_A], ageBin: checkAgeBin }),
+      (error) => assertBoundedReport(error, 'age rejected the recipients')
+    )
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('backup child process timeouts are configurable and validated', () => {
   const base = { BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'pw' }
   assert.equal(loadConfig(base).pgDumpTimeoutMs, 60 * 60_000)
