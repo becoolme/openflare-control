@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createSecretsCipher } from './secretsCipher.js'
 import { composeRevision, composeRevisionMatches } from './composeRevision.js'
 import { OF_MAX_CONTAINER_ENV, OF_MAX_CONTAINER_VOLUMES } from 'openflare-control'
@@ -243,6 +243,48 @@ services:
         expect.objectContaining({ code: 'compose_profile_skipped', severity: 'warning' }),
       ])
     )
+  })
+})
+
+describe('compose generated entry names', () => {
+  const repeatedVolumes = (count: number) =>
+    `services:\n  api:\n    image: example/api:1\n    ports: ["8080"]\n    volumes:\n${Array.from(
+      { length: count },
+      () => '      - data:/data'
+    ).join('\n')}\n`
+
+  const foldCountingSetReads = (yaml: string) => {
+    const hasSpy = vi.spyOn(Set.prototype, 'has')
+    try {
+      return { folded: foldCompose(yaml), setReads: hasSpy.mock.calls.length }
+    } finally {
+      hasSpy.mockRestore()
+    }
+  }
+
+  it('bounds repeated volume-name collisions in the compose fold', () => {
+    const count = 256
+    const maxSetReadsPerEntry = 8
+    const single = foldCountingSetReads(repeatedVolumes(1))
+    const repeated = foldCountingSetReads(repeatedVolumes(count))
+    expect(
+      repeated.folded.issues.filter((issue) => issue.code === 'compose_volume_duplicate_target')
+    ).toHaveLength(count - 1)
+    expect(repeated.setReads - single.setReads).toBeLessThan((count - 1) * maxSetReadsPerEntry)
+  })
+
+  it('keeps first-free volume names when sibling names occupy suffixes', () => {
+    const [service] = servicesOf(`
+services:
+  api:
+    image: example/api:1
+    ports: ["8080"]
+    volumes:
+      - data-2:/one
+      - data:/two
+      - data:/three
+`)
+    expect(service!.volumes.map((volume) => volume.name)).toEqual(['data-2', 'data', 'data-3'])
   })
 })
 
