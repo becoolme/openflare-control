@@ -820,7 +820,7 @@ reclaimed later.
 2. Cut and verify with the executable checklist:
 
    ```sh
-   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push
+   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push, dispatch
    node scripts/cut-release.mjs vX.Y.Z --verify # after the publish workflow finishes
    ```
 
@@ -829,9 +829,12 @@ reclaimed later.
    is a strict newer semver, the control version and CHANGELOG document it,
    and every compose service defaults to it. It also refuses when the installer
    cannot be packaged for the tag or when the release workflow no longer
-   publishes installer assets. The pushed tag triggers
-   `Release images`, whose reusable security workflow first reruns the
-   release-quality checks and the security matrix before release coordinates
+   publishes installer assets. The script then dispatches
+   `Release images` from `main` with the tag input (a tag push alone
+   publishes nothing; see docs/security/release-authorization.md), whose
+   reusable security workflow first reruns the
+   release-quality checks and the security matrix for the exact tagged
+   commit before release coordinates
    are resolved, then publishes every `openflare-*` release-train image
    under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
    Once the images are out, the workflow's `release-assets` job publishes the

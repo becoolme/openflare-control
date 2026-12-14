@@ -5,6 +5,12 @@ name: Release security gate
 # manual trigger; ordinary development does not pay the cost of this matrix.
 on:
   workflow_call:
+    inputs:
+      source_sha:
+        description: 'Exact commit to validate (empty = the caller run SHA)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -12,8 +18,13 @@ permissions:
 jobs:
   # Full resource behavior is release-only. Both artifact publishers already
   # require this entire reusable workflow to succeed before publication.
+  # The validated source commit is threaded through so the gate tests the
+  # exact commit being released, not whatever the dispatch ref now points
+  # at.
   resource-matrix:
     uses: ./.github/workflows/release-matrix.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
 
   # A release tag must be self-certifying even when an operator cuts it before
   # watching the main-branch CI run. Keep this aligned with ci.yml's quality
@@ -23,6 +34,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - id: contract-quality
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -71,6 +84,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -105,6 +120,8 @@ jobs:
       DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -185,6 +202,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
