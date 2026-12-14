@@ -403,6 +403,92 @@ test('clone shutdown abort is typed distinctly from clone failure', async () => 
   }
 })
 
+test('runner shutdown propagates through the clone budget cancellation signal', async () => {
+  const inputAbort = new AbortController()
+  /** @type {() => void} */
+  let markFetchStarted = () => {}
+  const fetchStarted = new Promise((resolve) => {
+    markFetchStarted = () => resolve(undefined)
+  })
+  /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
+  const calls = []
+  const runner = {
+    calls,
+    /** @param {string} command @param {readonly string[]} args @param {Record<string, unknown>} [runOptions] */
+    async run(command, args, runOptions = {}) {
+      calls.push({ command, args, options: runOptions })
+      if (args.includes('fetch')) {
+        markFetchStarted()
+        return await new Promise((resolve) => {
+          const timer = setTimeout(
+            () =>
+              resolve({
+                code: 0,
+                signal: null,
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                aborted: false,
+                outputTruncated: false,
+              }),
+            100
+          )
+          const signal = /** @type {AbortSignal | undefined} */ (runOptions.signal)
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer)
+              resolve({
+                code: null,
+                signal: 'SIGTERM',
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                aborted: true,
+                outputTruncated: false,
+              })
+            },
+            { once: true }
+          )
+        })
+      }
+      return {
+        code: 0,
+        signal: null,
+        stdout: args.includes('rev-parse') ? `${testCommitSha}\n` : '',
+        stderr: '',
+        timedOut: false,
+        aborted: false,
+        outputTruncated: false,
+      }
+    },
+  }
+  const cloner = new GitCloner({
+    ...fakeCloneWorkspaceBudget(),
+    processRunner: runner,
+    readFileImpl: async () => '[core]\n',
+    dnsLookup: publicDnsLookup,
+    workspaceMonitorIntervalMs: 500,
+  })
+
+  const pending = cloner.cloneExactCommit({ ...cloneInput(), signal: inputAbort.signal })
+  await fetchStarted
+  inputAbort.abort()
+  const error = await pending.then(
+    () => null,
+    (failure) => failure
+  )
+  assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_CANCELED')
+  const fetchCall = calls.find((call) => call.args.includes('fetch'))
+  const fetchSignal = /** @type {AbortSignal | undefined} */ (fetchCall?.options.signal)
+  assert.equal(fetchSignal?.aborted, true)
+  assert.equal(
+    calls.some((call) => call.args.includes('checkout')),
+    false,
+    'cancellation stops the remaining clone steps'
+  )
+})
+
 test('clone budget preflight covers repo plus home before any git process runs', async () => {
   const runner = fakeGitRunner()
   const limits = { maxBytes: 1024, maxEntries: 20 }
@@ -541,6 +627,11 @@ test('clone workspace watcher aborts an in-flight git child on a budget breach',
   assert.ok(fetchCall)
   const fetchSignal = /** @type {AbortSignal | undefined} */ (fetchCall.options.signal)
   assert.equal(fetchSignal?.aborted, true, 'the budget breach aborts the git process group')
+  assert.equal(
+    calls.some((call) => call.args.includes('checkout')),
+    false,
+    'the budget breach stops the remaining clone steps'
+  )
   assert.deepEqual(measuredRoots, ['/tmp/job/repo', '/tmp/job/home'])
 })
 
