@@ -232,6 +232,12 @@ export const createFromTemplateInput = z
 export type CreateFromTemplateInput = z.infer<typeof createFromTemplateInput>
 
 const PASSWORD_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+const MYSQL_FAMILY_SYSTEM_DATABASES = new Set([
+  'information_schema',
+  'mysql',
+  'performance_schema',
+  'sys',
+])
 
 /** 32 URL-safe characters (~190 bits), safe inside connection strings. */
 export function generateTemplatePassword(): string {
@@ -291,6 +297,14 @@ export function expandTemplate(
   const persistent = persistenceInput?.supported === true ? opts.persistence !== false : true
   const volumeGb = opts.volumeGb ?? t.defaultVolumeGb
   const database = opts.database ?? String(databaseInput?.default ?? 'app')
+  if (
+    (t.engine === 'mysql' || t.engine === 'mariadb') &&
+    MYSQL_FAMILY_SYSTEM_DATABASES.has(database)
+  )
+    throw new OfControlError(
+      400,
+      `Invalid request: templateInput.database '${database}' is a ${t.name} system database`
+    )
   const port = { ...t.port, protocol: 'tcp' as const }
   const healthCheck = {
     kind: 'tcp' as const,

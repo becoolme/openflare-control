@@ -235,6 +235,21 @@ describe('container templates', () => {
     ).toThrow(/always keeps/)
   })
 
+  it('rejects MySQL-family system schemas as application databases', () => {
+    for (const [id, major, name] of [
+      ['mysql', '8.4', 'MySQL'],
+      ['mariadb', '11.8', 'MariaDB'],
+    ] as const)
+      for (const database of ['information_schema', 'mysql', 'performance_schema', 'sys'])
+        expect(() =>
+          expand({
+            name: 'db',
+            template: { id, major },
+            templateInput: { database },
+          })
+        ).toThrow(new RegExp(`'${database}' is a ${name} system database`))
+  })
+
   it('guards repository and major on image changes', () => {
     expect(() => assertTemplateImage('postgres', '18', 'postgres:18.8')).not.toThrow()
     expect(() =>
