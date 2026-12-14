@@ -51,7 +51,7 @@ outputs:
   url:
     kind: url
     internal: postgres://${user}:${password}@${host}:${port}/${database}
-    unverifiedPublic: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=prefer
+    unverifiedPublic: postgres://${user}:${password}@${publicHost}:${publicPort}/${database}?sslmode=require
   cli:
     kind: command
     internal: psql "${internalUrl}"
@@ -73,6 +73,26 @@ command:
         echo "PostgreSQL data is not hardened for the application role; refusing to start" >&2
         exit 1
       fi
+      # Self-signed server certificate so clients can require TLS. It lives
+      # on the data volume beside (not inside) PGDATA and is generated once.
+      # A new pair is written to .new files; the old certificate is dropped
+      # before the key moves, so an interrupted start leaves a missing file
+      # (regenerated next start), never a mismatched key and certificate.
+      tls_dir=/var/lib/postgresql/openflare-tls
+      mkdir -p -m 700 "$tls_dir"
+      if [ ! -s "$tls_dir/server.crt" ] || [ ! -s "$tls_dir/server.key" ]; then
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+          -nodes -days 36500 -subj /CN=openflare-postgres \
+          -keyout "$tls_dir/server.key.new" -out "$tls_dir/server.crt.new" 2>/dev/null
+        rm -f "$tls_dir/server.crt"
+        mv "$tls_dir/server.key.new" "$tls_dir/server.key"
+        mv "$tls_dir/server.crt.new" "$tls_dir/server.crt"
+      fi
+      if [ "$(id -u)" = 0 ]; then
+        chown -R postgres:postgres "$tls_dir"
+      fi
+      chmod 700 "$tls_dir"
+      chmod 600 "$tls_dir/server.key"
       cat > /docker-entrypoint-initdb.d/00-openflare-app.sh <<'OPENFLARE_INIT'
       #!/bin/sh
       set -eu
@@ -88,7 +108,10 @@ command:
       touch "$PGDATA/.openflare-application-role"
       OPENFLARE_INIT
       chmod +x /docker-entrypoint-initdb.d/00-openflare-app.sh
-      exec docker-entrypoint.sh postgres
+      exec docker-entrypoint.sh postgres \
+        -c ssl=on \
+        -c ssl_cert_file="$tls_dir/server.crt" \
+        -c ssl_key_file="$tls_dir/server.key"
 # PG 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker;
 # mounting the parent keeps majors apart on the same volume.
 volume:
@@ -99,7 +122,8 @@ smoke:
   check: >-
     test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d ${database} -Atc 'SELECT rolsuper FROM pg_roles WHERE rolname=current_user')" = f &&
     PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U app -d ${database} -c 'CREATE TABLE openflare_smoke(id integer); DROP TABLE openflare_smoke' >/dev/null &&
-    ! PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U postgres -d ${database} -c 'SELECT 1' >/dev/null 2>&1
+    ! PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i)" -U postgres -d ${database} -c 'SELECT 1' >/dev/null 2>&1 &&
+    test "$(PGPASSWORD="$POSTGRES_PASSWORD" psql "host=$(hostname -i) user=app dbname=${database} sslmode=require" -Atc 'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()')" = t
   timeoutSecs: 180
 versions:
   - major: '18'

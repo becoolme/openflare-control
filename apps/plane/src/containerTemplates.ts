@@ -395,6 +395,11 @@ export function templateConnection(
   const hasApplicationRoleInit = (spec.command ?? []).some((part) =>
     part.includes('.openflare-application-role')
   )
+  // PostgreSQL containers created before the template generated a server
+  // certificate start without TLS, so a `sslmode=require` URL could never
+  // connect to them; they get no public form until redeployed from the
+  // current template.
+  const hasServerTls = (spec.command ?? []).some((part) => part.includes('-c ssl=on'))
   const vars: Record<string, string> = {
     host,
     port: String(port),
@@ -420,7 +425,14 @@ export function templateConnection(
   // null keeps credentials and client hints on the internal form instead of
   // rendering an empty string.
   const { url, cli: command } = t.outputs
-  const form = url.public ? 'public' : allowUnverified ? 'unverifiedPublic' : null
+  const legacyPlaintext = templateId === 'postgres' && !hasServerTls
+  const form = legacyPlaintext
+    ? null
+    : url.public
+      ? 'public'
+      : allowUnverified
+        ? 'unverifiedPublic'
+        : null
   const pattern = form && url[form]
   const publicUrl = publicEndpoint && pattern ? render(pattern) : null
   vars.internalUrl = internal

@@ -2261,7 +2261,7 @@ maybe('standalone containers e2e', () => {
       })
     expect((await editPort(true)).status).toBe(200)
     expect((await editPort()).status).toBe(200)
-    const publicUrl = 'postgres://app:***@203.0.113.10:20100/shop?sslmode=prefer'
+    const publicUrl = 'postgres://app:***@203.0.113.10:20100/shop?sslmode=require'
     expect(await connection()).toMatchObject({ public: publicUrl, cli: `psql "${publicUrl}"` })
     expect((await editPort(false)).status).toBe(200)
     expect((await connection()).public).toBeNull()
