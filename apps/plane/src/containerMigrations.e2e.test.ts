@@ -696,6 +696,49 @@ maybe('container migration management API e2e', () => {
     expect(res.status).toBe(501)
   })
 
+  it('refuses volume migration creation when the source lacks the volume-backup capability', async () => {
+    const volumeFixture = await makeContainer({ volume: true })
+    await pool.query(
+      `update plane_cells set capabilities=capabilities - 'containerVolumeBackup'
+        where cluster_id=$1`,
+      [source]
+    )
+    try {
+      const refused = await createMigration(volumeFixture, target, 't-source-no-backup')
+      expect(refused.status).toBe(409)
+      expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED')
+      expect(refused.body.error.message).toContain('containerVolumeBackup')
+      const count = await pool.query(
+        'select count(*)::int as n from plane_container_migrations where container_id=$1',
+        [volumeFixture.containerId]
+      )
+      expect(count.rows[0].n).toBe(0)
+    } finally {
+      await pool.query(
+        `update plane_cells set capabilities=capabilities || '{"containerVolumeBackup":true}'::jsonb
+          where cluster_id=$1`,
+        [source]
+      )
+    }
+  })
+
+  it('refuses volume migration creation when a frozen volume has no live row', async () => {
+    const volumeFixture = await makeContainer({ volume: true })
+    expect(volumeFixture.volumeId).toBeTruthy()
+    await pool.query('delete from plane_container_volumes where volume_id=$1', [
+      volumeFixture.volumeId,
+    ])
+    const refused = await createMigration(volumeFixture, target, 't-volume-missing')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_VOLUME_MISSING')
+    expect(refused.body.error.message).toContain('data')
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [volumeFixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+  })
+
   it('requires an edge endpoint when verified hostnames exist, and a free target name', async () => {
     const edgeFixture = await makeContainer({ verifiedHostname: true })
     const refused = await createMigration(edgeFixture, edgeTarget, 't-edge')

@@ -241,7 +241,8 @@ jobs:
       # Main-vs-main contract diff, reported separately from the pinned gate
       # above: drift against runtime main is uploaded as an artifact for
       # review but never fails this job or moves the pin.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: becoolme/openflare
           path: openflare-main

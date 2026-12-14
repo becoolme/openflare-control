@@ -470,6 +470,74 @@ maybe('container migration quiesce e2e', () => {
     await expectSourceUntouched(fixture)
   })
 
+  it('refuses to stop the source when the restore recipient is not a valid age recipient', async () => {
+    const fixture = await createFixture(`qbadrecipient${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    const badRecipient = {
+      ...executors,
+      ...createContainerMigrationQuiesceExecutors({
+        pool,
+        store,
+        secrets: cipher,
+        signing,
+        backupAgeRecipients: [RECIPIENT],
+        restoreRecipientPublicKey: 'not-an-age-recipient',
+      }),
+    }
+    const refused = await driveContainerMigrationOnce(
+      migrationStore,
+      fixture.migrationId,
+      badRecipient,
+      { retryBackoffMs: 0 }
+    )
+    expect(refused).toMatchObject({
+      kind: 'conflict',
+      state: 'quiescing',
+      stepKey: 'quiescing',
+      code: 'MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED',
+    })
+    await expectSourceUntouched(fixture)
+  })
+
+  it('refuses to stop the source when the backup destination secret cannot be opened', async () => {
+    const fixture = await createFixture(`qcorruptdest${suffix}`)
+    await advanceToQuiescing(fixture.migrationId)
+    const corruptDestinationId = `migq-baddest-${suffix}`
+    await pool.query(
+      `insert into plane_backup_destinations
+         (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
+       values ($1,$1,'https://s3.example.test','migq','key','enc:v1:not-sealed','auto',true)`,
+      [corruptDestinationId]
+    )
+    const volumes = await pool.query(
+      'select volume_id from plane_container_volumes where container_id=$1',
+      [fixture.containerId]
+    )
+    for (const volume of volumes.rows) {
+      await pool.query(
+        `insert into plane_volume_backup_policies (volume_id, interval_hours, destination_id, updated_by)
+         values ($1,24,$2,'migration-test')`,
+        [volume.volume_id, corruptDestinationId]
+      )
+    }
+    try {
+      const refused = await drive(fixture.migrationId)
+      expect(refused).toMatchObject({
+        kind: 'conflict',
+        state: 'quiescing',
+        stepKey: 'quiescing',
+        code: 'MIGRATION_BACKUP_DESTINATION_UNSUPPORTED',
+      })
+      await expectSourceUntouched(fixture)
+    } finally {
+      await pool.query(
+        'delete from plane_volume_backup_policies where volume_id = any($1::text[])',
+        [volumes.rows.map((volume: any) => volume.volume_id)]
+      )
+      await pool.query('delete from plane_backup_destinations where id=$1', [corruptDestinationId])
+    }
+  })
+
   it('quiesces a container without volumes even when restore, destination and encryption are absent', async () => {
     const fixture = await createFixture(`qnovol${suffix}`, { volumes: false })
     await advanceToQuiescing(fixture.migrationId)
