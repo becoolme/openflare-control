@@ -42,6 +42,27 @@ function validateCidr(cidr, key, { minV4Prefix = 1, minV6Prefix = 1 } = {}) {
 }
 
 /**
+ * Add the edge router (cell-router) to the trusted-proxy list. Tenant
+ * traffic reaches of-host as Traefik -> cell-router -> of-host, so the TCP
+ * peer of-host sees is the cell-router, not Traefik. The router is always
+ * trusted in addition to whatever OF_TRUSTED_CIDR says, so installs that
+ * persisted a Traefik-only value pick it up on the next cell-init run
+ * (every upgrade) without an env migration. An empty router address leaves
+ * the list unchanged.
+ */
+export function trustedCidrsWithEdgeRouter(trustedProxyCidr, edgeRouterIp) {
+  const trusted = parseCidrList(trustedProxyCidr, 'OF_TRUSTED_CIDR')
+  if (edgeRouterIp === null || edgeRouterIp === undefined || edgeRouterIp === '') {
+    return trusted.join(',')
+  }
+  const version = isIP(edgeRouterIp)
+  if (!version) fail(`OF_CELL_ROUTER_IP must be a single IP address, got ${edgeRouterIp}`)
+  const routerCidr = `${edgeRouterIp}/${version === 4 ? 32 : 128}`
+  if (!trusted.includes(routerCidr)) trusted.push(routerCidr)
+  return trusted.join(',')
+}
+
+/**
  * Resolve the of-host client-IP template values from the persisted edge
  * contract. OPENFLARE_TRAEFIK_TRUSTED_IPS is the Cloudflare edge CIDR list
  * in proxied/mixed mode (the same list rendered into Traefik trustedIPs);

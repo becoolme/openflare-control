@@ -67,13 +67,14 @@ tokenFile = "/run/of/secrets/cell-token"
 # inbound client headers are never trusted.
 forwardedProto = "fixed-https"
 
-# The Traefik service shares this stack's docker subnet — trust proxy
-# identity only from it. In dns-only mode the client IP is the rightmost
-# non-trusted XFF hop. In Cloudflare proxied/mixed mode cell-init renders
-# mode = "cloudflare" plus the installer-persisted Cloudflare edge CIDRs;
-# upstream cf-connecting-ip is believed only when the XFF hop adjacent to
-# Traefik is a verified Cloudflare edge, with XFF fallback for direct
-# mixed-mode traffic.
+# Traefik and cell-router share this stack's docker subnet at pinned
+# addresses — trust proxy identity only from them (cell-init appends
+# OF_CELL_ROUTER_IP to the list). In dns-only mode the client IP is the
+# rightmost non-trusted XFF hop. In Cloudflare proxied/mixed mode cell-init
+# renders mode = "cloudflare" plus the installer-persisted Cloudflare edge
+# CIDRs; upstream cf-connecting-ip is believed only when the rightmost
+# non-trusted XFF hop is a verified Cloudflare edge, with XFF fallback for
+# direct mixed-mode traffic.
 [ingress.clientIp]
 mode = "__CLIENT_IP_MODE__"
 trustedCidrs = ["__TRUSTED_CIDR__"]

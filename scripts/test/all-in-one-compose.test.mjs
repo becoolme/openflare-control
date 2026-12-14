@@ -26,6 +26,7 @@ import { parse as parseToml } from 'smol-toml'
 import {
   clientIpTemplateValues,
   renderClientIpTemplate,
+  trustedCidrsWithEdgeRouter,
 } from '../../deploy/docker/all-in-one/client-ip-config.mjs'
 import {
   renderScaleZeroTemplate,
@@ -298,6 +299,44 @@ test('of-host client-IP rendering matches the runtime edge-mode contract', () =>
   }
 })
 
+test('cell-init trusts the pinned cell-router hop next to the configured proxies', () => {
+  assert.equal(
+    trustedCidrsWithEdgeRouter('172.31.42.250/32', '172.31.42.248'),
+    '172.31.42.250/32,172.31.42.248/32'
+  )
+  // Re-rendering on upgrade must not duplicate an operator-listed router.
+  assert.equal(
+    trustedCidrsWithEdgeRouter('172.31.42.250/32,172.31.42.248/32', '172.31.42.248'),
+    '172.31.42.250/32,172.31.42.248/32'
+  )
+  assert.equal(
+    trustedCidrsWithEdgeRouter('fd00::250/128', 'fd00::248'),
+    'fd00::250/128,fd00::248/128'
+  )
+  assert.equal(trustedCidrsWithEdgeRouter('172.31.42.250/32', ''), '172.31.42.250/32')
+  assert.throws(
+    () => trustedCidrsWithEdgeRouter('172.31.42.250/32', '172.31.42.0/24'),
+    /OF_CELL_ROUTER_IP must be a single IP address/
+  )
+
+  const template = readFileSync(
+    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'of-host.toml'),
+    'utf8'
+  )
+  const rendered = renderScaleZeroTemplate(
+    renderClientIpTemplate(template, {
+      edgeMode: 'proxied',
+      trustedProxyCidr: trustedCidrsWithEdgeRouter('172.31.42.250/32', '172.31.42.248'),
+      cloudflareCidrs: '104.16.0.0/13',
+    }),
+    { enabled: '', idleMs: '' }
+  )
+  assert.deepEqual(parseToml(rendered).ingress.clientIp.trustedCidrs, [
+    '172.31.42.250/32',
+    '172.31.42.248/32',
+  ])
+})
+
 test('of-host scale-to-zero rendering defaults on and validates explicit values', () => {
   const template = readFileSync(
     join(root, 'deploy', 'docker', 'all-in-one', 'config', 'of-host.toml'),
@@ -357,6 +396,11 @@ test(
     assert.equal(environment.OPENFLARE_CLOUDFLARE_EDGE_MODE, 'proxied')
     assert.equal(environment.OPENFLARE_TRAEFIK_TRUSTED_IPS, '104.16.0.0/13,2400:cb00::/32')
     assert.equal(environment.OF_TRUSTED_CIDR, '172.31.42.250/32')
+    assert.equal(environment.OF_CELL_ROUTER_IP, '172.31.42.248')
+    assert.equal(
+      model.services['cell-router'].networks.default.ipv4_address,
+      environment.OF_CELL_ROUTER_IP
+    )
     assert.equal(environment.OPENFLARE_SCALE_TO_ZERO, '1')
     assert.equal(environment.OPENFLARE_SCALE_TO_ZERO_IDLE_MS, '600000')
 

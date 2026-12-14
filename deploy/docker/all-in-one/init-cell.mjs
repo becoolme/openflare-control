@@ -7,7 +7,7 @@
 import { readFile, mkdir, chown, chmod } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { renderClientIpTemplate } from './client-ip-config.mjs'
+import { renderClientIpTemplate, trustedCidrsWithEdgeRouter } from './client-ip-config.mjs'
 import { renderScaleZeroTemplate } from './scale-zero-config.mjs'
 import { fileUsable, writeFileAtomic, writeOnce } from './atomic-write.mjs'
 import {
@@ -35,7 +35,12 @@ const secret = (name) => {
 const ADMIN = secret('PLANE_ADMIN_TOKEN')
 const CELL = process.env.OF_CELL_ID ?? 'local'
 const R2_BUCKET = process.env.OF_R2_BUCKET ?? 'of-r2'
-const CIDR = process.env.OF_TRUSTED_CIDR ?? '172.31.42.250/32'
+// Traefik plus the pinned cell-router: tenant requests reach of-host through
+// both, and of-host only believes forwarded client identity from trusted peers.
+const CIDR = trustedCidrsWithEdgeRouter(
+  process.env.OF_TRUSTED_CIDR ?? '172.31.42.250/32',
+  process.env.OF_CELL_ROUTER_IP ?? '172.31.42.248'
+)
 const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
 const CLOUDFLARE_EDGE_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
 const SCALE_TO_ZERO = process.env.OPENFLARE_SCALE_TO_ZERO ?? ''
