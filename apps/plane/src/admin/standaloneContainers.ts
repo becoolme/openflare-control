@@ -132,6 +132,7 @@ import {
   expandTemplate,
   templateCatalogEntry,
   templateConnection,
+  templatePasswordEnv,
   templateRetirement,
   visibleContainerTemplates,
   type ExpandedTemplate,
@@ -732,6 +733,7 @@ function mapContainer(
 ) {
   const mappedPorts = publicPorts.map((p) => mapPublicPort(p, pool, runtime))
   const spec = r.spec ? (r.spec as ContainerSpec) : null
+  const secretNames = secrets.map((x) => s(x.key))
   const migration =
     r.template_id == null ? null : templateRetirement(s(r.template_id), s(r.template_major))
   return {
@@ -755,10 +757,20 @@ function mapContainer(
             id: s(r.template_id),
             major: s(r.template_major),
             unverifiedConnectionPort: unverifiedConnectionPort(s(r.template_id)),
-            passwordEnv: containerTemplate(s(r.template_id))?.passwordSecret ?? null,
+            passwordEnv:
+              (spec && templatePasswordEnv(s(r.template_id), spec, secretNames)) ||
+              containerTemplate(s(r.template_id))?.passwordSecret ||
+              null,
             ...(migration ? { migration } : {}),
             connection: spec
-              ? templateConnectionOf(s(r.template_id), s(r.name), spec, mappedPorts)
+              ? templateConnectionOf(
+                  s(r.template_id),
+                  s(r.name),
+                  spec,
+                  mappedPorts,
+                  undefined,
+                  secretNames
+                )
               : null,
           },
     hostnames: hostnames.map((host) => mapHostname(host, tlsIntervalMs)),
@@ -793,7 +805,8 @@ function templateConnectionOf(
   name: string,
   spec: ContainerSpec,
   ports: ReturnType<typeof mapPublicPort>[],
-  password?: string
+  password?: string,
+  secretNames: readonly string[] = []
 ) {
   const portName = containerTemplate(templateId)?.port.name
   const exposed = ports.find(
@@ -805,7 +818,8 @@ function templateConnectionOf(
     spec,
     exposed ? { address: exposed.address!, hostPort: exposed.hostPort } : null,
     password,
-    exposed?.showUnverifiedConnection
+    exposed?.showUnverifiedConnection,
+    secretNames
   )
 }
 
@@ -3629,15 +3643,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const row = await loadContainer(deps, team, cell, name)
     const templateId = row.template_id == null ? null : s(row.template_id)
     const template = templateId ? containerTemplate(templateId) : undefined
-    if (!template || key !== template.passwordSecret) throw notFound()
+    const spec = row.spec as ContainerSpec | null
+    const id = s(row.container_id)
+    const secretRows = await secretKeys(deps, id)
+    const secretNames = secretRows.map((secret) => s(secret.key))
+    const passwordKey = template
+      ? templatePasswordEnv(template.id, spec ?? { env: [] }, secretNames)
+      : null
+    if (!template || key !== passwordKey) throw notFound()
     const [secret] = await rows(
       deps,
       'select value from plane_container_secrets where container_id=$1 and key=$2',
       [row.container_id, key]
     )
     if (!secret) throw notFound()
-    const spec = row.spec as ContainerSpec | null
-    const id = s(row.container_id)
     const runtime = await containerRuntimeOf(deps, [id])
     const ports = await publicPortsOf(deps, [id])
     const pool = publicTcpCapabilityOf(await cellCapabilities(deps, cell))
@@ -3661,7 +3680,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       data: {
         name: key,
         value,
-        connection: spec ? templateConnectionOf(template.id, name, spec, mappedPorts, value) : null,
+        connection: spec
+          ? templateConnectionOf(template.id, name, spec, mappedPorts, value, secretNames)
+          : null,
       },
     })
   })

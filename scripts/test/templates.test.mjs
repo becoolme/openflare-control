@@ -281,6 +281,22 @@ test('smoke plan renders template env and Docker health/check commands', () => {
   )
   assert.equal(mysqlPlan.check, 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e "SELECT 1"')
 
+  const mariadb = byId(templates, 'mariadb')
+  const mariadbPlan = smokePlan(mariadb, mariadb.versions[0], {
+    suffix: 'maria',
+    password: 'pw',
+  })
+  assert.equal(mariadbPlan.env.MARIADB_PASSWORD, 'pw')
+  assert.equal(mariadbPlan.env.MARIADB_USER, 'app')
+  assert.equal(mariadbPlan.env.MARIADB_RANDOM_ROOT_PASSWORD, 'yes')
+  assert.equal(mariadbPlan.env.MARIADB_ROOT_HOST, 'localhost')
+  assert.equal('MARIADB_ROOT_PASSWORD' in mariadbPlan.env, false)
+  assert.equal(
+    mariadbPlan.health,
+    'mariadb-admin ping -h 127.0.0.1 -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" --silent'
+  )
+  assert.equal(mariadbPlan.check, 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -e "SELECT 1"')
+
   const redis = byId(templates, 'redis')
   const redisPlan = smokePlan(redis, redis.versions[0], { suffix: 'cache', password: 'pw' })
   assert.deepEqual(redisPlan.command, [

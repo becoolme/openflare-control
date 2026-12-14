@@ -10,6 +10,7 @@ import {
   tagInMajor,
   templateCatalogEntry,
   templateConnection,
+  templatePasswordEnv,
   templateRetirement,
   templateSupportsEngine,
   visibleContainerTemplates,
@@ -87,14 +88,16 @@ describe('container templates', () => {
     expect(body.healthCheck).toMatchObject({ kind: 'tcp', startPeriodSecs: 30 })
   })
 
-  it('pins MariaDB defaults: MARIADB_* spelling, 11.8 LTS default', () => {
+  it('pins MariaDB defaults: scoped app user, local-only root, 11.8 LTS default', () => {
     const { body } = expand({ name: 'db', template: { id: 'mariadb', major: '11.8' } })
     expect(body.image).toBe('mariadb:11.8')
     expect(body.env).toEqual([
       { name: 'MARIADB_DATABASE', value: 'app' },
-      { name: 'MARIADB_ROOT_HOST', value: '%' },
+      { name: 'MARIADB_USER', value: 'app' },
+      { name: 'MARIADB_RANDOM_ROOT_PASSWORD', value: 'yes' },
+      { name: 'MARIADB_ROOT_HOST', value: 'localhost' },
     ])
-    expect(body.secrets).toEqual([{ name: 'MARIADB_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.secrets).toEqual([{ name: 'MARIADB_PASSWORD', value: 'p'.repeat(32) }])
     expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
   })
 
@@ -150,19 +153,21 @@ describe('container templates', () => {
       public: null,
       cli: "mysql -h db.internal -P 3306 -u app -p'***' shop",
     })
+    const mariadb = expand({
+      name: 'db',
+      template: { id: 'mariadb', major: '11.8' },
+      templateInput: { database: 'shop' },
+    }).body
     const mariadbSpec = {
-      env: [
-        { name: 'MARIADB_DATABASE', value: 'shop' },
-        { name: 'MARIADB_ROOT_HOST', value: '%' },
-      ],
+      env: mariadb.env!,
       ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
     }
     expect(
       templateConnection('mariadb', 'db', mariadbSpec, { address: '203.0.113.10', hostPort: 20002 })
     ).toEqual({
-      internal: 'mysql://root:***@db.internal:3306/shop',
+      internal: 'mysql://app:***@db.internal:3306/shop',
       public: null,
-      cli: "mariadb -h db.internal -P 3306 -u root -p'***' shop",
+      cli: "mariadb -h db.internal -P 3306 -u app -p'***' shop",
     })
     const mongo = expand({ name: 'mongo', template: { id: 'mongodb', major: '8' } }).body
     expect(
@@ -306,6 +311,39 @@ describe('container templates', () => {
       public: null,
       cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
     })
+  })
+
+  it('keeps legacy MariaDB containers on the root credential in connection strings', () => {
+    const legacySpec = {
+      env: [
+        { name: 'MARIADB_DATABASE', value: 'shop' },
+        { name: 'MARIADB_ROOT_HOST', value: '%' },
+      ],
+      ports: [{ name: 'mysql', containerPort: 3306, protocol: 'tcp' as const }],
+    }
+    expect(
+      templateConnection('mariadb', 'db', legacySpec, null, '***', false, ['MARIADB_ROOT_PASSWORD'])
+    ).toEqual({
+      internal: 'mysql://root:***@db.internal:3306/shop',
+      public: null,
+      cli: "mariadb -h db.internal -P 3306 -u root -p'***' shop",
+    })
+    expect(templatePasswordEnv('mariadb', legacySpec, ['MARIADB_ROOT_PASSWORD'])).toBe(
+      'MARIADB_ROOT_PASSWORD'
+    )
+
+    const current = expand({ name: 'db', template: { id: 'mariadb', major: '11.8' } }).body
+    const currentSpec = {
+      env: current.env!,
+      ports: current.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templatePasswordEnv('mariadb', currentSpec, ['MARIADB_PASSWORD'])).toBe(
+      'MARIADB_PASSWORD'
+    )
+    expect(
+      templateConnection('mariadb', 'db', currentSpec, null, '***', false, ['MARIADB_PASSWORD'])
+        ?.internal
+    ).toBe('mysql://app:***@db.internal:3306/app')
   })
 
   it('never publishes credentials on the cleartext public TCP path', () => {
