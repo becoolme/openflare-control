@@ -134,6 +134,8 @@ function migrationFixture(state: ContainerMigrationState = 'planned'): Container
     callerKey: 'caller-test',
     publicTcpPlan: {},
     confirmationDigest: null,
+    cutoverMode: 'manual',
+    sourceRetentionHours: 24,
     sourceRetainUntil: null,
     sourceCleanupState: 'pending',
     errorCode: null,

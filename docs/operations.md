@@ -1091,12 +1091,14 @@ verification, cutover and rollback have a separate idempotent reconciler
 because their evidence arrives through target-cell publications, runtime
 status pushes, cell-operation acknowledgements and mediated exec
 acknowledgements. The plane scans active migrations in `quiescing`,
-`moving-data`, `deploying`, `verifying`, `cutover` or `rolling-back` every
-`PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default `5000`, bounded to one
-minute; `0` disables the periodic scan). `planned` still waits for target
-preparation, which is not implemented, and `awaiting-cutover` advances
-only through the operator confirm-cutover API call. See the migration
-runbook below.
+`moving-data`, `deploying`, `verifying`, `awaiting-cutover`, `cutover` or
+`rolling-back` every `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default
+`5000`, bounded to one minute; `0` disables the periodic scan). `planned`
+still waits for target preparation, which is not implemented. Manual
+migrations in `awaiting-cutover` are excluded from the scan and advance
+only through the operator confirm-cutover API call; migrations created with
+`cutoverMode: automatic` are confirmed by the same reconciler. See the
+migration runbook below.
 
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1128,18 +1130,33 @@ awaiting-cutover → cutover → done`, with pre-cutover rollback through
 every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
 
-- **Cutover.** Confirming cutover (bound to the endpoint-diff digest)
-  enters the point of no return. One transaction then moves the container
-  and its live volumes to the target cell, releases the source public-TCP
-  ports into a 24h cooldown, allocates target exposures (same host port
-  preferred; any change is recorded under `endpointChanges` in the
-  `cutover` step output), and arms the 24h source retention window
-  (`sourceRetainUntil`). The migration reaches `done` once the target
-  applies the cutover publication. If the step fails with
+- **Cutover.** Migrations default to `cutoverMode: manual`; confirming
+  cutover through the API (bound to the endpoint-diff digest) enters the
+  point of no return. Creation can instead set `cutoverMode: automatic`,
+  which records the creation-time endpoint digest and lets the migration
+  reconciler perform that confirmation when `awaiting-cutover` is reached.
+  If the planned public-TCP edge address changes, automatic creation requires
+  `acknowledgeEndpointChange: true`, matching the manual confirmation rule.
+  `sourceRetentionHours` chooses the source grace window (default 24 hours,
+  bounded to 1-168 hours) and is fixed for the migration. One cutover
+  transaction then moves the container and its live volumes to the target
+  cell, releases the source public-TCP ports into a 24h cooldown, allocates
+  target exposures (same host port preferred; any change is recorded under
+  `endpointChanges` in the `cutover` step output), and arms
+  `sourceRetainUntil`. Because hostnames stay attached to the container id,
+  the edge route index joins them to the new target placement immediately;
+  public TCP is likewise absent from the retained source entry. The source
+  cell otherwise keeps a byte-for-byte copy of its pre-cutover stopped
+  desired workload until the retention deadline. The first later source
+  projection marks `sourceCleanupState: cleaned` and omits that shadow;
+  source data before the deadline is not deleted by cutover. The migration
+  reaches `done` once the target applies the cutover publication; `done`
+  does not wait for the longer source-retention window, which remains
+  terminal cleanup evidence. If the step fails with
   `MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`, free ports in the target pool and
-  the reconciler retries; after the step's attempts are exhausted the
-  migration stays in `cutover` with the error recorded on the migration
-  and its step, and needs operator intervention before it can proceed.
+  the reconciler retries. After the step's attempts are exhausted the
+  migration stays in `cutover` with the error recorded on the migration and
+  its step, and needs operator intervention before it can proceed.
 - **Rollback.** Request rollback any time before cutover. The target
   shadow (once deployed) is removed first: the migration waits for an
   applied target publication that no longer carries the container and for

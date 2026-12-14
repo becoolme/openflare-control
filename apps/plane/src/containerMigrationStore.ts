@@ -10,9 +10,10 @@ import type {
   ContainerMigrationStore,
   ContainerMigrationTransaction,
 } from './containerMigrationDriver.js'
-import type {
-  ContainerMigrationState,
-  ContainerMigrationStepStatus,
+import {
+  CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT,
+  type ContainerMigrationState,
+  type ContainerMigrationStepStatus,
 } from './containerMigrationState.js'
 
 const ADVISORY_LOCK_NAMESPACE = 'openflare-container-migration'
@@ -62,6 +63,10 @@ function mapMigration(row: Record<string, unknown>): ContainerMigrationRecord {
     callerKey: String(row.caller_key),
     publicTcpPlan: objectValue(row.public_tcp_plan),
     confirmationDigest: textOrNull(row.confirmation_digest),
+    cutoverMode: String(row.cutover_mode ?? 'manual') as ContainerMigrationRecord['cutoverMode'],
+    sourceRetentionHours: Number(
+      row.source_retention_hours ?? CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT
+    ),
     sourceRetainUntil: nullableDateValue(row.source_retain_until),
     sourceCleanupState: String(
       row.source_cleanup_state
@@ -357,6 +362,8 @@ export interface CreateContainerMigrationInput {
   callerKey: string
   publicTcpPlan?: ContainerMigrationJsonObject
   confirmationDigest?: string | null
+  cutoverMode?: ContainerMigrationRecord['cutoverMode']
+  sourceRetentionHours?: number
   actorKind?: AuditActorKind
   actorId?: string
 }
@@ -373,8 +380,9 @@ export async function createContainerMigration(
         `insert into plane_container_migrations
            (migration_id, container_id, team_id, environment_id, source_cell_id, target_cell_id,
             state, deployment_id, image_digest, spec_sha256, env_snapshot_id, env_secret_meta, source_commit,
-            caller_key, public_tcp_plan, confirmation_digest, actor_kind, actor_id)
-         values ($1,$2,$3,$4,$5,$6,'planned',$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15,$16,$17)
+            caller_key, public_tcp_plan, confirmation_digest, cutover_mode, source_retention_hours,
+            actor_kind, actor_id)
+         values ($1,$2,$3,$4,$5,$6,'planned',$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15,$16,$17,$18,$19)
          returning *`,
         [
           migrationId,
@@ -392,6 +400,8 @@ export async function createContainerMigration(
           input.callerKey,
           JSON.stringify(input.publicTcpPlan ?? {}),
           input.confirmationDigest ?? null,
+          input.cutoverMode ?? 'manual',
+          input.sourceRetentionHours ?? CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT,
           input.actorKind ?? 'system',
           input.actorId ?? '',
         ]
@@ -402,7 +412,14 @@ export async function createContainerMigration(
         {
           kind: 'state',
           state: 'planned',
-          details: { created: true },
+          details: {
+            created: true,
+            cutoverMode: migration.cutoverMode,
+            sourceRetentionHours: migration.sourceRetentionHours,
+            ...(migration.confirmationDigest
+              ? { confirmationDigest: migration.confirmationDigest }
+              : {}),
+          },
           actorKind: migration.actorKind,
           actorId: migration.actorId,
           auditPlatform: true,

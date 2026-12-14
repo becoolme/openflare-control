@@ -2520,14 +2520,17 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
           "io": "body",
           "fields": [
+            "acknowledgeEndpointChange",
             "callerKey",
+            "cutoverMode",
+            "sourceRetentionHours",
             "targetCellId"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema createContainerMigrationInput in apps/plane/src/admin/containerMigrations.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerMigrations.e2e.test.ts covers missing and invalid fields, strict unknown-key refusal, a same-cell target, caller-key resume and caller-key conflict, and source in-place refusal; apps/plane/src/containerMigrationPreflight.test.ts covers every planner refusal and target mode."
+          "evidence": "Production strict zod schema createContainerMigrationInput in apps/plane/src/admin/containerMigrations.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerMigrations.e2e.test.ts covers missing and invalid fields, strict unknown-key refusal, a same-cell target, caller-key resume and conflict input matching, source in-place refusal, manual/automatic cutover validation and source-retention bounds; apps/plane/src/containerMigrationPreflight.test.ts covers every planner refusal and target mode."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
@@ -2573,6 +2576,7 @@
             "migration.containerId",
             "migration.containerName",
             "migration.createdAt",
+            "migration.cutoverMode",
             "migration.deploymentId",
             "migration.endpointDiffDigest",
             "migration.envSnapshotId",
@@ -2588,6 +2592,7 @@
             "migration.sourceCleanupState",
             "migration.sourceCommit",
             "migration.sourceRetainUntil",
+            "migration.sourceRetentionHours",
             "migration.specSha256",
             "migration.state",
             "migration.targetCellId",
@@ -2615,6 +2620,7 @@
             "migration.containerId",
             "migration.containerName",
             "migration.createdAt",
+            "migration.cutoverMode",
             "migration.deploymentId",
             "migration.endpointDiffDigest",
             "migration.envSnapshotId",
@@ -2630,6 +2636,7 @@
             "migration.sourceCleanupState",
             "migration.sourceCommit",
             "migration.sourceRetainUntil",
+            "migration.sourceRetentionHours",
             "migration.specSha256",
             "migration.state",
             "migration.targetCellId",
@@ -2668,6 +2675,7 @@
             "migration.containerId",
             "migration.containerName",
             "migration.createdAt",
+            "migration.cutoverMode",
             "migration.deploymentId",
             "migration.endpointDiffDigest",
             "migration.envSnapshotId",
@@ -2683,6 +2691,7 @@
             "migration.sourceCleanupState",
             "migration.sourceCommit",
             "migration.sourceRetainUntil",
+            "migration.sourceRetentionHours",
             "migration.specSha256",
             "migration.state",
             "migration.targetCellId",
@@ -2709,6 +2718,7 @@
             "migration.containerId",
             "migration.containerName",
             "migration.createdAt",
+            "migration.cutoverMode",
             "migration.deploymentId",
             "migration.endpointDiffDigest",
             "migration.envSnapshotId",
@@ -2724,6 +2734,7 @@
             "migration.sourceCleanupState",
             "migration.sourceCommit",
             "migration.sourceRetainUntil",
+            "migration.sourceRetentionHours",
             "migration.specSha256",
             "migration.state",
             "migration.targetCellId",
@@ -11136,7 +11147,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4089,
+    "generatedCases": 4103,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -138707,6 +138718,123 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.acknowledgeEndpointChange.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "acknowledgeEndpointChange",
+      "derivedField": {
+        "path": "acknowledgeEndpointChange",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.acknowledgeEndpointChange.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "acknowledgeEndpointChange",
+      "derivedField": {
+        "path": "acknowledgeEndpointChange",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.acknowledgeEndpointChange.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "acknowledgeEndpointChange",
+      "derivedField": {
+        "path": "acknowledgeEndpointChange",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.above-max-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -138727,7 +138855,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -138769,7 +138900,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -138811,7 +138945,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -138852,7 +138989,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -138893,7 +139033,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -138932,7 +139075,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -138971,13 +139117,562 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.cutoverMode.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "cutoverMode",
+      "derivedField": {
+        "path": "cutoverMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "manual",
+        "constraints": {
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        "values": [
+          "manual",
+          "automatic"
+        ]
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.cutoverMode.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "cutoverMode",
+      "derivedField": {
+        "path": "cutoverMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "manual",
+        "constraints": {
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        "values": [
+          "manual",
+          "automatic"
+        ]
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.cutoverMode.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "cutoverMode",
+      "derivedField": {
+        "path": "cutoverMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "manual",
+        "constraints": {
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        "values": [
+          "manual",
+          "automatic"
+        ]
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": "manual"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.cutoverMode.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "cutoverMode",
+      "derivedField": {
+        "path": "cutoverMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "manual",
+        "constraints": {
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        "values": [
+          "manual",
+          "automatic"
+        ]
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.sourceRetentionHours.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "sourceRetentionHours",
+      "derivedField": {
+        "path": "sourceRetentionHours",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 24,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 168,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 169,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.sourceRetentionHours.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "sourceRetentionHours",
+      "derivedField": {
+        "path": "sourceRetentionHours",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 24,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 168,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.sourceRetentionHours.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "sourceRetentionHours",
+      "derivedField": {
+        "path": "sourceRetentionHours",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 24,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 168,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 168
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 168
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.sourceRetentionHours.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "sourceRetentionHours",
+      "derivedField": {
+        "path": "sourceRetentionHours",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 24,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 168,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.sourceRetentionHours.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "sourceRetentionHours",
+      "derivedField": {
+        "path": "sourceRetentionHours",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 24,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 168,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.sourceRetentionHours.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "sourceRetentionHours",
+      "derivedField": {
+        "path": "sourceRetentionHours",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 24,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 168,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": 24
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.sourceRetentionHours.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+      "operationPart": "body",
+      "path": "sourceRetentionHours",
+      "derivedField": {
+        "path": "sourceRetentionHours",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 24,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 168,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "acknowledgeEndpointChange": true,
+        "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -139013,7 +139708,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -139052,7 +139750,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -139091,7 +139792,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -139133,7 +139837,10 @@
         }
       },
       "base": {
+        "acknowledgeEndpointChange": true,
         "callerKey": "valid",
+        "cutoverMode": "manual",
+        "sourceRetentionHours": 1,
         "targetCellId": "valid-name"
       },
       "input": {
@@ -348766,6 +349473,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "4128fbaa6684e578901b4794d67faba52d389e9450f62b0523ab70126d151525",
-  "planDigest": "6be1206b52ca73c9675c3241692799a43fed714f9f349f82e1c070133f01bc3b"
+  "definitionsDigest": "0f970e2392b792c32562dd3e62ff8568846145ce4bd1c21e7d12593e8368f618",
+  "planDigest": "d46dd4e325d12d936fd1eef5115fbabac6a41d282028218506802dce0a773f92"
 }

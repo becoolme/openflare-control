@@ -12,7 +12,10 @@
  */
 import type { Pool } from 'pg'
 import type { CellReport } from './cellReport.js'
-import { CONTAINER_MIGRATION_TARGET_SHADOW_STATES } from './containerMigrationShadow.js'
+import {
+  CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
+  CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+} from './containerMigrationShadow.js'
 
 /**
  * How far a report timestamp may lag the plane's clock. A report is a window
@@ -69,7 +72,8 @@ async function placedWorkerIds(
 }
 
 /** `ctr:<containerId>` references resolve against the cell's containers,
- * including a migration target's shadow, exactly like container status. */
+ * including a migration target's shadow or a retained stopped source shadow,
+ * exactly like container status. */
 async function ownedContainers(
   pool: Pool,
   cellId: string,
@@ -85,11 +89,22 @@ async function ownedContainers(
           or exists (
             select 1 from plane_container_migrations mig
              where mig.container_id=c.container_id
-               and mig.target_cell_id=$1
-               and mig.state = any($3::text[])
+               and (
+                 (mig.target_cell_id=$1 and mig.state = any($3::text[]))
+                 or (
+                   mig.source_cell_id=$1 and c.cluster_id <> $1 and mig.state = any($4::text[])
+                   and mig.source_cleanup_state='retained'
+                   and mig.source_retain_until is not null
+                 )
+               )
           )
         )`,
-    [cellId, ids, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
+    [
+      cellId,
+      ids,
+      [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES],
+      [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES],
+    ]
   )
   return rows
 }
