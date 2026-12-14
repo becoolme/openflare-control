@@ -630,7 +630,12 @@ export function opSubmitter(c: Context): OpSubmitter {
   if (workerToken) return { kind: 'worker_token', id: workerToken.id, label: null }
   const member = c.get('member') as { login?: unknown } | undefined
   if (member?.login) return { kind: 'member', id: String(member.login), label: null }
-  if (c.get('masterPrincipal') === true) return { kind: 'admin', id: 'master', label: null }
+  if (c.get('masterPrincipal') === true) {
+    // An admin user other than the installation owner is named by login.
+    const session = c.get('consoleSession')
+    const id = session?.kind === 'admin' && session.login !== 'admin' ? session.login : 'master'
+    return { kind: 'admin', id, label: null }
+  }
   return { kind: 'system', id: null, label: null }
 }
 

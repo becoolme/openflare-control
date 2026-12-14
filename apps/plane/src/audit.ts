@@ -321,6 +321,10 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'PATCH /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.renamed',
   'DELETE /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.removed',
   'DELETE /api/v1/members/:login/mfa': 'auth.mfa.reset',
+  'POST /api/v1/users': 'user.create',
+  'PATCH /api/v1/users/:login': 'user.update',
+  'POST /api/v1/auth/password': 'auth.password.changed',
+  'PATCH /api/v1/auth/profile': 'user.profile.update',
   'POST /api/v1/maintenance/prune': 'retention.prune',
   'POST /api/internal/git-deploy/jobs/:jobId/deploy': 'git_deploy.deploy',
   'POST /api/internal/git-deploy/jobs/:jobId/complete': 'git_deploy.complete',
@@ -504,7 +508,7 @@ async function failedCredentialActor(
       return {
         actor:
           owner.principal_kind === 'admin'
-            ? { kind: 'admin', id: 'master' }
+            ? { kind: 'admin', id: owner.login === 'admin' ? 'master' : String(owner.login) }
             : { kind: 'member', id: String(owner.login) },
         reason: 'session_expired_or_revoked',
       }

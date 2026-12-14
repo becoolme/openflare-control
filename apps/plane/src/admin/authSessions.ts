@@ -18,6 +18,7 @@ import { authorizeMemberRoute } from './members.js'
 import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
 import { hasSecondFactor, secondFactorExistsSql, secondFactorMethods } from '../mfa/store.js'
 import { loadStepUpPolicy } from '../stepUp/enforce.js'
+import { burnPasswordCheck, verifyPassword } from '../auth/password.js'
 import { effectivePolicy, type StepUpPolicy } from '../stepUp/policy.js'
 
 /**
@@ -202,9 +203,67 @@ export function adminCredentialFingerprint(deps: AdminDeps): string | null {
     .digest('hex')
 }
 
-function sameFingerprint(a: unknown, b: string | null): boolean {
+export function sameFingerprint(a: unknown, b: string | null): boolean {
   if (typeof a !== 'string' || !b || a.length !== b.length) return false
   return timingSafeEqual(Buffer.from(a), Buffer.from(b))
+}
+
+/** Session fingerprint of an admin-kind user that signed in with its own
+ * password: an HMAC of the user's session epoch keyed by the admin token.
+ * Rotating the epoch (password change, disable) ends every such session,
+ * and so does rotating the admin token. */
+export function userSessionFingerprint(deps: AdminDeps, login: string, epoch: string): string {
+  return createHmac('sha256', adminTokenValue(deps))
+    .update('openflare-console-user-session-v1\0')
+    .update(login)
+    .update('\0')
+    .update(epoch)
+    .digest('hex')
+}
+
+/**
+ * Columns an admin-session liveness check selects next to
+ * `plane_console_sessions s`. Join with {@link ADMIN_USER_JOIN}.
+ */
+export const ADMIN_USER_COLUMNS = `u.login as user_login, u.session_epoch as user_epoch,
+  (u.password_hash is not null) as user_has_password`
+/** Only an enabled owner or admin user keeps an admin session alive. */
+export const ADMIN_USER_JOIN = `left join plane_users u
+  on s.principal_kind = 'admin' and u.login = s.login and u.disabled_at is null
+ and u.platform_role in ('owner','admin')`
+
+/**
+ * Whether an admin session row (with {@link ADMIN_USER_COLUMNS}) is still
+ * backed by the credential that opened it: the user's own password (session
+ * epoch), or — for the `admin` owner only while it has no password yet — the
+ * legacy console password. Setting a password retires the legacy sessions.
+ */
+export function adminSessionLive(deps: AdminDeps, row: Record<string, unknown>): boolean {
+  if (row.user_login == null) return false
+  const login = String(row.user_login)
+  if (
+    sameFingerprint(
+      row.credential_fingerprint,
+      userSessionFingerprint(deps, login, String(row.user_epoch))
+    )
+  )
+    return true
+  return (
+    login === 'admin' &&
+    row.user_has_password !== true &&
+    sameFingerprint(row.credential_fingerprint, adminCredentialFingerprint(deps))
+  )
+}
+
+/** Audit actor of a console principal. The installation owner `admin` keeps
+ * the historical `master` id; other admin users are named by login. */
+export function principalActor(principal: SessionPrincipal): {
+  kind: SessionPrincipalKind
+  id: string
+} {
+  if (principal.kind === 'admin')
+    return { kind: 'admin', id: principal.login === 'admin' ? 'master' : principal.login }
+  return { kind: 'member', id: principal.login }
 }
 
 /** Revoke every live session of one principal; returns how many ended.
@@ -257,7 +316,7 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   const [session] = await rows(
     deps,
     `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at, s.ip,
-            s.credential_fingerprint, m.credential_hash,
+            s.credential_fingerprint, m.credential_hash, ${ADMIN_USER_COLUMNS},
             ${secondFactorExistsSql('s.principal_kind', 's.login')} as has_factor,
             extract(epoch from now() - s.step_up_at)::double precision as step_up_age,
             p.require_enrollment, p.sign_in_required, p.grace_minutes,
@@ -266,20 +325,21 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
        left join plane_members m
          on s.principal_kind = 'member' and m.login = s.login and m.revoked_at is null
         and m.credential_hash = s.credential_fingerprint
+       ${ADMIN_USER_JOIN}
        left join plane_step_up_policy p on p.id = 1
       where s.id_hash=$1 and s.revoked_at is null
         and s.expires_at > now() and s.idle_expires_at > now()`,
     [idHash]
   )
   // A member session lives only while the member still holds the very
-  // credential that opened it; an admin session only while the console
-  // password (and admin token) it was opened under are unchanged.
+  // credential that opened it; an admin session only while its user is an
+  // enabled owner/admin and the password (session epoch) or legacy console
+  // password it was opened under is unchanged.
   const valid =
     session &&
     (session.principal_kind === 'member'
       ? Boolean(session.credential_hash)
-      : session.principal_kind === 'admin' &&
-        sameFingerprint(session.credential_fingerprint, adminCredentialFingerprint(deps)))
+      : session.principal_kind === 'admin' && adminSessionLive(deps, session))
   if (!session || !valid)
     throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header(CONSOLE_REQUEST_HEADER) !== '1')
@@ -323,7 +383,7 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   })
   const path = new URL(c.req.url).pathname
   if (pending) {
-    c.set('auditActor', kind === 'admin' ? { kind: 'admin', id: 'master' } : { kind, id: login })
+    c.set('auditActor', principalActor({ kind, login }))
     if (routeAllowed(PENDING_SESSION_ROUTES, c.req.method, path)) return
     throw new OfControlError(
       403,
@@ -334,7 +394,7 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   // The policy requires a second factor and this principal has none: only
   // enrollment (and session housekeeping) until one is confirmed.
   if (mustEnroll && !routeAllowed(ENROLLMENT_SESSION_ROUTES, c.req.method, path)) {
-    c.set('auditActor', kind === 'admin' ? { kind: 'admin', id: 'master' } : { kind, id: login })
+    c.set('auditActor', principalActor({ kind, login }))
     throw new OfControlError(
       403,
       'Set up a second factor (Settings → Security) to continue',
@@ -343,7 +403,7 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   }
   if (kind === 'admin') {
     c.set('masterPrincipal', true)
-    c.set('auditActor', { kind: 'admin', id: 'master' })
+    c.set('auditActor', principalActor({ kind, login }))
     return
   }
   await authorizeMemberRoute(c, deps, { login, credentialHash: String(session.credential_hash) })
@@ -567,28 +627,92 @@ function passwordMatches(given: string, expected: string): boolean {
   return timingSafeEqual(a, b)
 }
 
-/** The principal a login + password names, with the fingerprint of the
- * credential that proved it (stored on the session row). */
+export interface VerifiedCredentials {
+  principal: SessionPrincipal
+  /** Stored on the session row; see {@link authorizeSession}. */
+  fingerprint: string
+  /** Proved by a legacy credential (the console password or an `ofm_`
+   *  credential): the user has no password of its own yet. */
+  legacy: boolean
+}
+
+/** Principal kind of a platform role. */
+export const platformKind = (role: string): SessionPrincipalKind =>
+  role === 'member' ? 'member' : 'admin'
+
+/**
+ * The principal a login + password names, with the fingerprint of the
+ * credential that proved it (stored on the session row). In order:
+ *
+ *  1. the user's own password, once it has one — the legacy credentials
+ *     below then stop working for that user;
+ *  2. a member's `ofm_` credential (legacy; a member user without a password);
+ *  3. the console password, for the `admin` owner while it has no password.
+ */
 export async function verifyCredentials(
   deps: AdminDeps,
   login: string,
   password: string
-): Promise<{ principal: SessionPrincipal; fingerprint: string } | null> {
-  if (login === 'admin' && deps.consolePassword && passwordMatches(password, deps.consolePassword))
+): Promise<VerifiedCredentials | null> {
+  const [user] = await rows(
+    deps,
+    `select u.login, u.platform_role, u.password_hash, u.session_epoch, m.credential_hash
+       from plane_users u
+       left join plane_members m on m.login = u.login and m.revoked_at is null
+      where u.login=$1 and u.disabled_at is null`,
+    [login]
+  )
+  const kind = user ? platformKind(String(user.platform_role)) : null
+  if (user?.password_hash) {
+    if (!(await verifyPassword(password, String(user.password_hash)))) return null
+    if (kind === 'member') {
+      if (!user.credential_hash) return null
+      return {
+        principal: { kind, login },
+        fingerprint: String(user.credential_hash),
+        legacy: false,
+      }
+    }
+    return {
+      principal: { kind: 'admin', login },
+      fingerprint: userSessionFingerprint(deps, login, String(user.session_epoch)),
+      legacy: false,
+    }
+  }
+  if (/^ofm_[0-9a-f]{64}$/.test(password)) {
+    const credentialHash = sha256(password)
+    if (kind === 'member' && user!.credential_hash === credentialHash)
+      return { principal: { kind: 'member', login }, fingerprint: credentialHash, legacy: true }
+    if (!user) {
+      // A member an older replica created during a rolling upgrade has no
+      // user row until the next schema apply backfills it.
+      const [member] = await rows(
+        deps,
+        'select login from plane_members where credential_hash=$1 and revoked_at is null',
+        [credentialHash]
+      )
+      if (member && member.login === login)
+        return { principal: { kind: 'member', login }, fingerprint: credentialHash, legacy: true }
+    }
+    // Same KDF time as a wrong password for a user that holds one, so an
+    // `ofm_`-shaped guess does not tell which logins have a password.
+    await burnPasswordCheck(password)
+    return null
+  }
+  if (
+    login === 'admin' &&
+    kind === 'admin' &&
+    deps.consolePassword &&
+    passwordMatches(password, deps.consolePassword)
+  )
     return {
       principal: { kind: 'admin', login: 'admin' },
       fingerprint: adminCredentialFingerprint(deps)!,
+      legacy: true,
     }
-  if (/^ofm_[0-9a-f]{64}$/.test(password)) {
-    const credentialHash = sha256(password)
-    const [member] = await rows(
-      deps,
-      'select login from plane_members where credential_hash=$1 and revoked_at is null',
-      [credentialHash]
-    )
-    if (member && member.login === login)
-      return { principal: { kind: 'member', login }, fingerprint: credentialHash }
-  }
+  // No password to test: spend the KDF time anyway so the response time does
+  // not tell which logins hold a password.
+  await burnPasswordCheck(password)
   return null
 }
 
@@ -666,7 +790,7 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       try {
         await insertAuditEvent(deps.pool, {
           actorKind: event.actor?.kind ?? 'member',
-          actorId: event.actor ? (event.actor.kind === 'admin' ? 'master' : event.actor.login) : '',
+          actorId: event.actor ? principalActor(event.actor).id : '',
           action: event.action,
           resourceKind: 'auth.session',
           resourceId: '',
@@ -688,12 +812,11 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       if (failureEvents.take() || locked) {
         // Name a real principal only; an unknown login is attacker-chosen text.
         let actor: SessionPrincipal | null = null
-        if (login === 'admin') actor = { kind: 'admin', login: 'admin' }
-        else if (/^[a-z][a-z0-9_-]{0,62}$/.test(login)) {
-          const [member] = await rows(deps, 'select login from plane_members where login=$1', [
+        if (/^[a-z][a-z0-9_-]{0,62}$/.test(login)) {
+          const [user] = await rows(deps, 'select platform_role from plane_users where login=$1', [
             login,
           ])
-          if (member) actor = { kind: 'member', login }
+          if (user) actor = { kind: platformKind(String(user.platform_role)), login }
         }
         await audit({
           action: 'auth.sign_in_failed',
@@ -737,6 +860,9 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
         verified.fingerprint,
       ]
     )
+    await rows(deps, 'update plane_users set last_sign_in_at=now() where login=$1', [
+      principal.login,
+    ])
     const methods = await secondFactorMethods(deps.pool, principal.kind, principal.login)
     const policy = await loadStepUpPolicy(deps.pool)
     const secondFactorRequired = methods.length > 0 && policy.signInRequired
@@ -744,7 +870,12 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       action: 'auth.sign_in',
       outcome: 'success',
       actor: principal,
-      details: { session: publicId(idHash), aal: 1, secondFactorRequired },
+      details: {
+        session: publicId(idHash),
+        aal: 1,
+        secondFactorRequired,
+        method: verified.legacy ? 'legacy_credential' : 'password',
+      },
     })
     return c.json(
       {
@@ -755,6 +886,7 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
           secondFactorRequired,
           secondFactorMethods: secondFactorRequired ? methods : [],
           enrollmentRequired: methods.length === 0 && enrollmentRequired(policy, principal.kind),
+          passwordSetupRequired: verified.legacy,
         },
       },
       201
@@ -789,9 +921,15 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       if (row) session = mapSession(row, current.idHash)
     }
     const pending = current?.pending ?? false
+    const [user] = await rows(
+      deps,
+      'select password_hash is null as legacy from plane_users where login=$1',
+      [principal.login]
+    )
     return c.json({
       data: {
         principal,
+        passwordSetupRequired: current ? user?.legacy === true : false,
         aal: current?.aal ?? 1,
         secondFactorRequired: pending,
         secondFactorMethods: pending

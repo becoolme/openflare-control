@@ -76,6 +76,12 @@ create table if not exists plane_api_keys (
   revoked_at timestamptz,
   last_used_at timestamptz
 );
+-- Console user whose session minted the key (`POST /api/v1/api-keys` or an
+-- approved `of login`); null when the master token minted it directly.
+-- Disabling that user revokes its keys.
+alter table plane_api_keys add column if not exists created_by text;
+create index if not exists plane_api_keys_created_by
+  on plane_api_keys(created_by) where created_by is not null and revoked_at is null;
 
 -- One-time codes for browser login of the `of` CLI (loopback + PKCE). Only
 -- the code hash is stored; rows are short-lived and pruned on approve.
@@ -185,6 +191,45 @@ create table if not exists plane_members (
   credential_hash text unique not null,
   revoked_at timestamptz
 );
+
+-- Console users (multi-user sign-in). Every human who signs in to the
+-- console has a row. `platform_role` decides the principal kind: owner and
+-- admin act as the admin principal (master permissions, MFA and sessions
+-- keyed ('admin', login)); member users act through their plane_members row
+-- ('member', login), whose team grants still apply. A member user's
+-- plane_members.credential_hash doubles as its session epoch: a password
+-- change replaces it with a random, never-revealed value, which ends every
+-- session the old one opened. Admin-kind users carry `session_epoch` for the
+-- same purpose. `password_hash` is a self-describing scrypt string
+-- (apps/plane/src/auth/password.ts); null means the user still signs in with
+-- a legacy credential (the console password for `admin`, an `ofm_`
+-- credential for a member).
+create table if not exists plane_users (
+  login text primary key,
+  email text,
+  display_name text,
+  platform_role text not null check (platform_role in ('owner','admin','member')),
+  password_hash text,
+  password_updated_at timestamptz,
+  session_epoch text not null default replace(gen_random_uuid()::text, '-', ''),
+  disabled_at timestamptz,
+  created_at timestamptz not null default now(),
+  created_by text,
+  last_sign_in_at timestamptz
+);
+create unique index if not exists plane_users_email
+  on plane_users(lower(email)) where email is not null;
+-- The installation operator becomes the first owner, `admin`, until any
+-- owner exists (a later rename must not bring the row back).
+insert into plane_users (login, platform_role)
+  select 'admin', 'owner'
+   where not exists (select 1 from plane_users where platform_role = 'owner')
+  on conflict (login) do nothing;
+-- Every member principal is a member user. Repeated on each boot so members
+-- an older replica creates during a rolling upgrade are picked up too.
+insert into plane_users (login, platform_role, disabled_at)
+  select login, 'member', revoked_at from plane_members
+  on conflict (login) do nothing;
 
 -- Member API keys (`ofp_`): personal credentials owned by one member. The
 -- plaintext is returned once at creation; only its SHA-256 and a display

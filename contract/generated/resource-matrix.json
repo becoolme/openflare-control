@@ -312,6 +312,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.users.references",
+    "layer": "resource-catalog",
+    "resource": "users",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.vars.references",
     "layer": "resource-catalog",
     "resource": "vars",

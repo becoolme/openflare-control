@@ -23,6 +23,7 @@ import {
   revokePrincipalSessions,
   sessionTtls,
   verifyCredentials,
+  principalActor,
 } from './authSessions.js'
 import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
 import { enqueueNotification } from '../notifications/outbox.js'
@@ -294,14 +295,11 @@ function requireConsoleSession(c: Context): ConsoleSession {
   return session
 }
 
-function auditActorOf(principal: SessionPrincipal) {
-  return principal.kind === 'admin'
-    ? { kind: 'admin' as const, id: 'master' }
-    : { kind: 'member' as const, id: principal.login }
-}
+const auditActorOf = principalActor
 
 function principalLabel(principal: SessionPrincipal): string {
-  return principal.kind === 'admin' ? 'the admin' : `member ${principal.login}`
+  if (principal.kind === 'member') return `member ${principal.login}`
+  return principal.login === 'admin' ? 'the admin' : `admin ${principal.login}`
 }
 
 function recoveryHash(deps: AdminDeps, principal: SessionPrincipal, normalized: string): string {
