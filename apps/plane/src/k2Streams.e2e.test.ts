@@ -190,7 +190,10 @@ maybe('k2 stream management e2e', () => {
     const raceId = raceCreated.body.data.stream.stream_id as string
     await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
       cell,
-      JSON.stringify({ d1: true, d1CellOps: true }),
+      // Keep `k2` claimed: the delete-purge path only needs d1/d1CellOps,
+      // but stripping `k2` would turn a deploy that wins the lock race
+      // into a capability 409 instead of either clean race outcome.
+      JSON.stringify({ d1: true, d1CellOps: true, k2: true }),
     ])
     const [raceDeploy, raceDelete] = await Promise.all([
       call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`, {
