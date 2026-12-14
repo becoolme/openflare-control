@@ -209,6 +209,7 @@ export class PlaneClient {
    */
   async downloadContext(buildId, runnerId, attempt, signal) {
     const controller = new AbortController()
+    let timedOut = false
     let externallyAborted = false
     const onExternalAbort = () => {
       externallyAborted = true
@@ -220,11 +221,36 @@ export class PlaneClient {
     } else {
       signal.addEventListener('abort', onExternalAbort, { once: true })
     }
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
-    const stopListening = () => signal.removeEventListener('abort', onExternalAbort)
+    // The deadline is idle-based, not header-only: it is armed while waiting
+    // for the response headers, for the error body, and again for every
+    // chunk. A plane or proxy that sends headers promptly and then stalls or
+    // trickles the body is aborted instead of holding the runner's only
+    // build loop indefinitely while heartbeats on another connection keep
+    // renewing the lease.
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let idleTimer = null
+    const armIdle = () => {
+      clearIdle()
+      idleTimer = setTimeout(() => {
+        idleTimer = null
+        timedOut = true
+        controller.abort()
+      }, this.timeoutMs)
+    }
+    const clearIdle = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer)
+        idleTimer = null
+      }
+    }
+    const stopListening = () => {
+      clearIdle()
+      signal.removeEventListener('abort', onExternalAbort)
+    }
 
     let response
     try {
+      armIdle()
       response = await this.fetchImpl(
         `${this.baseUrl}/api/internal/image-builds/jobs/${encodeURIComponent(buildId)}/context`,
         {
@@ -240,34 +266,41 @@ export class PlaneClient {
         }
       )
     } catch (cause) {
-      clearTimeout(timeout)
       stopListening()
       throw new PlaneApiError(
         0,
         externallyAborted
           ? 'plane context download aborted by runner'
-          : 'plane context download failed',
+          : timedOut
+            ? 'plane context download timed out'
+            : 'plane context download failed',
         { cause, step: 'prepare' }
       )
     }
-    // The timeout bounds the response headers only; the body is an unbounded
-    // stream guarded by the caller signal and the extracted-byte cap.
-    clearTimeout(timeout)
 
     if (!response.ok) {
       let payload = null
       try {
+        armIdle()
         payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'plane response')
       } catch {
         payload = null
+      } finally {
+        clearIdle()
       }
       stopListening()
+      if (timedOut) {
+        throw new PlaneApiError(0, 'plane context download timed out', { step: 'prepare' })
+      }
       throw planeErrorForResponse(response.status, payload, 'prepare')
     }
     if (response.body === null) {
       stopListening()
       throw new PlaneApiError(0, 'plane returned an empty build context', { step: 'prepare' })
     }
+    // The stream generator arms the idle deadline around each read, so from
+    // here it measures the network wait and not the consumer's own work.
+    clearIdle()
 
     const advertisedSha = response.headers.get('x-openflare-context-sha256')
     const advertisedLength = response.headers.get('content-length')
@@ -277,10 +310,34 @@ export class PlaneClient {
         : null
     const body = /** @type {AsyncIterable<Uint8Array>} */ (/** @type {unknown} */ (response.body))
     const stream = (async function* () {
+      const iterator = body[Symbol.asyncIterator]()
       try {
-        for await (const chunk of body) yield chunk
+        for (;;) {
+          armIdle()
+          const { done, value } = await iterator.next()
+          // Stop the clock while the consumer writes this chunk: the idle
+          // deadline bounds the network, not the extractor.
+          clearIdle()
+          if (done) return
+          yield value
+        }
+      } catch (cause) {
+        if (timedOut) {
+          throw new PlaneApiError(0, 'plane context download timed out', {
+            cause,
+            step: 'prepare',
+          })
+        }
+        throw cause
       } finally {
         stopListening()
+        // The consumer may end early (byte-cap breach, integrity mismatch,
+        // cancellation); close the body so the connection is released.
+        try {
+          await iterator.return?.()
+        } catch {
+          // The body is already errored or closed.
+        }
       }
     })()
     return {

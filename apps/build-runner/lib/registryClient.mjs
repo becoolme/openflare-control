@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import * as nodeTls from 'node:tls'
 import { RunnerError } from 'openflare-runner-core'
+import { HttpResponseTooLargeError, readBoundedResponseBody } from './httpResponse.mjs'
 import { SECRET_SCAN_ERROR_CODE } from './secretLeak.mjs'
 
 /**
@@ -26,6 +27,14 @@ const INDEX_MEDIA_TYPES = new Set([
 ])
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
+/**
+ * Client-side deadline for one registry request, headers and body together.
+ * The scan runs inside the runner's only sequential build loop, so a
+ * registry that accepts the connection and then stalls or trickles must not
+ * hold that loop while plane heartbeats on another connection renew the
+ * lease.
+ */
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 const MAX_INDEX_DEPTH = 2
 const ATTACHMENT_TYPE = 'vnd.docker.reference.type'
 const ATTESTATION_TYPE = 'attestation-manifest'
@@ -118,12 +127,13 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** @param {Response} response @param {number} limit */
-function contentLengthExceeds(response, limit) {
-  const raw = response.headers.get('content-length')
-  if (raw === null || raw === '') return false
-  const length = Number(raw)
-  return Number.isFinite(length) && length > limit
+/** @param {Response} response */
+async function discardBody(response) {
+  try {
+    await response.body?.cancel()
+  } catch {
+    // A consumed or errored body has nothing left to cancel.
+  }
 }
 
 const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g
@@ -170,10 +180,15 @@ export class RegistryClient {
   /**
    * @param {{
    *   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>,
+   *   timeoutMs?: number,
    * }} [options]
    */
   constructor(options = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis)
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0) {
+      throw new Error('registry request timeout must be a positive integer')
+    }
   }
 
   /**
@@ -183,18 +198,26 @@ export class RegistryClient {
   async readImageConfiguration(input) {
     const { manifest, manifestDigest } = await this.readManifest(input, input.reference)
     const configDigest = configDigestOf(manifest)
-    const configResponse = await this.authorizedFetch(
+    const opened = await this.authorizedFetch(
       this.blobUrl(input, configDigest),
       { method: 'GET', headers: { accept: 'application/json' } },
       input,
       `repository:${input.repository}:pull`
     )
-    if (configResponse.status !== 200) {
-      throw scanError(
-        `the pushed image configuration could not be read (registry status ${configResponse.status})`
-      )
+    /** @type {string} */
+    let configText
+    try {
+      const { response } = opened
+      if (response.status !== 200) {
+        await discardBody(response)
+        throw scanError(
+          `the pushed image configuration could not be read (registry status ${response.status})`
+        )
+      }
+      configText = await this.readBounded(response, 'image configuration', opened.timedOut)
+    } finally {
+      opened.release()
     }
-    const configText = await this.readBounded(configResponse, 'image configuration')
     /** @type {unknown} */
     let imageConfig
     try {
@@ -218,21 +241,31 @@ export class RegistryClient {
    */
   async deleteCandidateTag(input) {
     const scope = `repository:${input.repository}:pull,push,delete`
-    const tagResponse = await this.authorizedFetch(
+    const tag = await this.authorizedFetch(
       this.manifestUrl(input, input.tag),
       { method: 'DELETE', headers: { accept: MANIFEST_ACCEPT } },
       input,
       scope
     )
-    if (tagResponse.status >= 200 && tagResponse.status < 300) return 'tag'
+    try {
+      await discardBody(tag.response)
+      if (tag.response.status >= 200 && tag.response.status < 300) return 'tag'
+    } finally {
+      tag.release()
+    }
     if (typeof input.digest === 'string' && DIGEST.test(input.digest)) {
-      const digestResponse = await this.authorizedFetch(
+      const digest = await this.authorizedFetch(
         this.manifestUrl(input, input.digest),
         { method: 'DELETE', headers: { accept: MANIFEST_ACCEPT } },
         input,
         scope
       )
-      if (digestResponse.status >= 200 && digestResponse.status < 300) return 'digest'
+      try {
+        await discardBody(digest.response)
+        if (digest.response.status >= 200 && digest.response.status < 300) return 'digest'
+      } finally {
+        digest.release()
+      }
     }
     return null
   }
@@ -244,19 +277,29 @@ export class RegistryClient {
    * @returns {Promise<{ manifest: Record<string, unknown>, manifestDigest: string | null }>}
    */
   async readManifest(input, reference, depth = 0) {
-    const response = await this.authorizedFetch(
+    const opened = await this.authorizedFetch(
       this.manifestUrl(input, reference),
       { method: 'GET', headers: { accept: MANIFEST_ACCEPT } },
       input,
       `repository:${input.repository}:pull`
     )
-    if (response.status !== 200) {
-      throw scanError(
-        `the pushed image manifest could not be read (registry status ${response.status})`
-      )
+    /** @type {string} */
+    let text
+    /** @type {string | null} */
+    let digestHeader
+    try {
+      const { response } = opened
+      if (response.status !== 200) {
+        await discardBody(response)
+        throw scanError(
+          `the pushed image manifest could not be read (registry status ${response.status})`
+        )
+      }
+      digestHeader = response.headers.get('docker-content-digest')
+      text = await this.readBounded(response, 'image manifest', opened.timedOut)
+    } finally {
+      opened.release()
     }
-    const digestHeader = response.headers.get('docker-content-digest')
-    const text = await this.readBounded(response, 'image manifest')
     /** @type {unknown} */
     let parsed
     try {
@@ -305,28 +348,71 @@ export class RegistryClient {
   }
 
   /**
+   * Start one registry request under a client-side deadline. The timer stays
+   * armed until the caller releases the response, so a registry that answers
+   * the headers and then stalls or trickles the body is aborted too. The
+   * caller signal is composed so cancellation and lease loss still abort
+   * promptly.
+   *
+   * @param {string} url
+   * @param {{ method: string, headers: Record<string, string> }} init
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<{ response: Response, release: () => void, timedOut: () => boolean }>}
+   */
+  async open(url, init, signal) {
+    const controller = new AbortController()
+    let timedOut = false
+    const onAbort = () => controller.abort()
+    if (signal?.aborted) controller.abort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, this.timeoutMs)
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    try {
+      const response = await this.fetchImpl(url, { ...init, signal: controller.signal })
+      return { response, release, timedOut: () => timedOut }
+    } catch (cause) {
+      release()
+      if (timedOut) throw scanError('the registry request timed out')
+      throw cause
+    }
+  }
+
+  /**
    * @param {string} url
    * @param {{ method: string, headers: Record<string, string> }} init
    * @param {RegistryImageRequest | RegistryDeleteRequest} input
    * @param {string} requestedScope
-   * @returns {Promise<Response>}
+   * @returns {Promise<{ response: Response, release: () => void, timedOut: () => boolean }>}
    */
   async authorizedFetch(url, init, input, requestedScope) {
     const basic = `Basic ${Buffer.from(`${input.username}:${input.password}`, 'utf8').toString('base64')}`
-    const first = await this.fetchImpl(url, {
-      ...init,
-      headers: { ...init.headers, authorization: basic },
-      signal: input.signal,
-    })
-    if (first.status !== 401) return first
-    const challenge = parseBearerChallenge(first.headers.get('www-authenticate'))
+    const first = await this.open(
+      url,
+      { ...init, headers: { ...init.headers, authorization: basic } },
+      input.signal
+    )
+    if (first.response.status !== 401) return first
+    const challenge = parseBearerChallenge(first.response.headers.get('www-authenticate'))
     if (challenge === null) return first
+    // The 401 body is never read; release its connection before the token
+    // round trip so repeated challenges cannot fill the pool.
+    await discardBody(first.response)
+    first.release()
     const token = await this.requestToken(challenge, requestedScope, input)
-    return this.fetchImpl(url, {
-      ...init,
-      headers: { ...init.headers, authorization: `Bearer ${token}` },
-      signal: input.signal,
-    })
+    return this.open(
+      url,
+      { ...init, headers: { ...init.headers, authorization: `Bearer ${token}` } },
+      input.signal
+    )
   }
 
   /**
@@ -347,17 +433,28 @@ export class RegistryClient {
     const scope = challenge.scope ?? requestedScope
     if (scope !== '') url.searchParams.set('scope', scope)
     const basic = `Basic ${Buffer.from(`${input.username}:${input.password}`, 'utf8').toString('base64')}`
-    const response = await this.fetchImpl(url.toString(), {
-      method: 'GET',
-      headers: { authorization: basic, accept: 'application/json' },
-      signal: input.signal,
-    })
-    if (response.status !== 200) {
-      throw scanError(`the registry token request failed (status ${response.status})`)
+    const opened = await this.open(
+      url.toString(),
+      {
+        method: 'GET',
+        headers: { authorization: basic, accept: 'application/json' },
+      },
+      input.signal
+    )
+    /** @type {string} */
+    let text
+    try {
+      if (opened.response.status !== 200) {
+        await discardBody(opened.response)
+        throw scanError(`the registry token request failed (status ${opened.response.status})`)
+      }
+      text = await this.readBounded(opened.response, 'token response', opened.timedOut)
+    } finally {
+      opened.release()
     }
     let body
     try {
-      body = await response.json()
+      body = JSON.parse(text)
     } catch {
       throw scanError('the registry token response is not valid JSON')
     }
@@ -369,22 +466,26 @@ export class RegistryClient {
   }
 
   /**
-   * Read a bounded response body. The limit protects the runner from a
-   * registry that returns an enormous manifest or config document.
+   * Read a bounded response body. The cap is enforced while streaming, so a
+   * registry that omits or lies about Content-Length cannot make the runner
+   * buffer an enormous manifest, config or token document in memory.
    *
    * @param {Response} response
    * @param {string} label
+   * @param {() => boolean} [timedOut]
    * @returns {Promise<string>}
    */
-  async readBounded(response, label) {
-    if (contentLengthExceeds(response, MAX_DOCUMENT_BYTES)) {
-      throw scanError(`the pushed ${label} exceeds the scan size limit`)
+  async readBounded(response, label, timedOut = () => false) {
+    try {
+      const body = await readBoundedResponseBody(response, MAX_DOCUMENT_BYTES, `pushed ${label}`)
+      return body.toString('utf8')
+    } catch (error) {
+      if (error instanceof HttpResponseTooLargeError) {
+        throw scanError(`the pushed ${label} exceeds the scan size limit`)
+      }
+      if (timedOut()) throw scanError('the registry response timed out')
+      throw error
     }
-    const text = await response.text()
-    if (Buffer.byteLength(text, 'utf8') > MAX_DOCUMENT_BYTES) {
-      throw scanError(`the pushed ${label} exceeds the scan size limit`)
-    }
-    return text
   }
 }
 
