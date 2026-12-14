@@ -376,7 +376,7 @@ export function presetFor(instance: ContainerInstanceType | null | undefined): s
 
 export const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 export const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
-const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run/secrets']
+const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run']
 
 /** Returns an error message, or null when `path` is an acceptable mount point. */
 export function mountPathError(path: string): string | null {

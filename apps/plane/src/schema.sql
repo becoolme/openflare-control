@@ -3403,7 +3403,18 @@ begin
     insert into plane_hostname_releases (hostname, team_id, kind, released_at)
     values (old.hostname, old.team_id, old.kind, now())
     on conflict (hostname) do update
-      set team_id = excluded.team_id, kind = excluded.kind, released_at = excluded.released_at;
+      set team_id = excluded.team_id,
+          kind = excluded.kind,
+          -- A same-team reclaim-and-release cycle must not refresh the
+          -- cooldown: the releasing team is exempt from it, so overwriting
+          -- released_at on every cycle would let the former owner block
+          -- every other team from the name indefinitely. Only a release by
+          -- a different team starts a fresh window.
+          released_at = case
+            when plane_hostname_releases.team_id is not distinct from excluded.team_id
+            then plane_hostname_releases.released_at
+            else excluded.released_at
+          end;
   end if;
   return null;
 end
