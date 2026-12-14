@@ -7,6 +7,8 @@
  * always see one consistent table because replacement is a single reference
  * assignment.
  */
+import { isIPv6 } from 'node:net'
+
 export class RouteIndexPoller {
   /**
    * @param {{ planeUrl: string, token: string, intervalMs?: number, fetchTimeoutMs?: number, logger?: typeof console }} opts
@@ -21,6 +23,8 @@ export class RouteIndexPoller {
     this.etag = null
     this.timer = null
     this.stopped = false
+    this.pollLoop = false
+    this.inflight = null
     this.consecutiveFailures = 0
   }
 
@@ -34,46 +38,49 @@ export class RouteIndexPoller {
    *  the return is a safe gate for "the first poll attempt has finished",
    *  successful or not. */
   start() {
-    if (this.timer) return Promise.resolve()
+    if (this.stopped || this.pollLoop) return this.inflight ?? Promise.resolve()
+    this.pollLoop = true
     const first = this.tick()
-    this.timer = setInterval(() => void this.tick(), this.intervalMs)
-    this.timer.unref()
+    const schedule = () => {
+      if (this.stopped || !this.pollLoop || this.timer) return
+      this.timer = setTimeout(() => {
+        this.timer = null
+        // The next poll is scheduled only after this one settles: when the
+        // plane is slower than the interval, the router backs off naturally
+        // instead of stacking duplicate full-table fetches onto it.
+        this.tick().then(schedule, schedule)
+      }, this.intervalMs)
+      this.timer.unref()
+    }
+    first.then(schedule, schedule)
     return first
   }
 
   stop() {
     this.stopped = true
-    if (this.timer) clearInterval(this.timer)
+    this.pollLoop = false
+    if (this.timer) clearTimeout(this.timer)
     this.timer = null
   }
 
-  async tick() {
-    if (this.stopped) return
-    try {
-      const table = await this.fetchOnce()
-      if (table !== null) this.table = table
-      if (this.consecutiveFailures > 0) {
-        this.logger.log(
-          `[cell-router] route-index recovered after ${this.consecutiveFailures} failed poll(s)`
-        )
-      }
-      this.consecutiveFailures = 0
-    } catch (error) {
-      this.consecutiveFailures += 1
-      // Log the first failure and then every 30th; a plane outage must be
-      // visible without flooding the log of the component that is still
-      // serving its last good table.
-      if (this.consecutiveFailures === 1 || this.consecutiveFailures % 30 === 0) {
-        this.logger.error(
-          `[cell-router] route-index poll failed (${this.consecutiveFailures}x): ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        )
-      }
+  /** Run one poll, coalescing concurrent callers onto the same fetch. */
+  tick() {
+    if (this.stopped) return Promise.resolve()
+    if (!this.inflight) {
+      // tick() is documented as never rejecting: runPollerTick() catches poll
+      // errors itself, and this finally-only chain only drops the in-flight
+      // marker after the settled poll has been applied or logged.
+      this.inflight = runPollerTick(this).finally(() => {
+        this.inflight = null
+      })
     }
+    return this.inflight
   }
 
-  /** @returns {object|null} new table, or null when the version is unchanged */
+  /** Fetch and parse one index without mutating the served table.
+   *  @returns {{ table: object | null, etag: string | null } | null} null on
+   *    304; `table` is null when a 200 carries the incumbent content version
+   *    (the newer ETag still has to be remembered by the caller). */
   async fetchOnce() {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.fetchTimeoutMs)
@@ -87,18 +94,152 @@ export class RouteIndexPoller {
       if (res.status === 304) return null
       if (!res.ok) throw new Error(`plane answered HTTP ${res.status}`)
       const etag = res.headers.get('etag')
+      if (!parseRouteIndexRevision(etag)) {
+        throw new Error('route-index response has a malformed revision ETag')
+      }
       const body = await res.json()
       const table = parseRouteIndex(body, this.table.version)
-      this.etag = etag
-      return table
+      return { table, etag }
     } finally {
       clearTimeout(timeout)
     }
   }
 }
 
+/** Apply one poll to a poller. Kept outside the exported class so callers
+ *  cannot bypass the in-flight guard and race table replacement. */
+async function runPollerTick(poller) {
+  try {
+    const result = await poller.fetchOnce()
+    // A route-input revision must never move backwards. Concurrent polls
+    // are already coalesced, but this check is the fail-closed boundary if
+    // a plane/cache anomaly still hands us an older snapshot.
+    if (result !== null && routeIndexRevisionNotOlder(result.etag, poller.etag)) {
+      if (result.table !== null) poller.table = result.table
+      poller.etag = result.etag
+    }
+    if (poller.consecutiveFailures > 0) {
+      poller.logger.log(
+        `[cell-router] route-index recovered after ${poller.consecutiveFailures} failed poll(s)`
+      )
+    }
+    poller.consecutiveFailures = 0
+  } catch (error) {
+    poller.consecutiveFailures += 1
+    // Log the first failure and then every 30th; a plane outage must be
+    // visible without flooding the log of the component that is still
+    // serving its last good table.
+    if (poller.consecutiveFailures === 1 || poller.consecutiveFailures % 30 === 0) {
+      poller.logger.error(
+        `[cell-router] route-index poll failed (${poller.consecutiveFailures}x): ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    }
+  }
+}
+
 function emptyTable() {
   return { version: null, loadedAt: null, cells: new Map(), routes: new Map(), access: new Map() }
+}
+
+const ROUTE_INDEX_ETAG_PREFIX = '"route-index-'
+
+/** Parse the structured revision inside the internal route-index ETag.
+ *  The plane always emits `epoch:` even when the counter list is empty. */
+function parseRouteIndexRevision(etag) {
+  if (
+    typeof etag !== 'string' ||
+    !etag.startsWith(ROUTE_INDEX_ETAG_PREFIX) ||
+    !etag.endsWith('"')
+  ) {
+    return null
+  }
+  const revision = etag.slice(ROUTE_INDEX_ETAG_PREFIX.length, -1)
+  const separator = revision.indexOf(':')
+  if (separator <= 0) return null
+  const epoch = revision.slice(0, separator)
+  const counterText = revision.slice(separator + 1)
+  const counters = new Map()
+  if (counterText) {
+    for (const pair of counterText.split(';')) {
+      const equals = pair.indexOf('=')
+      if (equals <= 0 || !/^[0-9]+$/.test(pair.slice(equals + 1))) return null
+      const source = pair.slice(0, equals)
+      if (counters.has(source)) return null
+      counters.set(source, BigInt(pair.slice(equals + 1)))
+    }
+  }
+  return { epoch, counters }
+}
+
+/** Whether the candidate route-input revision is not older than the incumbent.
+ *  A changed epoch is a plane restore/boot boundary and always wins, matching
+ *  the plane's own cache ordering. Candidates without a parseable revision are
+ *  rejected before this point; an unparseable incumbent only means there is no
+ *  ordered baseline yet. */
+function routeIndexRevisionNotOlder(candidateEtag, incumbentEtag) {
+  const candidate = parseRouteIndexRevision(candidateEtag)
+  const incumbent = parseRouteIndexRevision(incumbentEtag)
+  if (!candidate) return false
+  if (!incumbent) return true
+  if (candidate.epoch !== incumbent.epoch) return true
+  for (const [source, version] of incumbent.counters) {
+    if ((candidate.counters.get(source) ?? -1n) < version) return false
+  }
+  return true
+}
+
+const ENDPOINT_IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+
+function validIpv4Host(host) {
+  const match = ENDPOINT_IPV4.exec(host)
+  return match !== null && match.slice(1).every((octet) => Number(octet) <= 255)
+}
+
+function validDnsHost(host) {
+  if (host.length > 253) return false
+  return host
+    .split('.')
+    .every(
+      (label) =>
+        label.length >= 1 &&
+        label.length <= 63 &&
+        /^[a-z0-9-]+$/.test(label) &&
+        !label.startsWith('-') &&
+        !label.endsWith('-')
+    )
+}
+
+/** Shape validation for the endpoints the plane registry writes: a bare
+ *  host:port (or [v6]:port) with no scheme, credentials, path or whitespace.
+ *  The router must never let a malformed port reach the socket layer, where
+ *  it throws synchronously outside the request handler's try/catch. */
+function validEndpointShape(endpoint) {
+  if (endpoint.length === 0 || endpoint.length > 300) return false
+  if (/\s/.test(endpoint) || /[@/\\?#]/.test(endpoint)) return false
+
+  let host
+  let portText
+  if (endpoint.startsWith('[')) {
+    const close = endpoint.indexOf(']')
+    if (close < 0 || endpoint[close + 1] !== ':') return false
+    host = endpoint.slice(1, close)
+    portText = endpoint.slice(close + 2)
+    if (!isIPv6(host)) return false
+  } else {
+    const split = endpoint.lastIndexOf(':')
+    if (split < 0) return false
+    host = endpoint.slice(0, split)
+    portText = endpoint.slice(split + 1)
+    if (host.includes(':')) return false
+    host = host.toLowerCase().replace(/\.$/, '')
+    if (!validIpv4Host(host) && !validDnsHost(host)) return false
+  }
+
+  if (!/^[0-9]+$/.test(portText)) return false
+  const port = Number(portText)
+  return Number.isSafeInteger(port) && port >= 1 && port <= 65535
 }
 
 /**
@@ -130,6 +271,9 @@ export function parseRouteIndex(body, incumbentVersion = null) {
     }
     const endpoints = cell.endpoints.map((e) => {
       if (typeof e !== 'string') throw new Error('route-index endpoint is not a string')
+      if (!validEndpointShape(e)) {
+        throw new Error('route-index endpoint is not a valid host:port')
+      }
       return e
     })
     cells.set(cell.cellId, endpoints)

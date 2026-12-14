@@ -118,6 +118,31 @@ function tableWith(entries) {
   }
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitUntil(predicate, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await sleep(10)
+  }
+  if (!predicate()) throw new Error('condition not reached before timeout')
+}
+
+function writeRouteIndex(res, version, etag, endpoints = ['127.0.0.1:8080']) {
+  res.writeHead(200, { 'content-type': 'application/json', etag })
+  res.end(
+    JSON.stringify({
+      data: {
+        version,
+        generatedAt: '2026-01-01T00:00:00Z',
+        cells: [{ cellId: 'local', endpoints }],
+        routes: [],
+      },
+    })
+  )
+}
+
 let upstreams = []
 before(() => {})
 after(async () => {
@@ -156,7 +181,12 @@ test('parseRouteIndex validates strictly and skips unchanged versions', () => {
     data: {
       version: 'abc',
       generatedAt: '2026-01-01T00:00:00Z',
-      cells: [{ cellId: 'local', endpoints: ['127.0.0.1:8080'] }],
+      cells: [
+        {
+          cellId: 'local',
+          endpoints: ['127.0.0.1:8080', 'Edge-Host.example.com:443', '[fd00::1]:8080'],
+        },
+      ],
       routes: [{ hostname: 'a.example.com', cellId: 'local', workerId: 't:a' }],
     },
   }
@@ -169,18 +199,46 @@ test('parseRouteIndex validates strictly and skips unchanged versions', () => {
   assert.throws(() =>
     parseRouteIndex({ data: { version: 'x', cells: [], routes: [{ hostname: 1, cellId: 'a' }] } })
   )
+  for (const endpoint of [
+    'cell:abc',
+    'cell:0',
+    'cell:99999',
+    ':80',
+    'http://cell:80',
+    'user@cell:80',
+    'cell:80/path',
+    'white space:80',
+    '::1:8080',
+    '[12345::]:80',
+    '[fd00::1]x:80',
+  ]) {
+    assert.throws(
+      () =>
+        parseRouteIndex({
+          data: {
+            version: 'x',
+            cells: [{ cellId: 'local', endpoints: [endpoint] }],
+            routes: [],
+          },
+        }),
+      /valid host:port/
+    )
+  }
 })
 
 test('route-index poller revalidates with the current ETag and accepts 304', async () => {
   const requests = []
   const server = http.createServer((req, res) => {
     requests.push({ 'if-none-match': req.headers['if-none-match'] })
-    if (req.headers['if-none-match'] === '"route-index-7"') {
-      res.writeHead(304, { etag: '"route-index-7"' })
+    if (req.headers['if-none-match'] === '"route-index-epoch-a:plane_cells=1"') {
+      res.writeHead(304, { etag: '"route-index-epoch-a:plane_cells=1"' })
       res.end()
       return
     }
-    res.writeHead(200, { 'content-type': 'application/json', etag: '"route-index-7"' })
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      etag: '"route-index-epoch-a:plane_cells=1"',
+    })
     res.end(
       JSON.stringify({
         data: {
@@ -205,9 +263,203 @@ test('route-index poller revalidates with the current ETag and accepts 304', asy
 
     poller.consecutiveFailures = 2
     await poller.tick()
-    assert.equal(requests[1]['if-none-match'], '"route-index-7"')
+    assert.equal(requests[1]['if-none-match'], '"route-index-epoch-a:plane_cells=1"')
     assert.equal(poller.current().version, 'abc')
     assert.equal(poller.consecutiveFailures, 0)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller remembers a newer ETag when the content is unchanged', async () => {
+  const rev1 = '"route-index-epoch-a:plane_cells=1"'
+  const rev2 = '"route-index-epoch-a:plane_cells=2"'
+  const requests = []
+  const server = http.createServer((req, res) => {
+    requests.push({ 'if-none-match': req.headers['if-none-match'] })
+    if (req.headers['if-none-match'] === rev2) {
+      res.writeHead(304, { etag: rev2 })
+      res.end()
+      return
+    }
+    writeRouteIndex(res, 'same-content', requests.length === 1 ? rev1 : rev2)
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'same-content')
+    await poller.tick()
+    assert.equal(poller.current().version, 'same-content')
+    await poller.tick()
+    assert.equal(requests[1]['if-none-match'], rev1)
+    assert.equal(requests[2]['if-none-match'], rev2)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller coalesces overlapping ticks into one fetch', async () => {
+  let requests = 0
+  let releaseFirst = () => {}
+  const firstResponse = new Promise((resolve) => {
+    releaseFirst = resolve
+  })
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      firstResponse.then(() => writeRouteIndex(res, 'v1', '"route-index-epoch-a:plane_cells=1"'))
+      return
+    }
+    writeRouteIndex(res, 'v1', '"route-index-epoch-a:plane_cells=1"')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    const first = poller.tick()
+    const second = poller.tick()
+    assert.strictEqual(second, first)
+    await waitUntil(() => requests === 1)
+    await sleep(30)
+    assert.equal(requests, 1)
+    releaseFirst()
+    await Promise.all([first, second])
+    assert.equal(poller.current().version, 'v1')
+  } finally {
+    releaseFirst()
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index polling schedules the next poll only after a slow poll settles', async () => {
+  let requests = 0
+  let releaseFirst = () => {}
+  const firstResponse = new Promise((resolve) => {
+    releaseFirst = resolve
+  })
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      firstResponse.then(() => writeRouteIndex(res, 'v1', '"route-index-epoch-a:plane_cells=1"'))
+      return
+    }
+    writeRouteIndex(res, 'v1', '"route-index-epoch-a:plane_cells=1"')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    intervalMs: 25,
+    logger: { log() {}, error() {} },
+  })
+  try {
+    const first = poller.start()
+    await waitUntil(() => requests === 1)
+    await sleep(100)
+    assert.equal(requests, 1, 'a slow fetch must not overlap with later polls')
+    releaseFirst()
+    await first
+    await waitUntil(() => requests >= 2, 5000)
+  } finally {
+    releaseFirst()
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller keeps the incumbent table when a response is older', async () => {
+  const responses = [
+    { version: 'new-table', etag: '"route-index-epoch-a:plane_cells=2"' },
+    { version: 'old-table', etag: '"route-index-epoch-a:plane_cells=1"' },
+  ]
+  let requests = 0
+  const server = http.createServer((req, res) => {
+    const response = responses[Math.min(requests, responses.length - 1)]
+    requests += 1
+    writeRouteIndex(res, response.version, response.etag)
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'new-table')
+    const etag = poller.etag
+    await poller.tick()
+    assert.equal(poller.current().version, 'new-table')
+    assert.equal(poller.etag, etag)
+    assert.equal(requests, 2)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller keeps the incumbent table when an endpoint is malformed', async () => {
+  let requests = 0
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      writeRouteIndex(res, 'good-table', '"route-index-epoch-a:plane_cells=1"')
+      return
+    }
+    writeRouteIndex(res, 'bad-table', '"route-index-epoch-a:plane_cells=2"', ['127.0.0.1:99999'])
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    const etag = poller.etag
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.etag, etag)
+    assert.equal(poller.consecutiveFailures, 1)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller rejects a response without a structured revision ETag', async () => {
+  const server = http.createServer((req, res) => {
+    writeRouteIndex(res, 'unrevisioned', '"route-index-7"')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, null)
+    assert.equal(poller.etag, null)
+    assert.equal(poller.consecutiveFailures, 1)
   } finally {
     poller.stop()
     server.closeAllConnections?.()
@@ -524,6 +776,22 @@ test('idempotent HTTP requests fail over to the next endpoint on connect errors'
   await router.close()
 })
 
+test('HTTP failover contains a malformed endpoint reached from an async retry', async () => {
+  const upstream = await startUpstream()
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({
+      cells: {
+        'fo-malformed-http': ['127.0.0.1:1', '127.0.0.1:99999', `127.0.0.1:${upstream.port}`],
+      },
+      routes: { 'malformed-failover.example.com': 'fo-malformed-http' },
+    })
+  )
+  const res = await rawGet(router.port, '/', 'malformed-failover.example.com')
+  assert.equal(res.status, 200)
+  await router.close()
+})
+
 test('upstream HTTP connections are reused through the shared keep-alive agent', async () => {
   const remotePorts = []
   const upstreamServer = http.createServer((req, res) => {
@@ -724,6 +992,33 @@ test('websocket upgrades fail over to the next endpoint before connecting', asyn
 
 const PREVIEW_TOKEN = 'preview-token-abc'
 const PREVIEW_SHA = createHash('sha256').update(PREVIEW_TOKEN).digest('hex')
+
+test('websocket failover contains a malformed endpoint reached from an async retry', async () => {
+  const wsUpstream = net.createServer((socket) => {
+    socket.once('data', () =>
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+      )
+    )
+  })
+  await new Promise((r) => wsUpstream.listen(0, '127.0.0.1', r))
+  wsUpstream.unref()
+  upstreams.push({ close: () => new Promise((r) => wsUpstream.close(() => r())) })
+  const router = await startRouter(
+    tableWith({
+      cells: {
+        'fo-malformed-ws': [
+          '127.0.0.1:1',
+          '127.0.0.1:99999',
+          `127.0.0.1:${wsUpstream.address().port}`,
+        ],
+      },
+      routes: { 'malformed-ws.example.com': 'fo-malformed-ws' },
+    })
+  )
+  assert.match(await rawUpgrade(router.port, 'malformed-ws.example.com'), /^HTTP\/1\.1 101 /)
+  await router.close()
+})
 
 test('parseRouteIndex carries preview access policies and rejects malformed ones', () => {
   const wire = (access) => ({
