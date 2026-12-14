@@ -10,7 +10,7 @@
  * enrollment; `sign_in_required` off skips the sign-in factor but not
  * step-up; and the audit and notification trail.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -333,6 +333,26 @@ maybe('step-up enforcement e2e', () => {
     })
     const log = await call('GET', '/api/v1/audit-events', session(token))
     expect(log.body.error).toMatchObject({ code: 'OF_STEP_UP_REQUIRED', action: 'audit.read' })
+    const exportDatabase = randomBytes(13).toString('hex')
+    const exportOp = randomUUID()
+    const exportPath = `/api/v1/cells/su-no-cell/d1/databases/${exportDatabase}/export`
+    const downloadPath = `/api/v1/cells/su-no-cell/d1/databases/${exportDatabase}/exports/${exportOp}/download-url`
+    const exportRes = await call('POST', exportPath, session(token), {})
+    expect(exportRes.status, exportRes.text).toBe(403)
+    expect(exportRes.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'd1.database.export',
+      mode: 'grace',
+      resource: exportPath,
+    })
+    const downloadRes = await call('POST', downloadPath, session(token), {})
+    expect(downloadRes.status, downloadRes.text).toBe(403)
+    expect(downloadRes.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'd1.database.export.download',
+      mode: 'grace',
+      resource: downloadPath,
+    })
     // Routine actions are `off` under Recommended.
     expect((await call('GET', '/api/v1/identity', session(token))).status).toBe(200)
     expect(
@@ -355,12 +375,20 @@ maybe('step-up enforcement e2e', () => {
     })
     // Renewed in place: the same session token, no rotation.
     expect((await createKey()).status).toBe(201)
+    expect((await call('POST', exportPath, session(token), {})).status).toBe(404)
+    expect((await call('POST', downloadPath, session(token), {})).status).toBe(404)
 
     const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
       (e) => e.actor_id === 'master'
     )
     expect(denied.map((e) => e.details.stepUpAction)).toEqual(
-      expect.arrayContaining(['api_keys.create', 'cli_auth.approve', 'audit.read'])
+      expect.arrayContaining([
+        'api_keys.create',
+        'cli_auth.approve',
+        'audit.read',
+        'd1.database.export',
+        'd1.database.export.download',
+      ])
     )
     expect(
       denied
