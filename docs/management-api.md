@@ -1370,7 +1370,11 @@ certificate, cell and quota events, either installation-wide or per team:
 - `GET .../{channelId}/deliveries` returns the last 50 outbox rows.
 
 Scope: `notifications:read` / `notifications:write`. Team members read their
-team's channels and, as `deployer`, manage them. Payload format, signature
+team's channels and, as `deployer`, manage them. For an interactive console
+session, creating a channel and `rotate-secret` are step-up actions in both
+scopes (`notifications.channel.create` / `.rotate_secret` installation-wide,
+`teams.notification_channel.create` / `.rotate_secret` per team), Recommended
+`grace` because the response carries the signing secret. Payload format, signature
 verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
 semantics are covered in [notifications.md](notifications.md).
 

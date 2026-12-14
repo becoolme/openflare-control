@@ -543,6 +543,102 @@ maybe('step-up enforcement e2e', () => {
     }
   })
 
+  it('stale console sessions cannot create a team notification channel or rotate its secret', async () => {
+    const since = await dbNow()
+    const { secret } = await adminWithTotp()
+    const token = await verifiedSession('admin', 'admin', PASSWORD, secret)
+    const unique = randomBytes(6).toString('hex')
+    const channelId = randomBytes(13).toString('hex').slice(0, 26)
+    const originalSecret = `whsec_step_up_original_${unique}`
+    const cipher = createSecretsCipher(SECRETS_KEY)
+    const channelsBase = `/api/v1/teams/${team}/notifications/channels`
+    const rotatePath = `${channelsBase}/${channelId}/rotate-secret`
+    const sealedOf = async () =>
+      (
+        await pool.query(
+          'select secret_sealed from plane_notification_channels where channel_id=$1',
+          [channelId]
+        )
+      ).rows[0].secret_sealed as string
+    const teamChannelCount = async () =>
+      Number(
+        (
+          await pool.query(
+            'select count(*)::int as n from plane_notification_channels where team_id=$1',
+            [team]
+          )
+        ).rows[0].n
+      )
+    try {
+      await pool.query(
+        `insert into plane_notification_channels
+           (channel_id, team_id, kind, name, url_sealed, secret_sealed)
+         values ($1, $2, 'webhook', 'step-up rotate', $3, $4)`,
+        [
+          channelId,
+          team,
+          cipher.encrypt(`https://hooks.example.test/${unique}`),
+          cipher.encrypt(originalSecret),
+        ]
+      )
+      const sealedBefore = await sealedOf()
+      const countBefore = await teamChannelCount()
+      await expireGrace(token)
+
+      // The handler must not run: no new secret is returned, the sealed
+      // secret is untouched, and no channel is created.
+      const rotate = await call('POST', rotatePath, session(token))
+      expect(rotate.status, rotate.text).toBe(403)
+      expect(rotate.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'teams.notification_channel.rotate_secret',
+        mode: 'grace',
+        resource: rotatePath,
+      })
+      expect(JSON.stringify(rotate.body)).not.toContain(originalSecret)
+
+      const create = await call('POST', channelsBase, session(token), {
+        kind: 'webhook',
+        name: 'stale create',
+        url: `https://hooks.example.test/${unique}`,
+        events: ['deploy.succeeded'],
+      })
+      expect(create.status, create.text).toBe(403)
+      expect(create.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'teams.notification_channel.create',
+        mode: 'grace',
+        resource: channelsBase,
+      })
+      expect(JSON.stringify(create.body)).not.toContain('whsec_')
+      expect(await sealedOf()).toBe(sealedBefore)
+      expect(await teamChannelCount()).toBe(countBefore)
+
+      // A fresh proof opens the grace window: rotation returns the new
+      // secret once and seals it in place of the old one.
+      expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
+      const rotated = await call('POST', rotatePath, session(token))
+      expect(rotated.status, rotated.text).toBe(200)
+      expect(rotated.body.data.secret).toMatch(/^whsec_/)
+      expect(rotated.body.data.secret).not.toBe(originalSecret)
+      expect(cipher.decrypt(await sealedOf())).toBe(rotated.body.data.secret)
+
+      const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+        (e) => e.actor_id === 'master'
+      )
+      expect(denied.map((e) => e.details.stepUpAction)).toEqual(
+        expect.arrayContaining([
+          'teams.notification_channel.create',
+          'teams.notification_channel.rotate_secret',
+        ])
+      )
+      expect(JSON.stringify(denied)).not.toContain(originalSecret)
+      expect(JSON.stringify(denied)).not.toContain(rotated.body.data.secret)
+    } finally {
+      await pool.query('delete from plane_notification_channels where channel_id=$1', [channelId])
+    }
+  })
+
   it('enrolling a factor does not open or extend the grace window', async () => {
     const since = await dbNow()
     const { login, credential } = await newDeployer('enroll-grace')
