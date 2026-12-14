@@ -889,6 +889,23 @@
       "runtimeSchemas": []
     },
     {
+      "id": "users",
+      "owner": "users",
+      "api": [
+        "GET /api/v1/auth/profile",
+        "GET /api/v1/users",
+        "GET /api/v1/users/{login}",
+        "PATCH /api/v1/auth/profile",
+        "PATCH /api/v1/users/{login}",
+        "POST /api/v1/auth/password",
+        "POST /api/v1/users"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "vars",
       "owner": "vars",
       "api": [
@@ -1073,6 +1090,7 @@
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],
       "mfa": ["mfa"],
+      "users": ["users"],
       "tls-verification": ["workers", "containers"],
       "hostname-preemption": ["workers", "containers"],
       "domain-connect": ["workers", "containers"],
