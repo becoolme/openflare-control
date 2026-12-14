@@ -504,13 +504,17 @@ const server = createServer(async (req, res) => {
         )
         return
       }
-      if (starting || (await store.active())) {
+      const activeJob = await store.active()
+      if (starting || activeJob) {
         fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
         return
       }
       // Hold the same start mutex while doing the read-modify-write: the env
       // file is atomic per replacement, but a concurrent update pin write
-      // could otherwise be lost between this read and rename.
+      // could otherwise be lost between this read and rename. `starting` is
+      // re-read after the await above and set synchronously here — reading
+      // it in the condition before the await would let two concurrent
+      // requests both pass on the same stale snapshot.
       starting = true
       try {
         const envText = await readFile(envFile, 'utf8')
@@ -552,7 +556,8 @@ const server = createServer(async (req, res) => {
         fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmMode must exactly match mode')
         return
       }
-      if (starting || (await store.active())) {
+      const activeJob = await store.active()
+      if (starting || activeJob) {
         fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
         return
       }
@@ -603,7 +608,8 @@ const server = createServer(async (req, res) => {
         fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmEnabled must exactly match enabled')
         return
       }
-      if (starting || (await store.active())) {
+      const activeJob = await store.active()
+      if (starting || activeJob) {
         fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or configuration job is already active')
         return
       }
@@ -772,14 +778,15 @@ const server = createServer(async (req, res) => {
         fail(res, 409, 'UPDATE_UNSUPPORTED', support.reason)
         return
       }
-      if (starting || (await store.active())) {
+      const activeJob = await store.active()
+      if (starting || activeJob) {
         fail(res, 409, 'UPDATE_ALREADY_RUNNING', 'an update job is already active')
         return
       }
-      // Acquire the start mutex synchronously — before the first validation
-      // await — and hold it until the job row exists. Otherwise two
-      // concurrent requests both pass the check above, both await the
-      // registry, and both mutate the same checkout/env/containers.
+      // Acquire the start mutex synchronously right after the re-read above
+      // and hold it until the job row exists. Otherwise two concurrent
+      // requests both pass the check, both await the registry, and both
+      // mutate the same checkout/env/containers.
       starting = true
       try {
         let target = typeof body.targetVersion === 'string' ? body.targetVersion : null

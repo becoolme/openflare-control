@@ -218,6 +218,77 @@ test('a timed-out GHCR release query releases the update start mutex', async (t)
   assert.equal(mutation.body.data.updateChannel.channel, 'rc')
 })
 
+test('two simultaneous update starts admit exactly one job', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const repoDir = join(state, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  await writeFile(
+    join(repoDir, 'docker-compose.all-in-one.yml'),
+    'image: x:${OPENFLARE_IMAGE_TAG:-v1.0.0}\n'
+  )
+  // Seed enough terminal job files that store.active() takes long enough
+  // for both handlers to be inside their active() await at once — the exact
+  // interleaving where a `starting` snapshot taken before the await admits
+  // both. The seeded jobs are terminal, so nothing legitimately blocks.
+  await mkdir(join(state, 'jobs'), { recursive: true })
+  await Promise.all(
+    Array.from({ length: 200 }, (_, i) =>
+      writeFile(
+        join(state, 'jobs', `seed${i}.json`),
+        JSON.stringify({
+          id: `seed${i}`,
+          targetVersion: 'v0.9.0',
+          status: 'FAILED',
+          step: 'done',
+          createdAt: new Date(Date.now() - i * 1000).toISOString(),
+          log: [],
+        })
+      )
+    )
+  )
+  const hangingGhcr = fileURLToPath(new URL('./fixtures/hang-ghcr-fetch.mjs', import.meta.url))
+  const { base } = await startServer(t, {
+    stateDir: state,
+    envFile,
+    repoDir,
+    extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(hangingGhcr).href}` },
+  })
+
+  // The winner proceeds to the (hanging) registry query and holds the start
+  // mutex there; the loser must be refused from the re-read mutex check.
+  // Whichever request wins is scheduler-dependent, so race both and take
+  // the first response, then abort the winner.
+  const controllers = [new AbortController(), new AbortController()]
+  const attempt = (signal) =>
+    fetch(`${base}/v1/update`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ targetVersion: 'v1.1.0', confirmTarget: 'v1.1.0' }),
+      signal,
+    }).then(async (res) => ({ status: res.status, body: await res.json() }))
+  const attempts = controllers.map((controller) =>
+    attempt(controller.signal).then(
+      (result) => result,
+      (error) => ({ aborted: error?.name === 'AbortError' })
+    )
+  )
+  let first
+  try {
+    first = await Promise.race([
+      ...attempts,
+      new Promise((resolve) => setTimeout(() => resolve('timeout'), 8_000)),
+    ])
+  } finally {
+    controllers.forEach((controller) => controller.abort())
+  }
+  const winner = first === 'timeout' ? null : first
+  assert.ok(winner, 'one of the simultaneous starts was refused promptly')
+  assert.equal(winner.status, 409)
+  assert.equal(winner.body.error.code, 'UPDATE_ALREADY_RUNNING')
+})
+
 test('an unresolved interrupted newest job blocks POST /v1/update with 409', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
   const job = await seedInterruptedJob(state)
