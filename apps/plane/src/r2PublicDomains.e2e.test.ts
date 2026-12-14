@@ -31,7 +31,10 @@ const SIGNING_SECRET = 'r2-public-domain-signing-key-0123456789'
 
 class MemoryBundles implements BundleStore {
   readonly objects = new Map<string, Uint8Array>()
+  /** When true, put() throws — injected bundle-store failure for syncs. */
+  failPut = false
   async put(_key: string, body: Uint8Array) {
+    if (this.failPut) throw new Error('injected bundle store failure')
     const digest = createHash('sha256').update(body).digest('hex')
     this.objects.set(digest, body)
     return { key: bundleKeyFor(digest), sha256: digest }
@@ -54,6 +57,7 @@ class MemoryBundles implements BundleStore {
 maybe('R2 public bucket domain ownership', () => {
   const dns = new Map<string, string[][]>()
   let pool: Pool
+  const bundles = new MemoryBundles()
   let store: ReturnType<typeof createPlaneStore>
   let signing: ReturnType<typeof resolvePlaneSigningKey>
   let app: ReturnType<typeof createApp>
@@ -110,7 +114,7 @@ maybe('R2 public bucket domain ownership', () => {
       store,
       pool,
       resolveHostnameTxt: async (host) => dns.get(host) ?? [],
-      bundleStore: new MemoryBundles(),
+      bundleStore: bundles,
       adminToken: TOKEN,
       signing,
       secrets: createSecretsCipher('r2-public-domain-secrets-01'),
@@ -307,6 +311,81 @@ maybe('R2 public bucket domain ownership', () => {
     expect(rejected.body.error.code).toBe('OF_WORKER_LABEL_RESERVED')
     expect(await claim(reserved)).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
     expect(await publishedHostnames()).not.toContain(reserved)
+  })
+
+  it('rolls back the public-access toggle when the sync fails, and the retry succeeds', async () => {
+    const bucket = `toggle-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    bundles.failPut = true
+    try {
+      const failed = await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, {
+        enabled: true,
+      })
+      expect(failed.status).toBeGreaterThanOrEqual(500)
+    } finally {
+      bundles.failPut = false
+    }
+    // Recorded state must not claim public access the sync never built:
+    // no toggle, no auto domain row, no claim.
+    const { rows: bucketRows } = await pool.query(
+      'select public_access from plane_r2_buckets where bucket_name=$1',
+      [bucket]
+    )
+    expect(bucketRows[0].public_access).toBe(false)
+    const { rows: domainRows } = await pool.query(
+      'select 1 from plane_r2_bucket_domains where bucket_name=$1',
+      [bucket]
+    )
+    expect(domainRows).toEqual([])
+    expect(await claim(`${bucket}.${BASE_DOMAIN}`)).toBeUndefined()
+
+    const retried = await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, {
+      enabled: true,
+    })
+    expect(retried.status).toBe(200)
+    expect(await claim(`${bucket}.${BASE_DOMAIN}`)).toMatchObject({
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+    })
+  })
+
+  it('rolls back a domain deletion when the sync fails, and the retry succeeds', async () => {
+    const bucket = `untoggle-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    const hostname = `${bucket}.${BASE_DOMAIN}`
+    expect(await claim(hostname)).toMatchObject({ status: 'VERIFIED' })
+
+    // Force the next sync to need the bundle store (no active version)
+    // and fail there.
+    const {
+      rows: [bucketRow],
+    } = await pool.query('select bucket_id, team_id from plane_r2_buckets where bucket_name=$1', [
+      bucket,
+    ])
+    const workerId = r2PublicWorkerId(bucketRow as { bucket_id: string; team_id: string })
+    await pool.query('update plane_workers set active_version_id=null where id=$1', [workerId])
+    bundles.failPut = true
+    try {
+      const failed = await call('DELETE', `${base}/r2/buckets/${bucket}/domains/${hostname}`)
+      expect(failed.status).toBeGreaterThanOrEqual(500)
+    } finally {
+      bundles.failPut = false
+    }
+    // The domain row survives the failed deletion, so the retry reaches
+    // the sync instead of 404ing on the missing row.
+    const { rows: domainRows } = await pool.query(
+      'select hostname from plane_r2_bucket_domains where bucket_name=$1',
+      [bucket]
+    )
+    expect(domainRows).toEqual([{ hostname }])
+
+    const retried = await call('DELETE', `${base}/r2/buckets/${bucket}/domains/${hostname}`)
+    expect(retried.status).toBe(200)
+    expect(await claim(hostname)).toBeUndefined()
+    expect(await publishedHostnames()).not.toContain(hostname)
   })
 
   it("refuses another tenant's live hostname and leaves no domain behind", async () => {

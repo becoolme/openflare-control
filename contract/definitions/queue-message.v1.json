@@ -63,5 +63,19 @@
       },
       "owner": "queues"
     }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "queue.messages.send",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "io": "body",
+      "fields": ["idempotencyKey"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "sendQueueMessagesInput bounds idempotencyKey to 1..256 characters; queuePublish.e2e covers a keyed retry replaying the original op (202), a reused key with a different payload (409) and a body key that disagrees with the Idempotency-Key header (400)."
+    }
   ]
 }

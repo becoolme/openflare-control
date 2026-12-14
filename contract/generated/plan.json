@@ -8516,6 +8516,22 @@
           "owner": "queues"
         }
       ],
+      "inputCoverage": [
+        {
+          "operation": "queue.messages.send",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages",
+          "io": "body",
+          "fields": [
+            "idempotencyKey"
+          ],
+          "owner": "queues",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "sendQueueMessagesInput bounds idempotencyKey to 1..256 characters; queuePublish.e2e covers a keyed retry replaying the original op (202), a reused key with a different payload (409) and a body key that disagrees with the Idempotency-Key header (400)."
+        }
+      ],
       "file": "queue-message.v1.json"
     },
     {
@@ -11357,7 +11373,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 4142,
+    "generatedCases": 4149,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -123193,6 +123209,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123246,6 +123263,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123299,6 +123317,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123351,6 +123370,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123403,6 +123423,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123453,6 +123474,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123503,6 +123525,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123516,6 +123539,348 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.idempotencyKey.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "messages": [
+          {
+            "body": "valid",
+            "contentType": "text",
+            "delaySecs": 0,
+            "encoding": "utf8"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.idempotencyKey.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "messages": [
+          {
+            "body": "valid",
+            "contentType": "text",
+            "delaySecs": 0,
+            "encoding": "utf8"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.idempotencyKey.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "messages": [
+          {
+            "body": "valid",
+            "contentType": "text",
+            "delaySecs": 0,
+            "encoding": "utf8"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.idempotencyKey.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "messages": [
+          {
+            "body": "valid",
+            "contentType": "text",
+            "delaySecs": 0,
+            "encoding": "utf8"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.idempotencyKey.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "messages": [
+          {
+            "body": "valid",
+            "contentType": "text",
+            "delaySecs": 0,
+            "encoding": "utf8"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.idempotencyKey.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "messages": [
+          {
+            "body": "valid",
+            "contentType": "text",
+            "delaySecs": 0,
+            "encoding": "utf8"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.idempotencyKey.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+      "operationPart": "body",
+      "path": "idempotencyKey",
+      "derivedField": {
+        "path": "idempotencyKey",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "messages": [
+          {
+            "body": "valid",
+            "contentType": "text",
+            "delaySecs": 0,
+            "encoding": "utf8"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -123552,6 +123917,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123601,6 +123967,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123650,6 +124017,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123698,6 +124066,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123746,6 +124115,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123792,6 +124162,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123838,6 +124209,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123895,6 +124267,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -123952,6 +124325,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124006,6 +124380,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124060,6 +124435,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124113,6 +124489,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124166,6 +124543,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124219,6 +124597,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124271,6 +124650,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124323,6 +124703,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124373,6 +124754,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124423,6 +124805,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124478,6 +124861,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124533,6 +124917,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124585,6 +124970,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -124637,6 +125023,7 @@
       },
       "base": {
         "expiresAt": 0,
+        "idempotencyKey": "valid",
         "messages": [
           {
             "body": "valid",
@@ -351814,6 +352201,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "038ff186217bfdf252c79a79d02d1f9fdd601b4a5a715a03b536539866adbf2e",
-  "planDigest": "1fb0d730f60b190fecd707865157812ba21f791b29a787444c42b4ebc0242bca"
+  "definitionsDigest": "f85f4698ef5d83e6a09769f70e3829844212e144f222161cfcdd8951edf4510d",
+  "planDigest": "9cfddde9c4688d450d60b32bda8239fc51243f1df40897cc49ff8dc4759cd186"
 }

@@ -134,8 +134,8 @@ maybe('api keys e2e', () => {
       const workerName = 'w'
       const workflowName = 'wfop'
       await pool.query(
-        'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
-        [cell]
+        'insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2) on conflict (cell_id) do nothing',
+        [cell, JSON.stringify({ cron: true, assets: true, analyticsEngine: true })]
       )
       await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'keys'])
       await pool.query(
