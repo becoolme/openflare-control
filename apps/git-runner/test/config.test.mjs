@@ -194,9 +194,10 @@ test('config validates security-relevant build and URL inputs', () => {
     () => loadConfig(baseEnv({ GIT_RUNNER_COMMIT_STATUS: 'maybe' })),
     /GIT_RUNNER_COMMIT_STATUS/
   )
-  assert.throws(
-    () => loadConfig(baseEnv({ GIT_RUNNER_WORKSPACE_ROOT: '/tmp/a,b' })),
-    /WORKSPACE_ROOT/
+  assert.equal(
+    loadConfig(baseEnv({ GIT_RUNNER_WORKSPACE_ROOT: '/tmp/a,b' })).workspaceRoot,
+    '/tmp/a,b',
+    'docker cp passes host transfer paths as discrete argv, so commas remain valid'
   )
   assert.throws(
     () => loadConfig(baseEnv({ GIT_RUNNER_WORKSPACE_ROOT: '/var/lib/openflare/git-runner' })),

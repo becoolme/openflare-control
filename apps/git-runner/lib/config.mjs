@@ -200,8 +200,8 @@ function validateOfBinary(value) {
 /** @param {string} value */
 function validateWorkspaceRoot(value) {
   const absolute = isAbsolute(value) ? value : resolve(value)
-  if (hasControlCharacters(absolute) || absolute.includes(',')) {
-    throw new Error('GIT_RUNNER_WORKSPACE_ROOT must not contain control characters or commas')
+  if (hasControlCharacters(absolute)) {
+    throw new Error('GIT_RUNNER_WORKSPACE_ROOT must not contain control characters')
   }
   for (const forbidden of ['/opt/openflare', '/var/lib/openflare', '/var/run/docker.sock']) {
     if (absolute === forbidden || absolute.startsWith(`${forbidden}/`)) {
@@ -429,9 +429,14 @@ export function loadConfig(env = process.env) {
       ),
       // A failed budget terminates the job with GIT_CLONE_LIMIT_EXCEEDED or
       // BUILD_LIMIT_EXCEEDED. Bounds are wide enough for a large monorepo but
-      // always finite: neither plain host directories nor docker bind mounts
-      // have a quota of their own, and an unbounded workspace lets a hostile
-      // checkout or build fill the shared runner disk.
+      // always finite. Clone-time host directories have no quota of their own,
+      // so the clone is sampled against this budget. The build sizes its
+      // per-job tmpfs workspace volume from it; unlike a bind mount, that
+      // kernel filesystem accounts bytes and inodes even while an unlinked
+      // file remains open. Because tmpfs is memory-backed, large values also
+      // require memory/swap headroom rather than ordinary runner disk space;
+      // the build container's --memory is GIT_BUILDER_MEMORY plus this value
+      // (and the /tmp and /dev/shm sizes), see buildContainerMemoryBytes.
       workspaceLimitBytes: integerInRange(
         env.GIT_BUILDER_WORKSPACE_LIMIT_BYTES,
         'GIT_BUILDER_WORKSPACE_LIMIT_BYTES',

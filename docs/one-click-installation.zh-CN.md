@@ -1481,7 +1481,7 @@ worker 代码仍以 `wrangler.toml` / `wrangler.json` 为输入。需要 monorep
 现有 `of deploy` 已经能解析 worker 项目、调用 `of-bundler`、收集 bindings/assets 并部署到 control plane。managed build 不能简单在不可信 build container 里直接执行带凭据的 `of deploy`，因此需要把 CLI 拆出 artifact 模式：
 
 ```sh
-of build --format openflare-artifact --output /out/artifact /worker
+of build --format openflare-artifact --output <job-workspace>/out/artifact /worker
 ```
 
 artifact 至少包含：
@@ -1512,10 +1512,10 @@ artifact 至少包含：
 - 不持有 plane admin token；
 - 不持有 GitHub App private key/installation token；
 - 不挂载 `/opt/openflare` 或 `/var/lib/openflare`；
-- 只挂载本次 job 的临时 workspace 和 artifact 输出目录；
+- 不挂载任何宿主机路径；可信 runner 只在 build 前把 checkout 复制进本次 job 的内核限额 tmpfs workspace volume，并在 build 后把 artifact 从只读 scanner 视图复制回宿主机；
 - 使用 per-job isolated Docker network，不加入 compose 的 backend/default service network；
-- 设置 CPU、memory、pids、timeout、log size 限制；repo 和 artifact 两个可写 bind mount 共享每 job 的字节与 entry 预算（`GIT_BUILDER_WORKSPACE_LIMIT_BYTES` 默认 2 GiB，`GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES` 默认 250000），build 期间按固定间隔测量，超限即以 `BUILD_LIMIT_EXCEEDED` 终止并 kill 容器；同一采样器还检查相对 build 前基线的文件系统占用增量（基线中已有可见占用也计入同一总额）以及剩余字节下限（在文件系统报告 inode 计数时也包括 inode 下限），目录遍历看不见但仍被占用的空间也会触发终止；build 脚本还会设置不可提升的单文件 `RLIMIT_FSIZE` 硬上限，防止单文件瞬间写满 runner 磁盘；
-- 以非 root 的数字 `uid:gid` 运行（`GIT_BUILDER_USER`，默认 `1000:1000`，即 builder 镜像的 `node` 用户），并带 `--cap-drop=ALL`、`--security-opt=no-new-privileges`、只读 rootfs；runner（root）在启动容器前用 `lchown`（不跟随 symlink）把本次 job 的 repo/artifact 目录交给该 uid，`HOME=/tmp` 是 mode 1777 的 tmpfs。`0:0` 只作为显式、不推荐的逃生门；
+- 设置 CPU、memory、pids、timeout、输出字节限制；唯一可写 workspace 是 per-job tmpfs volume，其字节与 inode 上限分别来自 `GIT_BUILDER_WORKSPACE_LIMIT_BYTES`（默认 2 GiB）和 `GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES`（默认 250000）。tmpfs 在内核层记账，即使 build 打开文件后 unlink 并继续写入，占用也不能绕过限额，也不再依赖 build 期间的目录采样；artifact 在复制回宿主机前还会按 logical/allocated 两者较大值重新测量，防止 sparse 输出在宿主机上超预算展开，并要求目标文件系统在复制后仍保留至少一个 workspace budget 的空闲字节与 inode 安全余量。tmpfs 是 memory-backed，写入的字节计入 build 容器的 memory cgroup，因此 build 容器的 `--memory` 上限为 `GIT_BUILDER_MEMORY`（只给 build 进程）加上 workspace、`/tmp`（128 MiB）与 `/dev/shm`（64 MiB）的大小：workspace 写满时得到的是 tmpfs 的 ENOSPC，而不是 OOM kill；该预算同时要求宿主机有足够的 memory/swap headroom，而不是普通 runner disk 空间；被 SIGKILL（退出码 137）的 build 会在错误里提示提高 `GIT_BUILDER_MEMORY`；build 脚本还会设置不可提升的单文件 `RLIMIT_FSIZE` 硬上限作为纵深防御；
+- 以非 root 的数字 `uid:gid` 运行（`GIT_BUILDER_USER`，默认 `1000:1000`，即 builder 镜像的 `node` 用户），并带 `--cap-drop=ALL`、`--security-opt=no-new-privileges`、只读 rootfs；runner（root）在复制输入前用 `lchown`（不跟随 symlink）把本次 job 的 repo checkout 交给该 uid，`HOME=/tmp` 是 128 MiB、mode 1777 的 tmpfs，`/dev/shm` 固定为 64 MiB。`0:0` 只作为显式、不推荐的逃生门；
 - 默认**零外部出站**：`GIT_BUILDER_EGRESS=internal` 时 job network 是 Docker internal network（`docker network create --internal`），完全无外部出口，`pnpm install` 这类需要访问 registry 的命令在默认配置下会失败。唯一逃生门是 operator 显式配置 `bridge`（普通 bridge 出口，无按域名 allowlist）；
 - 结束后强制删除，workspace 清理或短期保留用于 debugging。
 
@@ -1576,8 +1576,8 @@ openflare-git-builder   # ephemeral build image
 - plane 与 runner 共享同一个 file-backed scoped token：plane 读 `PLANE_GIT_RUNNER_TOKEN_FILE`，runner 读 `GIT_RUNNER_TOKEN_FILE`，两者都指向 `/run/secrets/git_runner_token`。plane 只接受该 scoped token；raw token 不进入 `.env`、日志或 compose model。
 - token 文件由 installer 在 `$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token` 生成/复用（至少 32 字符、`0600`、非 symlink、非空）。自动 rotation 不支持；已存在但内容不同即 `E_SECRET_ROTATION`。GitHub App private key/webhook secret 同样采用宿主机输入文件 → config root `0600` 副本 → compose file secret 的模式。
 - runner 无发布端口，只加入私有 `gitdeploy` network 轮询 plane；它不监听公共 HTTP API。runner 是 gitdeploy 中唯一挂载 `/var/run/docker.sock` 的服务。updater 是另一个独立、显式 opt-in 的高权限服务；二者不是同一个信任域，也不因启用 gitdeploy 自动启用 updater。
-- Docker socket 的 bind source 由宿主机 daemon 解释，因此 workspace 不能只用普通 named volume。installer 创建 `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`（默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`），compose 把同一绝对路径绑定到 runner 内的 `GIT_RUNNER_WORKSPACE_ROOT`；runner 再用同一路径为每个 job 创建 `repo/`、`artifact/`、`home/`。
-- runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
+- installer 创建 `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`（默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`），compose 把同一绝对路径绑定到 runner 内的 `GIT_RUNNER_WORKSPACE_ROOT`；runner 再用同一路径为每个 job 创建 `repo/`、`artifact/`、`home/`。这些目录只是可信 runner 的输入/输出暂存区，绝不再以可写形式进入 untrusted build container。
+- runner 为每个 job 创建独立 Docker network、容器和带字节/inode 限额的 tmpfs workspace volume。build 容器不挂载宿主路径；可信 runner 用 `docker cp` 把 checkout 复制进 volume，untrusted build 结束后先让只读 scanner 持有同一 volume、强删 build 容器以终止后台写入，再测量并复制 artifact 回宿主机。容器环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
 - 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `dbd8df01db143e5320ed2aa613bf51cc7012886e`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。

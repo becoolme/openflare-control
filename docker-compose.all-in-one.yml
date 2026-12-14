@@ -308,9 +308,9 @@ services:
       - github_app_private_key
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # Docker-in-Docker source paths are interpreted by the host daemon, so
-      # the workspace must exist at the same absolute path inside and outside
-      # the runner. The installer creates it mode 0700 outside the config root.
+      # The workspace bind gives the trusted runner a stable host staging area
+      # for clones and copied artifacts. Untrusted build containers no longer
+      # reference this path: docker cp transfers input/output across the boundary.
       - ${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}:${GIT_RUNNER_WORKSPACE_ROOT:-/var/lib/openflare-gitrunner/workspace}
     networks: ['gitdeploy']
     healthcheck:

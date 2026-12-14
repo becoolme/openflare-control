@@ -10,33 +10,31 @@ import {
  * Per-job disk budget for the directories an untrusted checkout or build can
  * write.
  *
- * `gitClone.mjs` lets host git write only the job repo and home directories;
- * `dockerBuild.mjs` bind-mounts the job repo and artifact directories
- * read-write into the build container. Neither plain host directories nor
- * Docker bind mounts have a filesystem quota of their own, so a hostile
- * repository or install/build command can otherwise fill the shared runner
- * filesystem and stop deployments for every tenant on that runner. The
- * executor measures these roots before, during and after the writer runs and
- * aborts the job when either the byte or entry budget is crossed.
+ * Build: the production build boundary is a sized per-job Docker tmpfs
+ * volume, so the kernel, not these helpers, stops untrusted build writes at
+ * the configured byte and inode limits, including bytes held open through an
+ * unlinked file. Visible measurement still runs before the build starts so an
+ * already-oversized checkout never consumes Docker resources, and the
+ * artifact scanner applies the same apparent-or-allocated byte rule before a
+ * sparse artifact is materialised on the host. The build script also applies
+ * a per-file `RLIMIT_FSIZE` hard limit.
  *
- * A writer runs concurrently with the measurement, so this is a bounded
- * overshoot control rather than an atomic quota: sampling stops a flood close
- * to the configured budget, and the final measurement after the writer exits
- * rejects any allocation the sampler missed. The directory measurement is
- * paired with filesystem-level allocation deltas since the job baseline and
- * with free block and inode floors. The baseline's visible usage is charged
- * against the same total budget, since those files can also be unlinked while
- * held open. Kernel counters still charge space held through an unlinked open
- * file, which a directory walk cannot see, so the writer is stopped before
- * the shared filesystem can be filled even when the writing process hides its
- * files. Filesystem counters are shared rather than per-job, so unrelated
- * writes during the same window are a conservative failure rather than
- * precise attribution; the free-space floor remains the host backstop when
- * unrelated frees move the counters in the other direction.
- *
- * The build script also applies a per-file `RLIMIT_FSIZE` hard limit, so the
- * single-file flood that the finding describes is stopped by the kernel
- * before the next sample.
+ * Clone: `gitClone.mjs` lets host git write only the job repo and home
+ * directories. Plain host directories have no filesystem quota of their own,
+ * so the executor measures these roots before, during and after git runs and
+ * aborts the job when either the byte or entry budget is crossed. Git runs
+ * concurrently with the measurement, so this is a bounded overshoot control
+ * rather than an atomic quota: sampling stops a flood close to the configured
+ * budget, and the final measurement after git exits rejects any allocation
+ * the sampler missed. The directory measurement is paired with
+ * filesystem-level allocation deltas since the job baseline and with free
+ * block and inode floors. The baseline's visible usage is charged against the
+ * same total budget, since those files can also be unlinked while held open.
+ * Kernel counters still charge space held through an unlinked open file,
+ * which a directory walk cannot see. Filesystem counters are shared rather
+ * than per-job, so unrelated writes during the same window are a conservative
+ * failure rather than precise attribution; the free-space floor remains the
+ * host backstop when unrelated frees move the counters in the other direction.
  */
 
 /** @typedef {{ maxBytes: number, maxEntries: number }} WorkspaceBudgetLimits */

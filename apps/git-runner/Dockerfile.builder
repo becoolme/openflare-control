@@ -52,8 +52,8 @@ WORKDIR /work/repo
 # The image keeps root as its default user, but the runner never relies on it:
 # every build container is started with an explicit numeric --user
 # (GIT_BUILDER_USER, default 1000:1000 = the image's `node` user) after the
-# runner chowns the per-job repo/artifact bind mounts to that identity. On top
-# of that: read-only rootfs, --cap-drop=ALL, no-new-privileges, pids/memory/cpu
-# limits, no credentials, no Docker socket and a per-job (default internal)
-# network.
+# runner chowns the cloned repository before copying it into the bounded
+# per-job workspace volume. On top of that: read-only rootfs, --cap-drop=ALL,
+# no-new-privileges, pids/memory/cpu limits, no credentials, no Docker socket
+# and a per-job (default internal) network.
 CMD ["/bin/sh"]
