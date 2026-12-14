@@ -333,10 +333,32 @@ maybe('step-up enforcement e2e', () => {
     })
     const log = await call('GET', '/api/v1/audit-events', session(token))
     expect(log.body.error).toMatchObject({ code: 'OF_STEP_UP_REQUIRED', action: 'audit.read' })
+    const exportCell = `su-d1-${randomBytes(5).toString('hex')}`
     const exportDatabase = randomBytes(13).toString('hex')
     const exportOp = randomUUID()
-    const exportPath = `/api/v1/cells/su-no-cell/d1/databases/${exportDatabase}/export`
-    const downloadPath = `/api/v1/cells/su-no-cell/d1/databases/${exportDatabase}/exports/${exportOp}/download-url`
+    const exportArtifact = randomBytes(13).toString('hex')
+    const exportPath = `/api/v1/cells/${exportCell}/d1/databases/${exportDatabase}/export`
+    const downloadPath = `/api/v1/cells/${exportCell}/d1/databases/${exportDatabase}/exports/${exportOp}/download-url`
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)',
+      [exportCell, JSON.stringify({ d1: true, d1CellOps: true, d1Transfer: true })]
+    )
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4)`,
+      [exportDatabase, team, exportCell, `su-d1-${randomBytes(4).toString('hex')}`]
+    )
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, status, team_id)
+       values ($1,$2,'',$3,'EXPORT','{}'::jsonb,'DONE',$4)`,
+      [exportOp, exportCell, exportDatabase, team]
+    )
+    await pool.query(
+      `insert into plane_d1_transfer_artifacts
+         (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+       values ($1,$2,$3,$4,'export',$5,$6,1)`,
+      [exportArtifact, exportCell, team, exportDatabase, exportOp, 'a'.repeat(64)]
+    )
     const exportRes = await call('POST', exportPath, session(token), {})
     expect(exportRes.status, exportRes.text).toBe(403)
     expect(exportRes.body.error).toMatchObject({
@@ -353,6 +375,13 @@ maybe('step-up enforcement e2e', () => {
       mode: 'grace',
       resource: downloadPath,
     })
+    const exportOps = () =>
+      pool.query(
+        `select id from plane_cell_ops
+          where cell_id=$1 and resource_key=$2 and kind='EXPORT'`,
+        [exportCell, exportDatabase]
+      )
+    expect((await exportOps()).rowCount).toBe(1)
     // Routine actions are `off` under Recommended.
     expect((await call('GET', '/api/v1/identity', session(token))).status).toBe(200)
     expect(
@@ -375,8 +404,26 @@ maybe('step-up enforcement e2e', () => {
     })
     // Renewed in place: the same session token, no rotation.
     expect((await createKey()).status).toBe(201)
-    expect((await call('POST', exportPath, session(token), {})).status).toBe(404)
-    expect((await call('POST', downloadPath, session(token), {})).status).toBe(404)
+    const allowedExport = await call('POST', exportPath, session(token), {})
+    expect(allowedExport.status, allowedExport.text).toBe(202)
+    expect(allowedExport.body.data.opId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+    )
+    expect((await exportOps()).rowCount).toBe(2)
+    const allowedDownload = await call('POST', downloadPath, session(token), {})
+    expect(allowedDownload.status, allowedDownload.text).toBe(200)
+    expect(allowedDownload.body.data.path).toMatch(
+      new RegExp(`^/api/d1-transfer-download/${exportArtifact}\\?`)
+    )
+    await pool.query('delete from plane_d1_transfer_artifacts where artifact_id=$1', [
+      exportArtifact,
+    ])
+    await pool.query('delete from plane_cell_ops where cell_id=$1 and resource_key=$2', [
+      exportCell,
+      exportDatabase,
+    ])
+    await pool.query('delete from plane_d1_databases where database_id=$1', [exportDatabase])
+    await pool.query('delete from plane_cells where cell_id=$1', [exportCell])
 
     const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
       (e) => e.actor_id === 'master'

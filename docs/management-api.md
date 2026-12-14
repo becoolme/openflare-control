@@ -1426,11 +1426,11 @@ the input upload and the stored artifact are bounded by the transfer cap
 | POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import`                      | `{assetId}` — dispatch the unchanged IMPORT op path                                                                       |
 | GET    | `/api/v1/cells/{cell}/d1/databases/{id}/ops`                         | inspect pending/terminal transfer ops                                                                                     |
 
-Creating an export and minting its download URL are the sensitive-read
-step-up actions `d1.database.export` and `d1.database.export.download`
-(Recommended `grace`). The signed artifact download URL itself is a
-short-lived bearer capability outside `/api/v1` and is not step-up checked;
-the control is on minting it.
+For an interactive console session, creating an export and minting its
+download URL are the sensitive-read step-up actions `d1.database.export` and
+`d1.database.export.download` (Recommended `grace`). The signed artifact
+download URL itself is a short-lived bearer capability outside `/api/v1` and
+is not step-up checked; the control is on minting it.
 
 CSV import targets an **existing table only**. There is no create-table mode
 and no data-dependent type inference. The first record is required as a header
