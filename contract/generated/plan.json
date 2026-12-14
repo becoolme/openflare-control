@@ -2530,7 +2530,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema createContainerMigrationInput in apps/plane/src/admin/containerMigrations.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerMigrations.e2e.test.ts covers missing and invalid fields, strict unknown-key refusal, a same-cell target, caller-key resume and conflict input matching, source in-place refusal, manual/automatic cutover validation and source-retention bounds; apps/plane/src/containerMigrationPreflight.test.ts covers every planner refusal and target mode."
+          "evidence": "Production strict zod schema createContainerMigrationInput in apps/plane/src/admin/containerMigrations.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerMigrations.e2e.test.ts covers missing and invalid fields, strict unknown-key refusal, a same-cell target, caller-key resume and conflict input matching, source in-place refusal, manual/automatic cutover validation and source-retention bounds; it also proves that the fail-closed creation path returns 501 OF_CONTAINER_MIGRATION_UNAVAILABLE without writing a migration row or freezing container mutations. apps/plane/src/containerMigrationPreflight.test.ts covers every planner refusal and target mode."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
@@ -2605,7 +2605,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest, and covers legacy-deployment refusal, target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers), and source-cell stopped-volume archive capability refusal for volume-bearing migrations."
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerMigrations.e2e.test.ts reads back the frozen deployment coordinates, the public TCP plan and the endpoint-diff digest for already-existing migration rows, covers caller-key resume, and covers legacy-deployment refusal plus target-cell preflight (existence, ACTIVE status, standalone/containerTcpPorts/public TCP capabilities, edge endpoints, target name allocation and source service-binding consumers) and source-cell stopped-volume archive capability refusal for volume-bearing migrations before the creation capability refusal."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
@@ -351814,6 +351814,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "75a28458019396d3dad49872d90898de06fb40da86f38947a76042b51404ebd1",
-  "planDigest": "b142e5b3ece888d2b4832e290abafe87fd6d9c8c18826fa50c1517f76fd4255a"
+  "definitionsDigest": "038ff186217bfdf252c79a79d02d1f9fdd601b4a5a715a03b536539866adbf2e",
+  "planDigest": "1fb0d730f60b190fecd707865157812ba21f791b29a787444c42b4ebc0242bca"
 }

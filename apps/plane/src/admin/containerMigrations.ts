@@ -2,14 +2,17 @@
  * Cross-cell migration management API (containers-cross-cell-migration §API).
  *
  * This slice exposes the operator surface of the persisted migration state
- * machine: create a `planned` migration from the active frozen deployment,
- * read one migration with its step evidence, request a pre-cutover rollback
- * and confirm cutover from `awaiting-cutover`. Creation can instead choose
- * configured automatic cutover and the source retention window. Target
- * deploy/verify, automatic confirmation, placement cutover and
- * rollback-compensation executors run through the periodic migration
- * reconciler; quiesce, backup and restore remain separate slices. Nothing in
- * this management route itself drives a migration forward.
+ * machine: validate a migration request, resume an already-existing caller-key
+ * row without a new side effect, read one migration with its step evidence,
+ * request a pre-cutover rollback and confirm cutover from `awaiting-cutover`.
+ * New active migration creation is deliberately fail-closed while target
+ * preparation and the cell-side volume archive/restore executors are missing:
+ * after request and target validation the route answers 501 before persisting
+ * a row, because a `planned` row would freeze container writes without any
+ * production executor able to advance it. Target deploy/verify, automatic
+ * confirmation, placement cutover and rollback-compensation executors run
+ * through the periodic migration reconciler for migrations that already
+ * exist. Nothing in this management route itself drives a migration forward.
  *
  * Authorization is inherited from the container route template: API keys
  * need `containers:write` for the mutations and `containers:read` (or write)
@@ -27,7 +30,6 @@ import {
   type Row,
   cellId as cellIdInput,
   iso,
-  isUniqueViolation,
   parse,
   readJson,
   readJsonOrEmpty,
@@ -43,10 +45,7 @@ import {
   type ContainerMigrationJsonObject,
   type ContainerMigrationRecord,
 } from '../containerMigrationDriver.js'
-import {
-  createContainerMigration,
-  createPostgresContainerMigrationStore,
-} from '../containerMigrationStore.js'
+import { createPostgresContainerMigrationStore } from '../containerMigrationStore.js'
 import { preflightContainerMigration } from '../containerMigrationPreflight.js'
 import {
   CONTAINER_MIGRATION_CUTOVER_MODES,
@@ -549,7 +548,6 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         'Invalid request: targetCellId must differ from the source cell'
       )
     const cutoverMode = body.cutoverMode
-    const sourceRetentionHours = body.sourceRetentionHours
     if (cutoverMode === 'manual' && body.acknowledgeEndpointChange !== undefined)
       throw new OfControlError(
         400,
@@ -660,13 +658,6 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       sourceAddress: target.publicPorts.length > 0 ? (sourcePool?.address ?? null) : null,
       targetAddress: target.publicPorts.length > 0 ? (target.publicTcp?.address ?? null) : null,
     }
-    const confirmationDigest =
-      cutoverMode === 'automatic'
-        ? containerMigrationEndpointDigest({
-            targetCellId: body.targetCellId,
-            publicTcpPlan,
-          })
-        : null
     if (
       cutoverMode === 'automatic' &&
       endpointChangeNeedsAcknowledgement(publicTcpPlan) &&
@@ -678,56 +669,33 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         'OF_CONFIRMATION_REQUIRED'
       )
 
-    const actor = actorOf(c)
-    let migration: ContainerMigrationRecord
-    try {
-      migration = await createContainerMigration(deps.pool, {
-        containerId: s(container.container_id),
-        teamId: team,
-        environmentId: s(container.environment_id),
-        sourceCellId: cell,
-        targetCellId: body.targetCellId,
-        deploymentId: frozen.deploymentId,
-        imageDigest: frozen.imageDigest,
-        specSha256: frozen.specSha256,
-        envSnapshotId: frozen.envSnapshotId,
-        envSecretMeta: frozen.envSecretMeta,
-        sourceCommit: frozen.sourceCommit,
-        callerKey: body.callerKey,
-        publicTcpPlan,
-        confirmationDigest,
-        cutoverMode,
-        sourceRetentionHours,
-        actorKind: actor.actorKind,
-        actorId: actor.actorId,
-      })
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error
-      const raced = await migrationByCallerKey(
-        deps,
-        team,
-        s(container.container_id),
-        body.callerKey
-      )
-      if (raced) {
-        if (!createInputMatches(raced, body)) throw callerKeyConflict()
-        return c.json(
-          {
-            data: {
-              migration: mapContainerMigration(recordFromRow(raced), containerName),
-              resumed: true,
-            },
-          },
-          200
-        )
-      }
+    const [active] = await rows(
+      deps,
+      `select migration_id from plane_container_migrations
+        where container_id=$1 and state not in ('done','rolled-back') limit 1`,
+      [container.container_id]
+    )
+    if (active)
       throw new OfControlError(
         409,
         'An active migration already exists for this container',
         'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
       )
-    }
-    return c.json({ data: { migration: mapContainerMigration(migration, containerName) } }, 201)
+
+    // The persisted state machine is ahead of the runtime capabilities it
+    // needs: target preparation (ephemeral migration key material and image
+    // pre-pull) is not implemented, and volume migration additionally lacks
+    // the cell-side staged-restore executor (the stopped-volume archive is
+    // gated by its own source capability above).
+    // Creating a row here would freeze every container mutation while the
+    // production reconciler could never advance `planned`. Validate and
+    // preflight above so the caller still gets the more specific input or
+    // target error, then fail closed before the persistent side effect.
+    throw new OfControlError(
+      501,
+      'Cross-cell container migration creation is unavailable: target preparation and volume restore execution are not installed; no migration was created',
+      'OF_CONTAINER_MIGRATION_UNAVAILABLE'
+    )
   })
 
   app.get(`${base}/:migrationId`, async (c) => {

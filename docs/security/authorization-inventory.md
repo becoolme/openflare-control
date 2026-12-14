@@ -996,8 +996,8 @@ cell completion/failure/download-url issuance have cell-actor audit rows.
 
 ## Container cross-cell migrations
 
-`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations` (plan a
-migration),
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations` (validate
+or resume a migration; new creation is currently fail-closed),
 `GET .../containers/:name/migrations/:migrationId` (state and step
 evidence), `POST .../migrations/:migrationId/rollback` (request pre-cutover
 rollback) and `POST .../migrations/:migrationId/confirm-cutover` (confirm
@@ -1011,8 +1011,12 @@ allow-list. A migration id is always resolved within the container named in
 the URL, so another container's migration answers
 `404 OF_CONTAINER_MIGRATION_NOT_FOUND`.
 
-Plan creation freezes the active deployment only: legacy (unfrozen) or
-incompletely frozen deployments are refused with
+Plan creation is fail-closed until target preparation and the runtime-side
+volume restore protocol exist: after validation an otherwise valid request
+answers `501 OF_CONTAINER_MIGRATION_UNAVAILABLE` and writes no migration, so
+the container mutation freeze never begins. Validation still requires a
+fully frozen active deployment: legacy (unfrozen) or incompletely frozen
+deployments are refused with
 `409 OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`, and the target cell is
 preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
 when the frozen spec has tcp ports, `containerExec` when it has volumes, a
@@ -1020,16 +1024,18 @@ public TCP pool when the container exposes ports, a registered edge endpoint
 when verified hostnames exist, a free team/cell/name allocation, and no
 source-cell service-binding consumers). A frozen spec with volumes also
 requires the source cell's `containerStoppedVolumeArchive` capability; without
-it, plan creation is refused with
+it, the request is refused with
 `409 OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED` before a
 migration row exists. It also runs the rollback planner: the frozen image must
 be re-pullable or rebuildable for the target and the source container must
-still be present for an in-place restore, otherwise plan creation answers
+still be present for an in-place restore, otherwise the request answers
 `409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The
-caller key is the idempotency key: replaying it against the
-same target resumes the existing plan (`200` with `resumed: true`); reusing
-it for a different target is `409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`,
-and a second active migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.
+caller key remains the idempotency key for rows that already exist:
+replaying it against the same target resumes the existing migration (`200`
+with `resumed: true`); reusing it for a different target is
+`409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different active
+migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS` before the
+capability refusal.
 
 Confirming cutover is bound to the planned endpoint diff: the caller sends
 the `endpointDiffDigest` returned by the read, and when the public TCP

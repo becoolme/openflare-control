@@ -1,13 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
- * Cross-cell container migration management API: planned creation from the
- * active frozen deployment (legacy deployments refused), rollback-planner
- * preflight (target image and source in-place restore), target-cell
- * capability preflight, idempotent resume by caller key, scoped reads,
- * pre-cutover rollback requests and endpoint-diff-bound cutover
- * confirmation. Step execution itself is covered by the driver tests; here
- * the state is advanced with guarded SQL updates where a test needs a
- * later state.
+ * Cross-cell container migration management API: fail-closed creation,
+ * rollback-planner preflight (target image and source in-place restore),
+ * target-cell capability preflight, idempotent resume of already-existing
+ * rows by caller key, scoped reads, pre-cutover rollback requests and
+ * endpoint-diff-bound cutover confirmation. Step execution itself is covered
+ * by the driver tests; here the state is advanced with guarded SQL updates
+ * where a test needs a later state.
  */
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -25,6 +24,7 @@ import {
   specWithFrozenEnv,
 } from './containerRollbackState.js'
 import { containerMigrationInputHash } from './containerMigrationDriver.js'
+import { seedExistingContainerMigrationForTest } from './containerMigrationTestUtils.js'
 import type { ContainerSpec } from './containerSpec.js'
 
 const url = process.env.DATABASE_URL
@@ -196,6 +196,28 @@ maybe('container migration management API e2e', () => {
     return call('POST', `${fixture.path}/migrations`, { targetCellId, callerKey })
   }
 
+  /** Migrations created before creation was fail-closed remain readable and
+   * rollbackable. Seed those legacy rows through the store rather than the
+   * public route, which must now refuse before persisting a new active row. */
+  async function seedMigration(
+    fixture: Fixture,
+    targetCellId: string,
+    callerKey: string,
+    opts: { cutoverMode?: 'manual' | 'automatic'; sourceRetentionHours?: number } = {}
+  ) {
+    return seedExistingContainerMigrationForTest(pool, cipher, {
+      containerId: fixture.containerId,
+      deploymentId: fixture.deploymentId,
+      sourceCellId: source,
+      targetCellId,
+      callerKey,
+      ...(opts.cutoverMode === undefined ? {} : { cutoverMode: opts.cutoverMode }),
+      ...(opts.sourceRetentionHours === undefined
+        ? {}
+        : { sourceRetentionHours: opts.sourceRetentionHours }),
+    })
+  }
+
   async function advanceTo(fixture: Fixture, migrationId: string, states: string[]) {
     for (const state of states)
       await pool.query('update plane_container_migrations set state=$2 where migration_id=$1', [
@@ -279,17 +301,51 @@ maybe('container migration management API e2e', () => {
     await pool.end()
   })
 
-  it('creates a planned migration freezing the active deployment and resumes by caller key', async () => {
+  it('refuses an otherwise valid creation before freezing or persisting a migration', async () => {
+    for (const body of [
+      { targetCellId: target, callerKey: 'create-manual' },
+      {
+        targetCellId: target,
+        callerKey: 'create-automatic',
+        cutoverMode: 'automatic',
+        sourceRetentionHours: 2,
+      },
+    ]) {
+      const fixture = await makeContainer()
+      const created = await call('POST', `${fixture.path}/migrations`, body)
+      expect(created.status, JSON.stringify(created.body)).toBe(501)
+      expect(created.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+      expect(created.body.error.message).toContain('target preparation')
+      expect(created.body.error.message).toContain('no migration was created')
+      const retried = await call('POST', `${fixture.path}/migrations`, body)
+      expect(retried.status, JSON.stringify(retried.body)).toBe(501)
+      expect(retried.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+      const count = await pool.query(
+        'select count(*)::int as n from plane_container_migrations where container_id=$1',
+        [fixture.containerId]
+      )
+      expect(count.rows[0].n).toBe(0)
+
+      // Refusal happens before the mutation freeze: ordinary container writes
+      // still reach their normal validation rather than the migration fence.
+      const patch = await call('PATCH', fixture.path, { stopTimeoutSecs: 30 })
+      expect(patch.status, JSON.stringify(patch.body)).toBe(200)
+    }
+  })
+
+  it('reads a legacy planned migration and resumes it by caller key without creating another', async () => {
     const fixture = await makeContainer({ tcp: true, publicPort: true })
     const snapshot = buildEnvSnapshot(fixture.spec, [])
     const expectedSpecSha = containerMigrationInputHash(
       specWithFrozenEnv(fixture.spec, snapshot) as never
     )
+    const seeded = await seedMigration(fixture, target, 'create-1')
 
-    const created = await createMigration(fixture, target, 'create-1')
-    expect(created.status, JSON.stringify(created.body)).toBe(201)
-    const migration = created.body.data.migration
+    const read = await call('GET', `${fixture.path}/migrations/${seeded.migrationId}`)
+    expect(read.status).toBe(200)
+    const migration = read.body.data.migration
     expect(migration).toMatchObject({
+      migrationId: seeded.migrationId,
       containerId: fixture.containerId,
       containerName: fixture.name,
       teamId: team,
@@ -315,6 +371,7 @@ maybe('container migration management API e2e', () => {
       targetAddress: '192.0.2.20',
     })
     expect(migration.endpointDiffDigest).toMatch(/^[0-9a-f]{64}$/)
+    expect(read.body.data.steps).toEqual([])
 
     const audit = await pool.query(
       "select count(*)::int as n from plane_audit_events where action='container.migration.state' and resource_id=$1",
@@ -322,18 +379,17 @@ maybe('container migration management API e2e', () => {
     )
     expect(audit.rows[0].n).toBeGreaterThanOrEqual(1)
 
-    const read = await call('GET', `${fixture.path}/migrations/${migration.migrationId}`)
-    expect(read.status).toBe(200)
-    expect(read.body.data.migration.migrationId).toBe(migration.migrationId)
-    expect(read.body.data.migration.endpointDiffDigest).toBe(migration.endpointDiffDigest)
-    expect(read.body.data.steps).toEqual([])
-
     const resumed = await createMigration(fixture, target, 'create-1')
     expect(resumed.status).toBe(200)
     expect(resumed.body.data).toMatchObject({
       resumed: true,
       migration: { migrationId: migration.migrationId },
     })
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(1)
 
     const conflict = await createMigration(fixture, otherTarget, 'create-1')
     expect(conflict.status).toBe(409)
@@ -346,8 +402,7 @@ maybe('container migration management API e2e', () => {
 
   it('freezes container mutations while a migration is active', async () => {
     const fixture = await makeContainer({ tcp: true, publicPort: true })
-    const created = await createMigration(fixture, target, 'mutation-freeze')
-    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    await seedMigration(fixture, target, 'mutation-freeze')
 
     for (const mutate of [
       () => call('PATCH', fixture.path, { stopTimeoutSecs: 30 }),
@@ -451,7 +506,8 @@ maybe('container migration management API e2e', () => {
     expect(tcpRes.body.error.code).toBe('container_tcp_ports_unsupported')
     const httpFixture = await makeContainer()
     const httpRes = await createMigration(httpFixture, noTcp, 't-http-ok')
-    expect(httpRes.status).toBe(201)
+    expect(httpRes.status).toBe(501)
+    expect(httpRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
 
     const pubFixture = await makeContainer({ tcp: true, publicPort: true })
     const pubRes = await createMigration(pubFixture, noPublic, 't-nopub')
@@ -481,11 +537,13 @@ maybe('container migration management API e2e', () => {
 
     const noVolume = await makeContainer({ sourceCell: noArchive })
     const noVolumeRes = await createMigration(noVolume, target, 't-noarchive-no-volume')
-    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(201)
+    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(501)
+    expect(noVolumeRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
 
     const capable = await makeContainer({ volume: true })
     const accepted = await createMigration(capable, target, 't-stopped-archive-capable')
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(501)
+    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
   })
 
   it('requires an edge endpoint when verified hostnames exist, and a free target name', async () => {
@@ -498,7 +556,8 @@ maybe('container migration management API e2e', () => {
       [edgeTarget, JSON.stringify(['192.0.2.51:443'])]
     )
     const accepted = await createMigration(edgeFixture, edgeTarget, 't-edge')
-    expect(accepted.status).toBe(201)
+    expect(accepted.status).toBe(501)
+    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
 
     const clashFixture = await makeContainer()
     await pool.query(
@@ -540,33 +599,37 @@ maybe('container migration management API e2e', () => {
 
     await pool.query('delete from plane_workers where id=$1', [worker])
     const accepted = await createMigration(fixture, target, 't-consumer')
-    expect(accepted.status).toBe(201)
+    expect(accepted.status).toBe(501)
+    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
   })
 
-  it('stores automatic cutover configuration and binds caller-key resume to the same inputs', async () => {
+  it('resumes a legacy automatic migration only when the caller-key inputs match', async () => {
     const fixture = await makeContainer()
     const body = {
       targetCellId: target,
       callerKey: 'auto-resume',
-      cutoverMode: 'automatic',
+      cutoverMode: 'automatic' as const,
       sourceRetentionHours: 2,
     }
-    const created = await call('POST', `${fixture.path}/migrations`, body)
-    expect(created.status, JSON.stringify(created.body)).toBe(201)
-    expect(created.body.data.migration).toMatchObject({
+    const seeded = await seedMigration(fixture, target, 'auto-resume', {
       cutoverMode: 'automatic',
       sourceRetentionHours: 2,
     })
-    expect(created.body.data.migration.confirmationDigest).toBe(
-      created.body.data.migration.endpointDiffDigest
-    )
 
     const resumed = await call('POST', `${fixture.path}/migrations`, body)
-    expect(resumed.status).toBe(200)
+    expect(resumed.status, JSON.stringify(resumed.body)).toBe(200)
     expect(resumed.body.data).toMatchObject({
       resumed: true,
-      migration: { migrationId: created.body.data.migration.migrationId },
+      migration: {
+        migrationId: seeded.migrationId,
+        cutoverMode: 'automatic',
+        sourceRetentionHours: 2,
+      },
     })
+    expect(resumed.body.data.migration.confirmationDigest).toBe(
+      resumed.body.data.migration.endpointDiffDigest
+    )
+
     for (const override of [
       { cutoverMode: 'manual' },
       { sourceRetentionHours: 3 },
@@ -578,7 +641,7 @@ maybe('container migration management API e2e', () => {
     }
   })
 
-  it('requires endpoint acknowledgement before planning automatic cutover across a changed public address', async () => {
+  it('requires endpoint acknowledgement before refusing automatic cutover creation across a changed public address', async () => {
     const fixture = await makeContainer({ tcp: true, publicPort: true })
     const body = {
       targetCellId: target,
@@ -598,22 +661,20 @@ maybe('container migration management API e2e', () => {
       ...body,
       acknowledgeEndpointChange: true,
     })
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
-    expect(accepted.body.data.migration).toMatchObject({
-      cutoverMode: 'automatic',
-      sourceRetentionHours: 24,
-    })
-    expect(accepted.body.data.migration.confirmationDigest).toBe(
-      accepted.body.data.migration.endpointDiffDigest
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(501)
+    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    const afterAcknowledgement = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [fixture.containerId]
     )
+    expect(afterAcknowledgement.rows[0].n).toBe(0)
   })
 
   it('requests rollback once, scopes reads to the container, and rejects repeats', async () => {
     const fixture = await makeContainer()
     const other = await makeContainer()
-    const created = await createMigration(fixture, target, 'rb-1')
-    expect(created.status).toBe(201)
-    const migrationId = created.body.data.migration.migrationId
+    const seeded = await seedMigration(fixture, target, 'rb-1')
+    const migrationId = seeded.migrationId
 
     const missing = await call('POST', `${fixture.path}/migrations/mig_nope/rollback`, {})
     expect(missing.status).toBe(404)
@@ -639,10 +700,12 @@ maybe('container migration management API e2e', () => {
 
   it('confirms cutover only with the current endpoint-diff digest and acknowledgement', async () => {
     const fixture = await makeContainer({ tcp: true, publicPort: true })
-    const created = await createMigration(fixture, target, 'cut-1')
-    expect(created.status).toBe(201)
-    const migrationId = created.body.data.migration.migrationId
-    const digest = created.body.data.migration.endpointDiffDigest
+    const seeded = await seedMigration(fixture, target, 'cut-1')
+    const migrationId = seeded.migrationId
+    const digest = containerMigrationInputHash({
+      targetCellId: target,
+      publicTcpPlan: seeded.publicTcpPlan,
+    })
 
     await pool.query(
       `insert into plane_container_migration_steps
@@ -708,9 +771,8 @@ maybe('container migration management API e2e', () => {
 
   it('confirms cutover without an endpoint acknowledgement when nothing is exposed', async () => {
     const fixture = await makeContainer()
-    const created = await createMigration(fixture, target, 'cut-2')
-    expect(created.status).toBe(201)
-    const migrationId = created.body.data.migration.migrationId
+    const seeded = await seedMigration(fixture, target, 'cut-2')
+    const migrationId = seeded.migrationId
     await advanceTo(fixture, migrationId, [
       'quiescing',
       'moving-data',
@@ -721,7 +783,12 @@ maybe('container migration management API e2e', () => {
     const confirmed = await call(
       'POST',
       `${fixture.path}/migrations/${migrationId}/confirm-cutover`,
-      { endpointDiffDigest: created.body.data.migration.endpointDiffDigest }
+      {
+        endpointDiffDigest: containerMigrationInputHash({
+          targetCellId: target,
+          publicTcpPlan: seeded.publicTcpPlan,
+        }),
+      }
     )
     expect(confirmed.status).toBe(200)
     expect(confirmed.body.data.migration.state).toBe('cutover')

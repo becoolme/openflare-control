@@ -33,7 +33,13 @@ instances while retaining volumes and reporting `stopped` in status, and the
 plane exposes stop/start for standalone containers. Still missing are
 target preparation before `planned` completes (including the ephemeral
 migration age keypair and image pre-pull) and the runtime-side execution of
-the staged restore protocol. See the runbook in `docs/operations.md`.
+the staged restore protocol. Because the production reconciler cannot
+advance `planned` without those pieces, public creation of a new active
+migration is currently fail-closed: after validating the request, the API
+answers `501 OF_CONTAINER_MIGRATION_UNAVAILABLE` before writing the row or
+freezing container mutations. Existing migration rows remain available:
+operators can read them, roll them back, or advance them as far as the
+installed executors allow. See the runbook in `docs/operations.md`.
 
 The migration is intentionally a **move with downtime**, not live replication. A container
 volume has one authoritative writer. The source is quiesced before the final backup, the

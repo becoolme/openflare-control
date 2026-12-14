@@ -1096,11 +1096,15 @@ acknowledgements. The plane scans active migrations in `quiescing`,
 `moving-data`, `deploying`, `verifying`, `awaiting-cutover`, `cutover` or
 `rolling-back` every `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default
 `5000`, bounded to one minute; `0` disables the periodic scan). `planned`
-still waits for target preparation, which is not implemented. Manual
-migrations in `awaiting-cutover` are excluded from the scan and advance
-only through the operator confirm-cutover API call; migrations created with
-`cutoverMode: automatic` are confirmed by the same reconciler. See the
-migration runbook below.
+still waits for target preparation, which is not implemented, so the public
+creation route is fail-closed: an otherwise valid request answers 501
+`OF_CONTAINER_MIGRATION_UNAVAILABLE` before writing a migration row or
+freezing container mutations. Existing migration rows remain available:
+operators can read them, roll them back, or advance them as far as the
+installed executors allow. Manual migrations in `awaiting-cutover` are
+excluded from the scan and advance only through the operator confirm-cutover
+API call; migrations created with `cutoverMode: automatic` are confirmed by
+the same reconciler. See the migration runbook below.
 
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1127,7 +1131,12 @@ Known follow-ups (not fixed here):
 A migration moves one standalone container between cells:
 `planned → quiescing → moving-data → deploying → verifying →
 awaiting-cutover → cutover → done`, with pre-cutover rollback through
-`rolling-back → rolled-back`. Read state and per-step evidence with
+`rolling-back → rolled-back`. Until target preparation and the runtime-side
+volume archive/restore executors are installed, `POST .../migrations` does
+not create a new active migration: after validating the request it answers
+501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, leaving the container unfrozen.
+A `callerKey` that already belongs to an existing migration still resumes
+that row without creating anything. Read state and per-step evidence with
 `GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}`;
 every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
@@ -1208,10 +1217,13 @@ re-driving after a plane crash resumes instead of duplicating work.
   operational prerequisite of the target cell.
 - **Not yet installed:** `planned` target preparation (ephemeral
   migration key material and image pre-pull) and the runtime-side restore
-  executor. The control plane mints and tracks the restore operations; a
-  cell that does not execute `CONTAINER_VOLUME_RESTORE` keeps the step
-  pending until its operation expires. Roll back before cutover instead
-  of moving data by hand. The target-volume rule
+  executor. Because those pieces are missing, public plan creation is
+  fail-closed with 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE` rather than
+  freezing a container in `planned`. The control plane mints and tracks the
+  restore operations for migrations that already exist; a cell that does
+  not execute `CONTAINER_VOLUME_RESTORE` keeps the step pending until its
+  operation expires. Roll back such a migration before cutover instead of
+  moving data by hand. The target-volume rule
   is absolute: unknown emptiness is treated as non-empty and stops with a
   conflict, never an overwrite.
 

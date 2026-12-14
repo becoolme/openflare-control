@@ -26,6 +26,7 @@ import {
   type ContainerMigrationDriveOutcome,
 } from './containerMigrationDriver.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { seedExistingContainerMigrationForTest } from './containerMigrationTestUtils.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { reconcileContainerMigrationsOnce } from './containerMigrationReconciler.js'
@@ -166,7 +167,6 @@ maybe('container migration cutover/rollback e2e', () => {
       hostPort?: number
       sourceRetentionHours?: number
       cutoverMode?: 'manual' | 'automatic'
-      acknowledgeEndpointChange?: boolean
     } = {}
   ) {
     const ports: unknown[] = [{ name: 'http', containerPort: 8080 }]
@@ -200,27 +200,22 @@ maybe('container migration cutover/rollback e2e', () => {
       container.containerId as string,
       container.activeDeploymentId as string
     )
-    const migration = await call(
-      'POST',
-      `/api/v1/cells/${source}/teams/${team}/containers/${name}/migrations`,
-      {
-        targetCellId: target,
-        callerKey: `${name}-migration`,
-        ...(opts.sourceRetentionHours === undefined
-          ? {}
-          : { sourceRetentionHours: opts.sourceRetentionHours }),
-        ...(opts.cutoverMode === undefined ? {} : { cutoverMode: opts.cutoverMode }),
-        ...(opts.acknowledgeEndpointChange === undefined
-          ? {}
-          : { acknowledgeEndpointChange: opts.acknowledgeEndpointChange }),
-      }
-    )
-    expect(migration.status, JSON.stringify(migration.body)).toBe(201)
+    const migration = await seedExistingContainerMigrationForTest(pool, cipher, {
+      containerId: container.containerId as string,
+      deploymentId: container.activeDeploymentId as string,
+      sourceCellId: source,
+      targetCellId: target,
+      callerKey: `${name}-migration`,
+      ...(opts.sourceRetentionHours === undefined
+        ? {}
+        : { sourceRetentionHours: opts.sourceRetentionHours }),
+      ...(opts.cutoverMode === undefined ? {} : { cutoverMode: opts.cutoverMode }),
+    })
     return {
       name,
       containerId: container.containerId as string,
       deploymentId: container.activeDeploymentId as string,
-      migrationId: migration.body.data.migration.migrationId as string,
+      migrationId: migration.migrationId,
     }
   }
 
@@ -1113,5 +1108,67 @@ maybe('container migration cutover/rollback e2e', () => {
       sourceRestartMode: 'in-place',
       sourceRuntime: { stopped: false },
     })
+  })
+
+  it('production sweep rolls legacy planned migrations back in manual and automatic modes, then allows redeploy', async () => {
+    for (const cutoverMode of ['manual', 'automatic'] as const) {
+      const fixture = await createFixture(`rb${cutoverMode}${suffix}`, { cutoverMode })
+      const rollback = await call(
+        'POST',
+        `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/migrations/${fixture.migrationId}/rollback`,
+        {}
+      )
+      expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+      expect(rollback.body.data.migration).toMatchObject({
+        state: 'rolling-back',
+        rollbackOriginState: 'planned',
+        cutoverMode,
+      })
+
+      const scan = () =>
+        reconcileContainerMigrationsOnce({
+          pool,
+          migrationStore,
+          executors,
+          // Other tests share this database; scope the sweep so a random
+          // batch cannot skip the migration under test.
+          states: ['rolling-back'],
+          batchSize: 100,
+        })
+      const first = await scan()
+      expect(first.errors).toEqual([])
+      expect(
+        await publicationsByCausePrefix(
+          target,
+          `CONTAINER_MIGRATION_ROLLBACK_STOP_TARGET:${fixture.migrationId}:`
+        )
+      ).toHaveLength(0)
+      const startPublications = await publicationsByCausePrefix(
+        source,
+        `CONTAINER_MIGRATION_ROLLBACK_START_SOURCE:${fixture.migrationId}:`
+      )
+      expect(startPublications).toHaveLength(1)
+      await ackPublication(source, startPublications[0])
+      await pushRuntime(source, fixture.containerId, fixture.deploymentId)
+
+      const second = await scan()
+      expect(second.errors).toEqual([])
+      const state = await pool.query(
+        'select state from plane_container_migrations where migration_id=$1',
+        [fixture.migrationId]
+      )
+      expect(state.rows[0].state).toBe('rolled-back')
+      expect(await containerCell(fixture.containerId)).toBe(source)
+      const step = await latestStep(fixture.migrationId, 'rolling-back')
+      expect(step.output.targetShadow).toBe('never-deployed')
+
+      const redeployed = await call(
+        'POST',
+        `/api/v1/cells/${source}/teams/${team}/containers/${fixture.name}/deployments`,
+        { image: 'ghcr.io/acme/api:1.2.3' }
+      )
+      expect(redeployed.status, JSON.stringify(redeployed.body)).toBe(201)
+      expect(redeployed.body.data.deployment.deploymentId).not.toBe(fixture.deploymentId)
+    }
   })
 })
