@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import {
+  createSingleFlightPass,
   deleteBatched,
   emptyRetentionReport,
   pruneAuditEvents,
@@ -452,5 +453,48 @@ describe('startRetentionSweeper', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('createSingleFlightPass', () => {
+  it('joins the pass in flight instead of starting a second copy', async () => {
+    const run = createSingleFlightPass()
+    let starts = 0
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const first = run(async () => {
+      starts++
+      await gate
+      return 'first'
+    })
+    // Let the pass start before the second caller arrives.
+    await Promise.resolve()
+    const second = run(async () => {
+      starts++
+      return 'second'
+    })
+    expect(starts).toBe(1)
+    release()
+    expect(await first).toBe('first')
+    expect(await second).toBe('first')
+    expect(starts).toBe(1)
+  })
+
+  it('starts a fresh pass once the previous one settled', async () => {
+    const run = createSingleFlightPass()
+    expect(await run(async () => 1)).toBe(1)
+    expect(await run(async () => 2)).toBe(2)
+  })
+
+  it('clears the gate after a failed pass so the next one still runs', async () => {
+    const run = createSingleFlightPass()
+    await expect(
+      run(async () => {
+        throw new Error('boom')
+      })
+    ).rejects.toThrow('boom')
+    expect(await run(async () => 'recovered')).toBe('recovered')
   })
 })

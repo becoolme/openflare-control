@@ -806,4 +806,114 @@ maybe('notifications e2e', () => {
     expect(quota.data).toMatchObject({ metric: 'cpuMs', level: 80 })
     await pool.query(`delete from plane_team_quotas where team_id=$1`, [TEAM_A])
   })
+
+  it('caps concurrent channel creation at the per-scope limit', async () => {
+    for (let i = 0; i < 19; i += 1) {
+      const created = await api('POST', teamChannels(TEAM_A), {
+        kind: 'webhook',
+        name: `cap-${i}`,
+        url: `${base}/cap-${i}`,
+        events: [],
+      })
+      expect(created.status, created.body?.error?.message).toBe(201)
+    }
+    // A burst of retries or scripted setup all see the same count; the cap
+    // must hold against every one of them, not just the first.
+    const burst = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        api('POST', teamChannels(TEAM_A), {
+          kind: 'webhook',
+          name: `burst-${i}`,
+          url: `${base}/burst-${i}`,
+          events: [],
+        })
+      )
+    )
+    expect(burst.filter((res) => res.status === 201)).toHaveLength(1)
+    expect(burst.filter((res) => res.status === 409)).toHaveLength(4)
+    const [{ count }] = (
+      await pool.query(
+        'select count(*)::int as count from plane_notification_channels where team_id=$1',
+        [TEAM_A]
+      )
+    ).rows
+    expect(count).toBe(20)
+  })
+
+  it('rolls a channel create back when its subscriptions fail', async () => {
+    const blocker = 'ofc_notify_sub_block_create'
+    await pool.query(`
+      create or replace function ${blocker}() returns trigger as $func$
+      begin
+        if exists (select 1 from plane_notification_channels c
+                    where c.channel_id = new.channel_id and c.name = 'atomic-create') then
+          raise exception 'ofc injected subscription failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    try {
+      await pool.query(
+        `create trigger ${blocker} before insert on plane_notification_subscriptions
+          for each row execute function ${blocker}()`
+      )
+      const failed = await api('POST', teamChannels(TEAM_A), {
+        kind: 'webhook',
+        name: 'atomic-create',
+        url: `${base}/atomic`,
+        events: ['deploy.failed'],
+      })
+      expect(failed.status).toBeGreaterThanOrEqual(500)
+      // The channel row rolled back with the subscriptions: a retry starts
+      // clean instead of leaving a channel that silently receives nothing.
+      const [{ count }] = (
+        await pool.query(
+          "select count(*)::int as count from plane_notification_channels where name='atomic-create'"
+        )
+      ).rows
+      expect(count).toBe(0)
+    } finally {
+      await pool.query(`drop trigger if exists ${blocker} on plane_notification_subscriptions`)
+      await pool.query(`drop function if exists ${blocker}()`)
+    }
+  })
+
+  it('rolls a channel patch back when its subscriptions fail', async () => {
+    const created = await api('POST', teamChannels(TEAM_A), {
+      kind: 'webhook',
+      name: 'atomic-patch',
+      url: `${base}/before`,
+      events: ['deploy.failed'],
+    })
+    expect(created.status).toBe(201)
+    const id = created.body.data.id
+
+    const blocker = 'ofc_notify_sub_block_patch'
+    await pool.query(`
+      create or replace function ${blocker}() returns trigger as $func$
+      begin
+        if new.channel_id = '${id}' then
+          raise exception 'ofc injected subscription failure';
+        end if;
+        return new;
+      end;
+      $func$ language plpgsql`)
+    try {
+      await pool.query(
+        `create trigger ${blocker} before insert on plane_notification_subscriptions
+          for each row execute function ${blocker}()`
+      )
+      const failed = await api('PATCH', `${teamChannels(TEAM_A)}/${id}`, {
+        name: 'patched',
+        events: ['deploy.succeeded'],
+      })
+      expect(failed.status).toBeGreaterThanOrEqual(500)
+      // The name and the old event set committed or rolled back together.
+      const after = await api('GET', `${teamChannels(TEAM_A)}/${id}`)
+      expect(after.body.data).toMatchObject({ name: 'atomic-patch', events: ['deploy.failed'] })
+    } finally {
+      await pool.query(`drop trigger if exists ${blocker} on plane_notification_subscriptions`)
+      await pool.query(`drop function if exists ${blocker}()`)
+    }
+  })
 })

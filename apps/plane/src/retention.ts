@@ -432,8 +432,59 @@ export function retentionTruncatedPoints(
   }))
 }
 
+/**
+ * One pass at a time per process. The scheduled sweeper and the manual prune
+ * endpoint share it: a manual prune issued while a sweep is running joins the
+ * pass in flight (and reports its result) instead of starting a second
+ * concurrent copy, so the unbounded pre-budget deletes and the batched passes
+ * never compete for the same rows and locks. Callers that arrive after the
+ * pass settled start a fresh one.
+ */
+export function createSingleFlightPass(): <T>(pass: () => Promise<T>) => Promise<T> {
+  let running: Promise<unknown> | null = null
+  return <T>(pass: () => Promise<T>): Promise<T> => {
+    if (running) return running as Promise<T>
+    const started = Promise.resolve().then(pass)
+    running = started
+    return started.finally(() => {
+      if (running === started) running = null
+    })
+  }
+}
+
+const runRetentionPass = createSingleFlightPass()
+
 /** Delete rows outside the configured windows. Pending ops are never touched. */
 export async function pruneRetention(
+  pool: Pool,
+  store: OfControlStore,
+  cfg: RetentionConfig,
+  assets?: AssetStore,
+  browserArtifacts?: BrowserRunArtifactStore,
+  d1TransferArtifacts?: D1TransferArtifactStore,
+  containerUploads?: ContainerUploadStore,
+  options: {
+    metrics?: ImageBuildMetricsSink
+    bundleStore?: BundleStore
+    /** First-party build-registry tag GC deps; absent: only build-row retention runs. */
+    buildImages?: BuildImageGcDeps
+  } = {}
+): Promise<RetentionReport> {
+  return runRetentionPass(() =>
+    pruneRetentionPass(
+      pool,
+      store,
+      cfg,
+      assets,
+      browserArtifacts,
+      d1TransferArtifacts,
+      containerUploads,
+      options
+    )
+  )
+}
+
+async function pruneRetentionPass(
   pool: Pool,
   store: OfControlStore,
   cfg: RetentionConfig,
