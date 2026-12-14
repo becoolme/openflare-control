@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-14 — 0.16.1: first published 0.16 release
+
+0.16.1 is the first 0.16 release with published images: the `v0.16.0` tag was cut but its release validation failed before any image was pushed, so no `v0.16.0` images exist. Upgrade straight to 0.16.1 and read the 0.16.0 notes below, including its upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`).
+
+### Fixes
+
+- **Build cache reuse ratio:** the base-image `FROM` step is no longer counted as a cacheable step. BuildKit never reports it as cached, so a fully reused rebuild was shown as `7/8 steps reused` instead of 100% (#1337).
+- **Build runner cache mode on all-in-one:** the build runner's workspace and cache roots are mounted at the same absolute path inside and outside the container, so BuildKit workers started through the host Docker daemon find their state (#1337).
+- Release validation now builds the git runner from source with the pinned CLI, gives it a private workspace root, and routes the contract provider's PostgreSQL fixture through the tenant gateway endpoint required by Runtime `10e3f08` (#1337).
+
 ## 2026-12-14 — 0.16.0: staged volume restores, container migration cutover, runtime policy settings, and a security hardening sweep
 
 0.16.0 moves the Runtime pin to OpenFlare `10e3f08` (`of-v0.1.21`) and bundles about 200 reviewed changes since 0.15.2, most of them security hardening from an audit pass. Read the upgrade notes before updating: backups without an encryption recipient now fail closed, and re-running the remote worker node installer needs an explicit ingress bind.
