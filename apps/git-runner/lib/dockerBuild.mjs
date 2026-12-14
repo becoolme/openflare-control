@@ -559,22 +559,27 @@ export class DockerBuildExecutor {
       stopNeeded = true
     }
     if (!stopNeeded) return
-    try {
-      const removed = await this.runDocker(['rm', '--force', containerName], 15_000)
-      if (
-        (removed.code === 0 && !removed.timedOut && !removed.aborted) ||
-        missing.test(removed.stderr)
-      ) {
-        return
+    /** @type {unknown} */
+    let lastError = null
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const removed = await this.runDocker(['rm', '--force', containerName], 15_000)
+        if (
+          (removed.code === 0 && !removed.timedOut && !removed.aborted) ||
+          missing.test(removed.stderr)
+        ) {
+          return
+        }
+        lastError = new Error('docker rm --force did not stop the build container')
+      } catch (error) {
+        lastError = error
       }
-      throw new Error('docker rm --force did not stop the build container')
-    } catch (cause) {
-      throw new RunnerError(
-        'BUILD_INFRASTRUCTURE_FAILED',
-        'build container could not be stopped after workspace enforcement',
-        { cause, step: 'build' }
-      )
     }
+    throw new RunnerError(
+      'BUILD_INFRASTRUCTURE_FAILED',
+      'build container could not be stopped after workspace enforcement',
+      { cause: lastError, step: 'build' }
+    )
   }
 
   /**

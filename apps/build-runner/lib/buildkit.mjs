@@ -1121,6 +1121,30 @@ export class BuildKitExecutor {
   }
 
   /**
+   * Stop a cache worker for a safety breach. Removal is idempotent, so one
+   * immediate retry covers a partially removed worker or a transient Docker
+   * client failure; a repeated failure is surfaced instead of being treated
+   * as successful enforcement.
+   *
+   * @param {import('./cacheSlots.mjs').BuildCacheSlotHandle} slotHandle
+   * @returns {Promise<void>}
+   */
+  async stopCacheWorkerForEnforcement(slotHandle) {
+    if (this.cacheSlots === null) return
+    /** @type {unknown} */
+    let lastError = null
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await this.cacheSlots.stopWorkerForBuild(slotHandle)
+        return
+      } catch (error) {
+        lastError = error
+      }
+    }
+    throw lastError
+  }
+
+  /**
    * A terminal sample can be the first sample that observes a breach. The
    * long-lived worker is the writer boundary in cache mode, so it is stopped
    * whenever enforcement fails instead of being left active without a
@@ -1137,7 +1161,7 @@ export class BuildKitExecutor {
     } catch (error) {
       if (this.cacheSlots !== null) {
         try {
-          await this.cacheSlots.stopWorkerForBuild(slotHandle)
+          await this.stopCacheWorkerForEnforcement(slotHandle)
         } catch (stopError) {
           if (stopError instanceof RunnerError) throw stopError
           throw new RunnerError(
@@ -1171,7 +1195,7 @@ export class BuildKitExecutor {
       intervalMs: this.filesystemMonitorIntervalMs,
       sample: this.sampleFilesystemSpace,
       onExceeded: async () => {
-        if (this.cacheSlots !== null) await this.cacheSlots.stopWorkerForBuild(slotHandle)
+        if (this.cacheSlots !== null) await this.stopCacheWorkerForEnforcement(slotHandle)
       },
     }).start()
   }
@@ -2488,6 +2512,7 @@ export class BuildKitExecutor {
           {
             breach: cacheFilesystemWatcher.breach,
             measurementError: cacheFilesystemWatcher.measurementError,
+            actionError: cacheFilesystemWatcher.actionError,
           },
           claim
         )
@@ -2553,6 +2578,7 @@ export class BuildKitExecutor {
           {
             breach: cacheFilesystemWatcher.breach,
             measurementError: cacheFilesystemWatcher.measurementError,
+            actionError: cacheFilesystemWatcher.actionError,
           },
           claim
         )

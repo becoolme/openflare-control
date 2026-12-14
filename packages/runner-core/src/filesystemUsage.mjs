@@ -78,10 +78,10 @@ export async function sampleFileSystemSpace(roots) {
     )
     if (blockBytes === 0) throw new Error('filesystem block size is zero')
     const availableBlocks = safeNonNegative(stats.bavail, 'available block count')
-    const available = availableBlocks * blockBytes
-    if (!Number.isSafeInteger(available)) {
+    if (availableBlocks > Math.floor(Number.MAX_SAFE_INTEGER / blockBytes)) {
       throw new Error('filesystem available bytes are not a safe integer')
     }
+    const available = availableBlocks * blockBytes
     freeBytes = filesystems === 0 ? available : Math.min(freeBytes, available)
 
     safeNonNegative(stats.files, 'inode count')

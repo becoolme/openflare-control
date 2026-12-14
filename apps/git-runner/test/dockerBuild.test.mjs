@@ -500,6 +500,35 @@ test('executor reports infrastructure failure when budget enforcement cannot sto
       /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
       /could not be stopped after workspace enforcement/.test(error.message)
   )
+  const killIndex = runner.calls.findIndex((call) => call.args[0] === 'kill')
+  assert.notEqual(killIndex, -1)
+  assert.equal(
+    runner.calls.filter(
+      (call, index) => index > killIndex && call.args[0] === 'rm' && call.args.includes('--force')
+    ).length >= 2,
+    true,
+    'enforcement retries the idempotent force removal before reporting failure'
+  )
+})
+
+test('killBuildContainer retries force removal before reporting a stop failure', async () => {
+  let removals = 0
+  const runner = fakeDockerRunner({
+    killResult: { code: 1, stderr: 'container could not be killed\n' },
+    rmResult: () => {
+      removals += 1
+      return { code: 1, stderr: 'docker daemon unavailable\n' }
+    },
+  })
+  const executor = executorWith(runner)
+  await assert.rejects(
+    executor.killBuildContainer(`ofgb-${testDeploymentId}`),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /could not be stopped after workspace enforcement/.test(error.message)
+  )
+  assert.equal(removals, 2)
 })
 
 test('executor fails closed when filesystem usage cannot be measured', async () => {

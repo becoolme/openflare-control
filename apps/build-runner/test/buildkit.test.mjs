@@ -2127,6 +2127,13 @@ test('a cache-mode enforcement stop failure is not reported as a completed budge
         isRunnerError(error, 'BUILD_INFRASTRUCTURE_FAILED') &&
         /writer could not be stopped/.test(error.message)
     )
+    assert.equal(
+      processes.calls.filter(
+        (call) => call.command === 'docker' && call.args[0] === 'rm' && call.args.includes(slotName)
+      ).length >= 2,
+      true,
+      'enforcement retries the idempotent worker stop before reporting failure'
+    )
   } finally {
     await slots.close().catch(() => {})
     await cleanup()
