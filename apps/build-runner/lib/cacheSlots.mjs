@@ -103,6 +103,14 @@ export const DEFAULT_BUILD_CACHE_METADATA_SCAN_MAX_ENTRIES = 256
 export const BUILD_CACHE_MEASURE_MAX_ENTRIES = 200_000
 
 /**
+ * Retry delay for a failed idle worker stop: the first retry waits the base
+ * delay, every later one doubles, and no retry waits longer than the cap.
+ * Without a retry the container would stay up until its owner builds again.
+ */
+export const IDLE_STOP_RETRY_BASE_MS = 5_000
+export const IDLE_STOP_RETRY_MAX_MS = 60_000
+
+/**
  * Attach decision exposed to the executor for redacted build-log reporting.
  * It deliberately contains no storage id or secret generation.
  *
@@ -715,6 +723,9 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
  * @property {Promise<void> | null} activeDone resolves when the active
  *   handle's release cleanup has finished; queued acquires wait on it
  * @property {unknown} idleTimer
+ * @property {Promise<boolean> | null} stopping in-flight worker stop
+ * @property {number} idleStopFailures failed idle stops since the last
+ *   successful stop or acquire, used for the retry backoff
  */
 
 /**
@@ -815,7 +826,14 @@ export class BuildCacheSlotManager {
   /** @returns {Promise<ReturnType<typeof buildCacheLayoutPaths>>} */
   layout() {
     if (this.layoutPromise === null) {
-      this.layoutPromise = ensureBuildCacheLayout(this.cacheRoot)
+      const attempt = ensureBuildCacheLayout(this.cacheRoot)
+      this.layoutPromise = attempt
+      // A transient mkdir/chmod failure (a briefly unavailable mount, EACCES
+      // during setup) must not be cached for the life of the process: once
+      // this attempt rejects, the next caller retries the layout.
+      attempt.catch(() => {
+        if (this.layoutPromise === attempt) this.layoutPromise = null
+      })
     }
     return this.layoutPromise
   }
@@ -898,28 +916,63 @@ export class BuildCacheSlotManager {
 
   /**
    * Stop the slot worker without deleting any state. Errors are logged and
-   * swallowed: an idle stop must never fail a completed build.
+   * reported to the caller: an idle stop must never fail a completed build,
+   * but a failed idle stop has to be retried by its caller.
    *
    * @param {BuildCacheSlotInternal} slot
    * @param {BuildCacheSlotContext} context
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} true when no worker is left running for this
+   *   stop attempt
    */
   async stopWorker(slot, context) {
     const stop = slot.stopWorker
     const worker = slot.worker
-    if (worker === null || stop === null) return
-    try {
-      await stop(context)
+    if (worker === null || stop === null) return true
+    const stopping = (async () => {
+      try {
+        await stop(context)
+      } catch (error) {
+        this.logger.warn(
+          `cache worker for owner ${slot.ownerKey} could not be stopped: ${this.describe(error)}`
+        )
+        return false
+      }
       if (slot.worker === worker) {
         slot.worker = null
         slot.workerKey = null
         slot.stopWorker = null
       }
-    } catch (error) {
-      this.logger.warn(
-        `cache worker for owner ${slot.ownerKey} could not be stopped: ${this.describe(error)}`
-      )
+      return true
+    })()
+    slot.stopping = stopping
+    try {
+      return await stopping
+    } finally {
+      if (slot.stopping === stopping) slot.stopping = null
     }
+  }
+
+  /**
+   * Run one idle stop and, when it fails, arm a bounded-backoff retry. A
+   * worker whose stop failed once must not be leaked until the owner builds
+   * again: the retry repeats until the stop succeeds, the slot is
+   * reacquired (which cancels the timer) or the manager closes.
+   *
+   * @param {BuildCacheSlotInternal} slot
+   * @param {BuildCacheSlotContext} context
+   * @returns {Promise<void>}
+   */
+  async stopIdleWorker(slot, context) {
+    const worker = slot.worker
+    const stopped = await this.stopWorker(slot, context)
+    if (stopped) {
+      slot.idleStopFailures = 0
+      this.releaseIdleSlot(slot)
+      return
+    }
+    if (this.closed || slot.activeHandle !== null || slot.worker !== worker) return
+    slot.idleStopFailures += 1
+    this.scheduleIdleStop(slot, context)
   }
 
   /**
@@ -1054,15 +1107,16 @@ export class BuildCacheSlotManager {
    * @returns {Promise<void>}
    */
   async stopWorkerForReset(slot, context) {
+    if (slot.stopping !== null) await slot.stopping
     if (slot.worker === null || slot.storageId !== context.storageId) return
-    const stopping = slot.stopWorker
-    if (stopping === null) {
+    const stop = slot.stopWorker
+    if (stop === null) {
       throw cacheError(
         'BUILD_CACHE_WORKER_UNAVAILABLE',
         'cache state cannot be reset while its worker has no stop callback'
       )
     }
-    await stopping(context)
+    await stop(context)
     slot.worker = null
     slot.workerKey = null
     slot.stopWorker = null
@@ -1186,18 +1240,30 @@ export class BuildCacheSlotManager {
   /**
    * Arm the idle timer for a slot whose build has finished. Firing stops
    * the worker and then drops the slot itself; the state directory and
-   * metadata stay for reuse.
+   * metadata stay for reuse. A failed stop is retried by `stopIdleWorker`
+   * with bounded backoff.
    *
    * @param {BuildCacheSlotInternal} slot
    * @param {BuildCacheSlotContext} context
    */
   scheduleIdleStop(slot, context) {
     this.cancelIdleTimer(slot)
+    const delay =
+      slot.idleStopFailures === 0
+        ? this.workerIdleMs
+        : Math.min(
+            IDLE_STOP_RETRY_MAX_MS,
+            IDLE_STOP_RETRY_BASE_MS * 2 ** (slot.idleStopFailures - 1)
+          )
     const timer = this.clock.setTimeout(() => {
       slot.idleTimer = null
-      if (slot.activeHandle !== null || slot.worker === null) return
-      void this.stopWorker(slot, context).then(() => this.releaseIdleSlot(slot))
-    }, this.workerIdleMs)
+      if (this.closed || slot.activeHandle !== null || slot.worker === null) return
+      void this.stopIdleWorker(slot, context).catch((error) => {
+        this.logger.warn(
+          `cache idle stop for owner ${slot.ownerKey} failed unexpectedly: ${this.describe(error)}`
+        )
+      })
+    }, delay)
     slot.idleTimer = timer
     // An idle timer must never hold the runner process open at shutdown.
     if (timer !== null && typeof timer === 'object' && 'unref' in timer) {
@@ -1266,6 +1332,8 @@ export class BuildCacheSlotManager {
         activeHandle: null,
         activeDone: null,
         idleTimer: null,
+        stopping: null,
+        idleStopFailures: 0,
       }
       this.slots.set(ownerKey, slot)
     }
@@ -1344,6 +1412,11 @@ export class BuildCacheSlotManager {
       throw cacheError('BUILD_ABORTED', 'cache slot acquisition was aborted')
     }
     this.cancelIdleTimer(slot)
+    // A cancelled idle timer does not cancel a stop that already started.
+    // Wait for it so this acquire never reuses or replaces a worker that is
+    // being stopped right now.
+    if (slot.stopping !== null) await slot.stopping
+    slot.idleStopFailures = 0
     const layout = await this.layout()
     const stateDir = join(layout.stateDir, input.storageId)
     if (dirname(stateDir) !== layout.stateDir) {
@@ -1673,6 +1746,9 @@ export class BuildCacheSlotManager {
     const slots = [...this.slots.values()]
     for (const slot of slots) this.cancelIdleTimer(slot)
     await Promise.all(slots.map((slot) => slot.chain))
+    // An idle stop may already be running outside the chain; finish it
+    // before the shutdown stop so a worker is never stopped twice at once.
+    await Promise.all(slots.map((slot) => slot.stopping ?? Promise.resolve()))
     await Promise.all(
       slots.map(async (slot) => {
         if (slot.worker === null || slot.stopWorker === null) return

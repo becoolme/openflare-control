@@ -7,6 +7,8 @@ import { RunnerError } from 'openflare-runner-core'
 import {
   BuildCacheSlotManager,
   buildCacheSlotContainerName,
+  IDLE_STOP_RETRY_BASE_MS,
+  IDLE_STOP_RETRY_MAX_MS,
   ensureBuildCacheLayout,
   ensureBuildCacheRunnerKey,
   readBuildCacheMetadataFile,
@@ -63,6 +65,11 @@ class ManualClock {
       }
     }
   }
+}
+
+/** Let fire-and-forget async continuations from a fired timer settle. */
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 /** @param {Record<string, string>} [overrides] */
@@ -182,6 +189,28 @@ test('the layout creates 0700 state, meta and work directories', async () => {
     for (const directory of [cacheRoot, layout.stateDir, layout.metaDir, layout.workDir]) {
       assert.equal((await stat(directory)).mode & 0o777, 0o700, directory)
     }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a rejected layout is not cached and the next call retries it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-layout-retry-'))
+  try {
+    // A regular file where the cache root's parent belongs makes the first
+    // mkdir fail with ENOTDIR, like a briefly unavailable mount would.
+    const blocker = join(root, 'blocker')
+    await writeFile(blocker, 'not a directory')
+    const cacheRoot = join(blocker, 'cache')
+    const slots = manager({ cacheRoot })
+
+    await assert.rejects(() => slots.layout())
+    await rm(blocker)
+
+    const layout = await slots.layout()
+    assert.equal(layout.cacheRoot, cacheRoot)
+    assert.equal((await stat(layout.stateDir)).isDirectory(), true)
+    await slots.close()
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -376,6 +405,126 @@ test('idle stop stops the worker without deleting state or metadata', async () =
     assert.equal(second.stateDir, first.stateDir)
     await second.release()
     await slots.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a failed idle stop is retried with bounded backoff until it succeeds', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-idle-retry-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const clock = new ManualClock()
+    const slots = manager({ cacheRoot, clock, workerIdleMs: 5_000 })
+    let stops = 0
+    const worker = {
+      starts: [],
+      stops: [],
+      startWorker: async () => ({ containerName: 'test-worker' }),
+      stopWorker: async () => {
+        stops += 1
+        if (stops < 3) throw new Error('docker daemon hiccup')
+      },
+    }
+
+    const handle = await slots.acquire(acquireInput(worker))
+    await handle.release()
+    clock.advance(5_000)
+    await settle()
+    assert.equal(stops, 1)
+    assert.equal(slots.runningWorkerCount(), 1)
+
+    // First retry: the base delay, not the idle timeout.
+    clock.advance(IDLE_STOP_RETRY_BASE_MS - 1)
+    await settle()
+    assert.equal(stops, 1)
+    clock.advance(1)
+    await settle()
+    assert.equal(stops, 2)
+    assert.equal(slots.runningWorkerCount(), 1)
+
+    // Second retry: the delay doubled.
+    clock.advance(IDLE_STOP_RETRY_BASE_MS * 2 - 1)
+    await settle()
+    assert.equal(stops, 2)
+    clock.advance(1)
+    await settle()
+    assert.equal(stops, 3)
+    assert.equal(slots.runningWorkerCount(), 0)
+    await slots.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('reacquiring the slot cancels a pending idle-stop retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-idle-reacquire-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const clock = new ManualClock()
+    const slots = manager({ cacheRoot, clock, workerIdleMs: 5_000 })
+    let stops = 0
+    const worker = {
+      starts: [],
+      stops: [],
+      startWorker: async () => ({ containerName: 'test-worker' }),
+      stopWorker: async () => {
+        stops += 1
+        if (stops === 1) throw new Error('docker daemon hiccup')
+      },
+    }
+
+    const first = await slots.acquire(acquireInput(worker, { n: 1 }))
+    await first.release()
+    clock.advance(5_000)
+    await settle()
+    assert.equal(stops, 1)
+
+    // The next build reuses the worker and clears the retry: the new idle
+    // timer after its release owns the stop from here.
+    const second = await slots.acquire(acquireInput(worker, { n: 2 }))
+    clock.advance(IDLE_STOP_RETRY_MAX_MS)
+    await settle()
+    assert.equal(stops, 1)
+    await second.release()
+    clock.advance(5_000)
+    await settle()
+    assert.equal(stops, 2)
+    assert.equal(slots.runningWorkerCount(), 0)
+    await slots.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('closing the manager stops further idle-stop retries', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-idle-close-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const clock = new ManualClock()
+    const slots = manager({ cacheRoot, clock, workerIdleMs: 5_000 })
+    let stops = 0
+    const worker = {
+      starts: [],
+      stops: [],
+      startWorker: async () => ({ containerName: 'test-worker' }),
+      stopWorker: async () => {
+        stops += 1
+        throw new Error('docker daemon hiccup')
+      },
+    }
+
+    const handle = await slots.acquire(acquireInput(worker))
+    await handle.release()
+    clock.advance(5_000)
+    await settle()
+    assert.equal(stops, 1)
+
+    await slots.close()
+    const afterClose = stops
+    clock.advance(600_000)
+    await settle()
+    assert.equal(stops, afterClose)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

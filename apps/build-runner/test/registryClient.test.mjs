@@ -304,6 +304,311 @@ test('registry status and malformed documents fail with a redacted scan error', 
   )
 })
 
+function abortError() {
+  const error = new Error('aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+/**
+ * A response whose body records whether it was cancelled, so a test can
+ * prove an unconsumed body is released instead of leaking its connection.
+ *
+ * @param {string} body
+ * @param {number} status
+ * @param {Record<string, string>} [headers]
+ */
+function trackingResponse(body, status, headers = {}) {
+  /** @type {{ cancelled: boolean }} */
+  const state = { cancelled: false }
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from(body, 'utf8'))
+      },
+      cancel() {
+        state.cancelled = true
+      },
+    }),
+    { status, headers }
+  )
+  return { response, state }
+}
+
+test('the 401 challenge body and error bodies are cancelled, not leaked', async () => {
+  const challenge = trackingResponse('', 401, {
+    'www-authenticate':
+      'Bearer realm="https://registry.example.test/token",service="registry",scope="repository:team-a/api:pull"',
+  })
+  let manifestAttempts = 0
+  const client = new RegistryClient({
+    async fetchImpl(url) {
+      if (url.startsWith('https://registry.example.test/token?')) {
+        return response(200, JSON.stringify({ token: 'registry-token' }))
+      }
+      if (url.endsWith('/manifests/build-1')) {
+        manifestAttempts += 1
+        if (manifestAttempts === 1) return challenge.response
+        return response(
+          200,
+          JSON.stringify({
+            schemaVersion: 2,
+            mediaType: 'application/vnd.oci.image.manifest.v1+json',
+            config: { digest: CONFIG_DIGEST, size: 100 },
+          })
+        )
+      }
+      throw new Error(`unexpected URL ${url}`)
+    },
+  })
+  const result = await client.readManifest(
+    {
+      registry: 'registry.example.test',
+      repository: 'team-a/api',
+      reference: 'build-1',
+      username: 'builder',
+      password: 'push-password',
+    },
+    'build-1'
+  )
+  assert.equal(result.manifest.schemaVersion, 2)
+  assert.equal(manifestAttempts, 2)
+  assert.equal(challenge.state.cancelled, true)
+})
+
+test('non-200 manifest, configuration and delete bodies are cancelled', async () => {
+  const manifestError = trackingResponse('denied', 500)
+  const configError = trackingResponse('denied', 403)
+  const denied = new RegistryClient({
+    async fetchImpl(url) {
+      if (url.endsWith('/manifests/build-2')) return manifestError.response
+      throw new Error(`unexpected URL ${url}`)
+    },
+  })
+  await assert.rejects(
+    () =>
+      denied.readImageConfiguration({
+        registry: 'registry.example.test',
+        repository: 'team-a/api',
+        reference: 'build-2',
+        username: 'builder',
+        password: 'push-password',
+      }),
+    (error) => error instanceof RunnerError && error.code === 'BUILD_SECRET_SCAN_FAILED'
+  )
+  assert.equal(manifestError.state.cancelled, true)
+
+  const badConfig = new RegistryClient({
+    async fetchImpl(url) {
+      if (url.endsWith('/manifests/build-3')) {
+        return response(
+          200,
+          JSON.stringify({
+            schemaVersion: 2,
+            mediaType: 'application/vnd.oci.image.manifest.v1+json',
+            config: { digest: CONFIG_DIGEST, size: 100 },
+          })
+        )
+      }
+      if (url.endsWith(`/blobs/${CONFIG_DIGEST}`)) return configError.response
+      throw new Error(`unexpected URL ${url}`)
+    },
+  })
+  await assert.rejects(
+    () =>
+      badConfig.readImageConfiguration({
+        registry: 'registry.example.test',
+        repository: 'team-a/api',
+        reference: 'build-3',
+        username: 'builder',
+        password: 'push-password',
+      }),
+    (error) => error instanceof RunnerError && error.code === 'BUILD_SECRET_SCAN_FAILED'
+  )
+  assert.equal(configError.state.cancelled, true)
+
+  const tagError = trackingResponse('', 404)
+  const digestError = trackingResponse('', 500)
+  const deletes = new RegistryClient({
+    async fetchImpl(url) {
+      if (url.endsWith('/manifests/build-4')) return tagError.response
+      if (url.endsWith(`/manifests/${DIGEST}`)) return digestError.response
+      throw new Error(`unexpected URL ${url}`)
+    },
+  })
+  assert.equal(
+    await deletes.deleteCandidateTag({
+      registry: 'registry.example.test',
+      repository: 'team-a/api',
+      tag: 'build-4',
+      digest: DIGEST,
+      username: 'builder',
+      password: 'push-password',
+    }),
+    null
+  )
+  assert.equal(tagError.state.cancelled, true)
+  assert.equal(digestError.state.cancelled, true)
+})
+
+test('an oversized manifest without a Content-Length is cancelled at the cap', async () => {
+  /** @type {{ cancelled: boolean }} */
+  const state = { cancelled: false }
+  const chunk = new Uint8Array(1024 * 1024)
+  const client = new RegistryClient({
+    async fetchImpl() {
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            for (let index = 0; index < 5; index += 1) controller.enqueue(chunk)
+          },
+          cancel() {
+            state.cancelled = true
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    },
+  })
+  await assert.rejects(
+    () =>
+      client.readImageConfiguration({
+        registry: 'registry.example.test',
+        repository: 'team-a/api',
+        reference: 'build-5',
+        username: 'builder',
+        password: 'push-password',
+      }),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+      error.message.includes('exceeds the scan size limit')
+  )
+  assert.equal(state.cancelled, true)
+})
+
+test('an oversized token response is bounded before it is buffered', async () => {
+  const chunk = new Uint8Array(1024 * 1024)
+  const client = new RegistryClient({
+    async fetchImpl() {
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            for (let index = 0; index < 5; index += 1) controller.enqueue(chunk)
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    },
+  })
+  await assert.rejects(
+    () =>
+      client.requestToken(
+        { realm: 'https://registry.example.test/token', service: null, scope: null },
+        'repository:team-a/api:pull',
+        {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-5',
+          username: 'builder',
+          password: 'push-password',
+        }
+      ),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+      error.message.includes('exceeds the scan size limit')
+  )
+})
+
+test('a registry that stalls the headers or the body times out', { timeout: 5_000 }, async () => {
+  const stalledHeaders = new RegistryClient({
+    timeoutMs: 40,
+    fetchImpl: (_url, init = {}) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(abortError()))
+      }),
+  })
+  await assert.rejects(
+    () =>
+      stalledHeaders.readManifest(
+        {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-6',
+          username: 'builder',
+          password: 'push-password',
+        },
+        'build-6'
+      ),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+      error.message.includes('timed out')
+  )
+
+  const stalledBody = new RegistryClient({
+    timeoutMs: 40,
+    async fetchImpl(_url, init = {}) {
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            init.signal?.addEventListener('abort', () => controller.error(abortError()))
+          },
+        }),
+        { status: 200 }
+      )
+    },
+  })
+  await assert.rejects(
+    () =>
+      stalledBody.readManifest(
+        {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-7',
+          username: 'builder',
+          password: 'push-password',
+        },
+        'build-7'
+      ),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+      error.message.includes('timed out')
+  )
+})
+
+test('a caller abort is not reported as a registry timeout', { timeout: 5_000 }, async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const client = new RegistryClient({
+    timeoutMs: 5_000,
+    fetchImpl: (_url, init = {}) =>
+      new Promise((_resolve, reject) => {
+        const abort = () => reject(abortError())
+        if (init.signal?.aborted) return abort()
+        init.signal?.addEventListener('abort', abort)
+      }),
+  })
+  await assert.rejects(
+    () =>
+      client.readManifest(
+        {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-8',
+          username: 'builder',
+          password: 'push-password',
+          signal: controller.signal,
+        },
+        'build-8'
+      ),
+    (error) =>
+      error instanceof Error && !(error instanceof RunnerError) && error.name === 'AbortError'
+  )
+})
+
 test('trustRegistryCa adds every PEM certificate on top of the default trust', async () => {
   const { trustRegistryCa } = await import('../lib/registryClient.mjs')
   const pem = (/** @type {string} */ n) =>
