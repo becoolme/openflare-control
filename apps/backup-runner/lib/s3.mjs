@@ -297,8 +297,13 @@ const expectedMultipartEtag = (parts) => {
 }
 
 const completeMultipartError = (reason, text, s3) => {
-  const body = scrubCredentialValues(text, s3CredentialValues(s3)).slice(0, 300)
-  return new Error(`S3 multipart complete failed: ${reason}${body ? ` ${body}` : ''}`)
+  // Embedded S3 <Message> text is peer-controlled and can echo credential
+  // material; it becomes part of `reason` before the XML body is attached.
+  const scrub = (value) =>
+    scrubCredentialValues(scrubUrlCredentials(String(value)), s3CredentialValues(s3)).slice(0, 300)
+  const cleanReason = scrub(reason)
+  const body = scrub(text)
+  return new Error(`S3 multipart complete failed: ${cleanReason}${body ? ` ${body}` : ''}`)
 }
 
 /**

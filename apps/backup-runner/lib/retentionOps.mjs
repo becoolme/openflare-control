@@ -72,7 +72,8 @@ export const recordedUploads = (uploads) =>
  * the uploads the jobs actually recorded. Recorded keys carry their
  * upload-time prefix inside the key, so they are deleted by that exact key
  * with no current prefix applied; bare names remain as the fallback for rows that predate
- * key recording. Copies recorded against destinations that no longer accept
+ * key recording or whose upload outcome never reached the runner. Copies recorded
+ * against destinations that no longer accept
  * deletion are flagged as operator-managed orphans, not silent leaks.
  * A failed delete is logged and the object stays, with the result carrying
  * `failed: true` so the caller keeps its local artifact/row and retries on a

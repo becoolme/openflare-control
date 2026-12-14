@@ -426,6 +426,46 @@ test('multipart complete rejects an HTTP 200 body containing an embedded S3 erro
   }
 })
 
+test('multipart complete embedded errors never echo destination credentials', async () => {
+  const { dir, file } = await artifactFile()
+  const accessKey = 'AKIDCOMPLETE999'
+  const secretKey = 'sk-complete-secret-0123456789'
+  const sensitiveTarget = { ...target, accessKey, secretKey }
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url)
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return new Response('<UploadId>up-secret</UploadId>', { status: 200 })
+    }
+    if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      return new Response('', { status: 200, headers: { etag: `"${md5Hex(init.body)}"` } })
+    }
+    if (init.method === 'POST' && parsed.searchParams.get('uploadId') === 'up-secret') {
+      return new Response(
+        `<Error><Code>AccessDenied</Code><Message>Credential=${accessKey} uses ${secretKey} ${'x'.repeat(500)}</Message></Error>`,
+        { status: 200 }
+      )
+    }
+    if (init.method === 'DELETE') return new Response('', { status: 204 })
+    throw new Error(`unexpected request ${init.method} ${url}`)
+  }
+  try {
+    const error = await uploadToS3(sensitiveTarget, file, 'artifact.tar.gz', {
+      fetchImpl,
+      multipartThresholdBytes: 1,
+      partBytes: 3,
+    }).then(
+      () => assert.fail('complete must fail'),
+      (caught) => caught
+    )
+    assert.equal(error.message.includes(accessKey), false, 'access key echoed')
+    assert.equal(error.message.includes(secretKey), false, 'secret key echoed')
+    assert.match(error.message, /\[redacted\]/)
+    assert.ok(error.message.length < 700, `unbounded embedded error text: ${error.message.length}`)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('multipart complete rejects a wrong bucket, key or standard ETag', async () => {
   const cases = [
     {
