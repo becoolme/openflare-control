@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-12-14 — 0.16.0: staged volume restores, container migration cutover, runtime policy settings, and a security hardening sweep
+
+0.16.0 moves the Runtime pin to OpenFlare `10e3f08` (`of-v0.1.21`) and bundles about 200 reviewed changes since 0.15.2, most of them security hardening from an audit pass. Read the upgrade notes before updating: backups without an encryption recipient now fail closed, and re-running the remote worker node installer needs an explicit ingress bind.
+
+### Upgrade notes
+
+- **Backups now require encryption.** When `OPENFLARE_BACKUP_AGE_RECIPIENTS` is empty, `backup-runner` refuses every backup job instead of writing a plaintext archive that contains `state/.env` and `PLANE_SECRETS_KEY`. Configure an age recipient before updating, or set `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1` to keep plaintext artifacts deliberately (#1114). Operator backup deletion now also removes artifacts and offsite copies (#1201).
+- **Remote worker nodes bind tenant ingress to one interface.** `scripts/install-node.sh` resolves the bind from the persisted `.env`, `--bind`, or the route to `--trusted-cidr`, and refuses wildcard binds without `--allow-wildcard-bind`. The node compose file requires `OF_BIND` and no longer falls back to `0.0.0.0` (#1263).
+- **New volume mounts at or under `/run` are rejected.** Containers saved with such a mount keep running and keep being published (#1200).
+- **Database templates use least-privilege accounts.** New PostgreSQL template containers advertise a non-superuser `app` role, and new MySQL ones keep root local with a database-scoped application user. Existing containers keep their current connection strings (#1298, #1302).
+- **Kubernetes manifests** pre-create the `of-cron-leader` Lease, drop the `create` verb from the cell-controller Role, and stop automounting its ServiceAccount token outside the multi-replica overlay. `of-k8s-check` now requires full `restricted` security contexts on every container (#1258, #1077).
+
+### Containers and backups
+
+- **Staged volume restores:** the plane mints a non-destructive prepare operation that validates an archive into staging on the target cell, and mints the destructive apply only after confirmation bound to that stage. Prepare payloads carry no object-store credentials or decryption secrets (#789). The matching Runtime protocol ships in this pin with the cell capability still reported as off.
+- **Cross-cell migration cutover:** manual or automatic confirmation, volume movement through staged target restores, route and public TCP switchover, and a stopped source copy retained for a configurable grace window (#1181, #1317).
+- Containers have a configurable stop timeout (#808), and the plane image ships a curated catalog of fourteen boot-verified application templates (#846).
+- Database connection hints are chosen per port, and cleartext public hints are omitted for Redis, MongoDB, MariaDB and MySQL without verified TLS (#1245, #1063, #1056).
+- Registry credentials are emitted with their owning tenant, and worker-version images are scoped to their registry credentials (#1316, #1178).
+- Custom domains are capped per container and per team (#1080).
+
+### Plane, console and edge
+
+- **Runtime policy settings:** administrators can change log privacy, built-in alert thresholds, data and metric retention, SMTP delivery and session lifetimes under Settings → System settings, without a redeploy (#1312).
+- **Upgrade hold:** tenant requests that arrive while an update recreates of-host wait at cell-router and are delivered afterwards instead of failing with 502 (#1315).
+- A DNS-proof challenger can now take over a hostname held only by an unverified pending claim, and pending challenges are listed in hostname views (#1262, #1319). Re-releasing a hostname within the same team no longer extends its cooldown (#1191).
+- DNS-only edges render an explicit empty forwarded-header trust list (#1329).
+- The build runner exposes loopback-only build-cache metrics (#854), and the console lists declared Analytics Engine datasets (#1061).
+
+### Security hardening
+
+This release closes a broad set of audit findings. Highlights:
+
+- **Authorization and tenancy:** GitHub installation ownership on worker git bindings, team-scoped observability reads, PG tenant management scoped to the pg resource, DNS proof for R2 public bucket domains, cell report identities scoped to the reporting cell, platform-managed workers refused on version and config routes, and CLI login codes bound to the approver's live credential (#842, #845, #847, #851, #1035, #1314, #856, #1057, #1182).
+- **Step-up and sessions:** step-up for private-key and render-input reads and for installation updates, MFA regeneration re-checked inside its transaction, and expired authorization-code replay revokes its grants (#853, #855, #1159, #1064, #1306).
+- **Network boundaries:** non-public CIMD IP literals, TLS probe targets and network-path health checks are rejected, git clones use a vetted DNS address, and Kubernetes egress and probe policies are tightened (#1058, #1062, #1066, #1047, #1243, #1247, #1250, #1257).
+- **Resource bounds:** size, count and time caps on Dockerfiles, artifact manifests, log files, compose folding, tar metadata, restore archives, release and installer downloads, websocket tunnels and snapshot payloads (#1032, #1034, #1033, #1040, #1120, #1305, #1253, #1300, #1307, #1288, #1133, #1163).
+- **Secrets handling:** secrets masked with a linear-time scan, backup artifacts and node secrets created with private permissions, client IPs scrubbed from log metadata, and credentials redacted from installer, reconcile, updater and S3 error output (#1070, #1075, #1204, #1039, #1036, #1194, #1195, #1196).
+- Release publishing requires protected-environment authorization, and npm publish actions are pinned to commit SHAs (#852, #1042, #1097).
+
 ## 2026-12-12 — 0.15.2: upgrade fix for installs with a GitHub App
 
 0.15.2 fixes upgrades to 0.15.x on installs that configured a GitHub App for git deploy. Read the 0.15.1 and 0.15.0 notes below, including their upgrade notes, which apply unchanged. The Runtime pin is still OpenFlare `9661abb`.
