@@ -538,6 +538,13 @@ builds already leased when the flag is turned off.
   Heartbeats and state transitions extend it. An expired first attempt is
   requeued exactly once; an expired second attempt fails with
   `BUILD_LEASE_EXPIRED` without changing the active deployment.
+- `PLANE_BUILD_CONTEXT_FETCH_TIMEOUT_MS` (default `120000`, 2 minutes; between
+  `1000` and `1800000`): deadline for reading one build context from the
+  upload store. The object is spooled to a local temporary file while its
+  SHA-256 is verified and the read stops as soon as it exceeds the pinned byte
+  count, so a stalled or oversized object store fails the fetch with
+  `OF_BUILD_CONTEXT_TIMEOUT` or `OF_BUILD_CONTEXT_INTEGRITY` instead of
+  hanging the runner until its lease expires.
 
 A claim also respects the team `buildConcurrency` quota: the queue skips teams
 whose claimed (`PREPARING`/`BUILDING`/`PUSHING`) builds already fill their

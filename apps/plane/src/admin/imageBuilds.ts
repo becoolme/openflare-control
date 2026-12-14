@@ -1,7 +1,12 @@
 /** Trusted-runner image-build queue endpoints (image build pipeline §4.3). */
 import type { Hono } from 'hono'
 import { createHash } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { requireBuildRunner } from '../buildRunnerAuth.js'
@@ -143,15 +148,64 @@ function boundedRedactedMetadata(
   return clean
 }
 
-async function digestOf(stream: Readable): Promise<{ sha256: string; bytes: number }> {
+/** A context fetch may not outlive this bound. A stalled object store would
+ * otherwise hold the runner's request open until its lease expires and every
+ * retry pays the same hung read again. */
+export const BUILD_CONTEXT_FETCH_TIMEOUT_MS = 2 * 60_000
+
+/** Read one stored context object once into a local temp file while hashing
+ * it, so the runner is served a verified spooled copy instead of a second
+ * full read from the object store. The read stops as soon as the object
+ * exceeds its pinned byte count, and the deadline destroys a stalled source:
+ * neither a lying store nor a hung one can make the plane buffer an
+ * unbounded object or wait forever. */
+async function spoolContext(
+  source: Readable,
+  expectedBytes: number,
+  timeoutMs: number
+): Promise<{ dir: string; path: string; sha256: string; bytes: number }> {
+  const dir = await mkdtemp(join(tmpdir(), 'of-build-context-'))
+  const path = join(dir, 'context')
   const hash = createHash('sha256')
   let bytes = 0
-  for await (const chunk of stream) {
-    const buffer = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
-    bytes += buffer.byteLength
-    hash.update(buffer)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    source.destroy(new Error('build context fetch timed out'))
+  }, timeoutMs)
+  timer.unref()
+  const counting = async function* () {
+    for await (const chunk of source) {
+      const buffer = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
+      bytes += buffer.byteLength
+      if (bytes > expectedBytes) {
+        throw new OfControlError(
+          409,
+          'Build context object does not match its pinned SHA-256',
+          'OF_BUILD_CONTEXT_INTEGRITY'
+        )
+      }
+      hash.update(buffer)
+      yield buffer
+    }
   }
-  return { sha256: hash.digest('hex'), bytes }
+  try {
+    await pipeline(counting(), createWriteStream(path, { mode: 0o600 }))
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    if (error instanceof OfControlError) throw error
+    if (timedOut) {
+      throw new OfControlError(
+        504,
+        'Build context fetch did not complete in time',
+        'OF_BUILD_CONTEXT_TIMEOUT'
+      )
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+  return { dir, path, sha256: hash.digest('hex'), bytes }
 }
 
 export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
@@ -252,23 +306,30 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
       },
       { metrics: deps.metrics }
     )
-    const verifyStream = await store.open(access.storageKey)
-    if (!verifyStream) {
+    const source = await store.open(access.storageKey)
+    if (!source) {
       throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
     }
-    const digest = await digestOf(verifyStream)
-    if (digest.sha256 !== access.sha256 || digest.bytes !== access.bytes) {
+    const spooled = await spoolContext(
+      source,
+      access.bytes,
+      deps.imageBuilds?.contextFetchTimeoutMs ?? BUILD_CONTEXT_FETCH_TIMEOUT_MS
+    )
+    if (spooled.sha256 !== access.sha256 || spooled.bytes !== access.bytes) {
+      await rm(spooled.dir, { recursive: true, force: true }).catch(() => undefined)
       throw new OfControlError(
         409,
         'Build context object does not match its pinned SHA-256',
         'OF_BUILD_CONTEXT_INTEGRITY'
       )
     }
-    const responseStream = await store.open(access.storageKey)
-    if (!responseStream) {
-      throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
+    const body = createReadStream(spooled.path)
+    const dispose = () => {
+      void rm(spooled.dir, { recursive: true, force: true }).catch(() => undefined)
     }
-    return new Response(Readable.toWeb(responseStream) as never, {
+    body.once('close', dispose)
+    body.once('error', dispose)
+    return new Response(Readable.toWeb(body) as never, {
       status: 200,
       headers: {
         'content-type': 'application/gzip',

@@ -16,6 +16,7 @@ import {
   registerObservability,
   tailAuthorizationStillValid,
   TAIL_HEARTBEAT_MS,
+  TAIL_QUEUE_BYTES,
   type TailPrincipalSnapshot,
 } from './observability.js'
 import { TailHub, type WrittenLogRecord } from '../logstore/index.js'
@@ -430,6 +431,37 @@ describe('live tail stream', () => {
       await flushMicrotasks()
       expect((await reader.read()).done).toBe(true)
       expect(hub.size).toBe(0)
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  })
+
+  it('drops frames a stalled consumer never reads and reports the count', async () => {
+    vi.useFakeTimers()
+    const hub = new TailHub()
+    const state = baseState()
+    const app = tailApp(state, hub, asMemberKey)
+    const res = await app.request('/api/v1/observability/tail?team=team-a', {
+      headers: { authorization: 'Bearer ofp_tail' },
+    })
+    const reader = res.body!.getReader()
+    try {
+      expect(decode((await reader.read()).value)).toContain(': connected')
+      // One frame larger than the tail's bounded queue fills it while the
+      // consumer is not reading, so the next frame has nowhere to go.
+      const huge = 'x'.repeat(TAIL_QUEUE_BYTES + 1024)
+      hub.publish([logRecord({ message: huge })])
+      hub.publish([logRecord({ id: '2026-01-10:2', seq: 2, message: 'not-buffered' })])
+      // Drain the queued frame; the next window can now report the drop.
+      expect(decode((await reader.read()).value)).toContain(huge.slice(0, 32))
+      await vi.advanceTimersByTimeAsync(1000)
+      hub.publish([logRecord({ id: '2026-01-10:3', seq: 3, message: 'after-drop' })])
+      const notice = decode((await reader.read()).value)
+      expect(notice).toContain('event: dropped')
+      expect(notice).toContain('"count":1')
+      // Only the frames that fit are ever delivered: the dropped one was not
+      // buffered in the stream, so the live frame follows the notice.
+      expect(decode((await reader.read()).value)).toContain('after-drop')
     } finally {
       await reader.cancel().catch(() => {})
     }
