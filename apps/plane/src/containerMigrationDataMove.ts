@@ -24,7 +24,6 @@
  * conflict that requires operator intervention, matching the parent design's
  * unknown-target-volume rule.
  */
-import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import {
   type ContainerMigrationJsonObject,
@@ -40,6 +39,11 @@ import {
   type MigrationShadowEvidence,
 } from './containerMigrationTarget.js'
 import type { Row } from './storeRows.js'
+import {
+  migrationRestoreApplyOpId,
+  migrationRestoreId,
+  migrationRestorePrepareOpId,
+} from './containerMigrationOperationIds.js'
 import {
   AGE_RECIPIENT_SHAPE,
   VOLUME_RESTORE_ID_SHAPE,
@@ -108,33 +112,7 @@ function queryRows(pool: Pool, sql: string, params: unknown[] = []): Promise<Row
   return pool.query(sql, params).then((result) => result.rows as Row[])
 }
 
-function hashHex(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
-}
-
-/** Stable restore identity for one step attempt and volume. A rediscovered
- * attempt attaches to the same restore row instead of staging twice. */
-export function migrationRestoreId(idempotencyKey: string, volumeId: string): string {
-  return `vres_${hashHex(`${idempotencyKey}:restore:${volumeId}`).slice(0, 20)}`
-}
-
-/** UUID-shaped stable op id for the prepare phase. */
-export function migrationRestorePrepareOpId(idempotencyKey: string, volumeId: string): string {
-  return uuidFromHash(hashHex(`${idempotencyKey}:restore-prepare:${volumeId}`))
-}
-
-/** UUID-shaped stable op id for the apply phase. */
-export function migrationRestoreApplyOpId(idempotencyKey: string, volumeId: string): string {
-  return uuidFromHash(hashHex(`${idempotencyKey}:restore-apply:${volumeId}`))
-}
-
-function uuidFromHash(hex: string): string {
-  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16)
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(
-    17,
-    20
-  )}-${hex.slice(20, 32)}`
-}
+export { migrationRestoreApplyOpId, migrationRestoreId, migrationRestorePrepareOpId }
 
 function conflictResult(
   code: string,

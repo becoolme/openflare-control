@@ -3072,6 +3072,7 @@ create table if not exists plane_container_migration_volumes (
   -- protection keeps its own provenance and is never cleared by migration
   -- cleanup.
   backup_protected_by_migration boolean not null default false,
+  backup_protection_released_at timestamptz,
   -- Target-volume probe and staged-restore evidence for the data-move step.
   -- `target_probe_state` is READY only after the target cell's non-destructive
   -- prepare phase succeeded; unknown/conflicting probes are recorded as
@@ -3096,6 +3097,7 @@ create table if not exists plane_container_migration_volumes (
   updated_at timestamptz not null default now(),
   primary key (migration_id, volume_id)
 );
+alter table plane_container_migration_volumes add column if not exists backup_protection_released_at timestamptz;
 alter table plane_container_migration_volumes add column if not exists target_probe_state text;
 alter table plane_container_migration_volumes add column if not exists target_probe_evidence jsonb;
 alter table plane_container_migration_volumes add column if not exists restore_id text;

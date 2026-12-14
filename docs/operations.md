@@ -1157,15 +1157,29 @@ re-driving after a plane crash resumes instead of duplicating work.
   the reconciler retries. After the step's attempts are exhausted the
   migration stays in `cutover` with the error recorded on the migration and
   its step, and needs operator intervention before it can proceed.
-- **Rollback.** Request rollback any time before cutover. The target
-  shadow (once deployed) is removed first: the migration waits for an
-  applied target publication that no longer carries the container and for
-  no ready target runtime row (`waiting: target-no-running-evidence` in
-  the step output means the target cell has not applied or reported yet).
-  Only then is the source republished and its runtime readiness awaited
+- **Rollback.** Request rollback any time before cutover. Entering
+  rollback stops the migration's data work: active migration-owned backup
+  and staged-restore rows are terminally superseded together with their
+  undelivered cell operations, so a late ACK cannot validate work from the
+  abandoned migration generation. The rollback step output lists those
+  identities under `supersededOperations`; completed backups/restores
+  remain evidence and target volume data is retained. Once the source is
+  proven serving, protection that the migration itself placed on completed
+  backups is released (`releasedBackupProtections` in the step output) so
+  normal backup retention owns those history rows again. The target shadow
+  (once deployed) is removed next: the migration waits for an applied
+  target publication that no longer carries the container and for a fresh
+  full-cell status report, at that publication revision or newer, with no
+  target runtime row (`waiting: target-no-running-evidence` in the step
+  output means the target cell has not applied or reported yet). Only
+  then is the exact frozen deployment republished on the source through
+  the in-place restart mode (`sourceRestartMode: in-place`). Completion
+  waits for an applied source publication and a fresh full-cell status
+  report showing that deployment non-stopped, desired and ready
   (`waiting: source-runtime` means the source cell has not reported the
   frozen deployment ready). Rollback never deletes target volume data;
-  `targetVolumes: retained` in the step output lists that explicitly.
+  `targetVolumes: retained` and the volume identities under
+  `retainedTargetVolumes` in the step output list that explicitly.
 - **Verification failures** on the target roll the migration back
   automatically (the `verifying` step records the failure and moves to
   `rolling-back` in the same transaction).
@@ -1189,9 +1203,8 @@ re-driving after a plane crash resumes instead of duplicating work.
   migration key material and image pre-pull) and the runtime-side restore
   executor. The control plane mints and tracks the restore operations; a
   cell that does not execute `CONTAINER_VOLUME_RESTORE` keeps the step
-  pending until its operation expires. Roll back from `planned`,
-  `quiescing` or `moving-data` (the source is simply republished and
-  confirmed serving) instead of moving data by hand. The target-volume rule
+  pending until its operation expires. Roll back before cutover instead
+  of moving data by hand. The target-volume rule
   is absolute: unknown emptiness is treated as non-empty and stops with a
   conflict, never an overwrite.
 
