@@ -642,10 +642,29 @@ function tarEntries(buffer) {
 }
 
 async function assertImageHasNoSentinel(ref, sentinels, label) {
-  const inspected = await execFileAsync('docker', ['image', 'inspect', ref], {
-    maxBuffer: 64 * 1024 * 1024,
-    encoding: 'utf8',
-  })
+  // The image reaches the host engine when the runtime rolls the new
+  // deployment out. A step whose served answer matches the previous build
+  // (secret rotation keeps `secret: present`) can pass before that rollout,
+  // so wait for the digest to land instead of racing it.
+  let inspected = null
+  let lastError = null
+  const deadline = Date.now() + 180_000
+  while (inspected === null) {
+    try {
+      inspected = await execFileAsync('docker', ['image', 'inspect', ref], {
+        maxBuffer: 64 * 1024 * 1024,
+        encoding: 'utf8',
+      })
+    } catch (error) {
+      lastError = error
+      if (Date.now() > deadline) {
+        throw new Error(
+          `${label}: ${ref} never reached the host engine: ${lastError.stderr ?? lastError.message}`
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+  }
   assertNoSentinelText(
     `${inspected.stdout}\n${inspected.stderr}`,
     sentinels,
