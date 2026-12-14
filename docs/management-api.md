@@ -1076,14 +1076,17 @@ reads, and delivered only through the provider-only `pg` map in cell
 render-inputs. Creation is not idempotent for the same reason as Hyperdrive:
 a duplicate name cannot prove whether a resubmitted write-only token was
 applied, so rotation must use `PUT .../{id}/credential`. Endpoint writes
-resolve the host and require every answer to be globally routable, with the
-same `OF_ALLOW_PRIVATE_PG_ORIGIN=1` escape hatch as Hyperdrive. A PATCH that
-leaves the endpoint unchanged revalidates the stored endpoint because it still
-advances the credential generation, and credential rotation does the same
-before replacing the token. The provider also resolves under the public-only
-policy at connect time, follows no redirects, and uses no ambient proxy. `PATCH
-.../{id}` changes endpoint, tenantSlug, or readOnly intentionally; token
-rotation and connection-affecting PATCHes increment `credential_version` so
+resolve the host and require every answer to be globally routable. For an
+intentionally internal platform tenant gateway, `OF_ALLOW_PRIVATE_PG_ORIGIN=1`
+lets the plane store and rotate that endpoint, and the provider must
+additionally pin the exact base URL in its `tenantGatewayEndpoint` setting;
+unlike Hyperdrive there is no provider process-wide private-endpoint bypass.
+A PATCH that leaves the endpoint unchanged revalidates the stored endpoint
+because it still advances the credential generation, and credential rotation
+does the same before replacing the token. The provider also resolves under
+the public-only policy at connect time, follows no redirects, and uses no
+ambient proxy. `PATCH .../{id}` intentionally changes endpoint, tenantSlug,
+or readOnly. Token rotation and every PATCH increment `credential_version` so
 cells observe a new credential generation.
 
 A version `PG` binding must reference `ofpg:<server-minted-id>` owned by the

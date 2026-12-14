@@ -4,6 +4,7 @@ import {
   parseRuntimeCapabilities,
   parseRuntimeNumericConstants,
   validateHyperdrivePinnedTcpEgressSource,
+  validateEndpointHostGuardSource,
   validateHyperdriveTcpCallersSource,
   validatePostgresHttpPinnedEgressSource,
   validatePublicOnlyResolverSource,
@@ -71,6 +72,19 @@ describe('runtime contract source parser', () => {
         }
         TcpStream::connect((host, port)).await.map_err(|_| WireError::Connect)
       }
+      async fn connect_with_policy(tcp: &PgTcpCredential, timeout: Duration, enforce_public: bool) {
+        connect_inner(tcp, enforce_public).await
+      }
+      async fn connect_inner(tcp: &PgTcpCredential, enforce_public: bool) {
+        connect_plain(tcp, enforce_public).await;
+        connect_ssl(tcp, Verify::EncryptionOnly, true, enforce_public).await;
+      }
+      async fn connect_plain(tcp: &PgTcpCredential, enforce_public: bool) {
+        dial_tcp(tcp.host.as_str(), tcp.port, enforce_public).await?;
+      }
+      async fn connect_ssl(tcp: &PgTcpCredential, verify: Verify, tls_required: bool, enforce_public: bool) {
+        dial_tcp(tcp.host.as_str(), tcp.port, enforce_public).await?;
+      }
       pub async fn connect(tcp: &PgTcpCredential, timeout: Duration) {
         connect_with_policy(tcp, timeout, true).await
       }
@@ -137,6 +151,30 @@ describe('runtime contract source parser', () => {
         ),
       /non-public resolved IP/
     )
+    assert.throws(
+      () =>
+        validateHyperdrivePinnedTcpEgressSource(
+          pgwire.replace('connect_inner(tcp, enforce_public)', 'connect_inner(tcp, false)'),
+          egressGuard
+        ),
+      /thread the public egress policy into connect_inner/
+    )
+    assert.throws(
+      () =>
+        validateHyperdrivePinnedTcpEgressSource(
+          pgwire.replace('connect_plain(tcp, enforce_public)', 'connect_plain(tcp, false)'),
+          egressGuard
+        ),
+      /through every dial mode/
+    )
+    assert.throws(
+      () =>
+        validateHyperdrivePinnedTcpEgressSource(
+          pgwire.replace('tcp.port, enforce_public', 'tcp.port, false'),
+          egressGuard
+        ),
+      /connect_plain does not pass the public egress policy/
+    )
   })
 
   it('requires pooled and direct Hyperdrive callers to use the enforcing production connect entry', () => {
@@ -165,8 +203,24 @@ describe('runtime contract source parser', () => {
 
   it('requires the sibling PostgreSQL HTTP binding to use the pinned connect-time resolver', () => {
     const pg = `
+      impl PgBackend {
       pub fn new(creds: std::sync::Arc<PgCredentialStore>) -> Self {
         Self::with_egress_policy(creds, true, None)
+      }
+      pub fn new_with_pinned_gateway(
+        creds: std::sync::Arc<PgCredentialStore>,
+        pinned_gateway: Option<String>,
+      ) -> Self {
+        Self::with_egress_policy(creds, true, pinned_gateway)
+      }
+      fn with_egress_policy(
+        creds: std::sync::Arc<PgCredentialStore>,
+        enforce_public: bool,
+        pinned_gateway: Option<String>,
+      ) -> Self {
+        let client = Self::build_client(enforce_public);
+        let gateway_client = pinned_gateway.as_ref().map(|_| Self::build_client(false));
+        Self { client, gateway_client, pinned_gateway, creds, enforce_public }
       }
       fn build_client(public_only: bool) -> reqwest::Client {
         let mut builder = reqwest::Client::builder()
@@ -180,7 +234,7 @@ describe('runtime contract source parser', () => {
         builder.build().unwrap()
       }
       pub async fn execute(&self, endpoint: &str) {
-        let pinned = false;
+        let pinned = self.pinned_gateway.as_deref() == Some(endpoint);
         if self.enforce_public
           && !pinned
           && crate::egress_guard::check_endpoint_host(endpoint).is_err()
@@ -194,6 +248,7 @@ describe('runtime contract source parser', () => {
         };
         let _ = client;
       }
+      }
     `
     validatePostgresHttpPinnedEgressSource(pg)
     assert.throws(
@@ -206,6 +261,13 @@ describe('runtime contract source parser', () => {
           pg.replace('PublicOnlyResolver::system()', 'SystemResolver')
         ),
       /public-only connect-time resolver/
+    )
+    assert.throws(
+      () =>
+        validatePostgresHttpPinnedEgressSource(
+          pg.replace('self.pinned_gateway.as_deref() == Some(endpoint)', 'true')
+        ),
+      /exact endpoint match/
     )
     assert.throws(
       () => validatePostgresHttpPinnedEgressSource(pg.replace('self.enforce_public', 'true')),
@@ -226,7 +288,21 @@ describe('runtime contract source parser', () => {
         validatePostgresHttpPinnedEgressSource(
           pg.replace('creds, true, None', 'creds, false, None')
         ),
-      /production constructor/
+      /pg\.rs new no longer enables public egress enforcement/
+    )
+    assert.throws(
+      () =>
+        validatePostgresHttpPinnedEgressSource(
+          pg.replace('creds, true, pinned_gateway', 'creds, false, pinned_gateway')
+        ),
+      /new_with_pinned_gateway no longer enables public egress enforcement/
+    )
+    assert.throws(
+      () =>
+        validatePostgresHttpPinnedEgressSource(
+          pg.replace('Self::build_client(enforce_public)', 'Self::build_client(false)')
+        ),
+      /thread public egress enforcement/
     )
   })
 
@@ -286,6 +362,37 @@ describe('runtime contract source parser', () => {
           )
         ),
       /wraps SystemResolver/
+    )
+  })
+
+  it('requires endpoint literals and localhost names to be classified before HTTP dialing', () => {
+    const guard = `
+      pub fn check_endpoint_host(endpoint: &str) -> Result<(), EgressDenied> {
+        let bare = host.strip_prefix('[').unwrap_or(host);
+        if let Ok(ip) = bare.parse::<IpAddr>() {
+          return match deny_code(ip) {
+            Some(code) => Err(EgressDenied { code }),
+            None => Ok(()),
+          };
+        }
+        let name = bare.trim_end_matches('.').to_ascii_lowercase();
+        if name == "localhost" || name.ends_with(".localhost") {
+          return Err(EgressDenied { code: "ip_loopback" });
+        }
+        Ok(())
+      }
+    `
+    validateEndpointHostGuardSource(guard)
+    assert.throws(
+      () => validateEndpointHostGuardSource(guard.replace('deny_code(ip)', 'None')),
+      /non-public IP literals/
+    )
+    assert.throws(
+      () =>
+        validateEndpointHostGuardSource(
+          guard.replace('name == "localhost" || name.ends_with(".localhost")', 'false')
+        ),
+      /localhost names/
     )
   })
 })

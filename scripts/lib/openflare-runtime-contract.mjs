@@ -144,6 +144,30 @@ function rustBlockBody(source, start) {
   }
 }
 
+function matchingParen(source, open) {
+  let depth = 0
+  for (let index = open; index < source.length; index += 1) {
+    const char = source[index]
+    if (char === '(') depth += 1
+    else if (char === ')') {
+      depth -= 1
+      if (depth === 0) return index
+    }
+  }
+  throw new Error('unbalanced Rust call arguments')
+}
+
+/** Return the argument text of every direct call to `name` in `source`. */
+function rustCallArguments(source, name) {
+  const calls = []
+  const pattern = new RegExp(`\\b${name}\\s*\\(`, 'g')
+  for (const match of source.matchAll(pattern)) {
+    const open = source.indexOf('(', match.index)
+    calls.push(source.slice(open + 1, matchingParen(source, open)))
+  }
+  return calls
+}
+
 function validatePgwirePinnedDial(pgwireSource) {
   const missing = []
   try {
@@ -158,6 +182,45 @@ function validatePgwirePinnedDial(pgwireSource) {
     missing.push(
       'pgwire.rs no longer carries the connect-time loopback/private/metadata regression test'
     )
+  }
+
+  try {
+    const withPolicyBody = rustFunctionBody(pgwireSource, 'connect_with_policy')
+    const innerCalls = rustCallArguments(withPolicyBody, 'connect_inner')
+    if (innerCalls.length !== 1 || !/^\s*tcp,\s*enforce_public\s*$/.test(innerCalls[0] ?? '')) {
+      missing.push('pgwire.rs does not thread the public egress policy into connect_inner')
+    }
+  } catch {
+    missing.push('pgwire.rs connect_with_policy function not found')
+  }
+  try {
+    const innerBody = rustFunctionBody(pgwireSource, 'connect_inner')
+    const plainCalls = rustCallArguments(innerBody, 'connect_plain')
+    const sslCalls = rustCallArguments(innerBody, 'connect_ssl')
+    if (
+      plainCalls.length === 0 ||
+      plainCalls.some((args) => !/^\s*tcp,\s*enforce_public\s*$/.test(args)) ||
+      sslCalls.length === 0 ||
+      sslCalls.some((args) => !/^\s*tcp,/.test(args) || !/\s*enforce_public\s*$/.test(args))
+    ) {
+      missing.push('pgwire.rs does not thread the public egress policy through every dial mode')
+    }
+  } catch {
+    missing.push('pgwire.rs connect_inner function not found')
+  }
+  for (const dialMode of ['connect_plain', 'connect_ssl']) {
+    try {
+      const modeBody = rustFunctionBody(pgwireSource, dialMode)
+      const dialCalls = rustCallArguments(modeBody, 'dial_tcp')
+      if (
+        dialCalls.length !== 1 ||
+        !/^\s*tcp\.host\.as_str\(\),\s*tcp\.port,\s*enforce_public\s*$/.test(dialCalls[0] ?? '')
+      ) {
+        missing.push(`pgwire.rs ${dialMode} does not pass the public egress policy to dial_tcp`)
+      }
+    } catch {
+      missing.push(`pgwire.rs ${dialMode} function not found`)
+    }
   }
 
   let dialBody
@@ -309,6 +372,29 @@ export function validatePublicOnlyResolverSource(egressGuardSource) {
   if (missing.length > 0) throw new Error(missing.join('; '))
 }
 
+/** Endpoint literals bypass DNS resolution, so the HTTP binding also needs a
+ * direct host classifier before dialing. Validate the implementation, not only
+ * its call site. */
+export function validateEndpointHostGuardSource(egressGuardSource) {
+  let body
+  try {
+    body = rustFunctionBody(egressGuardSource, 'check_endpoint_host')
+  } catch {
+    throw new Error('egress_guard.rs check_endpoint_host function not found')
+  }
+  const missing = missingRequirements(body, [
+    [
+      /if\s+let\s+Ok\(ip\)\s*=\s*bare\.parse::<IpAddr>\(\)\s*\{[\s\S]*?deny_code\(ip\)[\s\S]*?Some\(code\)\s*=>\s*Err\(EgressDenied\s*\{\s*code\s*\}\)/,
+      'egress_guard.rs check_endpoint_host does not reject non-public IP literals',
+    ],
+    [
+      /name\s*==\s*"localhost"\s*\|\|\s*name\.ends_with\("\.localhost"\)[\s\S]*?ip_loopback/,
+      'egress_guard.rs check_endpoint_host does not reject localhost names',
+    ],
+  ])
+  if (missing.length > 0) throw new Error(missing.join('; '))
+}
+
 export function validateHyperdrivePinnedTcpEgressSource(pgwireSource, egressGuardSource) {
   const missing = [
     ...validatePgwirePinnedDial(pgwireSource),
@@ -337,9 +423,16 @@ export function validateHyperdriveTcpCallersSource(pgpoolSource, pgproxySource) 
  * through the connect-time public-only resolver. */
 export function validatePostgresHttpPinnedEgressSource(pgSource) {
   const missing = []
+  let backendImpl
+  try {
+    backendImpl = rustImplBody(pgSource, /impl\s+PgBackend\s*\{/, 'PgBackend')
+  } catch {
+    missing.push('pg.rs PgBackend implementation not found')
+  }
+  const backendSource = backendImpl ?? ''
   let buildClient
   try {
-    buildClient = rustFunctionBody(pgSource, 'build_client')
+    buildClient = rustFunctionBody(backendSource, 'build_client')
   } catch {
     missing.push('pg.rs build_client function not found')
   }
@@ -359,13 +452,17 @@ export function validatePostgresHttpPinnedEgressSource(pgSource) {
   }
   let execute
   try {
-    execute = rustFunctionBody(pgSource, 'execute')
+    execute = rustFunctionBody(backendSource, 'execute')
   } catch {
     missing.push('pg.rs execute function not found')
   }
   if (execute !== undefined) {
     missing.push(
       ...missingRequirements(execute, [
+        [
+          /let\s+pinned\s*=\s*self\.pinned_gateway\.as_deref\(\)\s*==\s*Some\(endpoint\)\s*;/,
+          'pg.rs no longer limits the private-gateway exception to an exact endpoint match',
+        ],
         [
           /self\.enforce_public[\s\S]*?!pinned[\s\S]*?egress_guard::check_endpoint_host\(endpoint\)\.is_err\(\)/,
           'pg.rs no longer rejects non-public endpoint literals before dialing',
@@ -377,8 +474,30 @@ export function validatePostgresHttpPinnedEgressSource(pgSource) {
       ])
     )
   }
-  if (!/Self::with_egress_policy\(creds,\s*true,\s*None\)/.test(pgSource)) {
-    missing.push('pg.rs production constructor no longer enables public egress enforcement')
+  for (const [constructor, expectedArgs] of [
+    ['new', 'creds, true, None'],
+    ['new_with_pinned_gateway', 'creds, true, pinned_gateway'],
+  ]) {
+    try {
+      const body = rustFunctionBody(backendSource, constructor)
+      if (
+        !new RegExp(`Self::with_egress_policy\\(${expectedArgs.replaceAll(' ', '\\s*')}\\)`).test(
+          body
+        )
+      ) {
+        missing.push(`pg.rs ${constructor} no longer enables public egress enforcement`)
+      }
+    } catch {
+      missing.push(`pg.rs ${constructor} constructor not found`)
+    }
+  }
+  try {
+    const withPolicy = rustFunctionBody(backendSource, 'with_egress_policy')
+    if (!/Self::build_client\(enforce_public\)/.test(withPolicy)) {
+      missing.push('pg.rs does not thread public egress enforcement into the tenant HTTP client')
+    }
+  } catch {
+    missing.push('pg.rs with_egress_policy function not found')
   }
   if (missing.length > 0) throw new Error(missing.join('; '))
 }
@@ -395,7 +514,7 @@ export function readHyperdrivePinnedTcpEgress(upstream) {
   validatePostgresHttpPinnedEgressSource(
     readFileSync(join(upstream, 'of-provider/src/pg.rs'), 'utf8')
   )
-  validatePublicOnlyResolverSource(
-    readFileSync(join(upstream, 'of-provider/src/egress_guard.rs'), 'utf8')
-  )
+  const egressGuardSource = readFileSync(join(upstream, 'of-provider/src/egress_guard.rs'), 'utf8')
+  validatePublicOnlyResolverSource(egressGuardSource)
+  validateEndpointHostGuardSource(egressGuardSource)
 }
