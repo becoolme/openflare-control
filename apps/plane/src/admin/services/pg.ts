@@ -1,8 +1,15 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { OfControlError } from 'openflare-control'
-import { blockedEgressHost, normalizeHostname, unbracketIpLiteral } from '../../outboundUrl.js'
+import {
+  blockedEgressHost,
+  normalizeHostname,
+  resolvesGloballyRoutable,
+  unbracketIpLiteral,
+  type OutboundDnsLookup,
+} from '../../outboundUrl.js'
 import {
   type AdminDeps,
   generatedId,
@@ -57,7 +64,7 @@ function isClusterOrUnqualifiedHost(host: string): boolean {
   return !lower.includes('.')
 }
 
-function assertPublicPgEndpoint(value: string): void {
+async function assertPublicPgEndpoint(value: string, resolve: OutboundDnsLookup): Promise<void> {
   if (!validEndpoint(value)) {
     throw new OfControlError(
       400,
@@ -69,9 +76,16 @@ function assertPublicPgEndpoint(value: string): void {
   if (blockedEgressHost(hostname, 'public') || isClusterOrUnqualifiedHost(hostname)) {
     throw new OfControlError(400, 'PG endpoint host is not allowed by the egress policy')
   }
+  if (!(await resolvesGloballyRoutable(hostname, resolve))) {
+    throw new OfControlError(
+      400,
+      'PG endpoint host must resolve only to globally routable addresses'
+    )
+  }
 }
 
 export function registerPgService(app: Hono, deps: AdminDeps): void {
+  const resolvePgHost = deps.hyperdriveDnsLookup ?? (dnsLookup as unknown as OutboundDnsLookup)
   app.get('/api/v1/cells/:cellId/pg', async (c) => {
     const team = c.req.query('teamId')
     const list = await rows(
@@ -101,7 +115,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    await assertPublicPgEndpoint(body.endpoint)
+    await assertPublicPgEndpoint(body.endpoint, resolvePgHost)
     const id = generatedId(`${cell}:${body.teamId}:pg:${body.name}`)
     await requireTeam(deps, body.teamId)
     const inserted = await deps.pool.query(
@@ -181,10 +195,18 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         .refine((value) => Object.keys(value).length > 0, 'at least one field is required'),
       await readJson(c)
     )
-    if (body.endpoint !== undefined) {
-      await assertPublicPgEndpoint(body.endpoint)
-    }
     const pgId = parse(resourceId, c.req.param('pgId'))
+    if (body.endpoint !== undefined) {
+      await assertPublicPgEndpoint(body.endpoint, resolvePgHost)
+    } else {
+      const [existing] = await rows(
+        deps,
+        'select endpoint from plane_pg_tenants where pg_id=$1 and cluster_id=$2',
+        [pgId, c.req.param('cellId')]
+      )
+      if (!existing) throw new OfControlError(404, 'PG tenant not found')
+      await assertPublicPgEndpoint(String(existing.endpoint), resolvePgHost)
+    }
     return withAdvisoryLocks(deps, [`pg:ofpg:${pgId}`], async (lockClient) => {
       const updated = await lockClient.query(
         `update plane_pg_tenants
@@ -212,6 +234,13 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/pg/:pgId/credential', async (c) => {
     const body = parse(z.object({ token: z.string().min(1).max(4096) }).strict(), await readJson(c))
     const pgId = parse(resourceId, c.req.param('pgId'))
+    const [existing] = await rows(
+      deps,
+      'select endpoint from plane_pg_tenants where pg_id=$1 and cluster_id=$2',
+      [pgId, c.req.param('cellId')]
+    )
+    if (!existing) throw new OfControlError(404, 'PG tenant not found')
+    await assertPublicPgEndpoint(String(existing.endpoint), resolvePgHost)
     const updated = await deps.pool.query(
       `update plane_pg_tenants
           set credential_token=$3, credential_version=credential_version+1

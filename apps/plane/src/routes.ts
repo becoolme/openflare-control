@@ -87,6 +87,7 @@ export interface AppDeps {
   retention?: import('./retention.js').RetentionConfig
   /** At-rest cipher for `plane_secrets.value` — required, no plaintext fallback. */
   secrets: import('./secretsCipher.js').SecretsCipher
+  /** Test DNS override for tenant-controlled PostgreSQL egress endpoints. */
   hyperdriveDnsLookup?: import('./outboundUrl.js').OutboundDnsLookup
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */

@@ -4,6 +4,8 @@ import {
   parseRuntimeCapabilities,
   parseRuntimeNumericConstants,
   validateHyperdrivePinnedTcpEgressSource,
+  validateHyperdriveTcpCallersSource,
+  validatePostgresHttpPinnedEgressSource,
 } from '../lib/openflare-runtime-contract.mjs'
 
 describe('runtime contract source parser', () => {
@@ -55,13 +57,18 @@ describe('runtime contract source parser', () => {
 
   it('requires the Hyperdrive provider to dial connect-time vetted public TCP addresses', () => {
     const pgwire = `
-      async fn dial_tcp(host: &str, port: u16, enforce_public: bool) {
+      async fn dial_tcp(host: &str, port: u16, enforce_public: bool) -> Result<TcpStream, WireError> {
         if enforce_public && !allow_private_pg_origin() {
           let addrs = crate::egress_guard::resolve_public_tcp(host, port).await.unwrap();
           for addr in addrs {
-            TcpStream::connect(addr).await.unwrap();
+            match TcpStream::connect(addr).await {
+              Ok(sock) => return Ok(sock),
+              Err(_) => {},
+            }
           }
+          return Err(WireError::Connect);
         }
+        TcpStream::connect((host, port)).await.map_err(|_| WireError::Connect)
       }
       pub async fn connect(tcp: &PgTcpCredential, timeout: Duration) {
         connect_with_policy(tcp, timeout, true).await
@@ -70,8 +77,10 @@ describe('runtime contract source parser', () => {
     `
     const egressGuard = `
       pub async fn resolve_public_tcp(host: &str, port: u16) {
-        let addrs = tokio::net::lookup_host((bare, port)).await;
-        if addrs.iter().find_map(|a| deny_code(a.ip())).is_some() {}
+        let addrs = tokio::net::lookup_host((bare, port)).await.unwrap();
+        if let Some(code) = addrs.iter().find_map(|a| deny_code(a.ip())) {
+          return Err(EgressDenied { code });
+        }
         Ok(addrs)
       }
       async fn resolver_refuses_non_public_answers() {}
@@ -93,6 +102,25 @@ describe('runtime contract source parser', () => {
       () =>
         validateHyperdrivePinnedTcpEgressSource(
           pgwire.replace(
+            'return Err(WireError::Connect);',
+            'let _ = TcpStream::connect((host, port)).await;\n          return Err(WireError::Connect);'
+          ),
+          egressGuard
+        ),
+      /re-resolves the origin host/
+    )
+    assert.throws(
+      () =>
+        validateHyperdrivePinnedTcpEgressSource(
+          pgwire.replace('          return Err(WireError::Connect);\n', ''),
+          egressGuard
+        ),
+      /fall through/
+    )
+    assert.throws(
+      () =>
+        validateHyperdrivePinnedTcpEgressSource(
+          pgwire.replace(
             'connect_with_policy(tcp, timeout, true)',
             'connect_with_policy(tcp, timeout, false)'
           ),
@@ -107,6 +135,97 @@ describe('runtime contract source parser', () => {
           egressGuard.replace('addrs.iter().find_map(|a| deny_code(a.ip()))', 'false')
         ),
       /non-public resolved IP/
+    )
+  })
+
+  it('requires pooled and direct Hyperdrive callers to use the enforcing production connect entry', () => {
+    const caller = `
+      #[cfg(not(test))]
+      let dialed = pgwire::connect(tcp, self.io_timeout).await;
+    `
+    validateHyperdriveTcpCallersSource(caller, caller)
+    assert.throws(
+      () =>
+        validateHyperdriveTcpCallersSource(
+          caller.replace('#[cfg(not(test))]', '#[cfg(test)]'),
+          caller
+        ),
+      /pgpool\.rs.*enforcing pgwire::connect/
+    )
+    assert.throws(
+      () =>
+        validateHyperdriveTcpCallersSource(
+          caller,
+          'let dialed = pgwire::connect_unrestricted_for_test();'
+        ),
+      /pgproxy\.rs.*enforcing pgwire::connect/
+    )
+  })
+
+  it('requires the sibling PostgreSQL HTTP binding to use the pinned connect-time resolver', () => {
+    const pg = `
+      pub fn new(creds: std::sync::Arc<PgCredentialStore>) -> Self {
+        Self::with_egress_policy(creds, true, None)
+      }
+      fn build_client(public_only: bool) -> reqwest::Client {
+        let mut builder = reqwest::Client::builder()
+          .redirect(reqwest::redirect::Policy::none())
+          .no_proxy();
+        if public_only {
+          builder = builder.dns_resolver(std::sync::Arc::new(
+            crate::egress_guard::PublicOnlyResolver::system(),
+          ));
+        }
+        builder.build().unwrap()
+      }
+      pub async fn execute(&self, endpoint: &str) {
+        let pinned = false;
+        if self.enforce_public
+          && !pinned
+          && crate::egress_guard::check_endpoint_host(endpoint).is_err()
+        {
+          return;
+        }
+        let client = if pinned {
+          self.gateway_client.as_ref().unwrap_or(&self.client)
+        } else {
+          &self.client
+        };
+        let _ = client;
+      }
+    `
+    validatePostgresHttpPinnedEgressSource(pg)
+    assert.throws(
+      () => validatePostgresHttpPinnedEgressSource(pg.replace('.no_proxy()', '')),
+      /redirects and ambient proxies/
+    )
+    assert.throws(
+      () =>
+        validatePostgresHttpPinnedEgressSource(
+          pg.replace('PublicOnlyResolver::system()', 'SystemResolver')
+        ),
+      /public-only connect-time resolver/
+    )
+    assert.throws(
+      () => validatePostgresHttpPinnedEgressSource(pg.replace('self.enforce_public', 'true')),
+      /rejects non-public endpoint literals/
+    )
+    assert.throws(
+      () =>
+        validatePostgresHttpPinnedEgressSource(
+          pg.replace(
+            '&self.client\n        };',
+            'self.gateway_client.as_ref().unwrap_or(&self.client)\n        };'
+          )
+        ),
+      /enforcing HTTP client/
+    )
+    assert.throws(
+      () =>
+        validatePostgresHttpPinnedEgressSource(
+          pg.replace('creds, true, None', 'creds, false, None')
+        ),
+      /production constructor/
     )
   })
 })

@@ -201,12 +201,14 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       [hyperdriveId, c.req.param('cellId')]
     )
     if (!existing) throw new OfControlError(404, 'Hyperdrive not found')
-    if (!parseTcpOrigin(String(existing.origin)).ok) {
+    const originShape = parseTcpOrigin(String(existing.origin))
+    if (!originShape.ok) {
       throw new OfControlError(
         409,
         'Hyperdrive origin is not a valid postgres TCP URL; recreate the resource before configuring credentials'
       )
     }
+    await assertPublicHyperdriveHost(originShape.parts.host, resolveHyperdriveHost)
     await deps.pool.query(
       `update plane_hyperdrives
           set credential_user=$3, credential_password=$4, credential_version=credential_version+1
