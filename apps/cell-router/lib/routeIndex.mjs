@@ -94,6 +94,9 @@ export class RouteIndexPoller {
       if (res.status === 304) return null
       if (!res.ok) throw new Error(`plane answered HTTP ${res.status}`)
       const etag = res.headers.get('etag')
+      if (!parseRouteIndexRevision(etag)) {
+        throw new Error('route-index response has a malformed revision ETag')
+      }
       const body = await res.json()
       const table = parseRouteIndex(body, this.table.version)
       return { table, etag }
@@ -143,8 +146,7 @@ function emptyTable() {
 const ROUTE_INDEX_ETAG_PREFIX = '"route-index-'
 
 /** Parse the structured revision inside the internal route-index ETag.
- *  Returns null for a foreign or malformed validator; such validators are
- *  opaque and cannot be ordered. */
+ *  The plane always emits `epoch:` even when the counter list is empty. */
 function parseRouteIndexRevision(etag) {
   if (
     typeof etag !== 'string' ||
@@ -155,15 +157,17 @@ function parseRouteIndexRevision(etag) {
   }
   const revision = etag.slice(ROUTE_INDEX_ETAG_PREFIX.length, -1)
   const separator = revision.indexOf(':')
-  const epoch = separator === -1 ? revision : revision.slice(0, separator)
-  if (!epoch) return null
+  if (separator <= 0) return null
+  const epoch = revision.slice(0, separator)
+  const counterText = revision.slice(separator + 1)
   const counters = new Map()
-  if (separator !== -1) {
-    for (const pair of revision.slice(separator + 1).split(';')) {
-      if (!pair) continue
+  if (counterText) {
+    for (const pair of counterText.split(';')) {
       const equals = pair.indexOf('=')
       if (equals <= 0 || !/^[0-9]+$/.test(pair.slice(equals + 1))) return null
-      counters.set(pair.slice(0, equals), BigInt(pair.slice(equals + 1)))
+      const source = pair.slice(0, equals)
+      if (counters.has(source)) return null
+      counters.set(source, BigInt(pair.slice(equals + 1)))
     }
   }
   return { epoch, counters }
@@ -171,12 +175,14 @@ function parseRouteIndexRevision(etag) {
 
 /** Whether the candidate route-input revision is not older than the incumbent.
  *  A changed epoch is a plane restore/boot boundary and always wins, matching
- *  the plane's own cache ordering. Opaque validators cannot be ordered; poll
- *  serialization is the regression guard for those. */
+ *  the plane's own cache ordering. Candidates without a parseable revision are
+ *  rejected before this point; an unparseable incumbent only means there is no
+ *  ordered baseline yet. */
 function routeIndexRevisionNotOlder(candidateEtag, incumbentEtag) {
   const candidate = parseRouteIndexRevision(candidateEtag)
   const incumbent = parseRouteIndexRevision(incumbentEtag)
-  if (!candidate || !incumbent) return true
+  if (!candidate) return false
+  if (!incumbent) return true
   if (candidate.epoch !== incumbent.epoch) return true
   for (const [source, version] of incumbent.counters) {
     if ((candidate.counters.get(source) ?? -1n) < version) return false

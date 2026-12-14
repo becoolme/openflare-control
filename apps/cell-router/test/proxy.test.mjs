@@ -129,14 +129,14 @@ async function waitUntil(predicate, timeoutMs = 1000) {
   if (!predicate()) throw new Error('condition not reached before timeout')
 }
 
-function writeRouteIndex(res, version, etag) {
+function writeRouteIndex(res, version, etag, endpoints = ['127.0.0.1:8080']) {
   res.writeHead(200, { 'content-type': 'application/json', etag })
   res.end(
     JSON.stringify({
       data: {
         version,
         generatedAt: '2026-01-01T00:00:00Z',
-        cells: [{ cellId: 'local', endpoints: ['127.0.0.1:8080'] }],
+        cells: [{ cellId: 'local', endpoints }],
         routes: [],
       },
     })
@@ -230,12 +230,15 @@ test('route-index poller revalidates with the current ETag and accepts 304', asy
   const requests = []
   const server = http.createServer((req, res) => {
     requests.push({ 'if-none-match': req.headers['if-none-match'] })
-    if (req.headers['if-none-match'] === '"route-index-7"') {
-      res.writeHead(304, { etag: '"route-index-7"' })
+    if (req.headers['if-none-match'] === '"route-index-epoch-a:plane_cells=1"') {
+      res.writeHead(304, { etag: '"route-index-epoch-a:plane_cells=1"' })
       res.end()
       return
     }
-    res.writeHead(200, { 'content-type': 'application/json', etag: '"route-index-7"' })
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      etag: '"route-index-epoch-a:plane_cells=1"',
+    })
     res.end(
       JSON.stringify({
         data: {
@@ -260,7 +263,7 @@ test('route-index poller revalidates with the current ETag and accepts 304', asy
 
     poller.consecutiveFailures = 2
     await poller.tick()
-    assert.equal(requests[1]['if-none-match'], '"route-index-7"')
+    assert.equal(requests[1]['if-none-match'], '"route-index-epoch-a:plane_cells=1"')
     assert.equal(poller.current().version, 'abc')
     assert.equal(poller.consecutiveFailures, 0)
   } finally {
@@ -404,6 +407,59 @@ test('route-index poller keeps the incumbent table when a response is older', as
     assert.equal(poller.current().version, 'new-table')
     assert.equal(poller.etag, etag)
     assert.equal(requests, 2)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller keeps the incumbent table when an endpoint is malformed', async () => {
+  let requests = 0
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      writeRouteIndex(res, 'good-table', '"route-index-epoch-a:plane_cells=1"')
+      return
+    }
+    writeRouteIndex(res, 'bad-table', '"route-index-epoch-a:plane_cells=2"', ['127.0.0.1:99999'])
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    const etag = poller.etag
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.etag, etag)
+    assert.equal(poller.consecutiveFailures, 1)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller rejects a response without a structured revision ETag', async () => {
+  const server = http.createServer((req, res) => {
+    writeRouteIndex(res, 'unrevisioned', '"route-index-7"')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    logger: { log() {}, error() {} },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, null)
+    assert.equal(poller.etag, null)
+    assert.equal(poller.consecutiveFailures, 1)
   } finally {
     poller.stop()
     server.closeAllConnections?.()

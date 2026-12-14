@@ -103,6 +103,7 @@ maybe('multi-server management e2e', () => {
       ['user@host:80'],
       ['host:80/path'],
       ['white space:80'],
+      ['[12345::]:80'],
       ['UPPERCASE..com:80'],
       ['10.0.0.1:80', '10.0.0.1:80'],
       ['-bad-dns:80'],

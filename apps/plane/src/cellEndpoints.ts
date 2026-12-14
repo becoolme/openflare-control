@@ -5,6 +5,7 @@
  * a bare `host:port` with no scheme, credentials, or path. Anything richer
  * would imply a trust or routing decision the data plane does not make.
  */
+import { isIPv6 } from 'node:net'
 
 export interface ParsedCellEndpoint {
   host: string
@@ -33,17 +34,18 @@ function isValidDnsName(host: string): boolean {
 }
 
 function isValidIpv6(host: string): boolean {
-  // Shape-only validation: hex digits, colons and at most one `::`
-  // compression. The router passes the bracketed literal through to the
-  // socket layer unchanged; rejecting malformed input here is about operator
-  // typos, not parsing correctness.
-  if (host.length < 2 || host.length > 45) return false
-  if (!/^[0-9a-fA-F:]+$/.test(host)) return false
-  if ((host.match(/::/g) ?? []).length > 1) return false
-  if (!host.includes(':')) return false
-  // Without compression, leading/trailing single colons are invalid.
-  if (!host.includes('::') && (host.startsWith(':') || host.endsWith(':'))) return false
-  return true
+  // The router passes the bracketed literal to the socket layer unchanged, so
+  // registry validation must use the same real IPv6 grammar rather than a
+  // loose character-shape approximation.
+  return isIPv6(host)
+}
+
+function canonicalizeIpv6Host(host: string): string {
+  const zone = host.indexOf('%')
+  // Interface names in a zone identifier are case-sensitive; only the IPv6
+  // literal itself is case-insensitive.
+  if (zone === -1) return host.toLowerCase()
+  return `${host.slice(0, zone).toLowerCase()}${host.slice(zone)}`
 }
 
 /**
@@ -65,7 +67,7 @@ export function parseCellEndpoint(value: unknown): ParsedCellEndpoint | null {
     host = value.slice(1, close)
     portText = value.slice(close + 2)
     if (!isValidIpv6(host)) return null
-    host = host.toLowerCase()
+    host = canonicalizeIpv6Host(host)
   } else {
     const split = value.lastIndexOf(':')
     if (split < 0) return null
