@@ -331,6 +331,16 @@ jobs:
           pull_with_retries node:22-alpine
           pull_with_retries "$(grep -o 'moby/buildkit:[^'"'"']*' apps/build-runner/lib/buildkit.mjs | head -n 1)"
           docker compose pull build-registry-upstream
+      - name: Export the pinned of CLI commit for the git-runner source build
+        # The dev overlay builds git-runner from source (the release tag is
+        # not published while this gate runs) and its Dockerfile needs the
+        # same exact CLI pin the release image build uses. The lock file is
+        # data: read the one assignment instead of running a release script.
+        run: |
+          set -euo pipefail
+          commit=$(sed -n "s/^OPENFLARE_CLI_COMMIT='\([0-9a-f]\{40\}\)'$/\1/p" scripts/release/openflare-cli-lock.env)
+          [ -n "$commit" ] || { echo 'no exact OPENFLARE_CLI_COMMIT in the CLI lock' >&2; exit 1; }
+          echo "OPENFLARE_CLI_COMMIT=$commit" >> "$GITHUB_ENV"
       - run: docker compose up -d --build
       - name: Real build pipeline e2e
         run: node scripts/e2e-build-pipeline.mjs

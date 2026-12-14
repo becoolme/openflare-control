@@ -68,7 +68,7 @@ function checkPolicy(workflows) {
     assert.equal(job.uses, undefined, 'test job must not call a publishing workflow')
     assert.doesNotMatch(
       commands(job),
-      /\bgh\s+(release|workflow\s+run|api)\b|\b(?:npm|pnpm)\s+[^\n]*\bpublish\b|\bdocker\s+(?:push|[^\n]*--push)\b|(?:cut-release\.mjs|scripts\/release\/)/,
+      /\bgh\s+(release|workflow\s+run|api)\b|\b(?:npm|pnpm)\s+[^\n]*\bpublish\b|\bdocker\s+(?:push|[^\n]*--push)\b|(?:cut-release\.mjs|scripts\/release\/(?!openflare-cli-lock\.env\b))/,
       'standalone matrix must not publish or dispatch another workflow'
     )
     for (const step of job.steps ?? []) {
@@ -254,6 +254,15 @@ for (const [name, mutate, message] of [
     'publishing command added',
     (w) => {
       w['release-matrix'].jobs['e2e-all-in-one'].steps.push({ run: 'gh release create v1.2.3' })
+    },
+    /must not publish or dispatch/,
+  ],
+  [
+    'release script run from a matrix job',
+    (w) => {
+      w['release-matrix'].jobs['e2e-all-in-one'].steps.push({
+        run: 'node scripts/release/resolve-openflare-cli-pin.mjs --require-fetchable',
+      })
     },
     /must not publish or dispatch/,
   ],
