@@ -585,7 +585,7 @@ maybe('container upload intake e2e', () => {
             } catch {
               // A refused request never consumes its body.
             }
-          }, 150)
+          }, 500)
         },
       })
       return app.request(
