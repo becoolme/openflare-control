@@ -573,24 +573,36 @@ on `GET`) and `appGitSources.e2e.test.ts` (connect/read/replace/disconnect
 round-trip, ownership and repository refusals, secret collision, flag-off
 behavior, audit events and unchanged app configuration).
 
-## Worker GitHub source bindings
+## Worker git source bindings
 
-`POST /api/v1/cells/:cellId/workers` accepts an optional `git` import, and
-`PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding`
-connects or replaces the source of an existing Worker. Both paths apply the
-same installation ownership rule as the app source routes: a team may bind an
+`POST /api/v1/cells/:cellId/workers` accepts an optional GitHub `git` import,
+and `PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding`
+connects or replaces the source of an existing Worker with either a GitHub App
+installation or a GitLab/Gitea connection. The GitHub paths apply the same
+installation ownership rule as the app source routes: a team may bind an
 installation it already binds, and otherwise only an installation no other
 team binds, so a team cannot claim an installation another team already uses.
 A foreign claim is `403 OF_GIT_INSTALLATION_NOT_OWNED` before GitHub is asked
 about the repository and before the write commits; a failed import rolls back
 the Worker creation and leaves no binding or job behind. The check runs under
 the `plane-git-installation:<id>` advisory lock so two teams cannot both win a
-first claim. Disconnecting with `status: "DISABLED"` remains available while
-the installation is suspended.
+first claim.
 
-Pinned by `gitDeployments.e2e.test.ts` (a cross-team import rolls back the new
-Worker, binding and job, and a cross-team binding is refused without a GitHub
-probe).
+The forge binding write applies the same first-team claim rule to the
+connection: a team may bind a connection it already binds, and otherwise only
+a connection no other team binds. A foreign claim is
+`403 OF_GIT_CONNECTION_NOT_OWNED`; the decision and write are serialized under
+the `plane-git-connection:<id>` advisory lock. Because even a disabled binding
+row keeps the credential claim and reserves its source tuple, the ownership
+check applies to `ACTIVE` and `DISABLED` writes alike. Disconnecting with
+`status: "DISABLED"` remains available while the installation or connection is
+suspended.
+
+Pinned by `gitDeployments.e2e.test.ts` (a cross-team GitHub import rolls back
+the new Worker, binding and job, and a cross-team binding is refused without a
+GitHub probe) and `gitConnections.e2e.test.ts` (same-team reuse, foreign
+active/disabled refusals and concurrent first-claim serialization for forge
+connections).
 
 ## Standalone app manual redeploy
 

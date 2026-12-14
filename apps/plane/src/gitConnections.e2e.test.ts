@@ -94,13 +94,18 @@ maybe('self-hosted forge connections', () => {
     return created.body.data as { connection: any; webhookSecret?: string }
   }
 
-  async function createWorker(): Promise<{ cell: string; team: string; worker: string }> {
+  async function createWorker(scope?: {
+    cell: string
+    team: string
+  }): Promise<{ cell: string; team: string; worker: string }> {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
-    const cell = `gc${suffix}`
-    const team = `gt${suffix}`
+    const cell = scope?.cell ?? `gc${suffix}`
+    const team = scope?.team ?? `gt${suffix}`
     const worker = `w${suffix}`
-    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
-    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'Forge'])
+    if (!scope) {
+      await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+      await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'Forge'])
+    }
     await pool.query(
       'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
       [`${team}:${worker}`, team, cell, worker]
@@ -256,6 +261,101 @@ maybe('self-hosted forge connections', () => {
     expect(row.base_url).toBe('https://git.example.test/forge')
     expect(cipher.decrypt(row.access_token)).toBe('new-access-token-0002')
     expect(cipher.decrypt(row.webhook_secret)).toBe(rotated.body.data.webhookSecret)
+  })
+
+  it('claims a forge connection for the first team and refuses foreign active or disabled bindings', async () => {
+    const { connection } = await createConnection('gitlab')
+    const first = await createWorker()
+    const sameTeam = await createWorker(first)
+    const foreign = await createWorker()
+    const name = `claimed-${randomUUID().slice(0, 8)}`
+    const bind = (
+      target: { cell: string; team: string; worker: string },
+      rootDirectory: string,
+      status?: 'ACTIVE' | 'DISABLED'
+    ) =>
+      api('PUT', bindingPath(target), {
+        provider: 'gitlab',
+        connectionId: connection.connectionId,
+        repositoryOwner: 'platform',
+        repositoryName: name,
+        branch: 'main',
+        rootDirectory,
+        ...(status === undefined ? {} : { status }),
+      })
+
+    expect((await bind(first, 'apps/first')).status).toBe(201)
+    // A team that already uses the connection may bind another Worker root.
+    expect((await bind(sameTeam, 'apps/same-team')).status).toBe(201)
+
+    const active = await bind(foreign, 'apps/foreign')
+    expect(active.status).toBe(403)
+    expect(active.body.error.code).toBe('OF_GIT_CONNECTION_NOT_OWNED')
+    const disabled = await bind(foreign, 'apps/foreign-disabled', 'DISABLED')
+    expect(disabled.status).toBe(403)
+    expect(disabled.body.error.code).toBe('OF_GIT_CONNECTION_NOT_OWNED')
+    expect(
+      (
+        await pool.query('select binding_id from plane_git_repositories where worker_id=$1', [
+          `${foreign.team}:${foreign.worker}`,
+        ])
+      ).rows
+    ).toEqual([])
+  })
+
+  it('keeps a disabled forge binding as the connection claim', async () => {
+    const { connection } = await createConnection('gitlab')
+    const owner = await createWorker()
+    const foreign = await createWorker()
+    const name = `disabled-${randomUUID().slice(0, 8)}`
+    const bind = (
+      target: { cell: string; team: string; worker: string },
+      status?: 'ACTIVE' | 'DISABLED',
+      repositoryName = name
+    ) =>
+      api('PUT', bindingPath(target), {
+        provider: 'gitlab',
+        connectionId: connection.connectionId,
+        repositoryOwner: 'platform',
+        repositoryName,
+        branch: 'main',
+        rootDirectory: '.',
+        ...(status === undefined ? {} : { status }),
+      })
+
+    expect((await bind(owner)).status).toBe(201)
+    expect((await bind(owner, 'DISABLED')).status).toBe(200)
+    const foreignBind = await bind(foreign, undefined, `${name}-foreign`)
+    expect(foreignBind.status).toBe(403)
+    expect(foreignBind.body.error.code).toBe('OF_GIT_CONNECTION_NOT_OWNED')
+  })
+
+  it('serializes a concurrent first claim of a forge connection to one team', async () => {
+    const { connection } = await createConnection('gitea')
+    const first = await createWorker()
+    const second = await createWorker()
+    const name = `race-${randomUUID().slice(0, 8)}`
+    const bind = (target: { cell: string; team: string; worker: string }, rootDirectory: string) =>
+      api('PUT', bindingPath(target), {
+        provider: 'gitea',
+        connectionId: connection.connectionId,
+        repositoryOwner: 'platform',
+        repositoryName: name,
+        branch: 'main',
+        rootDirectory,
+      })
+
+    const [a, b] = await Promise.all([bind(first, 'apps/first'), bind(second, 'apps/second')])
+    expect([a.status, b.status].sort((x, y) => x - y)).toEqual([201, 403])
+    const loser = a.status === 403 ? a : b
+    expect(loser.body.error.code).toBe('OF_GIT_CONNECTION_NOT_OWNED')
+    const winner = a.status === 201 ? first : second
+    const rows = (
+      await pool.query('select team_id from plane_git_repositories where connection_id=$1', [
+        connection.connectionId,
+      ])
+    ).rows
+    expect(rows).toEqual([{ team_id: winner.team }])
   })
 
   it('verifies GitLab webhooks per connection and enqueues a connection-scoped job', async () => {
@@ -446,8 +546,9 @@ maybe('self-hosted forge connections', () => {
     const gitlab = await createConnection('gitlab')
     const gitea = await createConnection('gitea')
     const name = `shared-${randomUUID().slice(0, 8)}`
+    const scope = await createWorker()
     const bind = async (provider: string, connectionId: string) =>
-      api('PUT', bindingPath(await createWorker()), {
+      api('PUT', bindingPath(await createWorker(scope)), {
         provider,
         connectionId,
         repositoryOwner: 'acme',
