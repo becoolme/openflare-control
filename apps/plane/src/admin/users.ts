@@ -536,7 +536,10 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
         await db.query('update plane_members set login=$2 where login=$1', [login, to])
         await db.query('update plane_users set login=$2 where login=$1', [login, to])
       } catch (error) {
-        await db.query('rollback to savepoint user_rename').catch(() => {})
+        await db.query('rollback to savepoint user_rename').catch(() => {
+          // ignore: loginConflict below rethrows the original error, and the
+          // caller's transaction rolls back if the savepoint is gone.
+        })
         loginConflict(error)
       }
       await db.query('insert into plane_retired_logins (login, renamed_to) values ($1, $2)', [
