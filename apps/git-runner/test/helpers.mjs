@@ -77,6 +77,28 @@ export function testConfig(overrides = {}) {
   })
 }
 
+/**
+ * Clone budget inputs for tests whose git process and workspace are fake. The
+ * filesystem sample has three times the configured budget in free bytes and
+ * inodes, and the visible workspace starts empty without depending on the
+ * host's real `/tmp/job` directories.
+ */
+export function fakeCloneWorkspaceBudget() {
+  const build = testConfig().build
+  return {
+    workspaceLimits: {
+      maxBytes: build.workspaceLimitBytes,
+      maxEntries: build.workspaceLimitEntries,
+    },
+    measureWorkspace: async () => ({ bytes: 0, entries: 0, exceeded: null }),
+    sampleFilesystem: async () => ({
+      freeBytes: build.workspaceLimitBytes * 3,
+      freeInodes: build.workspaceLimitEntries * 3,
+      filesystems: 1,
+    }),
+  }
+}
+
 export function memoryLogger() {
   /** @type {{ level: string, message: string }[]} */
   const entries = []
