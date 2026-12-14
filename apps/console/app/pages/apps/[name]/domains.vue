@@ -175,7 +175,7 @@ async function remove() {
               </div>
               <p v-else-if="domainConnectNote(d)" class="dc-fallback dim">{{ domainConnectNote(d) }}</p>
               <div class="muted sm" style="margin-bottom: 6px">Add this TXT record at your DNS provider, then select Verify.<template v-if="d.verification.expiresAt"> Valid until {{ new Date(d.verification.expiresAt).toLocaleString() }}.</template></div>
-              <div v-if="d.preemption" class="muted sm" style="margin-bottom: 6px" data-preemption>Another unverified claim for this hostname is pending. This is your competing challenge; the first claim to prove the TXT record becomes verified.</div>
+              <div v-if="d.preemption" class="muted sm" style="margin-bottom: 6px" data-preemption>Another unverified claim for this hostname is pending. This is your competing challenge; the first claimant to prove the TXT record becomes verified.</div>
               <div class="dom-txt">
                 <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" label="Copy name" @click="copy(d.verification.name)" />
                 <span class="muted">Value</span><span class="mono">{{ d.verification.value }}</span><UiIconButton icon="copy" label="Copy value" @click="copy(d.verification.value)" />
