@@ -106,7 +106,8 @@ async function load() {
 }
 
 async function loadMore() {
-  if (!nextCursor.value) return
+  if (!nextCursor.value || pending.value) return
+  pending.value = true
   const p = new URLSearchParams(params.value)
   p.set('limit', '100')
   p.set('before', nextCursor.value)
@@ -119,6 +120,8 @@ async function loadMore() {
     loadedOlder.value = true
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    pending.value = false
   }
 }
 
@@ -324,7 +327,12 @@ const resourceText = (row: OperationRow) =>
         </table>
       </div>
       <div style="padding: 10px 14px; border-top: 1px solid var(--b1)">
-        <UiButton v-if="nextCursor" variant="secondary" size="sm" @click="loadMore"
+        <UiButton
+          v-if="nextCursor"
+          variant="secondary"
+          size="sm"
+          :disabled="pending"
+          @click="loadMore"
           >Load older</UiButton
         >
       </div>

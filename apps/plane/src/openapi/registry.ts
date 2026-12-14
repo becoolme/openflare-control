@@ -1831,7 +1831,7 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/observability/operations': {
     summary: 'List management storage operations',
     description:
-      'Cross-resource KV, R2, D1 and queue operation history. Payload values, message bodies and SQL text are never returned; key and object names are included only when the caller also holds the corresponding kv:read or r2:read scope. Retention is the plane operation retention (`opsRetentionDays`).',
+      'Cross-resource KV, R2, D1 and queue operation history. Payload values, message bodies and SQL text are never returned; key and object names are included only when the caller also holds the corresponding kv:read or r2:read scope. Terminal rows follow the plane operation retention (`opsRetentionDays`); expired pending rows are reclaimed after the existing one-day grace.',
     query: observabilityOperationsQuery,
     response: z.looseObject({
       operations: z.array(

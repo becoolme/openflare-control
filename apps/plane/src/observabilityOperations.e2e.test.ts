@@ -176,6 +176,22 @@ maybe('management operation observability e2e', () => {
     })
     expect(d1Query.status).toBe(202)
 
+    const bulkPut = await call(
+      'POST',
+      `${base}/kv/namespaces/${namespaceId}/ops`,
+      {
+        kind: 'KV_BULK_PUT',
+        payload: {
+          entries: Array.from({ length: 101 }, (_, index) => ({
+            key: `bulk-${index}`,
+            value: 'secret-bulk-value',
+          })),
+        },
+      },
+      writerAuth
+    )
+    expect(bulkPut.status).toBe(202)
+
     const unfiltered = await operations()
     expect(unfiltered.operations.length).toBeGreaterThan(0)
 
@@ -201,6 +217,8 @@ maybe('management operation observability e2e', () => {
     expect(put.target.key).toBe('customer:42')
     expect(byKind.get('R2_PUT').target.key).toBe('reports/secret.txt')
     expect(byKind.get('QUEUE_SEND').target.messageCount).toBe(1)
+    expect(byKind.get('KV_BULK_PUT').target.keyCount).toBe(101)
+    expect(byKind.get('KV_BULK_PUT').target.keys).toHaveLength(100)
 
     const wire = JSON.stringify(data)
     for (const secret of [
@@ -208,6 +226,7 @@ maybe('management operation observability e2e', () => {
       'secret-r2-body',
       'secret-queue-body',
       'secret-sql-text',
+      'secret-bulk-value',
       'bodyBase64',
       '"payload"',
     ]) {
@@ -251,8 +270,8 @@ maybe('management operation observability e2e', () => {
     const kindData = await operations(`team=${team}&kind=KV_PUT`)
     expect(kindData.operations.map((op: any) => op.kind)).toEqual(['KV_PUT'])
     const keyData = await operations(`team=${team}&apiKey=${encodeURIComponent('kv writer')}`)
-    expect(keyData.operations).toHaveLength(1)
-    expect(keyData.operations[0].submitter.id).toBe(writerKey.id)
+    expect(keyData.operations).toHaveLength(2)
+    expect(keyData.operations.every((op: any) => op.submitter.id === writerKey.id)).toBe(true)
 
     const scopedCell = await operations(`team=${team}&cell=${cell}&resource=kv`)
     expect(scopedCell.operations.length).toBeGreaterThanOrEqual(3)

@@ -168,15 +168,15 @@ function operationTarget(
     if (!namesVisible) return null
     const key = stringValue('key')
     const prefix = stringValue('prefix')
-    const keys = Array.isArray(p.keys)
-      ? p.keys.filter((value): value is string => typeof value === 'string').slice(0, 100)
+    const allKeys = Array.isArray(p.keys)
+      ? p.keys.filter((value): value is string => typeof value === 'string')
       : undefined
     const out: Record<string, unknown> = {}
     if (key !== undefined) out.key = key
     if (prefix !== undefined) out.prefix = prefix
-    if (keys?.length) {
-      out.keys = keys
-      out.keyCount = keys.length
+    if (allKeys?.length) {
+      out.keys = allKeys.slice(0, 100)
+      out.keyCount = allKeys.length
     }
     if (kind === 'KV_BULK_PUT' && Array.isArray(p.entries)) {
       const entryKeys = p.entries.flatMap((entry) => {
