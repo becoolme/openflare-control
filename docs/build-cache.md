@@ -155,7 +155,9 @@ another attempt of itself.
 
 The worker stops after an idle period (default 10 minutes) or when its cache is
 evicted. Stopping a worker is not a cache deletion; the state directory stays
-for reuse until TTL or LRU eviction.
+for reuse until TTL or LRU eviction. A failed idle stop (for example a Docker
+daemon hiccup) is retried with bounded backoff until it succeeds, the owner
+builds again or the runner shuts down, so the container is not leaked.
 
 Permissions:
 
@@ -417,6 +419,10 @@ cases:
   (registry garbage collection removes the unreferenced blobs) and quarantine
   the owner cache state so a leaked layer cannot be reused. This is a scoped
   deletion, not a global prune.
+- The registry reads that support the scan stream under a byte cap and a
+  client-side deadline, so an oversized or stalled registry response fails the
+  one build instead of buffering without limit or holding the runner's only
+  build loop.
 - Emit an audit event and a redacted error; never repeat the matched value.
 
 A build can always copy its own secret into its own private image; the guard

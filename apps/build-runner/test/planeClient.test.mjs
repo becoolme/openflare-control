@@ -276,3 +276,154 @@ test('context download surfaces the plane error envelope', async () => {
       error.planeCode === 'OF_BUILD_CONTEXT_EXPIRED'
   )
 })
+
+function abortError() {
+  const error = new Error('aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+/**
+ * A gzip-shaped response whose body can stall. Aborting the request signal
+ * errors the stream, which is what undici does for a real connection.
+ *
+ * @param {number[]} chunks bytes to send before the stream goes quiet
+ * @param {number | null} intervalMs delay before each chunk; null sends once and stalls
+ * @param {number} [status]
+ */
+function stallingResponse(chunks, intervalMs, status = 200) {
+  /** @type {typeof fetch} */
+  return (_url, init = {}) => {
+    const signal = init.signal
+    let finished = false
+    const body = new ReadableStream({
+      start(controller) {
+        let sent = 0
+        /** @type {ReturnType<typeof setTimeout> | null} */
+        let timer = null
+        const send = () => {
+          if (sent >= chunks.length) {
+            if (intervalMs !== null) {
+              finished = true
+              controller.close()
+            }
+            return
+          }
+          controller.enqueue(new Uint8Array([chunks[sent]]))
+          sent += 1
+          if (intervalMs !== null) timer = setTimeout(send, intervalMs)
+        }
+        timer = setTimeout(send, intervalMs ?? 0)
+        signal?.addEventListener('abort', () => {
+          if (finished) return
+          finished = true
+          if (timer !== null) clearTimeout(timer)
+          controller.error(abortError())
+        })
+      },
+    })
+    return Promise.resolve(
+      new Response(body, { status, headers: { 'content-type': 'application/gzip' } })
+    )
+  }
+}
+
+test(
+  'context download aborts a body that stalls after the headers',
+  { timeout: 5_000 },
+  async () => {
+    const client = new PlaneClient({
+      baseUrl: 'http://plane.test',
+      token: TOKEN,
+      timeoutMs: 60,
+      fetchImpl: stallingResponse([1], null),
+    })
+    const download = await client.downloadContext(
+      BUILD_ID,
+      RUNNER_ID,
+      1,
+      new AbortController().signal
+    )
+    /** @type {Buffer[]} */
+    const chunks = []
+    await assert.rejects(
+      async () => {
+        for await (const chunk of download.stream) chunks.push(Buffer.from(chunk))
+      },
+      (error) =>
+        error instanceof PlaneApiError &&
+        error.status === 0 &&
+        error.message === 'plane context download timed out'
+    )
+    assert.deepEqual(chunks, [Buffer.from([1])])
+  }
+)
+
+test('context download re-arms the idle deadline on every chunk', { timeout: 5_000 }, async () => {
+  // Twelve chunks 20 ms apart take 240 ms in total, longer than the 200 ms
+  // timeout: only a deadline that resets per chunk lets this finish.
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    timeoutMs: 200,
+    fetchImpl: stallingResponse(
+      Array.from({ length: 12 }, (_, index) => index + 1),
+      20
+    ),
+  })
+  const download = await client.downloadContext(
+    BUILD_ID,
+    RUNNER_ID,
+    1,
+    new AbortController().signal
+  )
+  /** @type {Buffer[]} */
+  const chunks = []
+  for await (const chunk of download.stream) chunks.push(Buffer.from(chunk))
+  assert.deepEqual(
+    chunks.map((chunk) => chunk[0]),
+    Array.from({ length: 12 }, (_, index) => index + 1)
+  )
+})
+
+test('context download aborts a stalled plane error body', { timeout: 5_000 }, async () => {
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    timeoutMs: 60,
+    fetchImpl: stallingResponse([], null, 502),
+  })
+  await assert.rejects(
+    () => client.downloadContext(BUILD_ID, RUNNER_ID, 1, new AbortController().signal),
+    (error) =>
+      error instanceof PlaneApiError &&
+      error.status === 0 &&
+      error.message === 'plane context download timed out'
+  )
+})
+
+test(
+  'context download still reports the caller abort separately from a timeout',
+  { timeout: 5_000 },
+  async () => {
+    const client = new PlaneClient({
+      baseUrl: 'http://plane.test',
+      token: TOKEN,
+      timeoutMs: 5_000,
+      fetchImpl: stallingResponse([1], null),
+    })
+    const controller = new AbortController()
+    const download = await client.downloadContext(BUILD_ID, RUNNER_ID, 1, controller.signal)
+    /** @type {Buffer[]} */
+    const chunks = []
+    await assert.rejects(
+      async () => {
+        for await (const chunk of download.stream) {
+          chunks.push(Buffer.from(chunk))
+          controller.abort()
+        }
+      },
+      (error) => !(error instanceof PlaneApiError) || !error.message.includes('timed out')
+    )
+  }
+)
